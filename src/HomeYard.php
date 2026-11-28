@@ -1473,14 +1473,14 @@ final readonly class HomeYard
 
     /**
      * The owner's placed Magic Sticks on the home street ({ classTsid, x, distance }): where the animals of each class stay.
-     * `$tsid` INTERIOR: the house's ground floor and back yard (its upper floors' are kept apart, under `floors`).
+     * `$tsid` INTERIOR: the house's ground floor and back yard (a row on an upper floor names its `floor`: not this view's).
      */
     public static function stickRows(?object $state, string $tsid = self::STREET): array
     {
         $rows = $state?->world?->streets?->{$tsid}?->features?->{'animal-husbandry'}?->sticks ?? [];
         $out = [];
         foreach (is_array($rows) ? $rows : [] as $k) {
-            if (is_object($k) && in_array($k->classTsid ?? '', self::MAGIC_STICKS, true) && is_numeric($k->x ?? null)) {
+            if (is_object($k) && in_array($k->classTsid ?? '', self::MAGIC_STICKS, true) && is_numeric($k->x ?? null) && self::groundFloor($k)) {
                 $out[] = ['classTsid' => $k->classTsid, 'x' => (int) $k->x, 'distance' => is_numeric($k->distance ?? null) && (int) $k->distance > 0 ? (int) $k->distance : 250];
             }
         }
@@ -1505,11 +1505,17 @@ final readonly class HomeYard
             if (count($out) >= self::YARD_MACHINES_MAX) {
                 break;
             }
-            if (is_object($m) && in_array($m->classTsid ?? '', self::YARD_MACHINES, true) && is_numeric($m->x ?? null)) {
+            if (is_object($m) && in_array($m->classTsid ?? '', self::YARD_MACHINES, true) && is_numeric($m->x ?? null) && self::groundFloor($m)) {
                 $out[] = ['classTsid' => $m->classTsid, 'x' => (int) $m->x];
             }
         }
         return $out;
+    }
+
+    /** A herd row on the ground floor (or the street): it names no upper `floor` (the game's js/animal-husbandry.js rowFloor). */
+    public static function groundFloor(object $row): bool
+    {
+        return !(is_numeric($row->floor ?? null) && (int) $row->floor > 0);
     }
 
     /** systems.skills.learned of a stored save. */
