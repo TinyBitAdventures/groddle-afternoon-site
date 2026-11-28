@@ -128,6 +128,12 @@ final readonly class LedgerUse
      *   potion_animal_youth (G605): points_capacity 3 (items/potion_animal_youth.js:25),
      *     kept as the Trantsformation Fluid is; a pour on a street Piggy everyone shares
      *     (groddle-afternoon-server objects_pigs_gone.go).
+     *   potion_avatar_large, potion_avatar_small (#758): points_capacity 5
+     *     (items/potion_avatar_large.js, potion_avatar_small.js; tool_base use(1), the
+     *     fifth pour consumes the bottle), potion_rainbow_juice and potion_alphabet_sauce:
+     *     points_capacity 1 (the one pour consumes it); kept as the Trantsformation Fluid
+     *     is. A pour puts the cloud, rainbow or sauce on the street for everyone there
+     *     (groddle-afternoon-server street_potions.go).
      */
     public const CLASSES = [
         'fertilidust' => [5, 'powders', 'charges'],
@@ -145,6 +151,10 @@ final readonly class LedgerUse
         'potion_garden_fertilize' => [5, 'master-garden', 'uses'],
         'potion_trantsformation_fluid' => [3, 'potions', 'uses'],
         'potion_animal_youth' => [3, 'potions', 'uses'],
+        'potion_avatar_large' => [5, 'potions', 'uses'],
+        'potion_avatar_small' => [5, 'potions', 'uses'],
+        'potion_rainbow_juice' => [1, 'potions', 'uses'],
+        'potion_alphabet_sauce' => [1, 'potions', 'uses'],
     ];
 
     private const NONE_JSON = '{"items":[],"currants":0}';
