@@ -106,7 +106,11 @@ final readonly class ChatHistory
     /** The channels by the website's key: [the game's label, the server's channel word]. */
     public const CHANNELS = ['global' => 'Global Chat', 'help' => 'Live Help', 'trade' => 'Trade Channel'];
 
-    private const ROOM = '/^(?:global|help|newbie|trade|group:[1-9]\d{0,18})$/';
+    /**
+     * The rooms a line is kept for. "greeters" (the Greeters channel, Greeters) is kept like the others, for the
+     * record and moderation, but is no website channel (not in CHANNELS), so /chat/ never reads or posts it.
+     */
+    private const ROOM = '/^(?:global|help|newbie|trade|greeters|group:[1-9]\d{0,18})$/';
 
     /** Who may delete a channel line: the administrators, as the console (AdminConsole). */
     private const ADMIN = 'manage_options';
