@@ -2243,11 +2243,28 @@ final class LedgerMath
      * (the least an expansion ever cost; the game refunds the same for a segment it has no record
      * of) and each machine's parts. A character with no stored save starts its counts from the
      * write, banking nothing.
+     *
+     * #766 (Austin 2026-11-28: Glitch's floor price; un-expanding gives back what the width really
+     * cost, the upper floors' share for that segment included). The game prices a new floor by the
+     * house's width (js/home-costs.js floorBuildCost, homes_get_expand_costs `floor`) and an
+     * un-expand gives back the segment's share of each upper floor too (unexpandItems). The prices
+     * are the game's own table (data/home-machines.json houseCosts). So the house's bank also takes:
+     *  - while a floor is being built (the save shows the Door's project open, or a floor more than
+     *    the last write), what the write spent of the house's classes, up to what un-expanding the
+     *    house could ever give back with that floor (houseRefundable): the project's items go in
+     *    over several writes, none of them the one the floor appears in;
+     *  - once (ref BUILT_FLOORS, its n the floors the last write showed), from the stored save, the
+     *    upper floors' share of each segment that can come off and that its `paid` record does not
+     *    already hold (floorsBaseline): floors built before this (for Planks) give it back too.
      */
     public const BUILT = 'built';
     public const BUILT_COUNT = 'builtn';
     public const BUILT_BASE = 'base';
     public const BUILT_HOUSE = 'house';
+    /** #766: the floors the house had at the last write (its row also says floorsBaseline ran). */
+    public const BUILT_FLOORS = 'floors';
+    /** js/home-costs.js HOUSE_COST_CLASSES: what a house's walls and floors are paid in. */
+    public const HOUSE_CLASSES = ['wall_segment', 'grade_aa_earth_block', 'girder'];
 
     /** js/machines.js MACHINE_IDS. */
     public const BUILT_MACHINES = ['blockmaker', 'fuelmaker', 'metalmaker', 'woodworker'];
@@ -2265,32 +2282,106 @@ final class LedgerMath
         return self::$machines;
     }
 
+    /** @return array<string,int> a row of data/home-machines.json houseCosts (the game's js/home-costs.js houseCostTable) */
+    private static function houseCost(string $table, int $a, int $b): array
+    {
+        $row = self::machineData()['houseCosts'][$table][(string) $a][(string) $b] ?? [];
+        return is_array($row) ? array_map('intval', $row) : [];
+    }
+
     /**
-     * js/home-floors.js wallExpandItems (homes_get_expand_costs): one more segment on $floors
-     * floors, $inner the segments between the end caps before it.
+     * js/home-costs.js wallExpandItems (homes_get_expand_costs `wall`): one more segment on $floors
+     * floors, $inner the segments between the end caps before it (the game's table, houseCosts).
      *
      * @return array<string,int>
      */
     public static function wallCost(int $floors, int $inner): array
     {
-        $items = ['wall_segment' => $floors];
-        $next = $inner + 1;
-        if ($floors === 2) {
-            $items['grade_aa_earth_block'] = 1;
-            if ($next % 4 === 0) {
-                $items['girder'] = 1;
+        return self::houseCost('wall', $floors, $inner) ?: ['wall_segment' => max(1, $floors)];
+    }
+
+    /**
+     * #766: js/home-costs.js floorBuildCost (homes_get_expand_costs `floor`): the items the next
+     * floor of a house of $floors floors and $inner segments takes.
+     *
+     * @return array<string,int>
+     */
+    public static function floorCost(int $floors, int $inner): array
+    {
+        return self::houseCost('floor', $floors, $inner);
+    }
+
+    /**
+     * #766: js/home-costs.js floorColumnShare: segment $column's (1 the first) share of floor
+     * $floor's price (2 or 3), what un-expanding gives back for it on that floor.
+     *
+     * @return array<string,int>
+     */
+    public static function floorShare(int $floor, int $column): array
+    {
+        return self::houseCost('share', $floor, $column);
+    }
+
+    /**
+     * #766: the most un-expanding a house of $walls segments on $floors floors can give back, down
+     * to the narrowest house (js/home-costs.js unexpandItems for each segment that can come off):
+     * a Wall Segment for each segment past the starting seven and each segment's share of the
+     * upper floors.
+     *
+     * @return array<string,int>
+     */
+    public static function houseRefundable(int $floors, int $walls): array
+    {
+        $rooms = self::machineData()['rooms'] ?? [];
+        $min = (int) ($rooms['minSegments'] ?? 6);
+        $start = (int) ($rooms['startSegments'] ?? 7);
+        $out = [];
+        for ($w = $min + 1; $w <= $walls; $w++) {
+            if ($w > $start) {
+                $out['wall_segment'] = ($out['wall_segment'] ?? 0) + 1;
+            }
+            for ($f = 2; $f <= min(3, $floors); $f++) {
+                foreach (self::floorShare($f, $w - 2) as $c => $k) {
+                    $out[$c] = ($out[$c] ?? 0) + $k;
+                }
             }
         }
-        if ($floors === 3) {
-            $items['grade_aa_earth_block'] = 3;
-            if ($next % 4 === 0) {
-                $items['girder'] = 2;
-            }
-            if ($next % 8 === 0) {
-                $items['girder'] = 3;
+        return $out;
+    }
+
+    /**
+     * #766: the rows that start the house's floors (see BUILT): the floors the stored save shows
+     * (else this write's) and, from a stored save with upper floors, the upper floors' share of each
+     * segment that can come off and that the segment's `paid` record (a record from a house of m
+     * floors holds floors 2..m) does not hold, added to the house's bank ($credited's).
+     *
+     * @return list<array{0: string, 1: string, 2: int}>
+     */
+    public static function floorsBaseline(?array $stored, array $entries, array $credited): array
+    {
+        $c = self::builtCounts($stored ?? $entries);
+        $rows = [[self::BUILT_COUNT, self::BUILT_FLOORS, $c['floors']]];
+        $walls = $c['counts'][self::BUILT_HOUSE] ?? null;
+        if ($stored === null || $walls === null || $c['floors'] < 2) {
+            return $rows;
+        }
+        $min = (int) (self::machineData()['rooms']['minSegments'] ?? 6);
+        $add = [];
+        for ($w = $min + 1; $w <= $walls; $w++) {
+            $paid = $c['paid'][(string) $w] ?? null;
+            $had = is_array($paid) && self::count($paid['wall_segment'] ?? 0) > 0 ? min($c['floors'], self::count($paid['wall_segment'])) : 1;
+            for ($f = $had + 1; $f <= $c['floors']; $f++) {
+                foreach (self::floorShare($f, $w - 2) as $cls => $k) {
+                    $add[$cls] = ($add[$cls] ?? 0) + $k;
+                }
             }
         }
-        return $items;
+        ksort($add);
+        foreach ($add as $cls => $k) {
+            $ref = self::BUILT_HOUSE . '|' . $cls;
+            $rows[] = [self::BUILT, $ref, (int) ($credited[self::BUILT][$ref] ?? 0) + $k];
+        }
+        return $rows;
     }
 
     /** @return array<string,int> what assembling one machine of the class takes: the stand and the parts */
@@ -2301,23 +2392,29 @@ final class LedgerMath
     }
 
     /**
-     * The things a save shows built (thing -> how many) and the house's floors (for its cost).
+     * The things a save shows built (thing -> how many), the house's floors (for its cost),
+     * whether a floor is being built (the Door's project, homes.floors.pending) and the ground
+     * floor's `paid` records (what each segment's expansion took, by the width it made).
      *
-     * @return array{counts: array<string,int>, floors: int}
+     * @return array{counts: array<string,int>, floors: int, pending: bool, paid: array}
      */
     public static function builtCounts(array $entries): array
     {
         $state = self::decode($entries['playerState'] ?? null);
         $out = [];
         $floors = 1;
+        $pending = false;
+        $paid = [];
         if (!is_array($state)) {
-            return ['counts' => $out, 'floors' => $floors];
+            return ['counts' => $out, 'floors' => $floors, 'pending' => $pending, 'paid' => $paid];
         }
         $homes = $state['systems']['features']['homes'] ?? null;
         $decor = is_array($homes) ? ($homes['decor'] ?? null) : null;
         if (is_array($decor) && ($decor['layout'] ?? 'house') !== 'tower' && is_numeric($decor['wallSegments'] ?? null)) {
             $out[self::BUILT_HOUSE] = max(0, (int) floor((float) $decor['wallSegments']));
             $floors = 1 + (is_array($homes['floors']['upper'] ?? null) ? count($homes['floors']['upper']) : 0);
+            $pending = is_array($homes['floors']['pending'] ?? null);
+            $paid = is_array($decor['paid'] ?? null) ? $decor['paid'] : [];
         }
         $inv = is_array($state['inventory'] ?? null) ? $state['inventory'] : [];
         $work = $state['systems']['features']['supply']['work'] ?? null;
@@ -2328,7 +2425,7 @@ final class LedgerMath
             }
             $out['m:' . $m] = $n;
         }
-        return ['counts' => $out, 'floors' => min(3, max(1, $floors))];
+        return ['counts' => $out, 'floors' => min(3, max(1, $floors)), 'pending' => $pending, 'paid' => $paid];
     }
 
     /**
@@ -2437,6 +2534,28 @@ final class LedgerMath
                         $bank[$ref] = (int) $k - $back;
                         $rows[] = [self::BUILT, (string) $ref, $bank[$ref]];
                         $detail['given back'][$ref] = $back;
+                    }
+                }
+            }
+        }
+        // #766: a floor being built banks what the write spent of the house's classes, up to what
+        // un-expanding the house could give back with it (see BUILT).
+        $walls = $now['counts'][self::BUILT_HOUSE] ?? null;
+        $wasFloors = array_key_exists(self::BUILT_FLOORS, $had) ? (int) $had[self::BUILT_FLOORS] : null;
+        if ($walls !== null) {
+            if ($wasFloors !== $now['floors']) {
+                $rows[] = [self::BUILT_COUNT, self::BUILT_FLOORS, $now['floors']];
+            }
+            if ($wasFloors !== null && ($now['pending'] || $now['floors'] > $wasFloors)) {
+                $cap = self::houseRefundable(min(3, $now['floors'] + ($now['pending'] ? 1 : 0)), $walls);
+                foreach (self::HOUSE_CLASSES as $c) {
+                    $ref = self::BUILT_HOUSE . '|' . $c;
+                    $put = min(max(0, ($cap[$c] ?? 0) - (int) ($bank[$ref] ?? 0)), $loss[$c] ?? 0);
+                    if ($put > 0) {
+                        $loss[$c] -= $put;
+                        $bank[$ref] = (int) ($bank[$ref] ?? 0) + $put;
+                        $rows[] = [self::BUILT, $ref, $bank[$ref]];
+                        $detail['banked'][$ref] = ($detail['banked'][$ref] ?? 0) + $put;
                     }
                 }
             }

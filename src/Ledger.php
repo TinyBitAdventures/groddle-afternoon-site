@@ -460,6 +460,15 @@ final readonly class Ledger
             $this->credit($user, LedgerMath::builtBaseline(is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : null, $entries), $day, $now);
             $credited = $this->credited($user, $day);
         }
+        // #766: the house's upper floors' share of each segment that can come off, banked once from the
+        // stored save (LedgerMath::floorsBaseline), so un-expanding gives it back (Austin 2026-11-28).
+        if (!isset($credited[LedgerMath::BUILT_COUNT][LedgerMath::BUILT_FLOORS])) {
+            $empty = $state['seeded'] === 'zeroing' || in_array($user, $this->startEmpty, true);
+            $stored = $empty ? null : $this->db->value('SELECT data FROM ' . $this->db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$user]);
+            $was = is_string($stored) ? json_decode($stored, true) : null;
+            $this->credit($user, LedgerMath::floorsBaseline(is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : null, $entries, $credited), $day, $now);
+            $credited = $this->credited($user, $day);
+        }
         $pending = $this->pending($user, LedgerMath::applied($entries), $now);
         // A character named to start empty: its first write after the reset gets no budget, so the save's old goods go.
         $zeroing = $state['seeded'] === 'zeroing';
