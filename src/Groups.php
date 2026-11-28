@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Groddle\Minn;
 
 use Minn\Content\Users;
+use Minn\Db;
 use Minn\Extension\Seams;
 use Minn\Http\Access;
 use Minn\Http\Method;
@@ -413,9 +414,16 @@ final readonly class Groups
     private function underLimit(int $me): void
     {
         $count = (int) $this->minn->db->value('SELECT COUNT(*) FROM ' . $this->minn->db->table(self::MEMBERS) . ' WHERE user_id = ?', [$me]);
-        if ($count >= self::MAX_GROUPS) {
-            throw new RestError('groddle_group_limit', 'You are in ' . self::MAX_GROUPS . ' groups, the most you can be in. Leave one to join another.', 400, ['max' => self::MAX_GROUPS]);
+        $max = self::maxGroups($this->minn->db, $me);
+        if ($count >= $max) {
+            throw new RestError('groddle_group_limit', 'You are in ' . $max . ' groups, the most you can be in. Leave one to join another.', 400, ['max' => $max]);
         }
+    }
+
+    /** MAX_GROUPS, one more for a greeter who is opted in (group.js 268: if (pc.isGreeter()) out.max_groups++). */
+    public static function maxGroups(Db $db, int $me): int
+    {
+        return self::MAX_GROUPS + (Greeters::gr($db, $me) !== '' ? 1 : 0);
     }
 
     /** @return array<string, mixed>|null */
@@ -508,7 +516,7 @@ final readonly class Groups
         $asked = $db->rows("SELECT g.id, g.name, g.description, g.mode, i.invited_by, i.invited_at, {$count('g')} AS members FROM {$invites} i JOIN {$groups} g ON g.id = i.group_id
             WHERE i.user_id = ? AND NOT EXISTS (SELECT 1 FROM {$members} x WHERE x.group_id = i.group_id AND x.user_id = i.user_id) ORDER BY i.invited_at DESC", [$me]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['invited_by'], $asked));
-        $out = ['max' => self::MAX_GROUPS, 'groups' => [], 'invites' => []];
+        $out = ['max' => self::maxGroups($db, $me), 'groups' => [], 'invites' => []];
         $halls = $this->halls(array_map(static fn (array $r): int => (int) $r['id'], [...$mine, ...$asked]));
         foreach ($mine as $r) {
             $out['groups'][] = self::card($r, $halls) + ['role' => $this->memberRole($r, $me) ?? 'member', 'joinedAt' => SaveShape::time((string) $r['joined_at'])];
@@ -526,17 +534,18 @@ final readonly class Groups
     /**
      * The channels this player may use, from their multiplayer save: Live
      * Help is the newbie channel under level 11 (main.js:579-585), the Trade
-     * Channel needs the upgrade (player.js:3404).
+     * Channel needs the upgrade (player.js:3404). The Greeters channel is an
+     * opted-in greeter's (Greeters; config_prod.js greeter_group's chat, main.js 5794).
      *
      * Also the website's channels (ChatHistory): who may read and post where.
      *
-     * @return array{global: bool, help: string, trade: bool, silenced: list<string>}
+     * @return array{global: bool, help: string, trade: bool, greeters: bool, silenced: list<string>}
      */
     public function channels(int $me): array
     {
         $level = Profiles::fromSave($this->minn->db, $me)['level'];
         $silence = $this->cones($me);
-        return ['global' => true, 'help' => $level < self::NEWBIE_BELOW ? 'newbie' : 'help', 'trade' => $this->hasUpgrade($me, self::TRADE_UPGRADE), 'silenced' => $silence];
+        return ['global' => true, 'help' => $level < self::NEWBIE_BELOW ? 'newbie' : 'help', 'trade' => $this->hasUpgrade($me, self::TRADE_UPGRADE), 'greeters' => Greeters::gr($this->minn->db, $me) !== '', 'silenced' => $silence];
     }
 
     private function hasUpgrade(int $me, string $upgrade): bool
@@ -555,7 +564,7 @@ final readonly class Groups
     /**
      * The signed list the realtime server reads (channels.go): {k: "groups",
      * sub, g: the group ids (Buddies::ids), c: the channel rooms, s: the
-     * cones, iat, exp}.
+     * cones, iat, exp, and gr "f" or "t" for an opted-in greeter (Greeters)}.
      *
      * @param list<int> $ids
      * @return array{token: string, expiresIn: int}|null null when the site has no realtime secret
@@ -582,8 +591,16 @@ final readonly class Groups
         if ($channels['trade']) {
             $rooms[] = 'trade';
         }
+        // An opted-in greeter: the Greeters channel, and "gr" (f graduated, t a trainee) for the server's paging (greeters.go).
+        $gr = Greeters::gr($this->minn->db, $this->me());
+        if ($gr !== '') {
+            $rooms[] = 'greeters';
+        }
         $now = time();
         $payload = ['k' => 'groups', 'sub' => $this->me(), 'g' => Buddies::ids($ids), 'c' => implode(',', $rooms), 's' => implode(',', $channels['silenced']), 'iat' => $now, 'exp' => $now + self::WATCH_TTL];
+        if ($gr !== '') {
+            $payload['gr'] = $gr;
+        }
         return ['token' => RealtimeTicket::sign($payload, $secret), 'expiresIn' => self::WATCH_TTL];
     }
 }
