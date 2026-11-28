@@ -102,6 +102,7 @@ final readonly class PlayerReports
             $ticket, $user->id, $login, $reported, $got['status'],
             json_encode($got['lines'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), gmdate('Y-m-d H:i:s', $now),
         ]);
+        Greeters::afterComplaint($this->minn, $user->id, $reported, 'reported'); // a new player reporting the greeter who came: no more badge (ours)
         return Response::json(['status' => 'reported', 'ticket' => $ticket, 'lines' => count($got['lines'])], 201);
     }
 
