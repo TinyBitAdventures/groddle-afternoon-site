@@ -221,9 +221,12 @@ final readonly class PlayerPages
             $where[] = 'p.home_at IS NOT NULL';
         }
         $filtered = $where === [] ? '' : ' WHERE ' . implode(' AND ', $where);
-        $all = (int) $db->value("SELECT COUNT(*) {$from}");
-        $total = $filtered === '' ? $all : (int) $db->value("SELECT COUNT(*) {$from}{$filtered}");
-        $streets = (int) $db->value("SELECT COUNT(*) {$from} WHERE p.home_at IS NOT NULL");
+        // Everyone listed, those the filters keep and those with a home street, in one pass.
+        $match = $where === [] ? '1' : implode(' AND ', $where);
+        $counts = $db->row("SELECT COUNT(*) AS everyone, SUM(CASE WHEN {$match} THEN 1 ELSE 0 END) AS matching, SUM(CASE WHEN p.home_at IS NOT NULL THEN 1 ELSE 0 END) AS streets {$from}");
+        $all = (int) ($counts['everyone'] ?? 0);
+        $total = (int) ($counts['matching'] ?? 0);
+        $streets = (int) ($counts['streets'] ?? 0);
         $pages = max(1, (int) ceil($total / self::PER_PAGE));
         $o['page'] = min($o['page'], $pages);
         $level = 's.level';
