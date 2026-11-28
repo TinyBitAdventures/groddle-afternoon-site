@@ -63,7 +63,12 @@ use Minn\RestError;
  *   location's items, players/player.js 1152-1186), and in a room the ends
  *   are its inner walls (the house's side walls 76 px inside each end
  *   segment, a Tower floor's 130 to 1102: the game's home-decor
- *   interiorBounds, data "rooms").
+ *   interiorBounds, data "rooms"). #774 (Austin 2026-11-28: "allow machines
+ *   in the back yard, as Glitch"): the ground floor's place takes in its back
+ *   yard, room x from minus the yard's width (the stored save's
+ *   homes.backYard) to the way into the house, 70 px from the yard's far end
+ *   as from any end (Glitch's house began at minus the yard's width,
+ *   locations/inc_homes.js 521-526), and kept off the way in (ours).
  * - The owner slides a placed machine along its floor of the house or the
  *   Tower (#730, G1333; Austin 2026-11-27: "slide them as Glitch: drag to
  *   move, no 200 px rule on a move"): verb "move" with the new rx, kept
@@ -142,6 +147,8 @@ final readonly class HomeMachines
     public const TEXT_HERE = 'This %s cannot be placed here.'; // machine_stand.js canDrop
     /** #730 (G1333): ours. The 200 px is from where you stand (placeWhy 'near'); the game's js/home-machines.js placeNear. */
     public const TEXT_NEAR = 'Stand further from the other machines to set this one down.';
+    /** #774: ours, between the back yard and the room (placeWhy 'door'); the game's js/home-machines.js placeWayIn. */
+    public const TEXT_DOOR = 'Keep the way into your house clear.';
     public const TEXT_MANY = 'You have a lot of machines out already.';
     public const TEXT_RUNNING = 'The machine is still running. %s remaining.'; // verbs.use 657
     public const TEXT_OTHER = 'Someone else is using this. %s remaining.'; // verbs.use 659
@@ -256,6 +263,7 @@ final readonly class HomeMachines
                 return $refuse($why, match ($why) {
                     'many' => self::TEXT_MANY,
                     'near' => self::TEXT_NEAR,
+                    'door' => self::TEXT_DOOR,
                     default => sprintf(self::TEXT_HERE, self::label($rules, is_string($class) ? $class : '')),
                 });
             }
@@ -540,6 +548,19 @@ final readonly class HomeMachines
         return max((int) $room['minSegments'], min((int) $room['maxSegments'], $n));
     }
 
+    /**
+     * #774: the back yard's width in a stored save (homes.backYard yardLeft expansions on top of the
+     * start, held to the most: the game's home-cultivation yardSegments and normalizeCultivationState).
+     */
+    public static function yardWidth(array $rules, ?object $state): int
+    {
+        $room = $rules['rooms'];
+        $grown = $state?->systems?->features?->homes?->backYard?->yardLeft ?? null;
+        $n = is_int($grown) || is_float($grown) ? (int) floor((float) $grown) : 0;
+        $start = (int) $room['yardStart'];
+        return ($start + max(0, min((int) $room['yardMax'] - $start, $n))) * (int) $room['segmentW'];
+    }
+
     /** The house's upper floors in a stored save (homes-feature floors.upper, home-floors.js: 0 to 2). */
     public static function upperFloors(?object $state): int
     {
@@ -552,8 +573,14 @@ final readonly class HomeMachines
      * checks its ends from the street's layout), [lo, hi] in room x for a
      * floor of the house or a Tower floor (the inner walls), or false when there
      * is no such room (no Tower, or a floor the house or Tower does not have).
+     * #774 (Austin 2026-11-28: "allow machines in the back yard, as Glitch"):
+     * the ground floor runs on into its back yard, as Glitch's house-right
+     * location began at minus the yard's width (locations/inc_homes.js
+     * homes_rebuild_rooms 521-526): [yard's far end, right wall, parts], the
+     * parts the yard (to the way into the house, rooms yardWayIn) and the room,
+     * each kept 70 px from its own ends (the game's js/home-machines.js roomSpan).
      *
-     * @return array{0: int, 1: int}|false|null
+     * @return array{0: int, 1: int, 2?: list<array{0: int, 1: int}>}|false|null
      */
     public static function span(array $rules, string $place, ?object $state): array|false|null
     {
@@ -568,6 +595,10 @@ final readonly class HomeMachines
                 return false;
             }
             $w = self::houseSegments($rules, $state) * (int) $room['segmentW'];
+            if ($floor === 0) {
+                $yard = -self::yardWidth($rules, $state);
+                return [$yard, $w - (int) $room['endCap'], [[$yard, (int) $room['yardWayIn']], [(int) $room['endCap'], $w - (int) $room['endCap']]]];
+            }
             return [(int) $room['endCap'], $w - (int) $room['endCap']];
         }
         $tower = $state?->systems?->features?->{'home-tower'} ?? null;
@@ -617,8 +648,19 @@ final readonly class HomeMachines
         if (!is_int($rx) || abs($rx) > self::RX_MAX) {
             return 'here';
         }
-        if ($span !== null && ($rx <= $span[0] + (int) $rules['edge'] || $rx >= $span[1] - (int) $rules['edge'])) {
-            return 'edge';
+        if ($span !== null) {
+            $edge = (int) $rules['edge'];
+            if ($rx <= $span[0] + $edge || $rx >= $span[1] - $edge) {
+                return 'edge';
+            }
+            // #774: between the back yard and the room, the way in (each part keeps 70 px from its ends).
+            $in = false;
+            foreach ($span[2] ?? [[$span[0], $span[1]]] as [$lo, $hi]) {
+                $in = $in || ($rx > $lo + $edge && $rx < $hi - $edge);
+            }
+            if (!$in) {
+                return 'door';
+            }
         }
         $px = $from['rx'] ?? $rx;
         $dy = $from['dy'] ?? 0;
@@ -641,10 +683,16 @@ final readonly class HomeMachines
      */
     public static function moveWhy(array|false|null $span, mixed $rx): ?string
     {
-        if (!is_array($span) || !is_int($rx) || $rx < $span[0] || $rx > $span[1]) {
+        if (!is_array($span) || !is_int($rx)) {
             return 'here';
         }
-        return null;
+        // #774: on the ground floor within the back yard or the room, never on the way in between.
+        foreach ($span[2] ?? [[$span[0], $span[1]]] as [$lo, $hi]) {
+            if ($rx >= $lo && $rx <= $hi) {
+                return null;
+            }
+        }
+        return 'here';
     }
 
     /** How many Fuel Cells go in (refuel 457-470: only while 50 or more fit). */
