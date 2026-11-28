@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.63",
+  "version": "0.5.64",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -514,6 +514,32 @@
       "user_id bigint(20) unsigned NOT NULL",
       "opted_at datetime NOT NULL",
       "PRIMARY KEY  (user_id)"
+    ],
+    "groddle_greeters": [
+      "user_id bigint(20) unsigned NOT NULL",
+      "opted tinyint(1) NOT NULL DEFAULT 0",
+      "graduated tinyint(1) NOT NULL DEFAULT 0",
+      "great int(10) unsigned NOT NULL DEFAULT 0",
+      "meh int(10) unsigned NOT NULL DEFAULT 0",
+      "opted_at datetime DEFAULT NULL",
+      "graduated_at datetime DEFAULT NULL",
+      "barred_until datetime DEFAULT NULL",
+      "barred_why varchar(12) DEFAULT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (user_id)"
+    ],
+    "groddle_greets": [
+      "n char(16) NOT NULL",
+      "kind varchar(8) NOT NULL",
+      "greeter_id bigint(20) unsigned NOT NULL",
+      "rater_id bigint(20) unsigned NOT NULL",
+      "newbie_id bigint(20) unsigned NOT NULL",
+      "at datetime NOT NULL",
+      "rated varchar(8) DEFAULT NULL",
+      "rated_at datetime DEFAULT NULL",
+      "PRIMARY KEY  (n)",
+      "KEY rater_greeter (rater_id,greeter_id)",
+      "KEY greeter (greeter_id)"
     ],
     "groddle_quarter_lots": [
       "street varchar(20) NOT NULL",
