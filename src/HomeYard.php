@@ -115,6 +115,7 @@ use Minn\RestError;
  * table, one set of marks and one waiting list hold both yards, and each pile's
  * digs are one count for the owner and every guest.
  *   GET  groddle/v1/homes/{owner}/yard?place=yard[&in=…]   the back yard as it stands now, to those who may enter
+ *        (and the house's sticks and Remote Herdkeeping machines, ground floor and back yard, to look at)
  */
 final readonly class HomeYard
 {
@@ -132,7 +133,7 @@ final readonly class HomeYard
     public const TEXT_NOT_INSIDE = "You can't see into their back yard from here."; // the remake's line (G1018)
     /** The game's js/animal-husbandry.js MAGIC_STICKS. */
     public const MAGIC_STICKS = ['magic_pig_stick', 'magic_chicken_stick', 'magic_butterfly_stick'];
-    /** The game's js/animal-husbandry.js REMOTE_MACHINES: what Remote Herdkeeping sets down on the home street. */
+    /** The game's js/animal-husbandry.js REMOTE_MACHINES: what Remote Herdkeeping sets down at home (the street, the house, its back yard). */
     public const YARD_MACHINES = ['meat_collector', 'butterfly_milker', 'piggy_feeder'];
     /** The most yard machines one view lists (the game works three collectors of a kind at most; more fail). */
     public const YARD_MACHINES_MAX = 24;
@@ -473,8 +474,10 @@ final readonly class HomeYard
             'cult' => is_object($cult) ? $cult : (object) [],
             'patches' => $patches,
             'animals' => [],
-            'sticks' => [],
-            'machines' => [],
+            // Austin 2026-11-28 (as Glitch): Magic Sticks and Remote Herdkeeping's machines work in the house and
+            // its back yard too, so a guest there sees them as on the home street (RH_HOME_INT's ground floor).
+            'sticks' => self::stickRows($saved, self::INTERIOR),
+            'machines' => self::machineRows($saved, self::INTERIOR),
             'rocks' => $rocks,
             'nodes' => $nodes,
             'mine' => (object) $mine,
@@ -497,7 +500,8 @@ final readonly class HomeYard
      * G1018: the owner's save as one yard's rules read it. The street: as it is. The back yard: its
      * cultivations (homes.backYard) where the street's are read (homes.cult) and its world slots
      * (RH_HOME_INT: rocks, resource nodes, Patches) where the street's are (RH_HOME_EXT), the home
-     * and the applied acts as they are; no animals, sticks or machines (the house's are HomeMachines').
+     * and the applied acts as they are; no animals (backYardView reads the house's sticks and
+     * Remote Herdkeeping machines from the whole save).
      */
     public static function placeState(?object $state, string $place): ?object
     {
@@ -1467,10 +1471,13 @@ final readonly class HomeYard
         return is_array($crowd) ? $crowd : ['controls' => [], 'cards' => [], 'ours' => 40, 'scan' => 300, 'street' => []];
     }
 
-    /** The owner's placed Magic Sticks on the home street ({ classTsid, x, distance }): where the animals of each class stay. */
-    public static function stickRows(?object $state): array
+    /**
+     * The owner's placed Magic Sticks on the home street ({ classTsid, x, distance }): where the animals of each class stay.
+     * `$tsid` INTERIOR: the house's ground floor and back yard (its upper floors' are kept apart, under `floors`).
+     */
+    public static function stickRows(?object $state, string $tsid = self::STREET): array
     {
-        $rows = $state?->world?->streets?->{self::STREET}?->features?->{'animal-husbandry'}?->sticks ?? [];
+        $rows = $state?->world?->streets?->{$tsid}?->features?->{'animal-husbandry'}?->sticks ?? [];
         $out = [];
         foreach (is_array($rows) ? $rows : [] as $k) {
             if (is_object($k) && in_array($k->classTsid ?? '', self::MAGIC_STICKS, true) && is_numeric($k->x ?? null)) {
@@ -1481,17 +1488,18 @@ final readonly class HomeYard
     }
 
     /**
-     * The owner's Meat Collectors, Butterfly Milkers and Piggy Feeders on the home street, for a
-     * visitor to see standing there ({ classTsid, x }). In the original each was an item in the
+     * The owner's Meat Collectors, Butterfly Milkers and Piggy Feeders on the home street (or, `$tsid`
+     * INTERIOR, in the house's ground floor and back yard: Austin 2026-11-28, they work in any home
+     * location the owner has, as Glitch), for a visitor to see standing there ({ classTsid, x }). In the original each was an item in the
      * location, so everyone there saw it; someone who was not the owner and held no key had no verb
      * on a collector or a milker (meat_collector.js collect 131-134, canPickup 171-180;
      * butterfly_milker.js 131-134, 172-181). What one holds is not sent: it is the owner's.
      *
      * @return list<array{classTsid: string, x: int}>
      */
-    public static function machineRows(?object $state): array
+    public static function machineRows(?object $state, string $tsid = self::STREET): array
     {
-        $rows = $state?->world?->streets?->{self::STREET}?->features?->{'animal-husbandry'}?->machines ?? [];
+        $rows = $state?->world?->streets?->{$tsid}?->features?->{'animal-husbandry'}?->machines ?? [];
         $out = [];
         foreach (is_array($rows) ? $rows : [] as $m) {
             if (count($out) >= self::YARD_MACHINES_MAX) {
