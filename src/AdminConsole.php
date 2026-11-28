@@ -1216,7 +1216,7 @@ final readonly class AdminConsole
         // From the accounts, not the characters: an account that never claimed a character name
         // (an administrator playing under their display name) still plays, named as the game names it.
         $names = (new Characters($db))->namesOf($ids);
-        $found = $db->rows('SELECT u.ID AS user_id, s.updated_at, ' . Profiles::levelSql('s') . " AS level, {$loc} AS tsid, b.user_id AS banned FROM " . $db->table('users') . ' u LEFT JOIN ' . $db->table(MultiplayerSave::TABLE) . ' s ON s.user_id = u.ID LEFT JOIN ' . $db->table(self::BANS) . " b ON b.user_id = u.ID WHERE u.ID IN (?)", [$ids]);
+        $found = $db->rows('SELECT u.ID AS user_id, s.updated_at, ' . Profiles::storedLevelSql('s') . " AS level, {$loc} AS tsid, b.user_id AS banned FROM " . $db->table('users') . ' u LEFT JOIN ' . $db->table(MultiplayerSave::TABLE) . ' s ON s.user_id = u.ID LEFT JOIN ' . $db->table(self::BANS) . " b ON b.user_id = u.ID WHERE u.ID IN (?)", [$ids]);
         $by = [];
         foreach ($found as $r) {
             $r['name'] = $names[(int) $r['user_id']] ?? '';

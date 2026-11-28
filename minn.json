@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.64",
+  "version": "0.5.65",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -556,7 +556,9 @@
       "updated_at datetime NOT NULL",
       "writer varchar(32) NOT NULL DEFAULT ''",
       "seq bigint(20) unsigned NOT NULL DEFAULT 0",
-      "PRIMARY KEY  (user_id)"
+      "level smallint(5) unsigned DEFAULT NULL",
+      "PRIMARY KEY  (user_id)",
+      "KEY level (level)"
     ],
     "groddle_players": [
       "user_id bigint(20) unsigned NOT NULL",

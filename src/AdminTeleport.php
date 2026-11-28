@@ -189,7 +189,7 @@ final readonly class AdminTeleport
             $entries['location'] = TeleportPlace::locationEntry($tsid, $at['x'], $at['y'], (int) floor(microtime(true) * 1000));
             $json = SaveShape::encode(SaveShape::with($save, $entries));
             // Nobody's page wrote this copy: an open game page is asked before it writes over the move (MultiplayerSave::decide).
-            $db->execute("UPDATE {$table} SET data = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ? AND version = ?", [$json, gmdate('Y-m-d H:i:s'), $user, (int) $row['version']]);
+            $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ? AND version = ?", [$json, MultiplayerSave::levelOf($entries), gmdate('Y-m-d H:i:s'), $user, (int) $row['version']]);
             return true;
         });
     }

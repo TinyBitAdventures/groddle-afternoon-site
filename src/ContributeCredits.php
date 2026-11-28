@@ -58,7 +58,7 @@ final class ContributeCredits
             $names[(int) $r['user_id']] = (string) $r['name'];
         }
         $levels = [];
-        foreach ($db->rows('SELECT s.user_id, ' . Profiles::levelSql('s') . ' AS level FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id IN (?)', [$ids]) as $r) {
+        foreach ($db->rows('SELECT s.user_id, ' . Profiles::storedLevelSql('s') . ' AS level FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id IN (?)', [$ids]) as $r) {
             $levels[(int) $r['user_id']] = (int) $r['level'];
         }
         $avatars = [];

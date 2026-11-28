@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Db;
 use Minn\Extension\Seams;
 use Minn\Http\Access;
 use Minn\Http\Method;
@@ -11,6 +12,7 @@ use Minn\Http\Policy;
 use Minn\Http\Request;
 use Minn\Http\Response;
 use Minn\Http\Route;
+use Minn\Json;
 use Minn\RestError;
 
 /**
@@ -61,6 +63,12 @@ use Minn\RestError;
  * version then), so a reload never misses a trade or keeps what it gave;
  * the first read also moves the save's old house and Tower floor drops to
  * the shared floor (HouseFloors, G1224).
+ *
+ * The level (column level, minn.json 0.5.64): every write of a save's data
+ * also writes the level its player state names (levelOf), so the Players
+ * page, buddy lists and credits read one small indexed number instead of
+ * parsing each save (about half a megabyte) in SQL. Saves stored before the
+ * column get theirs from fillLevels, on the first page view that needs them.
  */
 final readonly class MultiplayerSave
 {
@@ -68,6 +76,41 @@ final readonly class MultiplayerSave
 
     /** A page's name for itself (js/save-store.js): letters and digits. */
     private const WRITER = '/^[A-Za-z0-9]{8,32}$/';
+
+    /**
+     * The level to store beside a save, from the entries written (0 when the player state names
+     * none; Profiles::levelIn). Every UPDATE or INSERT of a save's data writes it in the same statement.
+     */
+    public static function levelOf(array $entries): int
+    {
+        $state = is_string($entries['playerState'] ?? null) ? Json::decode($entries['playerState'], or: null) : null;
+        return Profiles::levelIn($state) ?? 0;
+    }
+
+    /**
+     * Fills the level of every save stored before the column (level NULL), once, with no manual
+     * step: the first page view that lists by level after the update does it (about a second for
+     * 140 saves), and every later one finds none with one indexed lookup. A save written meanwhile
+     * already has its level and is left alone. Returns how many were filled.
+     */
+    public static function fillLevels(Db $db): int
+    {
+        $table = $db->table(self::TABLE);
+        if ($db->value("SELECT user_id FROM {$table} WHERE level IS NULL LIMIT 1") === null) {
+            return 0;
+        }
+        $filled = 0;
+        foreach ($db->rows("SELECT user_id FROM {$table} WHERE level IS NULL") as $r) {
+            $data = $db->value("SELECT data FROM {$table} WHERE user_id = ? AND level IS NULL", [(int) $r['user_id']]);
+            if (!is_string($data)) {
+                continue;
+            }
+            $save = Json::decode($data, or: null);
+            $entries = is_array($save) && is_array($save['entries'] ?? null) ? $save['entries'] : [];
+            $filled += $db->execute("UPDATE {$table} SET level = ? WHERE user_id = ? AND level IS NULL", [self::levelOf($entries), (int) $r['user_id']]);
+        }
+        return $filled;
+    }
 
     public function __construct(private Seams $minn)
     {
@@ -109,7 +152,7 @@ final readonly class MultiplayerSave
                 $now = gmdate('Y-m-d H:i:s');
                 $json = SaveShape::encode(SaveShape::with($save, $caught['entries']));
                 // The caught-up copy is nobody's page: only the reader that claims it may write over it unasked.
-                $db->execute("UPDATE {$table} SET data = ?, version = version + 1, updated_at = ?, writer = ?, seq = 0 WHERE user_id = ?", [$json, $now, $writer, $user]);
+                $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = 0 WHERE user_id = ?", [$json, self::levelOf($caught['entries']), $now, $writer, $user]);
                 return ['data' => $json, 'version' => (int) $row['version'] + 1, 'updated_at' => $now];
             }
             if ($writer !== '') {
@@ -194,9 +237,10 @@ final readonly class MultiplayerSave
             $reload = $did === 'takeover' && $entries !== $save['entries'];
             $checked = $ledger->write($user, $entries, time());
             $json = SaveShape::encode(['entries' => $checked['entries']] + $save);
+            $level = self::levelOf($checked['entries']);
             $written = $held === null
-                ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, version, updated_at, writer, seq) VALUES (?, ?, 1, ?, ?, ?)", [$user, $json, $now, $writer, $seq])
-                : $db->execute("UPDATE {$table} SET data = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $now, $writer, $seq, $user, $held]);
+                ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, level, version, updated_at, writer, seq) VALUES (?, ?, ?, 1, ?, ?, ?)", [$user, $json, $level, $now, $writer, $seq])
+                : $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $level, $now, $writer, $seq, $user, $held]);
             if ($written === 0) {
                 throw self::refusal('conflict', $db->row("SELECT version, writer, seq, updated_at, data FROM {$table} WHERE user_id = ?", [$user]));
             }

@@ -271,7 +271,7 @@ final readonly class HouseFloors
             }
             if ($data !== null && $back > 0) {
                 $entries['droppedItems'] = (string) json_encode($dropped, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-                $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($data, $entries)), gmdate('Y-m-d H:i:s', $now), $user]);
+                $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($data, $entries)), MultiplayerSave::levelOf($entries), gmdate('Y-m-d H:i:s', $now), $user]);
             }
             $db->execute("UPDATE {$t} SET reverted_at = ? WHERE user_id = ?", [gmdate('Y-m-d H:i:s', $now), $user]);
             $ledger->log($user, 'floor', ['reverted' => $back, 'gone' => $gone], $now);
@@ -353,7 +353,7 @@ final readonly class HouseFloors
             }
             if ($apply && $out['back'] > 0) {
                 $entries['droppedItems'] = (string) json_encode($dropped, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-                $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($data, $entries)), gmdate('Y-m-d H:i:s', $now), $user]);
+                $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($data, $entries)), MultiplayerSave::levelOf($entries), gmdate('Y-m-d H:i:s', $now), $user]);
                 $ledger->log($user, 'floor', ['kept' => $out['outcomes']], $now);
             }
             return $out;
@@ -416,7 +416,7 @@ final readonly class HouseFloors
             $entries = array_filter((array) $data->entries, 'is_string');
             $done = self::onLoad($db, $ledger, $user, $entries, $now);
             if ($done['changed']) {
-                $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($data, $done['entries'])), gmdate('Y-m-d H:i:s', $now), $user]);
+                $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($data, $done['entries'])), MultiplayerSave::levelOf($done['entries']), gmdate('Y-m-d H:i:s', $now), $user]);
             }
             return ['moved' => $done['moved']];
         });

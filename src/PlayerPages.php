@@ -189,8 +189,10 @@ final readonly class PlayerPages
         $profiles = $db->table(Profiles::TABLE);
         $saves = $db->table(MultiplayerSave::TABLE);
         $meta = $db->table('usermeta');
-        // Only characters at Profiles::LISTED_LEVEL or above are listed.
-        $listed = "JOIN {$saves} s ON s.user_id = c.user_id AND " . Profiles::levelSql('s') . ' >= ' . Profiles::LISTED_LEVEL;
+        // Only characters at Profiles::LISTED_LEVEL or above are listed, by the level stored beside each save
+        // (never parsed out of the save here: that cost seconds a view); saves from before the column get theirs first.
+        MultiplayerSave::fillLevels($db);
+        $listed = "JOIN {$saves} s ON s.user_id = c.user_id AND s.level >= " . Profiles::LISTED_LEVEL;
         // Retired characters (Logins) are hidden.
         $listed .= ' AND NOT EXISTS (SELECT 1 FROM ' . $db->table(Logins::TABLE) . ' rl WHERE rl.user_id = c.user_id AND rl.retired_at IS NOT NULL)';
         // So are suspended ones (a ban on any character of the login, AdminConsole::banned).
@@ -224,7 +226,7 @@ final readonly class PlayerPages
         $streets = (int) $db->value("SELECT COUNT(*) {$from} WHERE p.home_at IS NOT NULL");
         $pages = max(1, (int) ceil($total / self::PER_PAGE));
         $o['page'] = min($o['page'], $pages);
-        $level = Profiles::levelSql('s');
+        $level = 's.level';
         $rows = $db->rows("SELECT c.user_id, c.name, c.created_at, p.avatar_at, p.home_at, p.home_w, p.home_h, p.home_small IS NOT NULL AS home_has_small, {$level} AS level, {$snaps} AS snaps, {$hidden} AS hidden, {$played} AS played {$from}{$filtered} ORDER BY " . PlayerList::orderSql($o['sort'], $level, $played) . ' LIMIT ? OFFSET ?', [self::PER_PAGE, ($o['page'] - 1) * self::PER_PAGE]);
         $slugs = Profiles::slugs($db);
         $isOnline = array_fill_keys($online, true);
@@ -1264,8 +1266,9 @@ final readonly class PlayerPages
         $db = $this->minn->db;
         $buddies = $db->table(Buddies::TABLE);
         $ignores = $db->table(Buddies::IGNORES);
+        MultiplayerSave::fillLevels($db);
         $from = "FROM {$buddies} b JOIN " . $db->table(Characters::TABLE) . ' c ON c.user_id = b.buddy_id JOIN ' . $db->table('users') . ' u ON u.ID = b.buddy_id'
-            . ' JOIN ' . $db->table(MultiplayerSave::TABLE) . ' s ON s.user_id = b.buddy_id AND ' . Profiles::levelSql('s') . ' >= ' . Profiles::LISTED_LEVEL;
+            . ' JOIN ' . $db->table(MultiplayerSave::TABLE) . ' s ON s.user_id = b.buddy_id AND s.level >= ' . Profiles::LISTED_LEVEL;
         $where = "WHERE b.user_id = ? AND b.buddy_id <> b.user_id AND NOT EXISTS (SELECT 1 FROM {$ignores} i WHERE (i.user_id = b.buddy_id AND i.ignored_id = b.user_id) OR (i.user_id = b.user_id AND i.ignored_id = b.buddy_id))";
         $total = (int) $db->value("SELECT COUNT(*) {$from} {$where}", [$id]);
         if ($limit < 1 || $total === 0) {

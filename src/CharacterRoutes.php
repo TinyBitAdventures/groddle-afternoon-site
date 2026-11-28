@@ -237,7 +237,7 @@ final readonly class CharacterRoutes
         $db = $this->minn->db;
         $names = (new Characters($db))->namesOf($ids);
         $saves = [];
-        foreach ($db->rows('SELECT s.user_id, s.updated_at, ' . Profiles::levelSql('s') . ' AS level FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id IN (?)', [$ids]) as $r) {
+        foreach ($db->rows('SELECT s.user_id, s.updated_at, ' . Profiles::storedLevelSql('s') . ' AS level FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id IN (?)', [$ids]) as $r) {
             $saves[(int) $r['user_id']] = $r;
         }
         $out = [];

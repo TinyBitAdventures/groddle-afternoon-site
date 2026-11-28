@@ -62,10 +62,38 @@ final readonly class Profiles
      */
     public const LISTED_LEVEL = 5;
 
-    /** SQL for a save row's level (s.data: entries.playerState is JSON inside JSON). */
+    /**
+     * SQL for a save row's level read out of the save itself (s.data: entries.playerState is JSON
+     * inside JSON). Slow: it parses the whole save (about half a megabyte) for every row, so lists
+     * read the stored column instead (MultiplayerSave::levelOf) and keep this only as the fallback
+     * for a save stored before the column (storedLevelSql).
+     */
     public static function levelSql(string $alias): string
     {
         return "CAST(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT({$alias}.data, '$.entries.playerState')), '$.player.level') AS UNSIGNED)";
+    }
+
+    /**
+     * SQL for a save row's level where the stored column may still be empty (a save written before
+     * it, minn.json 0.5.64, that MultiplayerSave::fillLevels has not reached): the column, and the
+     * save's own JSON only for such a row (COALESCE reads its second argument only when the first is NULL).
+     */
+    public static function storedLevelSql(string $alias): string
+    {
+        return "COALESCE({$alias}.level, " . self::levelSql($alias) . ')';
+    }
+
+    /**
+     * The level a save's player state names, as the profile shows it: a whole number kept within
+     * 1-999; null when it names none (no state, no level, not a whole number).
+     */
+    public static function levelIn(mixed $state): ?int
+    {
+        $level = is_array($state) && is_array($state['player'] ?? null) ? ($state['player']['level'] ?? null) : null;
+        if (is_int($level) || (is_numeric($level) && (int) $level == $level)) {
+            return max(1, min(999, (int) $level));
+        }
+        return null;
     }
 
     public function __construct(private Seams $minn)
@@ -348,10 +376,7 @@ final readonly class Profiles
             return $out;
         }
         $out['saved'] = true;
-        $level = $state['player']['level'] ?? null;
-        if (is_int($level) || (is_numeric($level) && (int) $level == $level)) {
-            $out['level'] = max(1, min(999, (int) $level));
-        }
+        $out['level'] = self::levelIn($state) ?? $out['level'];
         $out['badges'] = self::ids($state['systems']['achievements']['unlocked'] ?? []);
         $out['skills'] = self::ids($state['systems']['skills']['learned'] ?? []);
         return $out;

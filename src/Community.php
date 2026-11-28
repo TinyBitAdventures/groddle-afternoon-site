@@ -570,7 +570,7 @@ final readonly class Community
         }
         $db = $this->minn->db;
         $levels = [];
-        foreach ($db->rows('SELECT s.user_id, ' . Profiles::levelSql('s') . ' AS level, p.avatar_at FROM ' . $db->table(MultiplayerSave::TABLE) . ' s LEFT JOIN ' . $db->table(Profiles::TABLE) . ' p ON p.user_id = s.user_id WHERE s.user_id IN (?)', [$ids]) as $r) {
+        foreach ($db->rows('SELECT s.user_id, ' . Profiles::storedLevelSql('s') . ' AS level, p.avatar_at FROM ' . $db->table(MultiplayerSave::TABLE) . ' s LEFT JOIN ' . $db->table(Profiles::TABLE) . ' p ON p.user_id = s.user_id WHERE s.user_id IN (?)', [$ids]) as $r) {
             $levels[(int) $r['user_id']] = [(int) $r['level'], is_string($r['avatar_at'] ?? null) ? $r['avatar_at'] : null];
         }
         $slugs = Profiles::slugs($db);

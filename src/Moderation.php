@@ -451,7 +451,7 @@ final readonly class Moderation
                 continue;
             }
             $reg = $db->value('SELECT user_registered FROM ' . $db->table('users') . ' WHERE ID = ?', [$pid]);
-            $level = $db->value('SELECT ' . Profiles::levelSql('s') . ' FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id = ?', [$pid]);
+            $level = $db->value('SELECT ' . Profiles::storedLevelSql('s') . ' FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id = ?', [$pid]);
             $s = self::standing($db, $pid);
             $out[] = [
                 'id' => $pid,
