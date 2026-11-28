@@ -407,3 +407,5 @@ a.console-hint { color: var(--fg); }
 /* The Players tab's Night sky panel (console/sky.js, src/AdminSky.php): its four buttons wrap on a narrow screen. */
 .console-sky-buttons { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
 .console-sky .console-quote { margin: 8px 0; }
+.console-greeters-list { list-style: none; margin: 0; padding: 0; }
+.console-greeters-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 6px 0; }

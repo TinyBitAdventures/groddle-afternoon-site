@@ -796,6 +796,8 @@ export function logWords(line) {
     }
     // The Night sky panel (console/sky.js, src/AdminSky.php): a meteor shower or a lone shooting star for everyone online.
     case 'meteor': return meteorLogWords(d, line.delivery);
+    // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
+    case 'greeter': return greeterLogWords(who, d, line.delivery);
     case 'board_remove': {
       const street = d.street?.label || d.street?.tsid || 'a board';
       const title = d.title ? `“${d.title}”` : 'a note';
@@ -824,6 +826,12 @@ export function meteorLogWords(d = {}, delivery = 'live') {
   if (delivery === 'busy') return `tried to start ${what}, but the sky was busy`;
   if (d.op === 'stop') return delivery === 'none' ? 'tried to stop the sky show, but nothing was on' : `stopped the sky show${typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`} online)` : ''}`;
   return `started ${what}${typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`} online)` : ''}`;
+}
+
+/** PURE: a Greeters panel press in the activity log (kind greeter; detail op graduate | revoke | clear; delivery live | offline | down). */
+export function greeterLogWords(who, d = {}, delivery = 'live') {
+  const what = d.op === 'graduate' ? `graduated ${who} as a full greeter` : d.op === 'revoke' ? `took ${who}'s Greeter Badge away for 30 days` : `cleared ${who}'s greeter bar`;
+  return `${what}${delivery === 'down' ? ' (realtime server not answering: it catches up when their game next asks)' : ''}`;
 }
 
 /** The chat log's kinds in words (the server's local, channel, party). */
