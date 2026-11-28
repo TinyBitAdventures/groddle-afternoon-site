@@ -1,7 +1,10 @@
 /**
  * The console's Night sky panel (Austin 2026-11-27; src/AdminSky.php, the realtime server's meteor.go, the
  * game's js/meteor-shower.js): a meteor shower or a lone shooting star that every player online sees at once.
- * Ours: Glitch had neither, and it is never in a rotation: only these buttons start one.
+ * Ours: Glitch had neither. One shower comes by itself each Glitch night at a random time (Austin 2026-11-28;
+ * meteor.go picks it from the game day, and players are warned a game hour, 10 real minutes, ahead): the panel
+ * says when tonight's is due or that it happened (tonightWords). These buttons start more by hand; a shower
+ * started in tonight's sky before tonight's own takes its place, and Stop on tonight's own ends it for the night.
  *
  * It sits on the Players tab, under Find a player: Ur's time now and how the clock's sky looks (the streaks show
  * where a street's sky follows the clock, at night, faintly at dusk and dawn, never by day), what is on in the
@@ -21,8 +24,8 @@ export const UR_MINUTE_MS = 10000;
 
 /** The buttons: what each asks admin/meteor for, and whether it asks first. */
 export const PRESSES = Object.freeze([
-  Object.freeze({ key: 'now', label: 'Meteor shower now', body: Object.freeze({ op: 'shower', lead: 0 }), confirm: 'Start a meteor shower now for everyone online? It runs 3 to 4 minutes.' }),
-  Object.freeze({ key: 'soon', label: 'Meteor shower in 2 minutes (with hint)', body: Object.freeze({ op: 'shower', lead: 120 }), confirm: 'Start a meteor shower in 2 minutes for everyone online? Their activity feeds get a hint now.' }),
+  Object.freeze({ key: 'now', label: 'Meteor shower now', body: Object.freeze({ op: 'shower', lead: 0 }), confirm: 'Start a meteor shower now for everyone online? It runs 3 to 4 minutes. In tonight\'s sky, it takes the place of tonight\'s own shower.' }),
+  Object.freeze({ key: 'soon', label: 'Meteor shower in 2 minutes (with hint)', body: Object.freeze({ op: 'shower', lead: 120 }), confirm: 'Start a meteor shower in 2 minutes for everyone online? Their activity feeds get a hint now. In tonight\'s sky, it takes the place of tonight\'s own shower.' }),
   Object.freeze({ key: 'star', label: 'Lone shooting star now', body: Object.freeze({ op: 'star' }), confirm: '' }),
   Object.freeze({ key: 'stop', label: 'Stop shower', body: Object.freeze({ op: 'stop' }), confirm: '' }),
 ]);
@@ -46,11 +49,46 @@ export function clockSpan(ms) {
 /** PURE: what is on in the sky at `now` (the server's clock): a line, and whether Stop has anything to stop. */
 export function eventWords(event, now) {
   if (!event || !Number.isFinite(event.start) || !Number.isFinite(event.dur)) return { text: 'Nothing in the sky now.', on: false };
-  const name = event.kind === 'star' ? 'A lone shooting star' : 'A meteor shower';
+  const name = event.kind === 'star' ? 'A lone shooting star' : event.nightly ? 'Tonight\'s meteor shower' : 'A meteor shower';
   if (now < event.start) return { text: `${name} starts in ${clockSpan(event.start - now)}${event.hint ? ' (the hint is out)' : ''}.`, on: true };
   const left = event.start + event.dur - now;
   if (left <= 0) return { text: 'Nothing in the sky now.', on: false };
   return { text: event.kind === 'star' ? `${name} is crossing the sky.` : `${name} is on: ${clockSpan(left)} left.`, on: true };
+}
+
+/** PURE: a real span in words: "under a minute", "12 minutes", "3 hours 5 minutes" (never under 0). */
+export function realSpan(ms) {
+  const m = Math.floor(Math.max(0, Number(ms) || 0) / 60000);
+  if (m < 1) return 'under a minute';
+  const words = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  if (m < 60) return words(m, 'minute');
+  return m % 60 ? `${words(Math.floor(m / 60), 'hour')} ${words(m % 60, 'minute')}` : words(m / 60, 'hour');
+}
+
+/**
+ * PURE: tonight's own shower at `now` (the server's clock), in a line (AdminSky::tonightOf; null: the server
+ * does not say, so nothing is shown).
+ */
+export function tonightWords(tonight, now) {
+  const left = realSpan(tonight?.start - now);
+  if (!tonight || !Number.isFinite(tonight.start) || !Number.isFinite(tonight.warn)) return '';
+  const at = `${tonight.time} Ur time`;
+  switch (tonight.state) {
+    case 'due':
+      return `Tonight's meteor shower is due at ${at}, in ${left}. Players are warned at ${tonight.warnTime} Ur time, 10 real minutes before.`;
+    case 'warned':
+      return `Tonight's meteor shower starts at ${at}, in ${left}. Players have been warned.`;
+    case 'on':
+      return `Tonight's meteor shower is on now (it started at ${at}).`;
+    case 'over':
+      return `Tonight's meteor shower happened at ${at}.`;
+    case 'replaced':
+      return `Tonight's own meteor shower (due at ${at}) is off: a shower was started by hand tonight.`;
+    case 'stopped':
+      return `Tonight's own meteor shower (due at ${at}) was stopped from here.`;
+    default:
+      return '';
+  }
 }
 
 /** PURE: Ur's clock `ms` after an answer's: { time, sky } moved on by whole game minutes (sky as AdminSky::urClock). */
@@ -108,6 +146,7 @@ function boot() {
   const api = createApi();
   const clock = el('p', { class: 'console-sub', 'data-console-sky-clock': '' }, 'Ur time: asking the server.');
   const sky = el('p', { class: 'console-sub', 'data-console-sky-look': '' });
+  const tonight = el('p', { class: 'console-sub', 'data-console-sky-tonight': '' });
   const now = el('p', { class: 'console-quote', 'data-console-sky-event': '' }, 'Nothing in the sky now.');
   const status = el('p', { class: 'console-sub', role: 'status', 'aria-live': 'polite', 'data-console-sky-status': '' });
   const buttons = new Map();
@@ -121,8 +160,8 @@ function boot() {
   const section = el('section', { class: 'console-panel console-sky', 'aria-labelledby': 'console-sky-title', 'data-console-sky': '' },
     el('div', { class: 'console-panel-head' },
       el('h2', { id: 'console-sky-title' }, 'Night sky'),
-      el('p', { class: 'console-hint' }, 'A meteor shower (3 to 4 minutes, a quick streak every few seconds, from one point in the sky) or one big, slow shooting star, for everyone online at once. Players can snap them.')),
-    clock, sky, now, row, status);
+      el('p', { class: 'console-hint' }, 'A meteor shower (3 to 4 minutes, a quick streak every few seconds, from one point in the sky) comes by itself once each Glitch night at a random time, with a warning to everyone online 10 minutes before. Start another shower or one big, slow shooting star here, for everyone online at once. Players can snap them.')),
+    clock, sky, tonight, now, row, status);
   const cols = panel.querySelectorAll('.console-col');
   const col = cols[cols.length - 1] || panel;
   const bans = col.querySelector('.console-bans');
@@ -139,6 +178,9 @@ function boot() {
     sky.textContent = ur ? skyWords(ur.sky) : '';
     const words = last.data.server === 'up' ? eventWords(last.data.event, (Number(last.data.now) || last.at) + since) : { text: 'The realtime server is not answering.', on: false };
     now.textContent = words.text;
+    const serverNow = (Number(last.data.now) || last.at) + since;
+    tonight.textContent = last.data.server === 'up' ? tonightWords(last.data.tonight, serverNow) : '';
+    tonight.hidden = !tonight.textContent;
     for (const [key, b] of buttons) b.disabled = busy || last.data.server !== 'up' || (key === 'stop' ? !words.on : words.on);
   }
 

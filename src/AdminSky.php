@@ -16,17 +16,22 @@ use Minn\RestError;
 /**
  * The console's Night sky panel (console/sky.js; Austin 2026-11-27): a meteor shower or a lone shooting star
  * that every player online sees at once (the game's js/meteor-shower.js, the realtime server's meteor.go). Ours:
- * Glitch had neither. Never in any rotation: only an administrator starts one, here. Administrators only
+ * Glitch had neither. One shower comes by itself each Glitch night at a random time (Austin 2026-11-28; the
+ * server picks it from the game day and warns players a game hour ahead); the panel shows when tonight's is due
+ * or that it happened, and an administrator can still start one by hand, here (one started in tonight's sky
+ * before tonight's own takes its place; Stop on tonight's own turns it off for the night). Administrators only
  * (manage_options, as every admin/* route: 401 signed out, 403 signed in); each press writes one line in
  * groddle_admin_actions (kind meteor, player 0), as the other console actions do.
  *
- *   GET  admin/sky                {"server":"up"|"down","event":Event|null,"now":ms,"ur":Ur}   what is on (now: the server's clock) and Ur's clock
+ *   GET  admin/sky                {"server":"up"|"down","event":Event|null,"now":ms,"ur":Ur,"tonight":Tonight|null}   what is on (now: the server's clock), Ur's clock and tonight's own shower
  *   POST admin/meteor {"op":"shower","lead":0|120}  a shower now, or in two minutes with the hint in every activity feed
  *        {"op":"star"}            a lone shooting star now
  *        {"op":"stop"}            stops what is on
  *                                {"delivery":"live"|"busy"|"none"|"down","event":Event|null,"players":n,"text"}
  *
- *   Event: {"id","kind":"shower"|"star","seed","start":ms,"dur":ms,"hint":bool} (meteor.go)
+ *   Event: {"id","kind":"shower"|"star","seed","start":ms,"dur":ms,"hint":bool,"nightly":bool} (meteor.go; nightly: tonight's own)
+ *   Tonight: {"start":ms,"dur":ms,"warn":ms,"state":"due"|"warned"|"on"|"over"|"replaced"|"stopped","time":"1:23 AM","warnTime":"12:23 AM"}
+ *          (meteor.go tonight: the night whose sky holds now, by day the coming one; time, warnTime: Ur's clock)
  *   Ur:    {"hour","minute","time":"11:42 PM","sky":"night"|"dusk"|"dawn"|"day"}  (the game's js/game-day.js clock;
  *          sky: how the clock's sky looks, js/sky-clock.js SKY_KEYS: streaks show at night, faintly at dusk and dawn)
  *
@@ -60,6 +65,7 @@ final readonly class AdminSky
             'event' => $up ? self::eventOf($answer['event'] ?? null) : null,
             'now' => $up && is_int($answer['now'] ?? null) ? $answer['now'] : (int) floor(microtime(true) * 1000),
             'ur' => self::urClock((int) floor(microtime(true) * 1000)),
+            'tonight' => $up ? self::tonightOf($answer['tonight'] ?? null) : null,
         ])->withHeader('Cache-Control', 'no-store');
     }
 
@@ -132,7 +138,24 @@ final readonly class AdminSky
         if (!is_array($e) || !is_string($e['id'] ?? null) || preg_match('/^mt-[0-9a-f]{16}$/', $e['id']) !== 1 || !in_array($e['kind'] ?? null, ['shower', 'star'], true)) {
             return null;
         }
-        return ['id' => $e['id'], 'kind' => $e['kind'], 'seed' => (int) ($e['seed'] ?? 0), 'start' => (int) ($e['start'] ?? 0), 'dur' => (int) ($e['dur'] ?? 0), 'hint' => ($e['hint'] ?? false) === true];
+        return ['id' => $e['id'], 'kind' => $e['kind'], 'seed' => (int) ($e['seed'] ?? 0), 'start' => (int) ($e['start'] ?? 0), 'dur' => (int) ($e['dur'] ?? 0), 'hint' => ($e['hint'] ?? false) === true, 'nightly' => ($e['nightly'] ?? false) === true];
+    }
+
+    /** The states of tonight's own shower (meteor.go tonight). */
+    public const TONIGHT_STATES = ['due', 'warned', 'on', 'over', 'replaced', 'stopped'];
+
+    /**
+     * PURE: tonight's own shower as the server gave it, checked, with its start and warning on Ur's clock; null
+     * when it is not one (a server from before the nightly shower answers none).
+     *
+     * @return array{start: int, dur: int, warn: int, state: string, time: string, warnTime: string}|null
+     */
+    public static function tonightOf(mixed $t): ?array
+    {
+        if (!is_array($t) || !is_int($t['start'] ?? null) || !is_int($t['dur'] ?? null) || !is_int($t['warn'] ?? null) || !in_array($t['state'] ?? null, self::TONIGHT_STATES, true)) {
+            return null;
+        }
+        return ['start' => $t['start'], 'dur' => $t['dur'], 'warn' => $t['warn'], 'state' => $t['state'], 'time' => self::urClock($t['start'])['time'], 'warnTime' => self::urClock($t['warn'])['time']];
     }
 
     /**
