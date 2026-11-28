@@ -693,6 +693,16 @@ final readonly class Neighbours
         return (self::feature($state, 'newxp')?->status ?? '') === 'active';
     }
 
+    /**
+     * The tutorial was played to its end: newxp status 'done' (the game's js/newxp.js). It is also what
+     * finishing Back to Gentle Island leaves (features/newxp-feature.js finishTutorial, replayDone).
+     * 'skipped', 'off' (no record), 'paused' (left partway) and 'active' (in it, a replay included) are not.
+     */
+    public static function finishedTutorial(?object $state): bool
+    {
+        return (self::feature($state, 'newxp')?->status ?? '') === 'done';
+    }
+
     public static function level(?object $state): int
     {
         $level = $state?->player?->level ?? 1;

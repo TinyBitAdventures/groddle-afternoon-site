@@ -25,7 +25,8 @@ use Minn\RestError;
  *
  * Ours (ruling "Austin 2026-11-28 (in chat): self-sufficient greeters, level 10+ and tutorial
  * finished"): no staff pick. Any character the ledger has credited level LEVEL or more who has
- * finished the tutorial (Neighbours::inTutorial false on a stored multiplayer save) opts in or out
+ * finished the tutorial (Neighbours::finishedTutorial on a stored multiplayer save; Austin 2026-11-28:
+ * skipping it does not count, a skipper finishes it through Back to Gentle Island first) opts in or out
  * from the game; the site checks it, never the client. SEEDS (Austin's characters) are graduated
  * greeters who may always opt in (as Glitch's staff were). New players rate the greeter who came
  * as well as full greeters rating a trainee, and both count toward GRADUATE Great!s, so training
@@ -76,7 +77,7 @@ final class Greeters
     public const BAR_WHYS = ['blocked', 'reported', 'meh', 'admin'];
 
     public const TEXT_LEVEL = "Greeters are level 10 or higher. You're level %d.";
-    public const TEXT_TUTORIAL = 'Finish the tutorial first.';
+    public const TEXT_TUTORIAL = 'Finish the tutorial first. If you skipped it, the Magic Rock can send you back to Gentle Island to finish it.';
     public const TEXT_SAVE = 'Play online once first.';
     public const TEXT_BARRED = 'You can be a greeter again on %s.';
     public const TEXT_TRAINEE = "You're a greeter in training. Your Greeter Badge is in your pack. Greet alongside a full greeter, or help new players, to graduate.";
@@ -167,10 +168,10 @@ final class Greeters
 
     /**
      * PURE: why a character may not opt in now ('' when they may): barred (until a time still to come),
-     * save (no stored multiplayer save), tutorial (still on Gentle Island), level (under LEVEL). A seed
-     * is only ever barred.
+     * save (no stored multiplayer save), tutorial (not played to its end: in it, skipped, left partway
+     * or never started), level (under LEVEL). A seed is only ever barred.
      */
-    public static function why(bool $seed, int $level, bool $hasSave, bool $inTutorial, int $barredUntil, int $now): string
+    public static function why(bool $seed, int $level, bool $hasSave, bool $tutorialDone, int $barredUntil, int $now): string
     {
         if ($barredUntil > $now) {
             return 'barred';
@@ -181,7 +182,7 @@ final class Greeters
         if (!$hasSave) {
             return 'save';
         }
-        if ($inTutorial) {
+        if (!$tutorialDone) {
             return 'tutorial';
         }
         return $level < self::LEVEL ? 'level' : '';
@@ -284,7 +285,7 @@ final class Greeters
         $barred = self::unix($row['barred_until'] ?? null);
         $opted = (int) ($row['opted'] ?? 0) === 1;
         $graduated = $seed || (int) ($row['graduated'] ?? 0) === 1;
-        $why = self::why($seed, $level, $save !== null, Neighbours::inTutorial($save), $barred, $now);
+        $why = self::why($seed, $level, $save !== null, Neighbours::finishedTutorial($save), $barred, $now);
         return [
             'opted' => $opted,
             'graduated' => $graduated,
