@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.65",
+  "version": "0.5.66",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -504,6 +504,8 @@
       "status varchar(8) NOT NULL DEFAULT 'placed'",
       "taken_op varchar(40) NULL",
       "taker_id bigint(20) unsigned NULL",
+      "step tinyint(1) NOT NULL DEFAULT 4",
+      "loose tinyint(1) NOT NULL DEFAULT 0",
       "created_at datetime NOT NULL",
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (id)",
