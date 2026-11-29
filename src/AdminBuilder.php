@@ -22,7 +22,8 @@ use Minn\RestError;
  * (groddle.localhost only for now, spec Q2): with it unset every route answers 404
  * builder_disabled, so a release ships the builder dark.
  *
- *   GET    builder/drafts[?all=1]              {"drafts":[{id,title,rev,state,streets:[{key,tsid,label}],hub:{id,name,isNew},updatedBy,updatedAt,createdAt}]}
+ *   GET    builder/drafts[?all=1]              {"drafts":[{id,title,rev,state,streets:[{key,tsid,label}],hub:{id,name,isNew},owner,basedOn,updatedBy,updatedAt,createdAt}]}
+ *                                              administrators' drafts (owner 0) not archived; all=1: players' maps and archived too
  *   POST   builder/drafts {id,title,hub?}      201 the zone (rev 1)
  *   GET    builder/drafts/{id}[?rev=n]         the zone; ETag "<rev>"; If-None-Match "<rev>" answers 304
  *   PUT    builder/drafts/{id} <zone>          If-Match: <rev> → {"rev"}; 409 builder_rev_conflict {rev}, 413, 422

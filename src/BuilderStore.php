@@ -18,12 +18,19 @@ use Minn\RestError;
  * Each write is one line in groddle_admin_actions (kind builder, player 0). An open editor saves
  * every few seconds, so a run of writes to one draft by one administrator within LOG_MERGE_S
  * updates that line (rev from and to, how many ops) rather than adding one a save.
+ *
+ * A player's map (community maps phase A, PlayerMaps) is a draft with an owner_id: administrators'
+ * drafts keep owner 0, and list() shows only theirs unless asked for all. A player's draft is held
+ * to BuilderOps::PLAYER_LIMITS, keeps its newest PLAYER_REVISIONS_KEPT revs and the first of each day
+ * after those, carries based_on (the shipped street it was forked from, JSON {tsid, name, street}),
+ * and makes no line in the administrators' log.
  */
 final class BuilderStore
 {
     public const DRAFTS = 'groddle_builder_drafts';
     public const REVISIONS = 'groddle_builder_revisions';
     public const REVISIONS_KEPT = 200;
+    public const PLAYER_REVISIONS_KEPT = 20;
     public const LOG_MERGE_S = 600;
     public const ID = '/^[a-z][a-z0-9-]{2,47}$/';
     public const STATES = ['draft', 'archived', 'published'];
@@ -32,11 +39,41 @@ final class BuilderStore
     {
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * The drafts for the console: administrators' only (owner 0) and not archived, or with $all
+     * every draft, players' maps and archived ones too.
+     *
+     * @return list<array<string, mixed>>
+     */
     public function list(bool $all = false): array
     {
         $t = $this->db->table(self::DRAFTS);
-        $rows = $this->db->rows("SELECT id, title, rev, zone, state, updated_by, updated_at, created_at FROM {$t}" . ($all ? '' : " WHERE state <> 'archived'") . ' ORDER BY updated_at DESC, id');
+        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, updated_by, updated_at, created_at FROM {$t}" . ($all ? '' : " WHERE state <> 'archived' AND owner_id = 0") . ' ORDER BY updated_at DESC, id'));
+    }
+
+    /** A player's own maps that are not archived, newest first. @return list<array<string, mixed>> */
+    public function owned(int $owner): array
+    {
+        $t = $this->db->table(self::DRAFTS);
+        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, updated_by, updated_at, created_at FROM {$t} WHERE owner_id = ? AND state <> 'archived' ORDER BY updated_at DESC, id", [$owner]));
+    }
+
+    /** How many of a player's maps are not archived (the quota counts these). */
+    public function live(int $owner): int
+    {
+        return (int) $this->db->value('SELECT COUNT(*) FROM ' . $this->db->table(self::DRAFTS) . " WHERE owner_id = ? AND state <> 'archived'", [$owner]);
+    }
+
+    /** based_on as stored, or null. @return array{tsid: string, name: string, street: string}|null */
+    public static function basedOn(mixed $raw): ?array
+    {
+        $v = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        return is_array($v) && is_string($v['tsid'] ?? null) ? ['tsid' => $v['tsid'], 'name' => (string) ($v['name'] ?? ''), 'street' => (string) ($v['street'] ?? '')] : null;
+    }
+
+    /** @param list<array<string, mixed>> $rows @return list<array<string, mixed>> */
+    private function rows(array $rows): array
+    {
         $out = [];
         foreach ($rows as $r) {
             $zone = BuilderOps::decode((string) $r['zone']);
@@ -51,6 +88,8 @@ final class BuilderStore
                 'state' => (string) $r['state'],
                 'streets' => $streets,
                 'hub' => is_object($zone) && ($zone->hub ?? null) instanceof \stdClass ? ['id' => (string) ($zone->hub->id ?? ''), 'name' => (string) ($zone->hub->name ?? ''), 'isNew' => ($zone->hub->isNew ?? false) === true] : null,
+                'owner' => (int) $r['owner_id'],
+                'basedOn' => self::basedOn($r['based_on'] ?? null),
                 'updatedBy' => (string) $r['updated_by'],
                 'updatedAt' => SaveShape::time((string) $r['updated_at']),
                 'createdAt' => SaveShape::time((string) $r['created_at']),
@@ -59,15 +98,21 @@ final class BuilderStore
         return $out;
     }
 
-    /** The draft row (zone decoded), or null. @return array{id: string, title: string, rev: int, state: string, zone: \stdClass}|null */
+    /** The draft row (zone decoded), or null. @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, zone: \stdClass}|null */
     public function find(string $id, bool $lock = false): ?array
     {
-        $r = $this->db->row('SELECT id, title, rev, state, zone FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
+        $r = $this->db->row('SELECT id, title, rev, state, owner_id, based_on, zone FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
         if ($r === null) {
             return null;
         }
         $zone = BuilderOps::decode((string) $r['zone']);
-        return ['id' => (string) $r['id'], 'title' => (string) $r['title'], 'rev' => (int) $r['rev'], 'state' => (string) $r['state'], 'zone' => $zone instanceof \stdClass ? $zone : new \stdClass()];
+        return ['id' => (string) $r['id'], 'title' => (string) $r['title'], 'rev' => (int) $r['rev'], 'state' => (string) $r['state'], 'owner' => (int) $r['owner_id'], 'basedOn' => self::basedOn($r['based_on']), 'zone' => $zone instanceof \stdClass ? $zone : new \stdClass()];
+    }
+
+    /** The limits a draft is held to: a player's map's or an administrator's draft's. @return array<string, int|null> */
+    public static function limitsFor(int $owner): array
+    {
+        return $owner > 0 ? BuilderOps::PLAYER_LIMITS : BuilderOps::LIMITS;
     }
 
     /** An old rev's zone, or null. */
@@ -89,30 +134,42 @@ final class BuilderStore
         return array_map(static fn (array $r): array => ['rev' => (int) $r['rev'], 'at' => SaveShape::time((string) $r['at']), 'author' => (string) $r['author'], 'note' => (string) $r['note'], 'ops' => (string) $r['ops_summary'], 'bytes' => (int) $r['bytes']], $rows);
     }
 
-    /** A new draft at rev 1. */
-    public function create(string $id, string $title, ?\stdClass $hub, string $author, int $admin, ?int $now = null): \stdClass
+    /**
+     * A new draft at rev 1. A player's map ($owner > 0) may start with streets and their art's
+     * provenance (a fork, PlayerMaps), and names the street it was based on.
+     *
+     * @param list<\stdClass> $streets
+     * @param array{tsid: string, name: string, street: string}|null $basedOn
+     */
+    public function create(string $id, string $title, ?\stdClass $hub, string $author, int $admin, ?int $now = null, int $owner = 0, array $streets = [], ?\stdClass $assets = null, ?array $basedOn = null): \stdClass
     {
         $zone = (object) ['format' => 'groddle-zone/1', 'id' => $id, 'title' => $title, 'rev' => 1];
         if ($hub !== null) {
             $zone->hub = $hub;
         }
-        $zone->streets = [];
+        $zone->streets = $streets;
         $zone->edits = [];
-        $zone->assets = new \stdClass();
-        $bad = BuilderOps::check($zone, $id);
+        $zone->assets = $assets ?? new \stdClass();
+        $bad = $owner === 0 ? BuilderOps::check($zone, $id) : BuilderOps::check($zone, $id, BuilderOps::PLAYER_LIMITS, $basedOn['street'] ?? null);
         if ($bad !== []) {
             throw new RestError('builder_invalid', $bad[0]['message'], 422, ['findings' => $bad]);
         }
         $now ??= time();
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $json = BuilderOps::encode($zone);
-        return $this->db->transaction(function () use ($id, $title, $zone, $json, $author, $admin, $stamp, $now): \stdClass {
+        if (strlen($json) > self::limitsFor($owner)['zoneBytes']) {
+            throw new RestError('builder_too_large', 'That street is too big to start a map from.', 413);
+        }
+        $based = $basedOn === null ? '' : (string) json_encode($basedOn, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return $this->db->transaction(function () use ($id, $title, $zone, $json, $author, $admin, $stamp, $now, $owner, $based): \stdClass {
             if ($this->db->value('SELECT 1 FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?', [$id]) !== null) {
                 throw new RestError('builder_exists', 'A draft already has that id.', 409);
             }
-            $this->db->execute('INSERT INTO ' . $this->db->table(self::DRAFTS) . " (id, title, rev, zone, sha256, state, created_by, updated_by, created_at, updated_at) VALUES (?, ?, 1, ?, ?, 'draft', ?, ?, ?, ?)", [$id, $title, $json, hash('sha256', $json), $author, $author, $stamp, $stamp]);
-            $this->keepRevision($id, 1, $json, $author, 'created', '', $stamp);
-            $this->log($admin, $id, $title, 1, 'created', 0, $now);
+            $this->db->execute('INSERT INTO ' . $this->db->table(self::DRAFTS) . " (id, title, rev, zone, sha256, state, created_by, updated_by, created_at, updated_at, owner_id, based_on) VALUES (?, ?, 1, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)", [$id, $title, $json, hash('sha256', $json), $author, $author, $stamp, $stamp, $owner, $based]);
+            $this->keepRevision($id, 1, $json, $author, 'created', '', $stamp, $owner);
+            if ($owner === 0) {
+                $this->log($admin, $id, $title, 1, 'created', 0, $now);
+            }
             return $zone;
         });
     }
@@ -143,7 +200,8 @@ final class BuilderStore
             $extra = $result[3] ?? [];
             $rev = $row['rev'] + 1;
             $zone->rev = $rev;
-            $bad = BuilderOps::check($zone, $id);
+            $limits = self::limitsFor($row['owner']);
+            $bad = BuilderOps::check($zone, $id, $limits, $row['basedOn']['street'] ?? null);
             if ($bad !== []) {
                 throw new RestError('builder_invalid', $bad[0]['message'], 422, ['findings' => $bad]);
             }
@@ -153,29 +211,38 @@ final class BuilderStore
                 throw new RestError('builder_invalid', $art[0], 422, ['findings' => array_map(static fn (string $m): array => ['path' => '/assets', 'message' => $m], $art)]);
             }
             $json = BuilderOps::encode($zone);
-            if (strlen($json) > BuilderOps::MAX_ZONE_BYTES) {
+            if (strlen($json) > $limits['zoneBytes']) {
+                if ($row['owner'] > 0) {
+                    throw new RestError('builder_too_large', 'A map is at most ' . intdiv((int) $limits['zoneBytes'], 1024) . ' KB.', 413);
+                }
                 throw new RestError('builder_too_large', 'A draft is at most 4 MB.', 413);
             }
             $stamp = gmdate('Y-m-d H:i:s', $now);
             $title = is_string($zone->title ?? null) ? $zone->title : $row['title'];
             $this->db->execute('UPDATE ' . $this->db->table(self::DRAFTS) . ' SET title = ?, rev = ?, zone = ?, sha256 = ?, updated_by = ?, updated_at = ? WHERE id = ?', [$title, $rev, $json, hash('sha256', $json), $author, $stamp, $id]);
-            $this->keepRevision($id, $rev, $json, $author, $note, $summary, $stamp);
-            $this->log($admin, $id, $title, $rev, $summary, $count, $now, $author);
+            $this->keepRevision($id, $rev, $json, $author, $note, $summary, $stamp, $row['owner']);
+            if ($row['owner'] === 0) {
+                $this->log($admin, $id, $title, $rev, $summary, $count, $now, $author);
+            }
             return ['rev' => $rev, 'zone' => $zone, 'extra' => $extra];
         });
     }
 
     public function archive(string $id, int $admin, ?int $now = null): void
     {
-        $title = $this->db->value('SELECT title FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?', [$id]);
-        if ($title === null) {
+        $row = $this->db->row('SELECT title, owner_id FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?', [$id]);
+        if ($row === null) {
             throw new RestError('builder_not_found', 'No draft has that id.', 404);
         }
+        $title = $row['title'];
         $this->db->execute('UPDATE ' . $this->db->table(self::DRAFTS) . " SET state = 'archived', updated_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s', $now ?? time()), $id]);
+        if ((int) $row['owner_id'] > 0) {
+            return;
+        }
         AdminConsole::recordAction($this->db, $admin, 0, 'builder', ['draft' => $id, 'title' => (string) $title, 'text' => 'archived'], 'stored', $now);
     }
 
-    private function keepRevision(string $id, int $rev, string $json, string $author, string $note, string $summary, string $stamp): void
+    private function keepRevision(string $id, int $rev, string $json, string $author, string $note, string $summary, string $stamp, int $owner = 0): void
     {
         $t = $this->db->table(self::REVISIONS);
         // Binary goes in as base64 and FROM_BASE64 (raw bytes are not a valid string to bind; TicketStore does the same).
@@ -183,15 +250,16 @@ final class BuilderStore
         if ($this->db->refused()) {
             throw new RestError('builder_store_failed', 'The revision could not be kept.', 500);
         }
-        $older = $this->db->rows("SELECT rev, at FROM {$t} WHERE draft_id = ? ORDER BY rev DESC LIMIT 100000 OFFSET " . self::REVISIONS_KEPT, [$id]);
+        $older = $this->db->rows("SELECT rev, at FROM {$t} WHERE draft_id = ? ORDER BY rev DESC LIMIT 100000 OFFSET " . ($owner > 0 ? self::PLAYER_REVISIONS_KEPT : self::REVISIONS_KEPT), [$id]);
         if ($older === []) {
             return;
         }
-        // Past the newest REVISIONS_KEPT: the first rev of each hour stays (rev 1 always).
+        // Past the newest REVISIONS_KEPT: the first rev of each hour stays (rev 1 always); a
+        // player's map keeps its newest PLAYER_REVISIONS_KEPT, then the first rev of each day.
         $drop = [];
         $seen = [];
         foreach (array_reverse($older) as $r) {
-            $hour = substr((string) $r['at'], 0, 13);
+            $hour = substr((string) $r['at'], 0, $owner > 0 ? 10 : 13);
             if ((int) $r['rev'] === 1 || !isset($seen[$hour])) {
                 $seen[$hour] = true;
                 continue;

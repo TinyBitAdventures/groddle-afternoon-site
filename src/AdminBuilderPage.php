@@ -30,7 +30,8 @@ use Minn\Http\RouteMiss;
  * stylesheet, Pixi, js/data-versions.js and js/data-urls.js (content keys for data and art), then
  * the editor module. Each game file is keyed by a hash of its own bytes as this build has it; the
  * editor's bytes carry its imports' content keys (tools/module-keys), so its key changes whenever
- * anything it loads does.
+ * anything it loads does. The players' map maker (MapsPages, /maps/make/) draws the same shell
+ * (shell(), data-builder-mode="player").
  */
 final readonly class AdminBuilderPage
 {
@@ -79,30 +80,42 @@ final readonly class AdminBuilderPage
 
     private function document(): string
     {
-        $root = StaticRoot::fromSite($this->minn)->dir;
+        return self::shell($this->minn, self::PATH, 'admin', 'Level builder', 'The level builder needs JavaScript.', '<p><a href="/console/">Back to the console</a></p>');
+    }
+
+    /**
+     * The editor's shell page, shared by the level builder (mode admin, /console/builder/) and the
+     * players' map maker (mode player, MapsPages at /maps/make/): the same game files, keyed the
+     * same way, and the mode on the editor's element (data-builder-mode) so the editor knows which
+     * routes and tools are its. $back is the HTML under the "no level builder in this build" note.
+     */
+    public static function shell(Seams $minn, string $path, string $mode, string $title, string $noscript, string $back = ''): string
+    {
+        $root = StaticRoot::fromSite($minn)->dir;
         $editor = self::key($root, self::EDITOR);
         $url = static fn (string $file): string => '/' . $file . '?v=' . (self::key($root, $file) ?: 'none');
         $head = "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<meta charset=\"UTF-8\" />\n"
             . "<base href=\"/\" />\n"
             . "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
             . "<meta name=\"robots\" content=\"noindex\" />\n"
-            . '<title>' . Html::esc('Level builder') . " &#8211; Groddle Afternoon</title>\n"
+            . '<title>' . Html::esc($title) . " &#8211; Groddle Afternoon</title>\n"
             . Extension::head()
             . '<link rel="stylesheet" href="' . Html::esc($url(self::STYLES)) . "\" />\n";
+        $nav = SiteNav::nav(SiteNav::links($minn, 0), $path);
         if ($editor === '') {
-            return $head . "</head>\n<body class=\"notes builder-page\">\n" . SiteNav::nav(SiteNav::links($this->minn, 0), self::PATH)
-                . "\n<main class=\"band\"><div class=\"wrap\"><h1>Level builder</h1><p>This build of the game has no level builder yet. Sync a build that has <code>js/builder/editor.js</code>.</p><p><a href=\"/console/\">Back to the console</a></p></div></main>\n</body>\n</html>\n";
+            return $head . "</head>\n<body class=\"notes builder-page\">\n" . $nav
+                . "\n<main class=\"band\"><div class=\"wrap\"><h1>" . Html::esc($title) . '</h1><p>This build of the game has no level builder yet. Sync a build that has <code>js/builder/editor.js</code>.</p>' . $back . "</div></main>\n</body>\n</html>\n";
         }
         return $head
             . '<script src="' . Html::esc($url(self::PIXI)) . "\"></script>\n"
             . '<script src="' . Html::esc($url('js/data-versions.js')) . "\"></script>\n"
             . '<script src="' . Html::esc($url('js/data-urls.js')) . "\"></script>\n"
             . '<script type="module" src="/' . self::EDITOR . '?v=' . $editor . "\"></script>\n"
-            . "</head>\n<body class=\"notes builder-page\">\n"
-            . SiteNav::nav(SiteNav::links($this->minn, 0), self::PATH) . "\n"
-            . "<main class=\"builder\" id=\"builder\" data-builder aria-label=\"Level builder\">\n"
-            . "  <p class=\"builder-loading\" data-builder-loading role=\"status\">Loading the level builder</p>\n"
-            . "  <noscript><p>The level builder needs JavaScript.</p></noscript>\n"
+            . "</head>\n<body class=\"notes builder-page" . ($mode === 'admin' ? '' : ' builder-page-' . Html::esc($mode)) . "\">\n"
+            . $nav . "\n"
+            . '<main class="builder" id="builder" data-builder data-builder-mode="' . Html::esc($mode) . '" aria-label="' . Html::esc($title) . "\">\n"
+            . '  <p class="builder-loading" data-builder-loading role="status">Loading the ' . Html::esc(strtolower($title)) . "</p>\n"
+            . '  <noscript><p>' . Html::esc($noscript) . "</p></noscript>\n"
             . "</main>\n</body>\n</html>\n";
     }
 }
