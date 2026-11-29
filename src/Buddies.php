@@ -241,10 +241,21 @@ final readonly class Buddies
             array_map(static fn (array $r): int => (int) $r['ignored_id'], $ignored),
         ));
         $out = ['limit' => self::BUDDY_LIMIT, 'group' => self::GROUP, 'buddies' => [], 'reverse' => [], 'ignoring' => []];
+        // The Butler's Ur-day hints (butler_hints.js 286-306, isPlayerActive 746-760): when each buddy's
+        // character was made and when its save was last written (a login within a game year).
+        $mineIds = array_map(static fn (array $r): int => (int) $r['buddy_id'], $mine);
+        $made = (new Characters($db))->madeOf($mineIds);
+        $seen = [];
+        if ($mineIds !== []) {
+            foreach ($db->rows('SELECT user_id, updated_at FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id IN (?)', [$mineIds]) as $s) {
+                $seen[(int) $s['user_id']] = (string) $s['updated_at'];
+            }
+        }
         foreach ($mine as $r) {
             $id = (int) $r['buddy_id'];
             if (isset($names[$id])) {
-                $out['buddies'][] = ['id' => $id, 'name' => $names[$id], 'addedAt' => SaveShape::time((string) $r['added_at']), 'mutual' => $r['mutual'] !== null];
+                $out['buddies'][] = ['id' => $id, 'name' => $names[$id], 'addedAt' => SaveShape::time((string) $r['added_at']), 'mutual' => $r['mutual'] !== null,
+                    'imagined' => SaveShape::time($made[$id] ?? null), 'seen' => SaveShape::time($seen[$id] ?? null)];
             }
         }
         foreach ($reverse as $r) {
