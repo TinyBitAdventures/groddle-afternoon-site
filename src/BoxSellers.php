@@ -31,15 +31,23 @@ use Minn\RestError;
  * 1072-1074: something in it, is_selling and a sale_price).
  *
  *   GET groddle/v1/homes/sellers?class=<class_tsid>&page=<n>
- *       200 {"class","page","per","total","more","sellers":[{"owner":{"id","name"},"you","uid","qty","price","street"}]}
+ *       200 {"class","page","per","total","more","sellers":[{"owner":{"id","name"},"you","uid","floor","qty","price","street"}]}
  *
- * Read only from what the site keeps (LedgerBoxes): a box that is set to
- * sell (groddle_home_boxes selling and a price) and has the item in it now
- * (LedgerBoxes::stockOf: the owner's stored save, on the ground floor, less
- * the purchases their save has not applied, never more than their ledger
- * holds), the price the site keeps, the owner's character name and their
- * home street (HOME_<owner>, which the game visits as houses_visit did). No
- * other part of anyone's house, save or account goes out.
+ * Only boxes on a floor of the owner's Tower (Austin 2026-11-29, matching
+ * Glitch: the sellers tab listed "availability in towers", blog 2012-11-01,
+ * and the Tower was public, locations/tower.js is_public; the house is
+ * private, knocks and keys, inc_houses.js). A box inside the house still
+ * sells to whoever the owner lets in, but is not listed here.
+ *
+ * Read only from what the site keeps (LedgerBoxes): a Tower box that is set
+ * to sell (groddle_home_boxes selling and a price, uid at or past
+ * LedgerBoxes::TOWER_UID_BASE) and has the item in it now
+ * (LedgerBoxes::stockOf: the owner's stored save, less the purchases their
+ * save has not applied, never more than their ledger holds), the price the
+ * site keeps, the owner's character name, the floor, and the Tower floor's
+ * street (TOWER_<owner>_<floor>, which the game reaches through the owner's
+ * home street, as houses_visit did). No other part of anyone's house, save
+ * or account goes out.
  *
  * Left out, as a visit would refuse them (Neighbours::visit): an owner who
  * blocks the caller, an owner with no home or in the tutorial. Also left
@@ -95,10 +103,10 @@ final readonly class BoxSellers
         $rows = $db->rows("SELECT b.owner_id, b.uid, b.price, c.name FROM {$boxes} b
             JOIN {$players} c ON c.user_id = b.owner_id
             LEFT JOIN {$logins} l ON l.user_id = b.owner_id
-            WHERE b.class_tsid = ? AND b.selling = 1 AND b.price > 0 AND c.name <> '' AND l.retired_at IS NULL
+            WHERE b.class_tsid = ? AND b.selling = 1 AND b.price > 0 AND b.uid >= ? AND c.name <> '' AND l.retired_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM {$ignores} i WHERE i.user_id = b.owner_id AND i.ignored_id = ?)
             AND NOT {$banned}
-            ORDER BY b.price ASC, b.updated_at ASC, b.owner_id ASC, b.uid ASC LIMIT " . self::CANDIDATES, [$class, $me]);
+            ORDER BY b.price ASC, b.updated_at ASC, b.owner_id ASC, b.uid ASC LIMIT " . self::CANDIDATES, [$class, LedgerBoxes::TOWER_UID_BASE, $me]);
         $states = [];
         $out = [];
         foreach ($rows as $r) {
@@ -112,17 +120,25 @@ final readonly class BoxSellers
                 continue;
             }
             $uid = (int) $r['uid'];
+            // A floor the Tower has now (the game's home-tower slice: built, floors).
+            $tower = $states[$owner]->systems->features->{'home-tower'} ?? null;
+            $at = LedgerBoxes::place($uid);
+            if (($tower->built ?? false) !== true || $at['tower'] >= (int) ($tower->floors ?? 0)) {
+                continue;
+            }
             $qty = LedgerBoxes::stockOf($db, $owner, $states[$owner], $uid, $class);
             if ($qty <= 0) {
                 continue;
             }
+            $floor = (int) $at['tower'];
             $out[] = [
                 'owner' => ['id' => $owner, 'name' => (string) $r['name']],
                 'you' => $owner === $me,
                 'uid' => $uid,
+                'floor' => $floor,
                 'qty' => $qty,
                 'price' => (int) $r['price'],
-                'street' => 'HOME_' . $owner,
+                'street' => 'TOWER_' . $owner . '_' . $floor,
             ];
         }
         $total = count($out);
