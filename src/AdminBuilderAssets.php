@@ -25,7 +25,13 @@ use Minn\RestError;
  *        200 the same when that name already holds that picture.
  *        422 builder_asset_refused {report}: a check refused it (the report says which and why).
  *        409 builder_asset_name_taken / builder_asset_exists; 413 past 200 a draft.
- *   GET  builder/assets?draft=<id>        {assets: [...]} metadata, reports, no bytes
+ *   GET  builder/assets?draft=<id>        {assets: [...]} metadata, reports, no bytes (each with origin and owner)
+ *   GET  builder/assets?origin=player     {assets: [...]} every player upload (community maps A+, PlayerMaps'
+ *        art), removed ones too, each with owner {id, name} (the character name), draft and removed
+ *   DELETE builder/assets/{name}          a player upload removed (moderation, assets:write): its files
+ *        emptied and marked removed, the name and the picture kept taken; the map keeps its asset row
+ *        and draws the missing-art fallback. {name, draft, owner, removed: true}; 404 when no player
+ *        upload has that name (an administrator's own art is not removed here)
  *   GET  builder/assets/{sha256 | name}   one asset's metadata and report
  *   GET  builder/drafts/{id}/art/{sha256}[?size=3]   the kept WebP itself (2x, or the 3x), for the CLI's
  *        publish: drafts:read, counted in the art rate (BuilderKeys::RATES), and only for art the
@@ -77,6 +83,12 @@ final readonly class AdminBuilderAssets
     public function list(Request $request): Response
     {
         $this->gate($request, 'drafts:read');
+        if ($request->query('origin') === BuilderAssets::PLAYER) {
+            $rows = (new BuilderAssets($this->minn->db))->players();
+            $names = (new Characters($this->minn->db))->namesOf(array_values(array_unique(array_column($rows, 'owner'))));
+            $out = array_map(static fn (array $r): array => ['owner' => ['id' => $r['owner'], 'name' => $names[$r['owner']] ?? ''], 'removed' => $r['origin'] === BuilderAssets::REMOVED] + $r, $rows);
+            return Response::json(['assets' => $out])->withHeader('Cache-Control', 'no-store');
+        }
         $draft = (string) ($request->query('draft') ?? '');
         if (preg_match(BuilderStore::ID, $draft) !== 1) {
             throw new RestError('builder_not_found', 'Name the draft (?draft=).', 404);
@@ -90,6 +102,15 @@ final readonly class AdminBuilderAssets
         $this->gate($request, 'drafts:read');
         $row = (new BuilderAssets($this->minn->db))->find($key) ?? throw new RestError('builder_not_found', 'No new art has that name or sha256.', 404);
         return Response::json($row)->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Delete, self::BASE . '/assets/{key:[a-z0-9_]+}', policy: new Policy(Access::Public))]
+    public function remove(Request $request, string $key): Response
+    {
+        $who = $this->gate($request, 'assets:write', 'write');
+        $row = (new BuilderAssets($this->minn->db))->remove($key) ?? throw new RestError('builder_not_found', 'No player upload has that name.', 404);
+        AdminConsole::recordAction($this->minn->db, $who->admin, $row['owner'], 'builder', ['draft' => $row['draft'], 'title' => $row['name'], 'text' => 'removed player art ' . $row['name']] + ($who->isKey() ? ['key' => $who->keyId] : []), 'stored');
+        return Response::json(['name' => $row['name'], 'draft' => $row['draft'], 'owner' => $row['owner'], 'removed' => true])->withHeader('Cache-Control', 'no-store');
     }
 
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/art/{sha:[0-9a-f]{64}}', policy: new Policy(Access::Public))]

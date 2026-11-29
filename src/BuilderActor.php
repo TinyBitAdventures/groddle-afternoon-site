@@ -11,7 +11,8 @@ namespace Groddle\Minn;
  */
 final readonly class BuilderActor
 {
-    public function __construct(public int $admin, public string $author, public ?string $keyId = null, public string $keyLabel = '')
+    /** @param list<string> $scopes a key's scopes (BuilderKeys::SCOPES); empty for a session */
+    public function __construct(public int $admin, public string $author, public ?string $keyId = null, public string $keyLabel = '', public array $scopes = [])
     {
     }
 
@@ -20,10 +21,16 @@ final readonly class BuilderActor
         return new self($admin, (string) $admin);
     }
 
-    /** @param array{id: string, label: string, createdBy: int} $key */
+    /** @param array{id: string, label: string, createdBy: int, scopes?: list<string>} $key */
     public static function key(array $key): self
     {
-        return new self($key['createdBy'], 'key:' . $key['id'], $key['id'], $key['label']);
+        return new self($key['createdBy'], 'key:' . $key['id'], $key['id'], $key['label'], $key['scopes'] ?? []);
+    }
+
+    /** Whether this caller may use a scope: a session always (it is an administrator's), a key when it has it. */
+    public function can(string $scope): bool
+    {
+        return !$this->isKey() || in_array($scope, $this->scopes, true);
     }
 
     public function isKey(): bool
