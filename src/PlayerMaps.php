@@ -15,11 +15,13 @@ use Minn\Http\Route;
 use Minn\RestError;
 
 /**
- * Community maps, phase A: the private map maker (research/coverage/community-maps-plan-2026-11-29.md
- * sections 2 and 4). A player makes their own maps with the level builder's editor (MapsPages,
- * /maps/make/) and plays them in solo; nothing is public yet. The drafts are the level builder's
- * (BuilderStore, BuilderOps), each with its owner, under groddle/v1/maps/, the session's (the
- * cookie with its REST nonce), never a builder key:
+ * Community maps, phase A (research/coverage/community-maps-plan-2026-11-29.md sections 2 and 4)
+ * and A+ (players' own art and sharing with testers, scratchpad maps-art-share.md): the private map
+ * maker. A player makes their own maps with the level builder's editor (MapsPages, /maps/make/),
+ * brings their own art into them, plays them in solo and may share one with the other testers;
+ * nothing is public yet. The drafts are the level builder's (BuilderStore, BuilderOps), each with
+ * its owner, under groddle/v1/maps/, the session's (the cookie with its REST nonce), never a
+ * builder key:
  *
  *   GET  maps/me                          {"enabled","allowed","reason","drafts":[Draft],"maxDrafts","limits","hubId"}
  *   GET  maps/drafts                      {"drafts":[Draft],"maxDrafts"}  the caller's own, not archived
@@ -33,22 +35,108 @@ use Minn\RestError;
  *   POST maps/drafts/{id}/ops {ops,note}  If-Match → {"rev","changed"}, as admin/builder's ops: 428
  *                                         builder_rev_required, 409 builder_rev_conflict {rev}, 413,
  *                                         422 builder_invalid {op, reason}; and 403 maps_op_not_allowed {op, reason}
- *   POST maps/drafts/{id}/archive         {"id","state":"archived"}
- *   GET  maps/drafts/{id}/play            AdminBuilder::bundle's shape, art and edits always empty,
- *                                         draft.basedOn (js/builder/draft-play.js ?mapdraft=)
+ *   POST maps/drafts/{id}/archive         {"id","state":"archived"}; archiving unshares
+ *   GET  maps/drafts/{id}/play            AdminBuilder::bundle's shape, edits always empty, art the
+ *                                         map's own uploads it names: name => {sha256, url} (url is
+ *                                         /maps-art/<id>/<sha256>, below; art a moderator removed is
+ *                                         left out, so the game draws its missing-art fallback);
+ *                                         draft also has basedOn, shared, mine (the caller owns it)
+ *                                         and author {id, name}. The owner's map, or any allowed
+ *                                         player's look at a shared map whose owner the gate still
+ *                                         allows (play only: never the zone, ops or revisions)
+ *                                         (js/builder/draft-play.js ?mapdraft=)
  *
- *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,updatedBy,updatedAt,createdAt}
+ *   Players' own art (an upload runs BuilderIntake exactly as admin/builder/assets does; owner only):
+ *   POST maps/drafts/{id}/art {name, file2, file3?, cc0: true, tool?, prompt?, inputs?, role?}
+ *                                         201 {report, asset, op, kept: true, name, usage}: kept. name
+ *                                         is the stored name gz_u<user id>_<name> (send the bare name,
+ *                                         lowercase words joined by _; the prefix is added here, or
+ *                                         may already be the caller's own); asset is the zone's
+ *                                         assets{} row: origin "player", licence "CC0-1.0", author
+ *                                         the player's character name, tool/prompt when sent, and
+ *                                         intake's sha256, w, h, registration, inputs, intake; op is
+ *                                         the asset.set that puts it in the map (sent through ops
+ *                                         with If-Match, like any edit). 200 the same when that name
+ *                                         already holds that picture in this map.
+ *                                         400 maps_art_cc0: cc0 is not true (the form's tick, "I made
+ *                                         this art, or it is already CC0, and I dedicate it to the
+ *                                         public domain (CC0)."); 400 maps_art_bad_name; 422
+ *                                         builder_asset_refused {report} (the intake's report says
+ *                                         which check and why); 409 builder_asset_name_taken {name};
+ *                                         409 maps_art_removed (a moderator removed that picture);
+ *                                         413 maps_art_quota {usage, artPieces, artMB} past the map's
+ *                                         PLAYER_LIMITS artPieces (40) or artMB (16 MiB of kept
+ *                                         files, 2x and 3x); 413 builder_too_large (a file past
+ *                                         BuilderIntake::MAX_BYTES); 429 maps_rate {retryAfter}
+ *                                         past ART_PER_MINUTE uploads a minute
+ *   GET  maps/drafts/{id}/art             {"art":[{name, label, sha256, w, h, bytes, url, placed,
+ *                                         createdAt}], "usage":{pieces, bytes}, "artPieces", "artMB"}:
+ *                                         the map's uploads (label: the name without the prefix;
+ *                                         placed: the zone names it); usage is what counts
+ *
+ *   Sharing with testers (owner only, for share and unshare):
+ *   POST maps/drafts/{id}/share           {"id","shared":true,"sharedAt"}
+ *   POST maps/drafts/{id}/unshare         {"id","shared":false,"sharedAt":null}
+ *   GET  maps/shared                      {"maps":[{id, title, author:{id, name}, basedOn:{tsid, name}|null,
+ *                                         streets:[{key, tsid, label}], updatedAt}]}: every shared
+ *                                         map, the caller's own too, whose owner the gate allows,
+ *                                         newest first (MAX_SHARED)
+ *
+ *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,shared,updatedBy,updatedAt,createdAt}
+ *
+ * The art itself is a page route, so an image request with the session cookie can load it:
+ *
+ *   GET  /maps-art/{id}/{sha256}[?size=3] the kept WebP (2x, or the 3x), only for art of origin
+ *                                         player that the map {id} names (or, for its owner, art
+ *                                         uploaded into it not yet placed), only to someone the play
+ *                                         route would answer, while groddle_maps_enabled is on; with
+ *                                         /builder-art/'s closed headers (BuilderArt::headers: image/webp,
+ *                                         nosniff, CSP default-src 'none'; sandbox, private, no-store).
+ *                                         Anything else is the site's 404 (MapsArt)
+ *
+ * And the administrators' (AdminMapImport, AdminBuilderAssets: an administrator's session or a
+ * builder key, BuilderAuth, so groddle_builder_enabled must be on):
+ *
+ *   POST admin/maps/import {owner, title, zone, art:[{name, file2, file3?, tool?, prompt?, inputs?, role?}], share?}
+ *                                         one call puts a whole map in a player's name: owner is the
+ *                                         user id (a player with a character); title as a map's
+ *                                         (titleRefused); zone a groddle-zone/1 document of which
+ *                                         only streets and assets are read (its id, rev, title and hub
+ *                                         are the server's: m<owner>-<6 hex>, rev 1, hub 899 named
+ *                                         after the title; edits must be empty and basedOn is none);
+ *                                         art names are already the owner's (gz_u<owner>_...) and every
+ *                                         gz_ asset row and sprite in the zone must be one of them.
+ *                                         Each street goes through allow() and BuilderOps (the
+ *                                         community allowlist), the zone through check() with
+ *                                         PLAYER_LIMITS, the art through BuilderIntake (author the
+ *                                         owner's character name, licence CC0-1.0, origin player) and
+ *                                         artPieces/artMB, and the owner's maxDrafts; all or nothing.
+ *                                         share: true shares it with testers at once.
+ *                                         201 {id, rev, title, owner:{id, name}, shared, art:[{name, sha256, kept}]}
+ *                                         400 maps_import_bad {field}; 404 maps_import_owner;
+ *                                         403 maps_op_not_allowed {op, reason, street?}; 422
+ *                                         builder_invalid {findings}; 422 builder_asset_refused
+ *                                         {art: index, report}; 409 builder_asset_name_taken {name};
+ *                                         413 maps_art_quota; 429 maps_quota. A key needs drafts:write
+ *                                         and assets:write (403 builder_key_scope)
+ *   GET  admin/builder/assets?origin=player   every player upload with its owner {id, name}, draft and
+ *                                         removed (AdminBuilderAssets)
+ *   DELETE admin/builder/assets/{name}    a player upload removed: its files are emptied and it is
+ *                                         marked removed (the name and the picture stay taken, so it
+ *                                         cannot come back under either), the map keeps its asset row
+ *                                         and draws the missing-art fallback. {name, draft, owner, removed: true}
  *
  * The gate, first in every route: the site option groddle_maps_enabled off answers 404
  * maps_disabled to everyone (a release ships it dark, like groddle_builder_enabled); signed out 401;
  * then, phase A, only the players named in groddle_maps_testers (user ids) and with a character,
  * not suspended: anyone else 403 maps_not_allowed (maps/me answers them with allowed false). A
- * draft that is not the caller's, or is archived, is 404 maps_not_found. The owner is always the
- * session's user, never anything the request says.
+ * draft that is not the caller's, or is archived, is 404 maps_not_found (a shared one is the
+ * caller's to play only). The owner is always the session's user, never anything the request says.
  *
- * A player's map is held to BuilderOps::PLAYER_LIMITS (3 streets, 6,000 by 3,000, 512 KB, 200 ops
- * a batch, 20 writes a minute: 429 maps_rate with Retry-After) and to the op allowlist (allow()):
- * no new art (asset.set of anything but Tiny Speck's library, gz_ sprites), no ways in on shipped
+ * A player's map is held to BuilderOps::PLAYER_LIMITS (4 streets, 6,000 by 3,000, 512 KB, 200 ops
+ * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 40 pieces and 16 MiB of own art) and
+ * to the op allowlist (allow()): art is Tiny Speck's library (origin tinyspeck-cc0) or art its owner
+ * uploaded into this map (origin player, gz_u<owner>_ names), nothing else; no ways in on shipped
  * streets (edit.*), no hub or hub map (hub.set, hubmap.set; every map is in hub HUB_ID, named after
  * the map, which this keeps when the title changes), and signposts lead only to the map's own
  * streets. Titles: 1 to 48 characters, nothing the word filter catches, no "glitch", no em dash.

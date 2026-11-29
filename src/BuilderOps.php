@@ -59,7 +59,9 @@ final class BuilderOps
      * the street a player's map was forked from (a shipped street keeps its decos); zoneBytes the
      * document; opsPerBatch and writesPerMinute the routes'; emitters, particles and rumble (px) a
      * street's effects; populationPerClass, population and quoins a street's population;
-     * textureMB, thumbW, thumbH and thumbBytes are the game's and phase B's (not checked here).
+     * textureMB, thumbW, thumbH and thumbBytes are the game's and phase B's (not checked here);
+     * artPieces and artMB a player's map's own uploads (PlayerMaps' art routes: pieces, and MiB of
+     * kept files, 2x and 3x).
      */
     public const LIMITS = [
         'streets' => self::MAX_STREETS,
@@ -85,7 +87,7 @@ final class BuilderOps
         'thumbBytes' => null,
     ];
     public const PLAYER_LIMITS = [
-        'streets' => 3,
+        'streets' => 4,
         'boundsW' => 6000,
         'boundsH' => 3000,
         'layers' => 12,
@@ -103,6 +105,8 @@ final class BuilderOps
         'population' => 40,
         'quoins' => 30,
         'textureMB' => 120,
+        'artPieces' => 40,
+        'artMB' => 16,
         'thumbW' => 640,
         'thumbH' => 272,
         'thumbBytes' => 153600,
