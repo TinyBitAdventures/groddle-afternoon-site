@@ -1,0 +1,134 @@
+/* The Homes page (/homes/, src/HomesPages.php): every Quarter lot and tower apartment as a map.
+   Colours come from the tokens restoration.css defines for both themes; phone first. */
+
+.homes .wrap > :first-child { margin-top: 0; }
+.homes h2 { margin: 0; }
+.homes-count { color: var(--muted); font-size: 15px; font-weight: 400; white-space: nowrap; }
+
+.homes-sample {
+  margin: 0 0 24px; padding: 12px 16px; border: 1px dashed var(--sun); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--sun) 14%, var(--surface));
+}
+
+/* The figures on top. */
+.homes-summary h2 { margin-bottom: 14px; }
+.homes-figures { display: grid; gap: 12px; grid-template-columns: 1fr; }
+.homes-figure { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; }
+.homes-figure-n { margin: 0; font-family: var(--font-title); font-size: 34px; font-weight: 800; line-height: 1.1; color: var(--fg); }
+.homes-figure-n span { font-size: 18px; font-weight: 700; color: var(--muted); }
+.homes-figure-label { margin: 2px 0 10px; color: var(--muted); }
+.homes-bar { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.homes-bar span { display: block; height: 100%; border-radius: inherit; background: var(--moss); }
+.homes-bar[data-hot] span { background: var(--accent); }
+.homes-places { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 12px 28px; grid-template-columns: 1fr; }
+.homes-places li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline; }
+.homes-places .homes-bar { grid-column: 1 / -1; height: 6px; }
+
+/* The key. */
+.homes-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 32px 0 0; padding: 0; color: var(--muted); font-size: 15px; }
+.homes-key { display: inline-block; width: 20px; height: 14px; margin-right: 7px; vertical-align: -2px; border-radius: 3px; }
+.homes-key[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); box-shadow: inset 0 -4px 0 var(--moss); }
+.homes-key[data-state="free"] { border: 1.5px dashed var(--muted); }
+
+/* One area: a quarter or a tower. */
+.homes-area { margin-top: 36px; scroll-margin-top: 16px; }
+.homes-area-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-bottom: 12px; }
+.homes-area-head > p { margin: 0; }
+.homes-advice {
+  flex-basis: 100%; margin-top: 6px !important; padding: 8px 12px; border-left: 4px solid var(--border);
+  border-radius: 0 var(--radius) var(--radius) 0; background: var(--surface); font-size: 15px;
+}
+.homes-advice[data-hot] { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+
+/* A quarter as a plot map: the blocks' lots along their road over a gridded ground. */
+.homes-map {
+  display: grid; gap: 20px; padding: 14px 12px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background:
+    linear-gradient(color-mix(in srgb, var(--border) 40%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(90deg, color-mix(in srgb, var(--border) 40%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
+    color-mix(in srgb, var(--moss) 12%, var(--surface));
+}
+.homes-block-name { margin: 0 0 8px; font-family: var(--font-body); font-size: 16px; font-weight: 700; }
+.homes-strip { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.homes-lot {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 5px 3px 7px;
+  border-radius: 6px; text-align: center; font-size: 12px; line-height: 1.25;
+}
+.homes-lot[data-state="free"] { border: 1.5px dashed var(--muted); background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--muted); }
+.homes-lot[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); color: var(--fg); box-shadow: inset 0 -4px 0 var(--moss); }
+.homes-lot-no { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.homes-house { display: block; width: 100%; max-width: 64px; height: 42px; object-fit: contain; object-position: center bottom; }
+.homes-house-own { max-width: 42px; }
+.homes-lot[data-state="free"] .homes-house { opacity: 0.32; filter: grayscale(1); }
+.homes-lot-who, .homes-lot-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.homes-lot-who { font-weight: 700; }
+.homes-lot[data-state="free"] .homes-lot-who { font-weight: 400; font-style: italic; }
+.homes-lot-name { color: var(--muted); font-style: italic; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.homes-lot a { color: inherit; }
+.homes-road {
+  position: relative; height: 14px; margin-top: 8px; border-radius: 3px;
+  background: color-mix(in srgb, var(--muted) 45%, var(--surface));
+}
+.homes-road::after {
+  content: ""; position: absolute; left: 6px; right: 6px; top: 6px; height: 2px;
+  background: repeating-linear-gradient(90deg, var(--surface) 0 12px, transparent 12px 24px);
+}
+
+/* A tower as its building: the top floor first, eight doors a floor round the lift. */
+.homes-building { max-width: 720px; margin: 0 auto; }
+.homes-roof { height: 14px; margin: 0 10px; border: 2px solid var(--lead); border-bottom: 0; border-radius: 6px 6px 0 0; background: color-mix(in srgb, var(--lead) 30%, var(--surface)); }
+.homes-floors {
+  list-style: none; margin: 0; padding: 8px; display: grid; gap: 8px;
+  border: 2px solid var(--lead); border-bottom: 0; background: color-mix(in srgb, var(--sand) 22%, var(--surface));
+}
+.homes-floor { padding: 8px 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.homes-floor[data-full] { border-color: var(--moss); }
+.homes-floor-name { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 6px; font-weight: 700; font-size: 15px; }
+.homes-doors { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; grid-template-columns: repeat(4, minmax(0, 1fr)) 12px repeat(4, minmax(0, 1fr)); align-items: end; }
+.homes-door { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 0; padding: 4px 0 3px; border-radius: 5px 5px 0 0; }
+.homes-door img { display: block; width: 100%; max-width: 28px; height: auto; aspect-ratio: 137 / 190; }
+.homes-door[data-state="free"] { outline: 1.5px dashed var(--muted); outline-offset: -1.5px; }
+.homes-door[data-state="free"] img { opacity: 0.32; filter: grayscale(1); }
+.homes-door[data-state="claimed"] { background: color-mix(in srgb, var(--moss) 22%, transparent); box-shadow: inset 0 -3px 0 var(--moss); }
+.homes-door-no { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+.homes-lift { align-self: stretch; border-radius: 2px; background: repeating-linear-gradient(0deg, var(--border) 0 2px, transparent 2px 6px); }
+.homes-lobby {
+  margin: 0; padding: 7px; border: 2px solid var(--lead); border-radius: 0 0 6px 6px; background: var(--lead); color: var(--surface);
+  text-align: center; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+}
+
+/* The administrators' part. */
+.homes-admin { margin: 0 0 36px; padding: 16px; border: 2px solid var(--accent); border-radius: var(--radius-lg); background: var(--surface); }
+.homes-admin-intro, .homes-admin-small, .homes-admin-closed { color: var(--muted); font-size: 15px; }
+.homes-admin-intro { margin: 6px 0 0; }
+.homes-admin-areas { list-style: none; margin: 16px 0 20px; padding: 0; display: grid; gap: 12px; grid-template-columns: 1fr; }
+.homes-admin-area { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.homes-admin-area[data-hot] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.homes-admin-area p { margin: 0; }
+.homes-admin-name { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px !important; font-weight: 700; }
+.homes-admin-nums { margin-top: 6px !important; color: var(--muted); font-size: 14px; }
+.homes-admin-note { margin-top: 4px !important; font-size: 15px; }
+.homes-days-h { margin: 0; font-family: var(--font-body); font-size: 17px; }
+.homes-days { list-style: none; display: flex; align-items: flex-end; gap: 2px; height: 96px; margin: 10px 0 4px; padding: 0; border-bottom: 1px solid var(--border); }
+.homes-days li { flex: 1; min-width: 0; height: var(--h); min-height: 3px; border-radius: 2px 2px 0 0; background: var(--moss); }
+.homes-days li[data-none] { height: 3px; background: var(--track); }
+.homes-days-axis { display: flex; justify-content: space-between; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.homes-admin-small { margin: 8px 0 0; }
+
+.homes-empty, .homes-foot { color: var(--muted); }
+.homes-foot { margin: 36px 0 0; font-size: 15px; max-width: 46em; }
+
+@media (min-width: 641px) {
+  .homes-figures { grid-template-columns: repeat(3, 1fr); }
+  .homes-places, .homes-admin-areas { grid-template-columns: repeat(2, 1fr); }
+  .homes-admin { padding: 20px 22px; }
+  .homes-map { padding: 18px 18px 20px; }
+  .homes-lot { font-size: 13px; }
+  .homes-door img { max-width: 40px; }
+  .homes-door-no { font-size: 11px; }
+}
+
+@media (min-width: 900px) {
+  .homes-strip { grid-template-columns: repeat(var(--lots, 10), minmax(0, 1fr)); }
+  .homes-house { height: 52px; }
+}

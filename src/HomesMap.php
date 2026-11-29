@@ -1,0 +1,366 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Extension\Seams;
+
+/**
+ * Every home in multiplayer at a glance, for the Homes page (HomesPages, /homes/; Austin 2026-11-29:
+ * "a visual map overlay showing all of the people's mini houses or apartments ... property
+ * boundaries and apartment/floor capacity. Will give visitors some sense of how full the game is.
+ * Also useful for me to see when new apartments or streets should be opened up.").
+ *
+ * The places come from the game's own street JSON, as Quarter's lots do: every street in the street
+ * index whose label is "<quarter>, <n> block" or "<tower>, floor <n>" and whose file has
+ * `quarter.lots` is a Quarter block or an apartment floor (style "apartment"; the game's
+ * js/quarter.js quarterStreet and apartmentQuarter). Nothing here names one, so a new block, quarter
+ * or reopened tower shows up with the build that adds it. A tower floor in the index without
+ * `quarter.lots` is a tower not reopened yet (js/tower-floors.js TOWERS): listed for the
+ * administrators as the next ones that could open.
+ *
+ * The claims are Quarter's table (groddle_quarter_lots: one home per player across lots and
+ * apartments), read in one query (claims()) and folded here (build(), pure). Nothing new is stored
+ * about anyone: the answer is kept for KEEP seconds in the option groddle_homes_map, holding only
+ * what the public page shows (counts, each lot's look, and a name only where its owner shows it)
+ * and the claims per day.
+ *
+ * Privacy (Quarter #807's own opt-ins, nothing else):
+ * - a Quarter lot shows its owner's name only when they leave "show my name" on (show_name, on by
+ *   default in the game, as the lot's sign) and their character is public (a Players page: level
+ *   Profiles::LISTED_LEVEL up, not retired, not suspended; the name links there), and its lot name
+ *   (lot_name, word-filtered when set) unless the owner is suspended; otherwise "Claimed";
+ * - an apartment shows occupancy only: the game draws no sign on an apartment door and offers no
+ *   look or name verbs there (quarter-feature.js: "an apartment draws no house or sign"), so its
+ *   show_name is a default nobody chose.
+ * Never an email, a login, an IP or a user id.
+ */
+final readonly class HomesMap
+{
+    public const OPTION = 'groddle_homes_map';
+
+    /** Seconds a snapshot is kept before the next request counts again. */
+    public const KEEP = 60;
+
+    /** Ours: the share (percent) at which an area is marked as filling up for the administrators. */
+    public const FULL_AT = 80;
+
+    /** The claims-per-day window. */
+    public const DAYS = 30;
+
+    /** The pace window for "time to open more?". */
+    public const PACE_DAYS = 7;
+
+    /** Free homes left below which an area is called out whatever its share. */
+    public const FEW_LEFT = 2;
+
+    /** Days of homes left at the current pace below which it is time to open more. */
+    public const SOON_DAYS = 14;
+
+    /** Street labels a Quarter block or a tower floor carries in the street index. */
+    public const PLACE_LABEL = '/^(.+), (?:(\d{1,4}) block|floor (\d{1,2}))$/';
+
+    /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
+    public const SPRITE = '/^[a-z0-9_]{1,64}$/';
+
+    /** The format of the snapshot kept in the option; a change drops older snapshots. */
+    public const FORMAT = 1;
+
+    public function __construct(private Seams $minn, private StaticRoot $root)
+    {
+    }
+
+    /**
+     * The snapshot, from the option while younger than KEEP, else counted again (the places read
+     * again only when the street index changed).
+     *
+     * @return array<string, mixed>
+     */
+    public function snapshot(int $now): array
+    {
+        $site = $this->minn->site;
+        $kept = json_decode((string) ($site->option(self::OPTION) ?? ''), true);
+        $key = $this->indexKey();
+        if (is_array($kept) && ($kept['format'] ?? 0) === self::FORMAT && ($kept['key'] ?? '') === $key && is_int($kept['at'] ?? null) && $kept['at'] > $now - self::KEEP && $kept['at'] <= $now) {
+            return $kept;
+        }
+        $places = is_array($kept) && ($kept['format'] ?? 0) === self::FORMAT && ($kept['key'] ?? '') === $key && is_array($kept['places'] ?? null) ? $kept['places'] : $this->readPlaces();
+        $snap = self::build($places, $this->claims(), $now) + ['format' => self::FORMAT, 'key' => $key, 'places' => $places];
+        $site->setOption(self::OPTION, (string) json_encode($snap, JSON_UNESCAPED_SLASHES), 'off');
+        return $snap;
+    }
+
+    /**
+     * Every claimed home, one row each, with what the page may show of its owner: the one query.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function claims(): array
+    {
+        $db = $this->minn->db;
+        // Levels live beside each save; fill any saved before the column (as the Players page does).
+        MultiplayerSave::fillLevels($db);
+        $q = $db->table(Quarter::TABLE);
+        $c = $db->table(Characters::TABLE);
+        $s = $db->table(MultiplayerSave::TABLE);
+        $l = $db->table(Logins::TABLE);
+        $barred = AdminConsole::bannedSql($db, 'q.user_id');
+        $rows = $db->rows(
+            "SELECT q.street, q.lot, q.user_id, q.claimed_at, q.look, q.show_name, q.lot_name, c.name, {$barred} AS barred,"
+            . ' (s.level >= ' . Profiles::LISTED_LEVEL . " AND l.retired_at IS NULL AND NOT {$barred}) AS listed"
+            . " FROM {$q} q LEFT JOIN {$c} c ON c.user_id = q.user_id LEFT JOIN {$s} s ON s.user_id = q.user_id LEFT JOIN {$l} l ON l.user_id = q.user_id"
+            . ' ORDER BY q.street, q.lot LIMIT ' . Quarter::ROWS_MAX
+        );
+        $slugs = [];
+        foreach ($rows as $r) {
+            if ((int) ($r['listed'] ?? 0) === 1 && (int) ($r['show_name'] ?? 0) === 1) {
+                // The profile link for a shown name (the id itself never leaves this method).
+                $slugs = Profiles::slugs($db);
+                break;
+            }
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[] = [
+                'street' => (string) $r['street'],
+                'lot' => (int) $r['lot'],
+                'claimed_at' => (string) $r['claimed_at'],
+                'look' => (string) ($r['look'] ?? ''),
+                'show_name' => (int) ($r['show_name'] ?? 1),
+                'lot_name' => (string) ($r['lot_name'] ?? ''),
+                'name' => (string) ($r['name'] ?? ''),
+                'listed' => (int) ($r['listed'] ?? 0),
+                'barred' => (int) ($r['barred'] ?? 0),
+                'slug' => $slugs[(int) $r['user_id']] ?? '',
+            ];
+        }
+        return $out;
+    }
+
+    /** The street index's size and time, so the places are read again only after a build changes it. */
+    private function indexKey(): string
+    {
+        $file = $this->root->dir . '/assets/streets/index.json';
+        return is_file($file) ? filesize($file) . '-' . filemtime($file) : '';
+    }
+
+    /** @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>} */
+    private function readPlaces(): array
+    {
+        $dir = $this->root->dir;
+        $index = json_decode((string) @file_get_contents($dir . '/assets/streets/index.json'), true);
+        $load = static function (string $file) use ($dir): mixed {
+            if (preg_match('#^assets/streets/[A-Z0-9]{8,20}\.json$#', $file) !== 1 || !is_file($dir . '/' . $file)) {
+                return null;
+            }
+            return json_decode((string) file_get_contents($dir . '/' . $file), true);
+        };
+        return self::placesFrom(is_array($index['streets'] ?? null) ? $index['streets'] : [], $load);
+    }
+
+    // —— Rules (pure: tests run them through php -r) ——
+
+    /**
+     * The Quarter's blocks and the reopened towers' floors from the street index (tsid => row with
+     * label and file) and a loader of street files; towers with floors but no lots are `unopened`.
+     *
+     * @param array<string, mixed> $index
+     * @param callable(string): mixed $load
+     * @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>}
+     */
+    public static function placesFrom(array $index, callable $load): array
+    {
+        $areas = [];
+        $closed = [];
+        foreach ($index as $tsid => $row) {
+            $label = is_array($row) ? ($row['label'] ?? null) : null;
+            if (!is_string($tsid) || preg_match('/^G[A-Z0-9]{12,14}$/', $tsid) !== 1 || !is_string($label) || preg_match(self::PLACE_LABEL, $label, $m) !== 1) {
+                continue;
+            }
+            $tower = ($m[3] ?? '') !== '';
+            $street = is_string($row['file'] ?? null) ? $load($row['file']) : null;
+            $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : null;
+            $lots = [];
+            foreach (is_array($q['lots'] ?? null) ? $q['lots'] : [] as $spot) {
+                $lot = is_array($spot) ? ($spot['lot'] ?? null) : null;
+                if (!is_int($lot) || $lot < 100 || $lot > 9999) {
+                    continue;
+                }
+                $sprite = is_string($spot['sprite'] ?? null) && preg_match(self::SPRITE, $spot['sprite']) === 1 ? $spot['sprite'] : '';
+                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite];
+            }
+            if ($lots === []) {
+                if ($tower) {
+                    $closed[$m[1]] = max($closed[$m[1]] ?? 0, (int) $m[3]);
+                }
+                continue;
+            }
+            usort($lots, static fn (array $a, array $b): int => [$a['x'], $a['lot']] <=> [$b['x'], $b['lot']]);
+            $apartment = ($q['style'] ?? '') === 'apartment';
+            $name = is_string($q['label'] ?? null) && $q['label'] !== '' ? $q['label'] : $m[1];
+            $id = self::slug($name);
+            $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : 'quarter', 'name' => $name, 'parts' => []];
+            $y = is_int($q['block']['y'] ?? null) ? $q['block']['y'] : 1;
+            $x = is_int($q['block']['x'] ?? null) ? $q['block']['x'] : 1;
+            $areas[$id]['parts'][] = [
+                'street' => $tsid,
+                'label' => $apartment ? 'Floor ' . ($m[3] !== '' ? (int) $m[3] : $y) : $m[2] . ' block',
+                'order' => $apartment ? ($m[3] !== '' ? (int) $m[3] : $y) : $y * 100 + $x,
+                'lots' => $lots,
+            ];
+        }
+        foreach ($areas as &$area) {
+            usort($area['parts'], static fn (array $a, array $b): int => [$a['order'], $a['street']] <=> [$b['order'], $b['street']]);
+        }
+        unset($area);
+        // Quarters first, then towers, each by name.
+        uasort($areas, static fn (array $a, array $b): int => [$a['kind'] === 'tower', $a['name']] <=> [$b['kind'] === 'tower', $b['name']]);
+        $unopened = [];
+        foreach ($closed as $name => $floors) {
+            if (!isset($areas[self::slug($name)])) {
+                $unopened[] = ['name' => $name, 'floors' => $floors];
+            }
+        }
+        usort($unopened, static fn (array $a, array $b): int => $a['name'] <=> $b['name']);
+        return ['areas' => array_values($areas), 'unopened' => $unopened];
+    }
+
+    /**
+     * The snapshot from the places and the claim rows (claims()): each area and part with its counts,
+     * each lot with what the page shows of its claim (null: for sale), the claims of the last DAYS
+     * days, day by day, and the totals.
+     *
+     * @param array{areas: list<array<string, mixed>>, unopened?: list<array>} $places
+     * @param list<array<string, mixed>> $rows
+     * @return array<string, mixed>
+     */
+    public static function build(array $places, array $rows, int $now): array
+    {
+        $byLot = [];
+        foreach ($rows as $r) {
+            $byLot[$r['street'] . ':' . $r['lot']] = $r;
+        }
+        $today = gmdate('Y-m-d', $now);
+        $days = [];
+        for ($i = self::DAYS - 1; $i >= 0; $i--) {
+            $days[gmdate('Y-m-d', $now - $i * 86400)] = 0;
+        }
+        $paceFrom = gmdate('Y-m-d', $now - (self::PACE_DAYS - 1) * 86400);
+        $areas = [];
+        $totals = ['quarter' => [0, 0], 'tower' => [0, 0]];
+        foreach ($places['areas'] ?? [] as $area) {
+            $tower = $area['kind'] === 'tower';
+            $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []];
+            foreach ($area['parts'] as $part) {
+                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []];
+                foreach ($part['lots'] as $spot) {
+                    $r = $byLot[$part['street'] . ':' . $spot['lot']] ?? null;
+                    $p['total']++;
+                    $claim = null;
+                    if ($r !== null) {
+                        $p['claimed']++;
+                        $day = substr((string) $r['claimed_at'], 0, 10);
+                        if (isset($days[$day])) {
+                            $days[$day]++;
+                            $a['recent']++;
+                            if ($day >= $paceFrom && $day <= $today) {
+                                $a['week']++;
+                            }
+                        }
+                        $claim = $tower ? ['look' => '', 'name' => '', 'slug' => '', 'lotName' => ''] : self::shown($r);
+                    }
+                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $spot['sprite'], 'claim' => $claim];
+                }
+                $a['claimed'] += $p['claimed'];
+                $a['total'] += $p['total'];
+                $a['parts'][] = $p;
+            }
+            $totals[$area['kind']][0] += $a['claimed'];
+            $totals[$area['kind']][1] += $a['total'];
+            $areas[] = $a;
+        }
+        return [
+            'at' => $now,
+            'areas' => $areas,
+            'lots' => ['claimed' => $totals['quarter'][0], 'total' => $totals['quarter'][1]],
+            'apartments' => ['claimed' => $totals['tower'][0], 'total' => $totals['tower'][1]],
+            'days' => $days,
+            'unopened' => array_values($places['unopened'] ?? []),
+        ];
+    }
+
+    /**
+     * What a Quarter lot shows of its claim: its look, and a name and lot name only as its owner
+     * chose (see the class note).
+     *
+     * @param array<string, mixed> $r a claims() row
+     * @return array{look: string, name: string, slug: string, lotName: string}
+     */
+    public static function shown(array $r): array
+    {
+        $public = (int) ($r['show_name'] ?? 0) === 1 && (int) ($r['listed'] ?? 0) === 1 && (int) ($r['barred'] ?? 0) === 0 && ($r['name'] ?? '') !== '';
+        return [
+            'look' => ($r['look'] ?? '') === 'plain' ? 'plain' : 'own',
+            'name' => $public ? (string) $r['name'] : '',
+            'slug' => $public ? (string) ($r['slug'] ?? '') : '',
+            'lotName' => (int) ($r['barred'] ?? 0) === 0 ? Quarter::cleanLotName((string) ($r['lot_name'] ?? '')) : '',
+        ];
+    }
+
+    /** A whole share in percent (0 for an empty area). */
+    public static function percent(int $claimed, int $total): int
+    {
+        return $total > 0 ? (int) round(100 * $claimed / $total) : 0;
+    }
+
+    /**
+     * The administrators' "time to open more?" for one area of build(): whether to mark it and the
+     * note, from its share, the homes left and the pace (claims a week over PACE_DAYS, else over DAYS).
+     *
+     * @param array<string, mixed> $area
+     * @return array{hot: bool, text: string}
+     */
+    public static function advice(array $area): array
+    {
+        $tower = $area['kind'] === 'tower';
+        $total = (int) $area['total'];
+        $free = $total - (int) $area['claimed'];
+        $pct = self::percent((int) $area['claimed'], $total);
+        $what = $tower ? ['apartment', 'apartments'] : ['lot', 'lots'];
+        $more = $tower ? 'reopen another tower' : 'open another block or street';
+        if ($total === 0) {
+            return ['hot' => false, 'text' => 'No homes here.'];
+        }
+        if ($free <= 0) {
+            return ['hot' => true, 'text' => 'Full. Time to open more: ' . $more . '.'];
+        }
+        $perDay = (int) $area['week'] > 0 ? (int) $area['week'] / self::PACE_DAYS : (int) $area['recent'] / self::DAYS;
+        $left = $free . ' ' . ($free === 1 ? $what[0] : $what[1]) . ' left';
+        if ($perDay <= 0) {
+            return $pct >= self::FULL_AT || $free <= self::FEW_LEFT
+                ? ['hot' => true, 'text' => "{$pct}% full, {$left}, but none claimed in the last " . self::DAYS . ' days. Not urgent yet.']
+                : ['hot' => false, 'text' => "{$left}. None claimed in the last " . self::DAYS . ' days: no need to open more yet.'];
+        }
+        $daysLeft = (int) ceil($free / $perDay);
+        $pace = self::pace($perDay);
+        $soon = $pct >= self::FULL_AT || $free <= self::FEW_LEFT || $daysLeft <= self::SOON_DAYS;
+        return $soon
+            ? ['hot' => true, 'text' => "Time to open more: {$left}, about {$daysLeft} " . ($daysLeft === 1 ? 'day' : 'days') . " at {$pace}. Plan to {$more}."]
+            : ['hot' => false, 'text' => "Not yet: {$left}, about {$daysLeft} days at {$pace}."];
+    }
+
+    /** "3 claims a week" from claims a day. */
+    public static function pace(float $perDay): string
+    {
+        $week = round($perDay * 7, 1);
+        $n = $week === floor($week) ? (string) (int) $week : (string) $week;
+        return $n . ($week === 1.0 ? ' claim' : ' claims') . ' a week';
+    }
+
+    /** An area's id for the page's anchors: its name in lower case, words joined by hyphens. */
+    public static function slug(string $name): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
+    }
+}

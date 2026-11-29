@@ -1,0 +1,306 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Auth\Capabilities;
+use Minn\Extension\Seams;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+
+/**
+ * The Homes page (/homes/; Austin 2026-11-29): every home in multiplayer drawn as a map, so visitors
+ * see how full the game is. Each Quarter is its blocks as strips of lots along the road, each lot's
+ * boundary drawn as on a plot map, claimed or for sale, with the lot's house where it is claimed
+ * (the lot's own house for a plain look, the owner's own house mark for the default); each reopened
+ * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8". At the
+ * top: lots and apartments claimed of all, per quarter and tower, as figures and bars. HomesMap
+ * holds the data and the privacy rules (names only as their owners chose; apartments occupancy only).
+ *
+ * /homes/admin/ is the same page for administrators (manage_options) with their part on top: each
+ * area's share marked at HomesMap::FULL_AT, claims a day over HomesMap::DAYS days, a plain "time to
+ * open more?" note per area and the towers not reopened yet. Signed out it asks to sign in; anyone
+ * else gets the plain refusal (AdminConsolePage::refused). Never an email, an IP or a user id.
+ *
+ * Drawn whole on the server in the site's look (the header menu, the restoration report's tokens,
+ * light and dark; homes/homes.css), so it reads without JavaScript. The header menu's link is menu
+ * content (Minn Admin, Design, Navigation), not code.
+ */
+final readonly class HomesPages
+{
+    public const PATH = '/homes/';
+    public const ADMIN_PATH = '/homes/admin/';
+
+    /** The page's stylesheet, from this repo through the theme folder. */
+    public const CSS = '/wp-content/themes/groddle/homes/homes.css';
+
+    public const TITLE = 'Homes';
+    public const DESCRIPTION = 'Every Quarter lot and tower apartment in Groddle Afternoon multiplayer, claimed or still free.';
+    public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still free. Each player has one home: claim a free one in the game.";
+
+    /** The owner's own house mark (the Groddle Cottage's icon) for a lot left on its default look. */
+    public const OWN_HOUSE = 'assets/sprites/icons/furniture_chassis.webp';
+
+    /** The apartment door (door_asset_apartment_pol, Tiny Speck CC0), as the floors draw it. */
+    public const DOOR = 'assets/decos/groddle/door_asset_apartment_pol.webp';
+
+    public function __construct(private Seams $minn, private StaticRoot $root)
+    {
+    }
+
+    #[Route(Method::Get, '/homes', policy: new Policy(Access::Public))]
+    public function bare(Request $request): Response
+    {
+        return Response::redirect(self::PATH, 301);
+    }
+
+    #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]
+    public function page(Request $request): Response
+    {
+        $snap = (new HomesMap($this->minn, $this->root))->snapshot(time());
+        return $this->document(self::body($snap, false), false)
+            ->withHeader('Cache-Control', $this->minn->reader->userId > 0 ? 'private, no-cache' : 'public, max-age=60');
+    }
+
+    #[Route(Method::Get, '/homes/admin', policy: new Policy(Access::Public))]
+    public function bareAdmin(Request $request): Response
+    {
+        return Response::redirect(self::ADMIN_PATH, 301);
+    }
+
+    #[Route(Method::Get, self::ADMIN_PATH, policy: new Policy(Access::Public))]
+    public function admin(Request $request): Response
+    {
+        $user = $this->minn->user();
+        if ($user === null) {
+            return Response::redirect('/minn-admin/login?redirect_to=' . rawurlencode(self::ADMIN_PATH), 302)->withHeader('Cache-Control', 'no-store');
+        }
+        if (!Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options')) {
+            return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
+        }
+        $snap = (new HomesMap($this->minn, $this->root))->snapshot(time());
+        return $this->document(self::body($snap, true), true)
+            ->withHeader('Cache-Control', 'no-store')
+            ->withHeader('X-Robots-Tag', 'noindex');
+    }
+
+    /** The whole page in the site's look: the head the themed pages carry, the header menu, the footer. */
+    private function document(string $body, bool $admin): Response
+    {
+        $path = $this->minn->request->path;
+        $footer = (string) preg_replace('/<!--.*?-->\s*/s', '', (string) @file_get_contents(dirname(__DIR__) . '/parts/footer.html'));
+        $html = self::shell(
+            Extension::head() . '<link rel="stylesheet" href="' . self::esc(AssetKeys::url(self::CSS, dirname(__DIR__), 'homes/homes.css')) . "\" />\n",
+            SiteNav::nav(SiteNav::links($this->minn, 0), self::PATH, SiteNav::badges($this->minn)),
+            $body,
+            trim($footer),
+            $admin
+        );
+        $html = SocialTags::insert($html, (string) ($this->minn->site->option('home') ?? ''), $path);
+        return Response::html($this->minn->frontBar($html));
+    }
+
+    // —— Drawing (pure: the tests and the preview run it through php -r) ——
+
+    /** The page around a body: $head (stylesheets), the header menu, the footer. */
+    public static function shell(string $head, string $nav, string $body, string $footer, bool $admin): string
+    {
+        return "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<meta charset=\"UTF-8\" />\n"
+            . "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
+            . ($admin ? "<meta name=\"robots\" content=\"noindex\" />\n" : '')
+            . '<title>' . self::esc($admin ? self::TITLE . ' for administrators' : self::TITLE) . " &#8211; Groddle Afternoon</title>\n"
+            . '<meta name="description" content="' . self::esc(self::DESCRIPTION) . "\" />\n"
+            . $head
+            . "</head>\n<body class=\"notes homes-page\">\n"
+            . $nav . "\n" . $body . "\n" . $footer . "\n</body>\n</html>\n";
+    }
+
+    /**
+     * The page's body from a HomesMap snapshot. $assets is where the built game's files are ("/" on
+     * the site); $sample, when set, is a note shown on top (the preview's made-up claims).
+     *
+     * @param array<string, mixed> $snap
+     */
+    public static function body(array $snap, bool $admin, string $assets = '/', string $sample = ''): string
+    {
+        $out = '<header class="masthead note-head">' . "\n  <div class=\"wrap\">\n"
+            . '    <p class="kicker"><span>Multiplayer</span>' . ($admin ? '<span>For administrators</span>' : '') . "</p>\n"
+            . '    <h1>' . self::TITLE . "</h1>\n"
+            . '    <p class="lead">' . self::esc(self::LEAD) . "</p>\n"
+            . "  </div>\n</header>\n"
+            . "<main class=\"band homes\">\n  <div class=\"wrap\">\n";
+        if ($sample !== '') {
+            $out .= '    <p class="homes-sample" role="note"><strong>Sample claims.</strong> ' . self::esc($sample) . "</p>\n";
+        }
+        if ($admin) {
+            $out .= self::adminPart($snap);
+        }
+        $out .= self::summary($snap);
+        $out .= self::legend();
+        foreach ($snap['areas'] as $area) {
+            $out .= $area['kind'] === 'tower' ? self::tower($area, $admin, $assets) : self::quarter($area, $admin, $assets);
+        }
+        if ($snap['areas'] === []) {
+            $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
+        }
+        $out .= '    <p class="homes-foot">Counted every minute. A Quarter lot shows its owner\'s name only where they show it on the lot\'s sign and their character has a public page, and its lot name when they gave it one. Apartments show only whether they are taken.'
+            . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to claim one.') . "</p>\n";
+        return $out . "  </div>\n</main>";
+    }
+
+    /** The figures on top: lots, apartments and all homes, then each quarter and tower. @param array<string, mixed> $snap */
+    public static function summary(array $snap): string
+    {
+        $lots = $snap['lots'];
+        $apts = $snap['apartments'];
+        $all = ['claimed' => $lots['claimed'] + $apts['claimed'], 'total' => $lots['total'] + $apts['total']];
+        $out = "    <section class=\"homes-summary\" aria-labelledby=\"homes-full\">\n      <h2 id=\"homes-full\">How full it is</h2>\n      <div class=\"homes-figures\">\n";
+        foreach ([['Quarter lots claimed', $lots], ['Apartments taken', $apts], ['Homes in all', $all]] as [$label, $n]) {
+            $out .= '        <div class="homes-figure"><p class="homes-figure-n">' . (int) $n['claimed'] . ' <span>of ' . (int) $n['total'] . '</span></p><p class="homes-figure-label">' . self::esc($label) . '</p>' . self::bar((int) $n['claimed'], (int) $n['total']) . "</div>\n";
+        }
+        $out .= "      </div>\n      <ul class=\"homes-places\">\n";
+        foreach ($snap['areas'] as $area) {
+            $out .= '        <li><a href="#' . self::esc($area['id']) . '">' . self::esc($area['name']) . '</a> <span class="homes-count">' . self::of($area) . '</span>' . self::bar((int) $area['claimed'], (int) $area['total']) . "</li>\n";
+        }
+        return $out . "      </ul>\n    </section>\n";
+    }
+
+    /** The key to the map. */
+    public static function legend(): string
+    {
+        return "    <ul class=\"homes-legend\" aria-label=\"Key\">\n"
+            . "      <li><span class=\"homes-key\" data-state=\"claimed\" aria-hidden=\"true\"></span>Claimed</li>\n"
+            . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale (free)</li>\n"
+            . "    </ul>\n";
+    }
+
+    /** A quarter: its blocks as strips of lots, each lot's boundary, number, house and who. @param array<string, mixed> $area */
+    public static function quarter(array $area, bool $admin, string $assets): string
+    {
+        $out = self::areaHead($area, $admin, 'lots claimed') . "      <div class=\"homes-map\">\n";
+        foreach ($area['parts'] as $part) {
+            $out .= '        <div class="homes-block">' . "\n"
+                . '          <h3 class="homes-block-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></h3>\n"
+                . '          <ol class="homes-strip" style="--lots: ' . count($part['lots']) . "\">\n";
+            foreach ($part['lots'] as $lot) {
+                $out .= self::lot($lot, $assets);
+            }
+            $out .= "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n";
+        }
+        return $out . "      </div>\n    </section>\n";
+    }
+
+    /** One lot of a strip. @param array<string, mixed> $lot */
+    public static function lot(array $lot, string $assets): string
+    {
+        $c = $lot['claim'];
+        $no = (int) $lot['lot'];
+        $sprite = $lot['sprite'] !== '' ? $assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp' : '';
+        if ($c === null) {
+            $img = $sprite === '' ? '' : '<img class="homes-house" src="' . self::esc($sprite) . '" alt="" loading="lazy" />';
+            return "            <li class=\"homes-lot\" data-state=\"free\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">For sale</span></li>\n";
+        }
+        $own = $c['look'] !== 'plain';
+        $src = $own ? $assets . self::OWN_HOUSE : $sprite;
+        $img = $src === '' ? '' : '<img class="homes-house' . ($own ? ' homes-house-own' : '') . '" src="' . self::esc($src) . '" alt="" loading="lazy" />';
+        $who = $c['name'] !== ''
+            ? ($c['slug'] !== '' ? '<a href="/players/' . self::esc(rawurlencode($c['slug'])) . '/">' . self::esc($c['name']) . '</a>' : self::esc($c['name']))
+            : 'Claimed';
+        $name = $c['lotName'] !== '' ? '<span class="homes-lot-name">' . self::esc($c['lotName']) . '</span>' : '';
+        $look = $own ? 'their own house' : "the lot's house";
+        return "            <li class=\"homes-lot\" data-state=\"claimed\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">{$who}</span>{$name}<span class=\"visually-hidden\">, {$look}</span></li>\n";
+    }
+
+    /** A tower: the building, top floor first, each floor's doors taken or free and "5 of 8". @param array<string, mixed> $area */
+    public static function tower(array $area, bool $admin, string $assets): string
+    {
+        $out = self::areaHead($area, $admin, 'apartments taken')
+            . "      <div class=\"homes-building\">\n        <div class=\"homes-roof\" aria-hidden=\"true\"></div>\n        <ol class=\"homes-floors\" reversed>\n";
+        foreach (array_reverse($area['parts']) as $part) {
+            $half = intdiv(count($part['lots']), 2);
+            $out .= '          <li class="homes-floor"' . ($part['claimed'] >= $part['total'] ? ' data-full=""' : '') . ">\n"
+                . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></p>\n"
+                . "            <ol class=\"homes-doors\">\n";
+            foreach ($part['lots'] as $i => $lot) {
+                $taken = $lot['claim'] !== null;
+                $out .= ($i === $half ? "              <li class=\"homes-lift\" aria-hidden=\"true\"></li>\n" : '')
+                    . '              <li class="homes-door" data-state="' . ($taken ? 'claimed' : 'free') . '"><img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span><span class="visually-hidden">, ' . ($taken ? 'taken' : 'free') . "</span></li>\n";
+            }
+            $out .= "            </ol>\n            " . self::bar((int) $part['claimed'], (int) $part['total']) . "\n          </li>\n";
+        }
+        return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">Lobby</p>\n      </div>\n    </section>\n";
+    }
+
+    /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
+    private static function areaHead(array $area, bool $admin, string $words): string
+    {
+        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : 'quarter') . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
+            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2><p class="homes-count">' . (int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words . '</p>';
+        if ($admin) {
+            $advice = HomesMap::advice($area);
+            $out .= '<p class="homes-advice"' . ($advice['hot'] ? ' data-hot=""' : '') . '><strong>' . HomesMap::percent((int) $area['claimed'], (int) $area['total']) . '% full.</strong> ' . self::esc($advice['text']) . '</p>';
+        }
+        return $out . "</div>\n";
+    }
+
+    /** The administrators' part: each area's share and note, claims a day, the towers still closed. @param array<string, mixed> $snap */
+    public static function adminPart(array $snap): string
+    {
+        $out = "    <section class=\"homes-admin\" aria-labelledby=\"homes-admin-h\">\n      <h2 id=\"homes-admin-h\">For administrators</h2>\n"
+            . '      <p class="homes-admin-intro">Only administrators see this part. An area is marked from ' . HomesMap::FULL_AT . '% full, with ' . HomesMap::FEW_LEFT . ' or fewer homes left, or when the last ' . HomesMap::PACE_DAYS . " days' pace would fill it within " . HomesMap::SOON_DAYS . " days.</p>\n"
+            . "      <ul class=\"homes-admin-areas\">\n";
+        foreach ($snap['areas'] as $area) {
+            $advice = HomesMap::advice($area);
+            $pct = HomesMap::percent((int) $area['claimed'], (int) $area['total']);
+            $out .= '        <li class="homes-admin-area"' . ($advice['hot'] ? ' data-hot=""' : '') . '><p class="homes-admin-name"><a href="#' . self::esc($area['id']) . '">' . self::esc($area['name']) . '</a> <strong>' . $pct . "%</strong></p>"
+                . self::bar((int) $area['claimed'], (int) $area['total'], $advice['hot'])
+                . '<p class="homes-admin-nums">' . self::of($area) . ' · ' . (int) $area['week'] . ' in the last ' . HomesMap::PACE_DAYS . ' days · ' . (int) $area['recent'] . ' in the last ' . HomesMap::DAYS . ' days</p>'
+                . '<p class="homes-admin-note">' . self::esc($advice['text']) . "</p></li>\n";
+        }
+        $out .= "      </ul>\n" . self::days($snap['days']);
+        if ($snap['unopened'] !== []) {
+            $closed = array_map(static fn (array $t): string => self::esc($t['name']) . ' (' . (int) $t['floors'] . ' ' . ((int) $t['floors'] === 1 ? 'floor' : 'floors') . ')', $snap['unopened']);
+            $out .= '      <p class="homes-admin-closed">Towers not reopened yet: ' . implode(', ', $closed) . ".</p>\n";
+        }
+        return $out . "      <p class=\"homes-admin-small\">Claims a day count the homes still held, by the day they were claimed: a home given up leaves no record.</p>\n    </section>\n";
+    }
+
+    /** Claims a day as bars, oldest first, with each day's words for screen readers. @param array<string, int> $days */
+    public static function days(array $days): string
+    {
+        $max = max(1, ...array_values($days ?: [0]));
+        $sum = array_sum($days);
+        $keys = array_keys($days);
+        $out = '      <h3 class="homes-days-h">Claims a day, last ' . count($days) . ' days <span class="homes-count">' . $sum . " in all</span></h3>\n      <ol class=\"homes-days\">\n";
+        foreach ($days as $day => $n) {
+            $label = gmdate('M j', (int) strtotime($day . ' 00:00:00 UTC'));
+            $out .= '        <li style="--h: ' . round(100 * $n / $max) . '%"' . ($n === 0 ? ' data-none=""' : '') . ' title="' . self::esc($label . ': ' . $n) . '"><span class="visually-hidden">' . self::esc($label) . ': ' . $n . ($n === 1 ? ' claim' : ' claims') . "</span></li>\n";
+        }
+        $first = $keys === [] ? '' : gmdate('M j', (int) strtotime($keys[0] . ' 00:00:00 UTC'));
+        $last = $keys === [] ? '' : gmdate('M j', (int) strtotime(end($keys) . ' 00:00:00 UTC'));
+        return $out . "      </ol>\n      <p class=\"homes-days-axis\" aria-hidden=\"true\"><span>" . self::esc($first) . '</span><span>' . self::esc($last) . "</span></p>\n";
+    }
+
+    /** "8 of 20". @param array<string, mixed> $area */
+    private static function of(array $area): string
+    {
+        return (int) $area['claimed'] . ' of ' . (int) $area['total'];
+    }
+
+    /** A bar of claimed over all, its words for screen readers. */
+    public static function bar(int $claimed, int $total, bool $hot = false): string
+    {
+        $pct = HomesMap::percent($claimed, $total);
+        return '<div class="homes-bar"' . ($hot ? ' data-hot=""' : '') . ' role="img" aria-label="' . $claimed . ' of ' . $total . ' claimed"><span style="width: ' . $pct . '%"></span></div>';
+    }
+
+    public static function esc(string $s): string
+    {
+        return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+    }
+}
