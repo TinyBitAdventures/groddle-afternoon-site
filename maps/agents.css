@@ -1,0 +1,24 @@
+/*
+ * The agents' readme page (/maps/agents/, src/MapsAgentsPage.php): long text with code, tables and
+ * lists. Colours come from restoration.css's tokens, so light and dark follow site/theme.js.
+ */
+.maps-agents-page main.band.maps-agents-doc { padding-top: 24px; }
+.maps-agents-raw { margin: 0 0 20px; font-size: 15px; color: var(--muted); }
+.maps-agents-raw a { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.maps-agents-text { max-width: 46em; font-size: 17px; line-height: 1.6; color: var(--fg); }
+.maps-agents-text h1 { margin: 0 0 16px; line-height: 1.2; }
+.maps-agents-text h2 { margin: 36px 0 12px; padding-top: 12px; border-top: 1px solid var(--border); line-height: 1.25; }
+.maps-agents-text h3, .maps-agents-text h4 { margin: 24px 0 8px; line-height: 1.3; }
+.maps-agents-text p, .maps-agents-text ul, .maps-agents-text ol, .maps-agents-text blockquote { margin: 0 0 14px; }
+.maps-agents-text ul, .maps-agents-text ol { padding-left: 1.4em; }
+.maps-agents-text li { margin: 0 0 4px; }
+.maps-agents-text a { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.maps-agents-text code { padding: 1px 5px; border-radius: 5px; background: var(--track); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; overflow-wrap: anywhere; }
+.maps-agents-text pre { margin: 0 0 16px; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); line-height: 1.45; }
+.maps-agents-text pre code { padding: 0; background: none; font-size: 14px; overflow-wrap: normal; white-space: pre; }
+.maps-agents-text blockquote { padding: 4px 0 4px 14px; border-left: 3px solid var(--border); color: var(--lead); }
+.maps-agents-text hr { margin: 28px 0; border: 0; border-top: 1px solid var(--border); }
+.maps-agents-table { margin: 0 0 16px; overflow-x: auto; }
+.maps-agents-table table { border-collapse: collapse; font-size: 15px; min-width: 100%; }
+.maps-agents-table th, .maps-agents-table td { padding: 6px 10px; border-bottom: 1px solid var(--row-line); text-align: left; vertical-align: top; }
+.maps-agents-table th { color: var(--muted); font-weight: 700; border-bottom-color: var(--border); }
