@@ -78,8 +78,17 @@ final readonly class LedgerBoxes
 
     public const SDB = 'bag_furniture_sdb';
 
-    /** classProps width (cols) x height (rows): bag_furniture_cabinet.js and its variants. */
-    public const CABINETS = ['bag_furniture_cabinet' => [4, 8], 'bag_furniture_smallcabinet' => [4, 4], 'bag_furniture_wallcabinet' => [3, 3], 'bag_furniture_largecabinet' => [2, 3]];
+    /**
+     * classProps width (cols) x height (rows): bag_furniture_cabinet.js and its variants, and (G683)
+     * the 2011 houses' cabinets, items/bag_cabinet_*.js (the same open and canContain; the game's
+     * js/old-house-storage.js, a key-holder may open them as bag_cabinet_base isOwner lets).
+     */
+    public const CABINETS = [
+        'bag_furniture_cabinet' => [4, 8], 'bag_furniture_smallcabinet' => [4, 4], 'bag_furniture_wallcabinet' => [3, 3], 'bag_furniture_largecabinet' => [2, 3],
+        'bag_cabinet_crap_2_3' => [2, 6], 'bag_cabinet_crap_3_3' => [3, 6], 'bag_cabinet_ok_2_3' => [2, 6], 'bag_cabinet_ok_3_3' => [3, 6], 'bag_cabinet_ok_3_4' => [3, 8],
+        'bag_cabinet_ok_4_4' => [4, 8], 'bag_cabinet_nice_3_4' => [3, 8], 'bag_cabinet_nice_4_4' => [4, 8], 'bag_cabinet_fancy_4_4' => [4, 8], 'bag_cabinet_alakol_4_4' => [4, 8],
+        'bag_cabinet_bottletree_3_3' => [3, 6], 'bag_cabinet_heights_3_3' => [3, 6], 'bag_cabinet_treehouse_3_3' => [3, 6], 'bag_cabinet_barrel' => [2, 3],
+    ];
 
     /** set_selling_price input_max_chars 7. */
     public const PRICE_MAX = 9999999;
