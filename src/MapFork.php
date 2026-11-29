@@ -16,6 +16,7 @@ namespace Groddle\Minn;
  *   the map) and a sky when it had none;
  * - no signposts: every arm of a shipped street leads out of the map, which a player's map may not
  *   do, and a post with no arm is not drawn (js/zone-streets.js withoutZoneConnects drops it too);
+ *   the field stays as an empty list, because the zone schema requires it (the validator's SCH-001);
  * - every deco numbered d_1..d_n in layer order, its library art's provenance from
  *   assets/content/deco-catalog.json (DECO_TWINS for the few that name another), and its stats;
  * - its population from assets/content/street-ecology.json, kept to the schema's classes.
@@ -86,6 +87,7 @@ final class MapFork
         foreach (self::DROPS as $f) {
             unset($street->{$f});
         }
+        $street->signposts = [];
         $tsid = self::tsid();
         $label = mb_substr($title, 0, 48);
         $street->source = "groddle-builder {$zoneId} (fork of {$from})";
