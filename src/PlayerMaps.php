@@ -113,12 +113,14 @@ use Minn\RestError;
  *                                         artPieces/artMB, and the owner's maxDrafts; all or nothing.
  *                                         share: true shares it with testers at once.
  *                                         201 {id, rev, title, owner:{id, name}, shared, art:[{name, sha256, kept}]}
- *                                         400 maps_import_bad {field}; 404 maps_import_owner;
- *                                         403 maps_op_not_allowed {op, reason, street?}; 422
- *                                         builder_invalid {findings}; 422 builder_asset_refused
- *                                         {art: index, report}; 409 builder_asset_name_taken {name};
- *                                         413 maps_art_quota; 429 maps_quota. A key needs drafts:write
- *                                         and assets:write (403 builder_key_scope)
+ *                                         400 maps_import_bad {field}; 400 maps_bad_title; 404
+ *                                         maps_import_owner; 404 maps_disabled; 403 maps_op_not_allowed
+ *                                         {op: where (edits, assets/<name>, streets/<n>, sprite <name>),
+ *                                         reason}; 422 builder_invalid {op, reason} or {findings} (the
+ *                                         limits); 422 builder_asset_refused {art: index, report}; 409
+ *                                         builder_asset_name_taken {name}; 409 maps_art_removed; 413
+ *                                         maps_art_quota; 429 maps_quota. A key needs drafts:write and
+ *                                         assets:write (403 builder_key_scope)
  *   GET  admin/builder/assets?origin=player   every player upload with its owner {id, name}, draft and
  *                                         removed (AdminBuilderAssets)
  *   DELETE admin/builder/assets/{name}    a player upload removed: its files are emptied and it is
@@ -149,10 +151,20 @@ final readonly class PlayerMaps
     public const HUB_ID = '899';
     public const MAX_DRAFTS = 5;
     public const TITLE_MAX = 48;
+    /** Uploads a player may send in a minute (their own art). */
+    public const ART_PER_MINUTE = 10;
+    /** The most maps maps/shared lists. */
+    public const MAX_SHARED = 200;
+    /** The page route the map's own art is served from (MapsArt): /maps-art/<draft id>/<sha256>. */
+    public const ART_PATH = '/maps-art/';
+    /** A body with two files of 8 MB as base64, and the words around them (AdminBuilderAssets' size). */
+    private const MAX_ART_BODY = 23_000_000;
+    /** The upload form's tick, word for word (the game shows it; cc0: true says it was ticked). */
+    public const CC0_TICK = 'I made this art, or it is already CC0, and I dedicate it to the public domain (CC0).';
     public const OP_REFUSED = [
         'hub' => 'A map keeps its own hub: hubs and hub maps are not changed in the map maker.',
         'edit' => 'A map cannot add ways in on the world\'s streets.',
-        'new_art' => 'Maps use Tiny Speck\'s art library only.',
+        'new_art' => 'Maps use Tiny Speck\'s art library and art you uploaded into this map.',
         'connect_out' => 'A signpost in a map leads only to the map\'s own streets.',
         'title' => 'Give the map a title of up to 48 characters, with no rude words.',
     ];
@@ -198,18 +210,95 @@ final readonly class PlayerMaps
         if ($user === null) {
             return ['signed_out', 0];
         }
-        $id = $user->id;
-        if (!in_array($id, self::testers($minn), true)) {
-            return ['not_allowed', $id];
+        return [self::allowedUser($minn, $user->id), $user->id];
+    }
+
+    /**
+     * The gate for one user, signed in or not (a shared map's owner is judged by it too):
+     * 'not_allowed' (phase A: not a tester), 'not_player' (no character), 'suspended' or 'allowed'.
+     */
+    public static function allowedUser(Seams $minn, int $id): string
+    {
+        if ($id <= 0 || !in_array($id, self::testers($minn), true)) {
+            return 'not_allowed';
         }
         $db = $minn->db;
         if ($db->value('SELECT 1 FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$id]) === null && !Capabilities::fromDb($db)->can($id, 'manage_options')) {
-            return ['not_player', $id];
+            return 'not_player';
         }
         if (AdminConsole::banned($db, $id) !== null) {
-            return ['suspended', $id];
+            return 'suspended';
         }
-        return ['allowed', $id];
+        return 'allowed';
+    }
+
+    /**
+     * A player's art name as kept: gz_u<owner>_ and their own name (lowercase words joined by _),
+     * from the bare name or one already carrying their own prefix; null when it is not one.
+     */
+    public static function artName(int $owner, mixed $name): ?string
+    {
+        if (!is_string($name) || $owner <= 0) {
+            return null;
+        }
+        $prefix = 'gz_u' . $owner . '_';
+        $bare = str_starts_with($name, $prefix) ? substr($name, strlen($prefix)) : $name;
+        if (preg_match('/^[a-z0-9]+(?:_[a-z0-9]+)*$/', $bare) !== 1 || strlen($prefix . $bare) > BuilderIntake::NAME_MAX) {
+            return null;
+        }
+        return $prefix . $bare;
+    }
+
+    /**
+     * One piece of a player's art through BuilderIntake, exactly as the admin builder's intake: the
+     * name made theirs (artName), the maker their character name, the licence a CC0 1.0 dedication;
+     * the kept row is then origin player, licence CC0-1.0. $item: name, file2, file3?, tool?,
+     * prompt?, inputs?, role?. Null when the name is not one (maps_art_bad_name is the caller's).
+     *
+     * @param array<string, mixed> $item
+     * @return array{ok: bool, report: array<string, mixed>, file2: ?string, file3: ?string, asset: ?array<string, mixed>}|null
+     */
+    public static function intakeArt(array $item, int $owner, string $author, string $root): ?array
+    {
+        $name = self::artName($owner, $item['name'] ?? null);
+        if ($name === null) {
+            return null;
+        }
+        $in = ['name' => $name, 'licence' => 'own-work-CC0', 'author' => $author, 'file2' => $item['file2'] ?? null];
+        foreach (['file3', 'tool', 'prompt', 'inputs', 'role'] as $k) {
+            if (array_key_exists($k, $item)) {
+                $in[$k] = $item[$k];
+            }
+        }
+        $done = BuilderIntake::intake($in, ['library' => AdminBuilderAssets::library($root), 'palette' => AdminBuilderAssets::palette($root)]);
+        if ($done['ok'] && is_array($done['asset'])) {
+            $done['asset'] = ['origin' => BuilderAssets::PLAYER, 'licence' => 'CC0-1.0'] + $done['asset'];
+            $done['report']['licence'] = 'CC0-1.0';
+        }
+        return $done;
+    }
+
+    /** The intake report's first refusal, in its words. @param array<string, mixed> $report */
+    public static function firstRefusal(array $report): string
+    {
+        foreach ($report['findings'] ?? [] as $f) {
+            if (($f['severity'] ?? '') === 'refuse') {
+                return (string) $f['message'];
+            }
+        }
+        return 'That art was not taken.';
+    }
+
+    /** The URL a map's own art is served at (MapsArt). */
+    public static function artUrl(string $draft, string $sha): string
+    {
+        return self::ART_PATH . $draft . '/' . $sha;
+    }
+
+    /** The character name the game shows for a user (Characters::namesOf), or ''. */
+    public static function nameOf(Seams $minn, int $id): string
+    {
+        return (new Characters($minn->db))->namesOf([$id])[$id] ?? '';
     }
 
     /** A title's refusal reason, or null when it may be a map's title. */
@@ -333,10 +422,11 @@ final readonly class PlayerMaps
             return $wait;
         }
         $note = is_object($body) && is_string($body->note ?? null) ? mb_substr(trim($body->note), 0, 200) : '';
-        $done = $this->store()->write($id, $ifMatch, static function (\stdClass $zone) use ($ops): array {
+        $own = (new BuilderAssets($this->minn->db))->ownedNames($id, $user);
+        $done = $this->store()->write($id, $ifMatch, static function (\stdClass $zone) use ($ops, $own): array {
             $changed = [];
             foreach ($ops as $i => $op) {
-                $why = self::allow($zone, $op);
+                $why = self::allow($zone, $op, $own);
                 if ($why !== null) {
                     throw new RestError('maps_op_not_allowed', self::OP_REFUSED[$why], 403, ['op' => $i, 'reason' => $why]);
                 }
@@ -372,31 +462,180 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/play', policy: new Policy(Access::Public))]
     public function play(Request $request, string $id): Response
     {
-        $row = $this->own($this->gate(), $id);
-        return self::fresh(Response::json(self::bundle($row['zone'], $row['basedOn'])));
+        $user = $this->gate();
+        $row = $this->playable($user, $id);
+        $art = self::artFor($row['zone'], $id, (new BuilderAssets($this->minn->db))->ownedNames($id, $row['owner']));
+        $extra = ['shared' => $row['shared'], 'mine' => $row['owner'] === $user, 'author' => ['id' => $row['owner'], 'name' => self::nameOf($this->minn, $row['owner'])]];
+        return self::fresh(Response::json(self::bundle($row['zone'], $row['basedOn'], $art, $extra)));
     }
 
     /**
-     * The owner's play bundle: AdminBuilder::bundle's shape with no new art and no edits (a map
-     * never has either), and the street it was based on.
+     * The play bundle: AdminBuilder::bundle's shape with no edits (a map never has any), the map's
+     * own art ($art: name => {sha256, url}, artFor), and the street it was based on; $extra adds to
+     * draft (shared, mine, author).
      *
      * @param array{tsid: string, name: string, street: string}|null $basedOn
+     * @param array<string, array{sha256: string, url: string}> $art
+     * @param array<string, mixed> $extra
      * @return array<string, mixed>
      */
-    public static function bundle(\stdClass $zone, ?array $basedOn): array
+    public static function bundle(\stdClass $zone, ?array $basedOn, array $art = [], array $extra = []): array
     {
         $b = AdminBuilder::bundle($zone);
         $b['draft']['basedOn'] = $basedOn === null ? null : ['tsid' => $basedOn['tsid'], 'name' => $basedOn['name']];
+        $b['draft'] += $extra;
         $b['edits'] = [];
-        $b['art'] = new \stdClass();
+        $b['art'] = (object) $art;
         return $b;
+    }
+
+    /**
+     * PURE: the map's own art for the play bundle: every gz_ row of origin player the zone names
+     * whose upload is still kept for this map ($live, BuilderAssets::ownedNames; a removed one is
+     * left out, so the game draws its fallback).
+     *
+     * @param array<string, bool> $live
+     * @return array<string, array{sha256: string, url: string}>
+     */
+    public static function artFor(\stdClass $zone, string $draft, array $live): array
+    {
+        $out = [];
+        $assets = $zone->assets ?? null;
+        foreach ($assets instanceof \stdClass ? get_object_vars($assets) : [] as $name => $row) {
+            $name = (string) $name;
+            if (isset($live[$name]) && $row instanceof \stdClass && ($row->origin ?? null) === BuilderAssets::PLAYER && is_string($row->sha256 ?? null) && preg_match('/^[0-9a-f]{64}$/', $row->sha256) === 1) {
+                $out[$name] = ['sha256' => $row->sha256, 'url' => self::artUrl($draft, $row->sha256)];
+            }
+        }
+        return $out;
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/art', policy: new Policy(Access::Public))]
+    public function upload(Request $request, string $id): Response
+    {
+        $user = $this->gate();
+        $this->own($user, $id);
+        if (strlen($request->body) > self::MAX_ART_BODY) {
+            throw new RestError('builder_too_large', 'Send at most 8 MB a file.', 413);
+        }
+        $body = json_decode($request->body, true, 16);
+        if (!is_array($body) || array_is_list($body)) {
+            throw new RestError('builder_bad_asset', 'Send the art as a JSON object: {name, file2, cc0, ...}.', 400);
+        }
+        if (($body['cc0'] ?? null) !== true) {
+            throw new RestError('maps_art_cc0', 'Tick the box to share your art as CC0: ' . self::CC0_TICK, 400);
+        }
+        $name = self::artName($user, $body['name'] ?? null);
+        if ($name === null) {
+            throw new RestError('maps_art_bad_name', 'Name your art in lowercase words joined by _ (mossy_stump).', 400);
+        }
+        if (($wait = $this->artRateWait($user)) !== null) {
+            return $wait;
+        }
+        $assets = new BuilderAssets($this->minn->db);
+        $existing = $assets->find($name);
+        $again = $existing !== null && $existing['draft'] === $id && $existing['origin'] === BuilderAssets::PLAYER;
+        $limits = BuilderOps::PLAYER_LIMITS;
+        $usage = $assets->usage($id);
+        if (!$again && $usage['pieces'] >= $limits['artPieces']) {
+            throw self::quotaRefusal($usage);
+        }
+        $done = self::intakeArt(['name' => $name] + $body, $user, self::nameOf($this->minn, $user), StaticRoot::fromSite($this->minn)->dir) ?? throw new RestError('maps_art_bad_name', 'Name your art in lowercase words joined by _ (mossy_stump).', 400);
+        if (!$done['ok']) {
+            throw new RestError('builder_asset_refused', self::firstRefusal($done['report']), 422, ['report' => $done['report']]);
+        }
+        $size = strlen((string) $done['file2']) + strlen((string) ($done['file3'] ?? ''));
+        if (!$again && $usage['bytes'] + $size > $limits['artMB'] * 1048576) {
+            throw self::quotaRefusal($usage);
+        }
+        [$asset, $new] = $assets->keepPlayer($id, $user, $done, (string) $user);
+        return Response::json(['report' => $done['report'], 'asset' => $asset, 'op' => ['op' => 'asset.set', 'name' => $name, 'asset' => $asset], 'kept' => $new, 'name' => $name, 'usage' => $assets->usage($id)], $new ? 201 : 200)->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/art', policy: new Policy(Access::Public))]
+    public function art(Request $request, string $id): Response
+    {
+        $user = $this->gate();
+        $row = $this->own($user, $id);
+        $assets = new BuilderAssets($this->minn->db);
+        $named = $row['zone']->assets ?? null;
+        $prefix = 'gz_u' . $user . '_';
+        $out = [];
+        foreach ($assets->forDraft($id) as $a) {
+            if (!in_array($a['origin'], [BuilderAssets::PLAYER, BuilderAssets::REMOVED], true) || $a['owner'] !== $user) {
+                continue;
+            }
+            $sha = (string) ($a['asset']['sha256'] ?? '');
+            $removed = $a['origin'] === BuilderAssets::REMOVED;
+            $out[] = [
+                'name' => $a['name'],
+                'label' => str_starts_with($a['name'], $prefix) ? substr($a['name'], strlen($prefix)) : $a['name'],
+                'sha256' => $sha,
+                'w' => $a['w'],
+                'h' => $a['h'],
+                'bytes' => $a['bytes'],
+                'url' => $removed ? null : self::artUrl($id, $sha),
+                'placed' => $named instanceof \stdClass && property_exists($named, $a['name']),
+                'removed' => $removed,
+                'createdAt' => $a['createdAt'],
+            ];
+        }
+        $limits = BuilderOps::PLAYER_LIMITS;
+        return self::fresh(Response::json(['art' => $out, 'usage' => $assets->usage($id), 'artPieces' => $limits['artPieces'], 'artMB' => $limits['artMB']]));
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/share', policy: new Policy(Access::Public))]
+    public function share(Request $request, string $id): Response
+    {
+        $this->own($this->gate(), $id);
+        $at = $this->store()->share($id, true);
+        return self::fresh(Response::json(['id' => $id, 'shared' => $at !== null, 'sharedAt' => $at]));
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/unshare', policy: new Policy(Access::Public))]
+    public function unshare(Request $request, string $id): Response
+    {
+        $this->own($this->gate(), $id);
+        $this->store()->share($id, false);
+        return self::fresh(Response::json(['id' => $id, 'shared' => false, 'sharedAt' => null]));
+    }
+
+    #[Route(Method::Get, self::BASE . '/shared', policy: new Policy(Access::Public))]
+    public function shared(Request $request): Response
+    {
+        $this->gate();
+        $rows = $this->store()->sharedMaps(self::MAX_SHARED);
+        $owners = [];
+        foreach ($rows as $r) {
+            $owners[$r['owner']] ??= self::allowedUser($this->minn, $r['owner']) === 'allowed';
+        }
+        $names = (new Characters($this->minn->db))->namesOf(array_keys(array_filter($owners)));
+        $out = [];
+        foreach ($rows as $r) {
+            if (!$owners[$r['owner']]) {
+                continue;
+            }
+            $out[] = [
+                'id' => $r['id'],
+                'title' => $r['title'],
+                'author' => ['id' => $r['owner'], 'name' => $names[$r['owner']] ?? ''],
+                'basedOn' => $r['basedOn'] === null ? null : ['tsid' => $r['basedOn']['tsid'], 'name' => $r['basedOn']['name']],
+                'streets' => $r['streets'],
+                'updatedAt' => $r['updatedAt'],
+            ];
+        }
+        return self::fresh(Response::json(['maps' => $out]));
     }
 
     /**
      * Why an op may not run on a player's map (an OP_REFUSED key), or null. Checked against the
      * zone as the batch has made it so far, before the op runs; BuilderOps then judges its shape.
+     * $own: the art its owner uploaded into this map and may place (BuilderAssets::ownedNames,
+     * name => true); every other gz_ name is new art.
+     *
+     * @param array<string, bool> $own
      */
-    public static function allow(\stdClass $zone, mixed $op): ?string
+    public static function allow(\stdClass $zone, mixed $op, array $own = []): ?string
     {
         if (!$op instanceof \stdClass || !is_string($op->op ?? null)) {
             return null;
@@ -412,16 +651,20 @@ final readonly class PlayerMaps
             case 'asset.set':
                 $name = is_string($op->name ?? null) ? $op->name : '';
                 $asset = $op->asset ?? null;
-                if (str_starts_with($name, 'gz_') || ($asset !== null && (!$asset instanceof \stdClass || ($asset->origin ?? null) !== 'tinyspeck-cc0'))) {
+                if (str_starts_with($name, 'gz_')) {
+                    // Their own upload into this map, or taking its row away; its provenance is BuilderAssets::checkZone's.
+                    return isset($own[$name]) && ($asset === null || ($asset instanceof \stdClass && ($asset->origin ?? null) === BuilderAssets::PLAYER)) ? null : 'new_art';
+                }
+                if ($asset !== null && (!$asset instanceof \stdClass || ($asset->origin ?? null) !== 'tinyspeck-cc0')) {
                     return 'new_art';
                 }
                 return null;
             case 'zone.set':
                 return property_exists($set, 'title') && self::titleRefused($set->title) !== null ? 'title' : null;
             case 'deco.add':
-                return self::newArt(($op->deco ?? null) instanceof \stdClass ? ($op->deco->sprite ?? null) : null) ? 'new_art' : null;
+                return self::newArt(($op->deco ?? null) instanceof \stdClass ? ($op->deco->sprite ?? null) : null, $own) ? 'new_art' : null;
             case 'deco.set':
-                return self::newArt($set->sprite ?? null) ? 'new_art' : null;
+                return self::newArt($set->sprite ?? null, $own) ? 'new_art' : null;
             case 'street.set':
                 return property_exists($set, 'hubId') && $set->hubId !== self::HUB_ID ? 'hub' : null;
             case 'street.add':
@@ -435,7 +678,7 @@ final readonly class PlayerMaps
                 }
                 foreach (is_array($s->layers ?? null) ? $s->layers : [] as $layer) {
                     foreach ($layer instanceof \stdClass && is_array($layer->decos ?? null) ? $layer->decos : [] as $d) {
-                        if ($d instanceof \stdClass && self::newArt($d->sprite ?? null)) {
+                        if ($d instanceof \stdClass && self::newArt($d->sprite ?? null, $own)) {
                             return 'new_art';
                         }
                     }
@@ -462,9 +705,10 @@ final readonly class PlayerMaps
         }
     }
 
-    private static function newArt(mixed $sprite): bool
+    /** Whether a sprite is new art the map may not use: a gz_ name that is not its owner's upload into it. @param array<string, bool> $own */
+    private static function newArt(mixed $sprite, array $own = []): bool
     {
-        return is_string($sprite) && str_starts_with($sprite, 'gz_');
+        return is_string($sprite) && str_starts_with($sprite, 'gz_') && !isset($own[$sprite]);
     }
 
     /** @return list<string> */
@@ -519,7 +763,42 @@ final readonly class PlayerMaps
         }
     }
 
-    /** The caller's own draft, not archived; anything else is 404. @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, zone: \stdClass} */
+    /**
+     * A map the caller may play: their own, or a shared one whose owner the gate allows; not
+     * archived. Anything else is 404 (the same answer as a map that is not there).
+     *
+     * @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, shared: bool, zone: \stdClass}
+     */
+    private function playable(int $user, string $id): array
+    {
+        $row = $this->store()->find($id);
+        if ($row === null || $row['state'] === 'archived' || $row['owner'] <= 0 || ($row['owner'] !== $user && (!$row['shared'] || self::allowedUser($this->minn, $row['owner']) !== 'allowed'))) {
+            throw new RestError('maps_not_found', 'You have no map with that id.', 404);
+        }
+        return $row;
+    }
+
+    /** The art quota's refusal. @param array{pieces: int, bytes: int} $usage */
+    public static function quotaRefusal(array $usage): RestError
+    {
+        $l = BuilderOps::PLAYER_LIMITS;
+        return new RestError('maps_art_quota', 'A map holds at most ' . $l['artPieces'] . ' pieces of your own art and ' . $l['artMB'] . ' MB of it.', 413, ['usage' => $usage, 'artPieces' => $l['artPieces'], 'artMB' => $l['artMB']]);
+    }
+
+    /** A 429 when the caller has sent ART_PER_MINUTE uploads in the last minute, else null. */
+    private function artRateWait(int $user, ?int $now = null): ?Response
+    {
+        $now ??= time();
+        $db = $this->minn->db;
+        $r = $db->row('SELECT COUNT(*) AS n, MIN(created_at) AS first FROM ' . $db->table(BuilderAssets::TABLE) . ' WHERE owner_id = ? AND created_at >= ?', [$user, gmdate('Y-m-d H:i:s', $now - 60)]);
+        if ((int) ($r['n'] ?? 0) < self::ART_PER_MINUTE) {
+            return null;
+        }
+        $wait = max(1, 61 - ($now - (int) strtotime(((string) ($r['first'] ?? '')) . ' UTC')));
+        return BuilderAuth::refusal(new RestError('maps_rate', 'That is a lot of art at once. Try again in a moment.', 429, ['retryAfter' => $wait]));
+    }
+
+    /** The caller's own draft, not archived; anything else is 404. @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, shared: bool, zone: \stdClass} */
     private function own(int $user, string $id): array
     {
         $row = $this->store()->find($id);

@@ -21,12 +21,24 @@ use Minn\RestError;
  * Provenance is set at intake and is not an edit: BuilderStore::write calls checkZone, so a draft's
  * assets{} row for new art must be the stored row exactly (an op cannot make up a licence, a maker
  * or a sha256).
+ *
+ * A player's own art (community maps A+, PlayerMaps: origin "player", owner_id the uploader, one
+ * map's, named gz_u<owner>_<name>) is kept the same way (keepPlayer), with one difference: the same
+ * picture may already be kept under another name (an administrator's draft it was exported from,
+ * or another player's upload), so a player row's sha256 column is then a key made from its name and
+ * the picture's hash (playerKey), and the picture's own hash stays in its meta (the zone's row).
+ * Player art is found by name, never by that column. A moderator's removal (remove) empties a
+ * player row's files and marks its origin "removed": the name and the picture stay taken.
  */
 final class BuilderAssets
 {
     public const TABLE = 'groddle_builder_assets';
     /** New art a draft may bring in (spec 12). */
     public const PER_DRAFT = 200;
+    /** A player's upload; and one a moderator removed (its files emptied, its name and picture kept taken). */
+    public const PLAYER = 'player';
+    public const REMOVED = 'removed';
+    private const COLUMNS = 'name, sha256, draft_id, origin, licence, meta, width, height, bytes, LENGTH(file3) AS bytes3, report, created_by, created_at, owner_id';
 
     public function __construct(private Db $db)
     {
@@ -77,6 +89,109 @@ final class BuilderAssets
         });
     }
 
+    /**
+     * Keep a player's upload into their own map (PlayerMaps, AdminMapImport). $done is intake's
+     * answer with its asset already made the player's row (origin player, licence CC0-1.0). Returns
+     * [row, kept now?]: the row already kept when this map holds this name with this picture.
+     * Quotas are the caller's (usage()).
+     *
+     * @param array{report: array<string, mixed>, file2: string, file3: ?string, asset: array<string, mixed>} $done
+     * @return array{0: array<string, mixed>, 1: bool}
+     */
+    public function keepPlayer(string $draft, int $owner, array $done, string $author, ?int $now = null): array
+    {
+        $t = $this->db->table(self::TABLE);
+        $asset = $done['asset'];
+        $name = (string) $done['report']['name'];
+        $sha = (string) $asset['sha256'];
+        return $this->db->transaction(function () use ($t, $draft, $owner, $done, $asset, $name, $sha, $author, $now): array {
+            $same = $this->db->row("SELECT name, draft_id, origin, owner_id, meta FROM {$t} WHERE name = ? FOR UPDATE", [$name]);
+            if ($same !== null) {
+                $meta = json_decode((string) $same['meta'], true);
+                if ($same['origin'] === self::PLAYER && $same['draft_id'] === $draft && (int) $same['owner_id'] === $owner && is_array($meta) && ($meta['sha256'] ?? null) === $sha) {
+                    return [$meta, false];
+                }
+                throw new RestError('builder_asset_name_taken', "{$name} is already another picture. Pick a new name.", 409, ['name' => $name]);
+            }
+            if ($this->removedPicture($sha)) {
+                throw new RestError('maps_art_removed', 'That picture was removed by a moderator and cannot be used.', 409);
+            }
+            $taken = $this->db->value("SELECT 1 FROM {$t} WHERE sha256 = ?", [$sha]) !== null;
+            $key = $taken ? self::playerKey($name, $sha) : $sha;
+            $kept = $done['report']['kept'] ?? [];
+            $this->db->execute(
+                "INSERT INTO {$t} (name, sha256, draft_id, origin, licence, meta, file2, file3, width, height, bytes, report, created_by, created_at, owner_id) VALUES (?, ?, ?, ?, ?, ?, FROM_BASE64(?), " . ($done['file3'] !== null ? 'FROM_BASE64(?)' : 'NULL') . ', ?, ?, ?, ?, ?, ?, ?)',
+                array_merge(
+                    [$name, $key, $draft, self::PLAYER, (string) $asset['licence'], self::json($asset), base64_encode($done['file2'])],
+                    $done['file3'] !== null ? [base64_encode($done['file3'])] : [],
+                    [(int) ($kept['w'] ?? 0), (int) ($kept['h'] ?? 0), strlen($done['file2']), self::json($done['report']), $author, gmdate('Y-m-d H:i:s', $now ?? time()), $owner]
+                )
+            );
+            if ($this->db->refused()) {
+                throw new RestError('builder_store_failed', 'The art could not be kept.', 500);
+            }
+            return [$asset, true];
+        });
+    }
+
+    /** PURE: a player row's sha256 column when the picture's own hash is already another row's. */
+    public static function playerKey(string $name, string $sha): string
+    {
+        return hash('sha256', 'player:' . $name . ':' . $sha);
+    }
+
+    /** Whether a moderator removed this picture (by its own hash, under any name). */
+    public function removedPicture(string $sha): bool
+    {
+        $t = $this->db->table(self::TABLE);
+        return $this->db->value("SELECT 1 FROM {$t} WHERE origin = ? AND (sha256 = ? OR meta LIKE ?) LIMIT 1", [self::REMOVED, $sha, '%"sha256":"' . $sha . '"%']) !== null;
+    }
+
+    /** A map's own uploads that count: how many and their kept bytes (2x and 3x). @return array{pieces: int, bytes: int} */
+    public function usage(string $draft): array
+    {
+        $r = $this->db->row('SELECT COUNT(*) AS n, COALESCE(SUM(bytes + COALESCE(LENGTH(file3), 0)), 0) AS b FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? AND origin = ?', [$draft, self::PLAYER]);
+        return ['pieces' => (int) ($r['n'] ?? 0), 'bytes' => (int) ($r['b'] ?? 0)];
+    }
+
+    /** The names of a map's own uploads by its owner that may be placed (not removed), as name => true. @return array<string, bool> */
+    public function ownedNames(string $draft, int $owner): array
+    {
+        $rows = $this->db->rows('SELECT name FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? AND owner_id = ? AND origin = ?', [$draft, $owner, self::PLAYER]);
+        return array_fill_keys(array_map(static fn (array $r): string => (string) $r['name'], $rows), true);
+    }
+
+    /** Every player upload (no bytes), removed ones too, newest first. @return list<array<string, mixed>> */
+    public function players(int $limit = 500): array
+    {
+        $rows = $this->db->rows('SELECT ' . self::COLUMNS . ' FROM ' . $this->db->table(self::TABLE) . ' WHERE origin IN (?) ORDER BY created_at DESC, name LIMIT ' . max(1, min(2000, $limit)), [[self::PLAYER, self::REMOVED]]);
+        return array_map(self::shape(...), $rows);
+    }
+
+    /** A player row's kept bytes by name (2x, or 3x), or null; never a removed row's. */
+    public function playerFile(string $name, bool $three = false): ?string
+    {
+        $bytes = $this->db->value('SELECT ' . ($three ? 'file3' : 'file2') . ' FROM ' . $this->db->table(self::TABLE) . ' WHERE name = ? AND origin = ?', [$name, self::PLAYER]);
+        return is_string($bytes) && $bytes !== '' ? $bytes : null;
+    }
+
+    /**
+     * A moderator's removal of a player upload: its files emptied, origin "removed" (the map's asset
+     * row still matches its meta, so the owner's saves go on; the play bundle leaves it out).
+     * Returns the row as it was, or null when there is no player upload by that name.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function remove(string $name): ?array
+    {
+        $row = $this->find($name);
+        if ($row === null || $row['origin'] !== self::PLAYER) {
+            return null;
+        }
+        $this->db->execute('UPDATE ' . $this->db->table(self::TABLE) . " SET origin = ?, file2 = '', file3 = NULL, bytes = 0 WHERE name = ? AND origin = ?", [self::REMOVED, $name, self::PLAYER]);
+        return $row;
+    }
+
     /** A kept asset's zone row (the provenance), by name, or null. @return array<string, mixed>|null */
     public function meta(string $name): ?array
     {
@@ -89,14 +204,14 @@ final class BuilderAssets
     public function find(string $key): ?array
     {
         $col = preg_match('/^[0-9a-f]{64}$/', $key) === 1 ? 'sha256' : 'name';
-        $r = $this->db->row('SELECT name, sha256, draft_id, origin, licence, meta, width, height, bytes, LENGTH(file3) AS bytes3, report, created_by, created_at FROM ' . $this->db->table(self::TABLE) . " WHERE {$col} = ?", [$key]);
+        $r = $this->db->row('SELECT ' . self::COLUMNS . ' FROM ' . $this->db->table(self::TABLE) . " WHERE {$col} = ?", [$key]);
         return $r === null ? null : self::shape($r);
     }
 
     /** A draft's new art (no bytes), newest first. @return list<array<string, mixed>> */
     public function forDraft(string $draft): array
     {
-        $rows = $this->db->rows('SELECT name, sha256, draft_id, origin, licence, meta, width, height, bytes, LENGTH(file3) AS bytes3, report, created_by, created_at FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? ORDER BY created_at DESC, name', [$draft]);
+        $rows = $this->db->rows('SELECT ' . self::COLUMNS . ' FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? ORDER BY created_at DESC, name', [$draft]);
         return array_map(self::shape(...), $rows);
     }
 
@@ -108,7 +223,7 @@ final class BuilderAssets
     }
 
     /**
-     * Problems with a zone's new-art rows: each origin "new" row must be a kept asset's row exactly.
+     * Problems with a zone's new-art rows: each origin "new" or "player" row must be a kept asset's row exactly.
      * @return list<string>
      */
     public function checkZone(\stdClass $zone): array
@@ -119,7 +234,7 @@ final class BuilderAssets
         }
         $rows = [];
         foreach (get_object_vars($assets) as $name => $row) {
-            if ($row instanceof \stdClass && ($row->origin ?? null) === 'new') {
+            if ($row instanceof \stdClass && in_array($row->origin ?? null, ['new', self::PLAYER], true)) {
                 $rows[(string) $name] = $row;
             }
         }
@@ -148,7 +263,9 @@ final class BuilderAssets
             'name' => (string) $r['name'],
             'sha256' => (string) $r['sha256'],
             'draft' => (string) $r['draft_id'],
+            'origin' => (string) $r['origin'],
             'licence' => (string) $r['licence'],
+            'owner' => (int) ($r['owner_id'] ?? 0),
             'asset' => json_decode((string) $r['meta'], true),
             'w' => (int) $r['width'],
             'h' => (int) $r['height'],

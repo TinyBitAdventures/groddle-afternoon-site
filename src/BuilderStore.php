@@ -23,7 +23,8 @@ use Minn\RestError;
  * drafts keep owner 0, and list() shows only theirs unless asked for all. A player's draft is held
  * to BuilderOps::PLAYER_LIMITS, keeps its newest PLAYER_REVISIONS_KEPT revs and the first of each day
  * after those, carries based_on (the shipped street it was forked from, JSON {tsid, name, street}),
- * and makes no line in the administrators' log.
+ * and makes no line in the administrators' log. Its owner may share it with the other testers
+ * (shared_at, community maps A+: share(), sharedMaps()); archiving unshares.
  */
 final class BuilderStore
 {
@@ -48,14 +49,39 @@ final class BuilderStore
     public function list(bool $all = false): array
     {
         $t = $this->db->table(self::DRAFTS);
-        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, updated_by, updated_at, created_at FROM {$t}" . ($all ? '' : " WHERE state <> 'archived' AND owner_id = 0") . ' ORDER BY updated_at DESC, id'));
+        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at FROM {$t}" . ($all ? '' : " WHERE state <> 'archived' AND owner_id = 0") . ' ORDER BY updated_at DESC, id'));
     }
 
     /** A player's own maps that are not archived, newest first. @return list<array<string, mixed>> */
     public function owned(int $owner): array
     {
         $t = $this->db->table(self::DRAFTS);
-        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, updated_by, updated_at, created_at FROM {$t} WHERE owner_id = ? AND state <> 'archived' ORDER BY updated_at DESC, id", [$owner]));
+        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at FROM {$t} WHERE owner_id = ? AND state <> 'archived' ORDER BY updated_at DESC, id", [$owner]));
+    }
+
+    /**
+     * Every shared map that is not archived, newest first: the rows for maps/shared (the caller
+     * leaves out owners the gate does not allow).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function sharedMaps(int $limit = 200): array
+    {
+        $t = $this->db->table(self::DRAFTS);
+        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at FROM {$t} WHERE shared_at IS NOT NULL AND owner_id > 0 AND state <> 'archived' ORDER BY shared_at DESC, id LIMIT " . max(1, min(1000, $limit))));
+    }
+
+    /** Share a player's map with the testers, or stop (null); returns when it was shared, or null. */
+    public function share(string $id, bool $on, ?int $now = null): ?string
+    {
+        $t = $this->db->table(self::DRAFTS);
+        if ($on) {
+            $this->db->execute("UPDATE {$t} SET shared_at = COALESCE(shared_at, ?) WHERE id = ? AND state <> 'archived'", [gmdate('Y-m-d H:i:s', $now ?? time()), $id]);
+        } else {
+            $this->db->execute("UPDATE {$t} SET shared_at = NULL WHERE id = ?", [$id]);
+        }
+        $at = $this->db->value("SELECT shared_at FROM {$t} WHERE id = ?", [$id]);
+        return is_string($at) && $at !== '' ? SaveShape::time($at) : null;
     }
 
     /** How many of a player's maps are not archived (the quota counts these). */
@@ -90,6 +116,7 @@ final class BuilderStore
                 'hub' => is_object($zone) && ($zone->hub ?? null) instanceof \stdClass ? ['id' => (string) ($zone->hub->id ?? ''), 'name' => (string) ($zone->hub->name ?? ''), 'isNew' => ($zone->hub->isNew ?? false) === true] : null,
                 'owner' => (int) $r['owner_id'],
                 'basedOn' => self::basedOn($r['based_on'] ?? null),
+                'shared' => is_string($r['shared_at'] ?? null) && $r['shared_at'] !== '',
                 'updatedBy' => (string) $r['updated_by'],
                 'updatedAt' => SaveShape::time((string) $r['updated_at']),
                 'createdAt' => SaveShape::time((string) $r['created_at']),
@@ -98,15 +125,15 @@ final class BuilderStore
         return $out;
     }
 
-    /** The draft row (zone decoded), or null. @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, zone: \stdClass}|null */
+    /** The draft row (zone decoded), or null. @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, shared: bool, zone: \stdClass}|null */
     public function find(string $id, bool $lock = false): ?array
     {
-        $r = $this->db->row('SELECT id, title, rev, state, owner_id, based_on, zone FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
+        $r = $this->db->row('SELECT id, title, rev, state, owner_id, based_on, shared_at, zone FROM ' . $this->db->table(self::DRAFTS) . ' WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
         if ($r === null) {
             return null;
         }
         $zone = BuilderOps::decode((string) $r['zone']);
-        return ['id' => (string) $r['id'], 'title' => (string) $r['title'], 'rev' => (int) $r['rev'], 'state' => (string) $r['state'], 'owner' => (int) $r['owner_id'], 'basedOn' => self::basedOn($r['based_on']), 'zone' => $zone instanceof \stdClass ? $zone : new \stdClass()];
+        return ['id' => (string) $r['id'], 'title' => (string) $r['title'], 'rev' => (int) $r['rev'], 'state' => (string) $r['state'], 'owner' => (int) $r['owner_id'], 'basedOn' => self::basedOn($r['based_on']), 'shared' => is_string($r['shared_at'] ?? null) && $r['shared_at'] !== '', 'zone' => $zone instanceof \stdClass ? $zone : new \stdClass()];
     }
 
     /** The limits a draft is held to: a player's map's or an administrator's draft's. @return array<string, int|null> */
@@ -235,7 +262,7 @@ final class BuilderStore
             throw new RestError('builder_not_found', 'No draft has that id.', 404);
         }
         $title = $row['title'];
-        $this->db->execute('UPDATE ' . $this->db->table(self::DRAFTS) . " SET state = 'archived', updated_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s', $now ?? time()), $id]);
+        $this->db->execute('UPDATE ' . $this->db->table(self::DRAFTS) . " SET state = 'archived', shared_at = NULL, updated_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s', $now ?? time()), $id]);
         if ((int) $row['owner_id'] > 0) {
             return;
         }
