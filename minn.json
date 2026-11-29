@@ -550,6 +550,9 @@
       "lot int(11) NOT NULL",
       "user_id bigint(20) unsigned NOT NULL",
       "claimed_at datetime NOT NULL",
+      "look varchar(8) NOT NULL DEFAULT ''",
+      "show_name tinyint(1) NOT NULL DEFAULT 1",
+      "lot_name varchar(32) NOT NULL DEFAULT ''",
       "PRIMARY KEY  (street,lot)",
       "UNIQUE KEY user_id (user_id)"
     ],

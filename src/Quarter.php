@@ -42,9 +42,21 @@ use Minn\RestError;
  *
  *   GET  groddle/v1/quarter/{street}        (signed in) the block's claimed lots with each owner's
  *        house as they keep it on their home street (G796, Neighbours::homeHouse) and its style,
- *        and the lot the caller holds on any block (null for none), so the game can say "one lot
- *        each" before it asks:
- *        {"street","lots":[{"lot","owner":{"id","name"},"house","style"}],"mine":{"street","lot"}|null}
+ *        the look and name sign its owner chose (#807), and the lot the caller holds on any block
+ *        (null for none), so the game can say "one lot each" before it asks:
+ *        {"street","lots":[{"lot","owner":{"id","name"},"house","style","look","showName","name"}],"mine":{"street","lot"}|null}
+ *
+ *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Default to show the
+ *        owner's house, with the ability for folks to make it look generic. Also should give ability
+ *        to list the player's name, name a sign or something."): the caller's own lot's look ("own",
+ *        the default: their home-street house; "plain": the lot's own house, as Glitch's), whether
+ *        their name shows on its sign (shown by default) and its short name ('' for none), any of
+ *        the three: {"look"?,"showName"?,"name"?}
+ *        200 {"status":"saved","street","lot","look","showName","name"} | 422 groddle_invalid (a name
+ *        the word filter or the rules refuse, as a character's: fields.name) | 409 groddle_quarter_none
+ *        (no lot) | 403 groddle_suspended. Kept in the lot's row (look, show_name, lot_name), so giving
+ *        the lot up clears them. The game's js/quarter-lot-look.js checks the same rules first, and
+ *        tells the block with an emote word so the other players there read the block again.
  *
  * A block's lots are the game's own street JSON (assets/streets/<tsid>.json `quarter.lots`): every
  * block (1100, 1200, ...) of every quarter is one street there, and nothing here names one, so a
@@ -66,6 +78,13 @@ final readonly class Quarter
     public const TEXT_HAVE = "This location is for sale. You already own a location, which you'll need to give up before you can claim a new one.";
     public const TEXT_LOT = 'There is no lot like that here.'; // ours
     public const TEXT_NONE = "You don't have a lot in the Quarter."; // ours
+
+    /** #807: the longest lot name (the game's quarter-lot-look.js LOT_NAME_MAX). */
+    public const LOT_NAME_MAX = 24;
+    /** #807: a lot name's letters (the game's NAME_CHARS): letters, numbers, spaces and simple punctuation. */
+    public const LOT_NAME = "/^[\\p{L}\\p{N}][\\p{L}\\p{N} '.,!&?-]*$/u";
+    public const TEXT_LOT_NAME = 'Lot names are up to 24 letters, numbers, spaces and simple punctuation, starting with a letter or number.'; // ours
+    public const TEXT_LOOK = 'Not a lot look.'; // ours
 
     public function __construct(private Seams $minn)
     {
@@ -110,6 +129,34 @@ final readonly class Quarter
 
     // —— The game ——
 
+    /** #807: the caller's lot's look and name sign. */
+    #[Route(Method::Post, '/groddle/v1/quarter/look', policy: new Policy(Access::SignedIn))]
+    public function look(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        Logins::guard($request, $me); // 409 character_changed from a page of another character
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $read = self::lookChange(json_decode($request->body, true));
+        if ($read['change'] === null) {
+            throw new RestError('groddle_invalid', $read['why'], 422, ['fields' => ['name' => $read['why']]]);
+        }
+        $t = $db->table(self::TABLE);
+        $row = $db->row("SELECT street, lot, look, show_name, lot_name FROM {$t} WHERE user_id = ?", [$me]);
+        if ($row === null) {
+            throw new RestError('groddle_quarter_none', self::TEXT_NONE, 409);
+        }
+        $next = $read['change'] + ['look' => (string) $row['look'], 'show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name']];
+        $db->execute("UPDATE {$t} SET look = ?, show_name = ?, lot_name = ? WHERE user_id = ?", [$next['look'], $next['show_name'], $next['lot_name'], $me]);
+        return Response::json([
+            'status' => 'saved',
+            'street' => (string) $row['street'],
+            'lot' => (int) $row['lot'],
+        ] + self::lookOut($next['look'], (bool) $next['show_name'], $next['lot_name']))->withHeader('Cache-Control', 'private, no-store');
+    }
+
     /** A block's claimed lots with each owner's house, for drawing the fronts. */
     #[Route(Method::Get, '/groddle/v1/quarter/{street:[GL][A-Z0-9]{12,14}}', policy: new Policy(Access::SignedIn))]
     public function block(Request $request, string $street): Response
@@ -119,7 +166,7 @@ final readonly class Quarter
             throw new RestError('groddle_quarter_street', 'That street is not in a Quarter.', 404);
         }
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT lot, user_id FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
+        $rows = $db->rows('SELECT lot, user_id, look, show_name, lot_name FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         $lots = [];
         foreach ($rows as $r) {
@@ -128,7 +175,7 @@ final readonly class Quarter
                 continue;
             }
             $state = Neighbours::state($db, $id);
-            $lots[] = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state));
+            $lots[] = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (string) ($r['look'] ?? ''), (int) ($r['show_name'] ?? 1) !== 0, (string) ($r['lot_name'] ?? ''));
         }
         return Response::json(['street' => $street, 'lots' => $lots, 'mine' => self::held($db, (int) $this->minn->reader->userId)]);
     }
@@ -237,10 +284,73 @@ final readonly class Quarter
         return $out;
     }
 
-    /** One front as the game draws it. @return array<string, mixed> */
-    public static function front(int $lot, int $id, string $name, ?array $house, string $style): array
+    /** One front as the game draws it (#807: with its owner's look and sign). @return array<string, mixed> */
+    public static function front(int $lot, int $id, string $name, ?array $house, string $style, string $look = '', bool $showName = true, string $lotName = ''): array
     {
-        return ['lot' => $lot, 'owner' => ['id' => $id, 'name' => $name], 'house' => $house, 'style' => $style];
+        return ['lot' => $lot, 'owner' => ['id' => $id, 'name' => $name], 'house' => $house, 'style' => $style] + self::lookOut($look, $showName, $lotName);
+    }
+
+    /** #807: a lot's look as the game reads it ('' stored is the default, "own"). @return array{look: string, showName: bool, name: string} */
+    public static function lookOut(string $look, bool $showName, string $lotName): array
+    {
+        return ['look' => $look === 'plain' ? 'plain' : 'own', 'showName' => $showName, 'name' => $lotName];
+    }
+
+    /** #807: a name as typed, its runs of spaces one space. */
+    public static function cleanLotName(string $name): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $name) ?? '');
+    }
+
+    /** #807: why a lot can't have this name ('' clears it), or null: the game's lotNameProblem, a character name's word filter. */
+    public static function lotNameProblem(string $name): ?string
+    {
+        $name = self::cleanLotName($name);
+        if ($name === '') {
+            return null;
+        }
+        if (mb_strlen($name) > self::LOT_NAME_MAX || preg_match(self::LOT_NAME, $name) !== 1) {
+            return self::TEXT_LOT_NAME;
+        }
+        return WordFilter::has($name) ? WordFilter::NAME_REFUSED : null;
+    }
+
+    /**
+     * #807: a look change as the game sends it ({"look"?: "own"|"plain", "showName"?: bool, "name"?: string}),
+     * checked: the columns it sets (look '' for own) and null, or null and why.
+     *
+     * @return array{change: array<string, string|int>|null, why: string|null}
+     */
+    public static function lookChange(mixed $body): array
+    {
+        $bad = ['change' => null, 'why' => self::TEXT_LOOK];
+        if (!is_array($body)) {
+            return $bad;
+        }
+        $change = [];
+        if (array_key_exists('look', $body)) {
+            if ($body['look'] !== 'own' && $body['look'] !== 'plain') {
+                return $bad;
+            }
+            $change['look'] = $body['look'] === 'plain' ? 'plain' : '';
+        }
+        if (array_key_exists('showName', $body)) {
+            if (!is_bool($body['showName'])) {
+                return $bad;
+            }
+            $change['show_name'] = $body['showName'] ? 1 : 0;
+        }
+        if (array_key_exists('name', $body)) {
+            if (!is_string($body['name'])) {
+                return $bad;
+            }
+            $why = self::lotNameProblem($body['name']);
+            if ($why !== null) {
+                return ['change' => null, 'why' => $why];
+            }
+            $change['lot_name'] = self::cleanLotName($body['name']);
+        }
+        return $change === [] ? $bad : ['change' => $change, 'why' => null];
     }
 
     // —— Storage ——
