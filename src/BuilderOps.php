@@ -51,6 +51,63 @@ final class BuilderOps
     public const MAX_EMITTERS = 40;
     public const EFFECT_KINDS = ['steam', 'lava', 'embers'];
 
+    /**
+     * The limits check() holds a zone to: an administrator's draft (spec section 12, the constants
+     * above; null where the store has never checked a limit) and a player's map (the community maps
+     * plan, 2.4: PlayerMaps). The game's public/js/builder/limits.js keeps the same player table and
+     * a test there holds the two equal. bounds are width and height; decos is per street, forkDecos
+     * the street a player's map was forked from (a shipped street keeps its decos); zoneBytes the
+     * document; opsPerBatch and writesPerMinute the routes'; emitters, particles and rumble (px) a
+     * street's effects; populationPerClass, population and quoins a street's population;
+     * textureMB, thumbW, thumbH and thumbBytes are the game's and phase B's (not checked here).
+     */
+    public const LIMITS = [
+        'streets' => self::MAX_STREETS,
+        'boundsW' => 8000,
+        'boundsH' => 6000,
+        'layers' => self::MAX_LAYERS,
+        'decos' => self::MAX_DECOS,
+        'forkDecos' => self::MAX_DECOS,
+        'platforms' => self::MAX_PLATFORMS,
+        'connects' => null,
+        'zoneBytes' => self::MAX_ZONE_BYTES,
+        'opsPerBatch' => self::MAX_OPS,
+        'writesPerMinute' => 120,
+        'emitters' => self::MAX_EMITTERS,
+        'particles' => 400,
+        'rumble' => null,
+        'populationPerClass' => null,
+        'population' => null,
+        'quoins' => null,
+        'textureMB' => 192,
+        'thumbW' => null,
+        'thumbH' => null,
+        'thumbBytes' => null,
+    ];
+    public const PLAYER_LIMITS = [
+        'streets' => 3,
+        'boundsW' => 6000,
+        'boundsH' => 3000,
+        'layers' => 12,
+        'decos' => 800,
+        'forkDecos' => 1500,
+        'platforms' => 200,
+        'connects' => 4,
+        'zoneBytes' => 524288,
+        'opsPerBatch' => 200,
+        'writesPerMinute' => 20,
+        'emitters' => 10,
+        'particles' => 150,
+        'rumble' => 8,
+        'populationPerClass' => 12,
+        'population' => 40,
+        'quoins' => 30,
+        'textureMB' => 120,
+        'thumbW' => 640,
+        'thumbH' => 272,
+        'thumbBytes' => 153600,
+    ];
+
     /** The JSON the store writes and compares: slashes and Unicode as they are. */
     public static function encode(mixed $value): string
     {
@@ -620,12 +677,16 @@ final class BuilderOps
 
     /**
      * The store's structural check before anything is kept: the shape the editor and the game
-     * rely on, and the limits of spec section 12. A list of {rule, path, message}; empty is good.
+     * rely on, and the limits of spec section 12 (LIMITS), or a player's map's (PLAYER_LIMITS, with
+     * $forkTsid the street of it that was forked from a shipped street and keeps forkDecos). A list
+     * of {rule, path, message}; empty is good.
      *
+     * @param array<string, int|null> $limits
      * @return list<array{rule: string, path: string, message: string}>
      */
-    public static function check(mixed $zone, string $id): array
+    public static function check(mixed $zone, string $id, array $limits = self::LIMITS, ?string $forkTsid = null): array
     {
+        $limit = static fn (string $k): ?int => $limits[$k] ?? null;
         $bad = [];
         $say = static function (string $path, string $message) use (&$bad): void {
             if (count($bad) < 20) {
@@ -657,8 +718,8 @@ final class BuilderOps
             $say('/streets', 'streets is a list.');
             return $bad;
         }
-        if (count($streets) > self::MAX_STREETS) {
-            $say('/streets', 'At most ' . self::MAX_STREETS . ' streets in a zone.');
+        if (count($streets) > $limit('streets')) {
+            $say('/streets', 'At most ' . $limit('streets') . ' streets in a zone.');
         }
         $keys = $tsids = [];
         foreach ($streets as $n => $row) {
@@ -696,21 +757,21 @@ final class BuilderOps
             $b = $s->bounds ?? null;
             if (!self::isObj($b) || !is_numeric($b->l ?? null) || !is_numeric($b->r ?? null) || !is_numeric($b->t ?? null) || !is_numeric($b->b ?? null)) {
                 $say("{$p}/street/bounds", 'bounds has l, r, t and b.');
-            } elseif ($b->r - $b->l > 8000 || $b->b - $b->t > 6000 || $b->r <= $b->l || $b->b <= $b->t) {
-                $say("{$p}/street/bounds", 'A street is at most 8,000 by 6,000.');
+            } elseif ($b->r - $b->l > $limit('boundsW') || $b->b - $b->t > $limit('boundsH') || $b->r <= $b->l || $b->b <= $b->t) {
+                $say("{$p}/street/bounds", 'A street is at most ' . number_format((int) $limit('boundsW')) . ' by ' . number_format((int) $limit('boundsH')) . '.');
             }
             $plats = $s->platforms ?? null;
             if (!is_array($plats) || $plats === []) {
                 $say("{$p}/street/platforms", 'A street has at least one platform.');
-            } elseif (count($plats) > self::MAX_PLATFORMS) {
-                $say("{$p}/street/platforms", 'At most ' . self::MAX_PLATFORMS . ' platforms.');
+            } elseif (count($plats) > $limit('platforms')) {
+                $say("{$p}/street/platforms", 'At most ' . $limit('platforms') . ' platforms.');
             }
             $emitters = $s->emitters ?? null;
             if ($emitters !== null) {
                 if (!is_array($emitters) || !array_is_list($emitters)) {
                     $say("{$p}/street/emitters", 'emitters is a list.');
-                } elseif (count($emitters) > self::MAX_EMITTERS) {
-                    $say("{$p}/street/emitters", 'At most ' . self::MAX_EMITTERS . ' effects on a street.');
+                } elseif (count($emitters) > $limit('emitters')) {
+                    $say("{$p}/street/emitters", 'At most ' . $limit('emitters') . ' effects on a street.');
                 } else {
                     foreach ($emitters as $j => $e) {
                         if (!self::isObj($e) || !in_array($e->kind ?? null, self::EFFECT_KINDS, true) || !is_numeric($e->x ?? null) || !is_numeric($e->y ?? null)) {
@@ -722,14 +783,40 @@ final class BuilderOps
             $rumble = $s->rumble ?? null;
             if ($rumble !== null && (!self::isObj($rumble) || !is_array($rumble->every ?? null) || count($rumble->every) !== 2 || !is_numeric($rumble->duration ?? null) || !is_numeric($rumble->strength ?? null))) {
                 $say("{$p}/street/rumble", 'A rumble has every [min, max], a duration and a strength.');
+            } elseif ($rumble !== null && $limit('rumble') !== null && abs((float) $rumble->strength) > $limit('rumble')) {
+                $say("{$p}/street/rumble", 'A rumble shakes at most ' . $limit('rumble') . ' px.');
+            }
+            if ($limit('connects') !== null) {
+                foreach (is_array($s->signposts ?? null) ? $s->signposts : [] as $j => $post) {
+                    if (self::isObj($post) && is_array($post->connects ?? null) && count($post->connects) > $limit('connects')) {
+                        $say("{$p}/street/signposts/{$j}/connects", 'At most ' . $limit('connects') . ' arms on a signpost.');
+                    }
+                }
+            }
+            $pop = $row->population ?? null;
+            if (self::isObj($pop) && self::isObj($pop->counts ?? null) && $limit('population') !== null) {
+                $all = 0;
+                foreach (get_object_vars($pop->counts) as $cls => $n) {
+                    $n = is_int($n) ? $n : 0;
+                    $all += $n;
+                    if ($n > $limit('populationPerClass')) {
+                        $say("{$p}/population/counts/{$cls}", 'At most ' . $limit('populationPerClass') . " of a kind on a street ({$cls}).");
+                    }
+                }
+                if ($all > $limit('population')) {
+                    $say("{$p}/population/counts", 'At most ' . $limit('population') . ' animals, trees and rocks on a street.');
+                }
+                if (is_int($pop->quoins ?? null) && $pop->quoins > $limit('quoins')) {
+                    $say("{$p}/population/quoins", 'At most ' . $limit('quoins') . ' quoins on a street.');
+                }
             }
             $layers = $s->layers ?? null;
             if (!is_array($layers) || !array_is_list($layers) || $layers === []) {
                 $say("{$p}/street/layers", 'A street has layers.');
                 continue;
             }
-            if (count($layers) > self::MAX_LAYERS) {
-                $say("{$p}/street/layers", 'At most ' . self::MAX_LAYERS . ' layers.');
+            if (count($layers) > $limit('layers')) {
+                $say("{$p}/street/layers", 'At most ' . $limit('layers') . ' layers.');
             }
             $middle = 0;
             $decos = 0;
@@ -762,8 +849,9 @@ final class BuilderOps
             if ($middle !== 1) {
                 $say("{$p}/street/layers", 'A street has exactly one middleground layer.');
             }
-            if ($decos > self::MAX_DECOS) {
-                $say("{$p}/street/layers", 'At most ' . number_format(self::MAX_DECOS) . ' decos on a street.');
+            $maxDecos = (int) ($forkTsid !== null && $tsid === $forkTsid ? $limit('forkDecos') : $limit('decos'));
+            if ($decos > $maxDecos) {
+                $say("{$p}/street/layers", 'At most ' . number_format($maxDecos) . ' decos on a street.');
             }
         }
         return $bad;
