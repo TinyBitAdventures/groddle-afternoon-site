@@ -87,6 +87,72 @@ use Minn\RestError;
  *
  *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,shared,updatedBy,updatedAt,createdAt}
  *
+ *   Agent access (MapKeys; Austin 2026-11-29: a tester points an AI agent at /maps/agents.md and lets
+ *   it work in their own maps with a key, as /groddle-make does for administrators). A map key is
+ *   one player's, made, listed and revoked with the session only (a key here is 403 maps_key_scope):
+ *
+ *   GET  maps/keys                        {"keys":[Key], "active": Key|null}: the caller's keys, newest
+ *                                         first (the active one and the last MapKeys::KEEP revoked)
+ *   POST maps/keys                        201 {"key": Key, "token": "gmk_<16 hex id>_<43 base64url>",
+ *                                         "revoked": [<id>]}: a new key. The token is in this answer
+ *                                         and nowhere else (the database keeps its sha256). One active
+ *                                         key a player: making one revokes the one before (listed in
+ *                                         revoked), so "Make a new key" is this call again
+ *   POST maps/keys/{id}/revoke            {"id","state":"revoked","revokedAt"} (the same again for a
+ *                                         key already revoked); 404 maps_key_not_found when it is not
+ *                                         one of the caller's
+ *
+ *   Key: {id, createdAt, lastUsedAt|null, revokedAt|null, state: "active"|"revoked"}. Keys never
+ *   expire (Austin 2026-11-29); lastUsedAt is written at most once a minute (MapKeys::TOUCH_EVERY).
+ *
+ *   The bearer: Authorization: Bearer gmk_<id>_<secret> (or X-Groddle-Map-Key: <the same>, for a
+ *   host that drops Authorization). A request carrying one is judged by the key alone, never by a
+ *   cookie, and acts as the key's player:
+ *   - 401 maps_key_refused {reason: shape|unknown|revoked} for a token that is not a live key;
+ *   - then the session's gate, for the key's player, at every request: maps off 404 maps_disabled;
+ *     not a tester (any more) or no character 403 maps_not_allowed; suspended 403 maps_suspended.
+ *     So a key stops at once when its player leaves groddle_maps_testers or groddle_maps_enabled
+ *     goes off (and works again if both come back: revoke it to end it for good);
+ *   - it reaches maps/me (with "key": {id}), maps/drafts (list, create, fork), maps/drafts/{id},
+ *     ops, archive, play, art (list and upload), maps/shared, maps/guide and
+ *     maps/drafts/{id}/validate. share, unshare and maps/keys answer it 403 maps_key_scope (the
+ *     player shares and makes keys in the maker); every other route, the admin ones and the import
+ *     included, reads it as signed out (the engine reads no Bearer token);
+ *   - an art upload with a key takes "dedicateCC0": true in place of the form's tick (cc0 is not
+ *     read; 400 maps_art_cc0 without it): sending it says what CC0_TICK says, for the player;
+ *   - rates: writes (create, ops) share PLAYER_LIMITS writesPerMinute (20) with the player's own
+ *     session, counted from the revisions; uploads ART_PER_MINUTE a minute and, through keys,
+ *     MapKeys::ART_PER_HOUR (20) an hour; every other keyed call MapKeys::READS_PER_MINUTE (120)
+ *     a minute a key. Over any: 429 maps_rate {retryAfter} with Retry-After;
+ *   - every keyed write is in the revision log with author "key:<id>" (the draft's owner stays the
+ *     player), and a keyed upload's created_by is "key:<id>".
+ *
+ *   Helpers for agents (the session or a key; read only):
+ *   GET  maps/guide                       MapsGuide::guide(): {format: "groddle-maps-guide/1", readme,
+ *                                         limits (PLAYER_LIMITS), maxDrafts, hubId, rates, art (the
+ *                                         upload's rules), templates [{id, name, words, profile,
+ *                                         height, roles}] (the editor's js/builder/templates.js),
+ *                                         ops [{op, allowed, why?}], refused (OP_REFUSED), street
+ *                                         {size bands, max}, layerRoles (the shipped streets' bands,
+ *                                         style-profiles.json's default, as the CLI's guide prints
+ *                                         them), decoCatalog (its URL), decoArt (a deco's picture URL)}
+ *   POST maps/drafts/{id}/validate        501 maps_validate_local {how, context}: the community
+ *                                         profile's validator is the game's (public/js/builder/
+ *                                         validate.js with reach-graph.js's jump physics), too big to
+ *                                         keep twice in PHP, and the site's builder worker is not on
+ *                                         the live host. Run it locally from the public game repo
+ *                                         (/maps/agents.md says how); context is what it needs that
+ *                                         the draft does not hold: {rev, profile: "community", owner,
+ *                                         artUsage {pieces, bytes}, basedOn, ownLabels [the street
+ *                                         names on the caller's other maps, lower case]}. 404 as play
+ *
+ *   The readme's pages (MapsAgentsPage), to anyone while groddle_maps_enabled is on (else the
+ *   site's 404), drawn from the game build's public/assets/content/maps-agents.md (a byte copy of
+ *   the game's docs/maps/agents.md; a 404 until a build carries it):
+ *   GET  /maps/agents.md                  text/markdown; charset=utf-8, the file as it is
+ *   GET  /maps/agents/                    the same text as a page in the site's look, drawn here from
+ *                                         the markdown, so the page and the .md never drift
+ *
  * The art itself is a page route, so an image request with the session cookie can load it:
  *
  *   GET  /maps-art/{id}/{sha256}[?size=3] the kept WebP (2x, or the 3x), only for art of origin
