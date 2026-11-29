@@ -201,7 +201,7 @@ final readonly class PlayerPages
         if ($request->query('visit') !== null) {
             return $this->visit($from, $reader);
         }
-        // The leaderboards (Leaderboards): ?board=xp|badges|streets|currants|quests, over the same players.
+        // The leaderboards (Leaderboards): ?board=xp|badges|streets|quests, over the same players.
         $board = Leaderboards::boardOf($request->query('board'));
         if ($board !== null) {
             return $this->board($board, $from, Leaderboards::pageOf($request->query('page')), $player, $now);

@@ -126,7 +126,6 @@
       "user_id bigint(20) unsigned NOT NULL",
       "version bigint(20) unsigned NOT NULL DEFAULT 0",
       "xp bigint(20) unsigned NOT NULL DEFAULT 0",
-      "currants bigint(20) unsigned NOT NULL DEFAULT 0",
       "streets int(10) unsigned NOT NULL DEFAULT 0",
       "badges int(10) unsigned NOT NULL DEFAULT 0",
       "quests int(10) unsigned NOT NULL DEFAULT 0",

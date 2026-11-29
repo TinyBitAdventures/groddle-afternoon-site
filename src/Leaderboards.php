@@ -12,7 +12,7 @@ use Minn\Json;
 
 /**
  * The Players page's leaderboards (systems audit 2026-11-29, row "Leaderboards"; Austin: "Could this
- * similar be an evolved /players/ page?"): /players/?board=xp|currants|streets|badges|quests, beside
+ * similar be an evolved /players/ page?"): /players/?board=xp|badges|streets|quests, beside
  * the list's sorts, each player linking to their profile.
  *
  * Glitch ranked players on its website (glitch.com/leaderboards/xp/, /achievements/, /travellers/;
@@ -24,15 +24,15 @@ use Minn\Json;
  * "ascended" ones) and quests (inc_quests.js 1072-1076 quests_get_complete_count, each finished
  * quest once). Staff were left out (inc_admin.js 938: is_god, is_help): here, administrators.
  *
- * Here the same five come from what the site already keeps: XP, streets visited (the distinct
+ * Here four of the five come from what the site already keeps: XP, streets visited (the distinct
  * labels of the save's locations_visited group, the counter Glitch read), badges and finished
- * quests from each multiplayer save, and currants from the ledger (Ledger, the authoritative
- * count; the save's own for a character the ledger has not seen). Nothing new is collected.
+ * quests, from each multiplayer save. Nothing new is collected. Currants are not ranked: Austin
+ * 2026-11-29, "Let's not publish currant totals" (glitch.com never had a currants board either).
  *
  * Computed and kept, not worked out on every view: a table (TABLE) holds each listed character's
  * five numbers and the save version they were read from. A board's view refreshes it at most
  * every REFRESH seconds (the site has no scheduled job), reading again only the saves whose
- * version changed, then the ledger's currants in one statement. The ranking reads that table only.
+ * version changed. The ranking reads that table only.
  *
  * Who appears is who the Players page lists (PlayerPages::index: level Profiles::LISTED_LEVEL and
  * up, not retired, not suspended), less administrators, and only with more than none of the count.
@@ -57,13 +57,12 @@ final class Leaderboards
     /**
      * The boards, query value => [tab label, column, [the count's word for one, for more], one line about it]. The order and
      * the first three follow glitch.com's Individuals menu (Top XP, Most Achievements, Top Travellers);
-     * currants and quests are the other two numbers admin_get_leaderboards gave. Our words.
+     * quests is another number admin_get_leaderboards gave (currants, the last, stay private). Our words.
      */
     public const BOARDS = [
         'xp' => ['Top XP', 'xp', ['XP', 'XP'], 'XP comes from almost everything: learning skills, finishing quests, making things and seeing the world.'],
         'badges' => ['Most badges', 'badges', ['badge', 'badges'], 'Badges earned, each one counted once.'],
         'streets' => ['Top travellers', 'streets', ['street', 'streets'], 'Streets set foot on, each one counted once.'],
-        'currants' => ['Most currants', 'currants', ['currant', 'currants'], 'Currants held right now.'],
         'quests' => ['Most quests', 'quests', ['quest', 'quests'], 'Quests finished, each one counted once.'],
     ];
 
@@ -86,21 +85,19 @@ final class Leaderboards
     }
 
     /**
-     * The five numbers from one save's player state (the playerState entry, decoded). Currants are
-     * the save's; the ledger's replace them when it has the character.
+     * The four numbers from one save's player state (the playerState entry, decoded).
      *
-     * @return array{xp: int, currants: int, streets: int, badges: int, quests: int}
+     * @return array{xp: int, streets: int, badges: int, quests: int}
      */
     public static function statsOf(mixed $state): array
     {
-        $out = ['xp' => 0, 'currants' => 0, 'streets' => 0, 'badges' => 0, 'quests' => 0];
+        $out = ['xp' => 0, 'streets' => 0, 'badges' => 0, 'quests' => 0];
         if (!is_array($state)) {
             return $out;
         }
         $player = is_array($state['player'] ?? null) ? $state['player'] : [];
         $whole = static fn (mixed $v): int => is_int($v) || is_float($v) || (is_string($v) && is_numeric($v)) ? max(0, min(PHP_INT_MAX, (int) $v)) : 0;
         $out['xp'] = $whole($player['xp'] ?? 0);
-        $out['currants'] = $whole($player['currants'] ?? 0);
         $systems = is_array($state['systems'] ?? null) ? $state['systems'] : [];
         $out['streets'] = self::distinct($systems['achievements']['groups']['locations_visited'] ?? []);
         $badges = is_array($systems['achievements']['unlocked'] ?? null) ? $systems['achievements']['unlocked'] : [];
@@ -156,7 +153,7 @@ final class Leaderboards
 
     /**
      * Brings the kept numbers up to date when they are older than REFRESH: rows for listed saves
-     * whose version changed (or that have none), the ledger's currants, who is staff, and no row
+     * whose version changed (or that have none), who is staff, and no row
      * for a save that is gone. Returns how many saves were read (0 when nothing was due).
      */
     public static function refresh(Db $db, Site $site, int $now, bool $force = false): int
@@ -180,12 +177,10 @@ final class Leaderboards
             $save = Json::decode((string) $saved['data'], or: null);
             $state = is_array($save) && is_string($save['entries']['playerState'] ?? null) ? Json::decode($save['entries']['playerState'], or: null) : null;
             $s = self::statsOf($state);
-            $db->execute("REPLACE INTO {$table} (user_id, version, xp, currants, streets, badges, quests, staff, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)", [$id, (int) $saved['version'], $s['xp'], $s['currants'], $s['streets'], $s['badges'], $s['quests'], gmdate('Y-m-d H:i:s', $now)]);
+            $db->execute("REPLACE INTO {$table} (user_id, version, xp, streets, badges, quests, staff, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)", [$id, (int) $saved['version'], $s['xp'], $s['streets'], $s['badges'], $s['quests'], gmdate('Y-m-d H:i:s', $now)]);
             $read++;
         }
         $db->execute("DELETE b FROM {$table} b LEFT JOIN {$saves} s ON s.user_id = b.user_id WHERE s.user_id IS NULL");
-        // The ledger holds the authoritative currants (Ledger); the save's stand only where it has no row.
-        $db->execute("UPDATE {$table} b JOIN " . $db->table(Ledger::TABLE) . ' l ON l.user_id = b.user_id SET b.currants = l.currants');
         // Staff are left out, as Glitch's admin_get_leaderboards did (inc_admin.js 938).
         $caps = Capabilities::fromDb($db);
         foreach ($db->rows("SELECT user_id, staff FROM {$table}") as $row) {
