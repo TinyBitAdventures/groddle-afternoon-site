@@ -75,7 +75,7 @@ final readonly class Profiles
 
     /**
      * SQL for a save row's level where the stored column may still be empty (a save written before
-     * it, minn.json 0.5.64, that MultiplayerSave::fillLevels has not reached): the column, and the
+     * it, minn.json 0.5.65, that MultiplayerSave::fillLevels has not reached): the column, and the
      * save's own JSON only for such a row (COALESCE reads its second argument only when the first is NULL).
      */
     public static function storedLevelSql(string $alias): string

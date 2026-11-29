@@ -64,7 +64,7 @@ use Minn\RestError;
  * the first read also moves the save's old house and Tower floor drops to
  * the shared floor (HouseFloors, G1224).
  *
- * The level (column level, minn.json 0.5.64): every write of a save's data
+ * The level (column level, minn.json 0.5.65): every write of a save's data
  * also writes the level its player state names (levelOf), so the Players
  * page, buddy lists and credits read one small indexed number instead of
  * parsing each save (about half a megabyte) in SQL. Saves stored before the
