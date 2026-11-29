@@ -66,9 +66,12 @@ use Minn\RestError;
  *                                         409 maps_art_removed (a moderator removed that picture);
  *                                         413 maps_art_quota {usage, artPieces, artMB} past the map's
  *                                         PLAYER_LIMITS artPieces (40) or artMB (16 MiB of kept
- *                                         files, 2x and 3x); 413 builder_too_large (a file past
- *                                         BuilderIntake::MAX_BYTES); 429 maps_rate {retryAfter}
- *                                         past ART_PER_MINUTE uploads a minute
+ *                                         files, 2x and 3x); 413 builder_too_large {maxBody} for a
+ *                                         body past MAX_ART_BODY (7,000,000 bytes: the live PHP takes
+ *                                         8 MB a body, so a piece and its 3x file are about 5 MB
+ *                                         together, as base64 in JSON; check the size before sending,
+ *                                         a body past 8 MB never reaches this route); 429 maps_rate
+ *                                         {retryAfter} past ART_PER_MINUTE uploads a minute
  *   GET  maps/drafts/{id}/art             {"art":[{name, label, sha256, w, h, bytes, url, placed,
  *                                         createdAt}], "usage":{pieces, bytes}, "artPieces", "artMB"}:
  *                                         the map's uploads (label: the name without the prefix;
@@ -97,29 +100,48 @@ use Minn\RestError;
  * And the administrators' (AdminMapImport, AdminBuilderAssets: an administrator's session or a
  * builder key, BuilderAuth, so groddle_builder_enabled must be on):
  *
- *   POST admin/maps/import {owner, title, zone, art:[{name, file2, file3?, tool?, prompt?, inputs?, role?}], share?}
- *                                         one call puts a whole map in a player's name: owner is the
+ *   POST admin/maps/import/art {owner, name, file2, file3?, tool?, prompt?, inputs?, role?}
+ *                                         one piece of a map's art ahead of the import, one per request
+ *                                         (each body under MAX_ART_BODY, 7,000,000 bytes, or 413
+ *                                         builder_too_large {maxBody}): BuilderIntake as a player's
+ *                                         upload (maker the owner's character name, CC0-1.0, origin
+ *                                         player), kept for that owner in no map yet. name is already
+ *                                         the owner's (gz_u<owner>_...). 201 {name, sha256, kept: true,
+ *                                         pending: true, report}; sending the same name and picture
+ *                                         again is 200 {kept: false} (safe to retry); the same name
+ *                                         with another picture replaces a piece not yet in a map.
+ *                                         400 maps_import_bad {field}; 404 maps_import_owner; 422
+ *                                         builder_asset_refused {report}; 409 builder_asset_name_taken
+ *                                         (the name is in a map already); 409 maps_art_removed; 413
+ *                                         maps_art_quota past artPieces pieces waiting for one owner.
+ *                                         Pieces no import takes within PENDING_TTL (a day) are
+ *                                         deleted by the next call to either import route
+ *   POST admin/maps/import {owner, title, zone, art?:[{name, file2, ...}], share?}
+ *                                         puts a whole map in a player's name: owner is the
  *                                         user id (a player with a character); title as a map's
  *                                         (titleRefused); zone a groddle-zone/1 document of which
  *                                         only streets and assets are read (its id, rev, title and hub
  *                                         are the server's: m<owner>-<6 hex>, rev 1, hub 899 named
  *                                         after the title; edits must be empty and basedOn is none);
- *                                         art names are already the owner's (gz_u<owner>_...) and every
- *                                         gz_ asset row and sprite in the zone must be one of them.
+ *                                         every gz_ asset row and sprite in the zone names a piece sent
+ *                                         ahead through import/art for this owner, or one in art[]
+ *                                         (fine for a small map: the body is under MAX_ART_BODY too).
  *                                         Each street goes through allow() and BuilderOps (the
  *                                         community allowlist), the zone through check() with
- *                                         PLAYER_LIMITS, the art through BuilderIntake (author the
- *                                         owner's character name, licence CC0-1.0, origin player) and
- *                                         artPieces/artMB, and the owner's maxDrafts; all or nothing.
- *                                         share: true shares it with testers at once.
+ *                                         PLAYER_LIMITS, inline art through BuilderIntake, all of it
+ *                                         through artPieces/artMB, and the owner's maxDrafts; all or
+ *                                         nothing (the pieces are attached to the map in the same
+ *                                         transaction). share: true shares it with testers at once.
  *                                         201 {id, rev, title, owner:{id, name}, shared, art:[{name, sha256, kept}]}
  *                                         400 maps_import_bad {field}; 400 maps_bad_title; 404
  *                                         maps_import_owner; 404 maps_disabled; 403 maps_op_not_allowed
  *                                         {op: where (edits, assets/<name>, streets/<n>, sprite <name>),
- *                                         reason}; 422 builder_invalid {op, reason} or {findings} (the
- *                                         limits); 422 builder_asset_refused {art: index, report}; 409
+ *                                         reason} (a gz_ name with no piece is new_art); 422
+ *                                         builder_invalid {op, reason} or {findings} (the limits); 422
+ *                                         builder_asset_refused {art: index, report}; 409
  *                                         builder_asset_name_taken {name}; 409 maps_art_removed; 413
- *                                         maps_art_quota; 429 maps_quota. A key needs drafts:write and
+ *                                         maps_art_quota; 413 builder_too_large {maxBody}; 429
+ *                                         maps_quota. Both import routes: a key needs drafts:write and
  *                                         assets:write (403 builder_key_scope)
  *   GET  admin/builder/assets?origin=player   every player upload with its owner {id, name}, draft and
  *                                         removed (AdminBuilderAssets)
@@ -157,8 +179,12 @@ final readonly class PlayerMaps
     public const MAX_SHARED = 200;
     /** The page route the map's own art is served from (MapsArt): /maps-art/<draft id>/<sha256>. */
     public const ART_PATH = '/maps-art/';
-    /** A body with two files of 8 MB as base64, and the words around them (AdminBuilderAssets' size). */
-    private const MAX_ART_BODY = 23_000_000;
+    /**
+     * The most bytes one request with art may be (an upload here, AdminMapImport's two routes): the
+     * live site's PHP takes at most 8 MB a body (post_max_size 8M), so a request stays under 7 MB,
+     * which as base64 is a piece and its 3x file of about 5 MB together.
+     */
+    public const MAX_ART_BODY = 7_000_000;
     /** The upload form's tick, word for word (the game shows it; cc0: true says it was ticked). */
     public const CC0_TICK = 'I made this art, or it is already CC0, and I dedicate it to the public domain (CC0).';
     public const OP_REFUSED = [
@@ -516,7 +542,7 @@ final readonly class PlayerMaps
         $user = $this->gate();
         $this->own($user, $id);
         if (strlen($request->body) > self::MAX_ART_BODY) {
-            throw new RestError('builder_too_large', 'Send at most 8 MB a file.', 413);
+            throw self::bodyRefusal();
         }
         $body = json_decode($request->body, true, 16);
         if (!is_array($body) || array_is_list($body)) {
@@ -776,6 +802,12 @@ final readonly class PlayerMaps
             throw new RestError('maps_not_found', 'You have no map with that id.', 404);
         }
         return $row;
+    }
+
+    /** A request with art past MAX_ART_BODY. */
+    public static function bodyRefusal(): RestError
+    {
+        return new RestError('builder_too_large', 'Send at most 7 MB a request (as base64): a piece of art and its 3x file of about 5 MB together. Make it smaller, or send it as WebP.', 413, ['maxBody' => self::MAX_ART_BODY]);
     }
 
     /** The art quota's refusal. @param array{pieces: int, bytes: int} $usage */

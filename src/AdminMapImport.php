@@ -14,12 +14,16 @@ use Minn\Http\Route;
 use Minn\RestError;
 
 /**
- * POST groddle/v1/admin/maps/import: an administrator puts a whole map into a player's name in one
- * call (community maps A+; the route's shape is in PlayerMaps' header). The game's
+ * POST groddle/v1/admin/maps/import: an administrator puts a whole map into a player's name
+ * (community maps A+; the routes' shapes are in PlayerMaps' header). The game's
  * tools/maps/export-draft.mjs makes the pack from a builder draft and tools/maps/import-map.mjs
- * sends it.
+ * sends it: the live PHP takes at most 8 MB a body, so a map's art goes ahead one piece a request
+ * (POST admin/maps/import/art, kept for the owner in no map yet), then the map, whose zone names
+ * those pieces (a small map may carry its art inline in art[]). Every request stays under
+ * PlayerMaps::MAX_ART_BODY.
  *
- *   {owner, title, zone, art: [{name, file2, file3?, tool?, prompt?, inputs?, role?}], share?}
+ *   POST admin/maps/import/art {owner, name, file2, file3?, tool?, prompt?, inputs?, role?}
+ *   POST admin/maps/import     {owner, title, zone, art?: [{name, file2, ...}], share?}
  *
  * The map is held to everything a player's own map is: the title rule (PlayerMaps::titleRefused),
  * every street through the community allowlist (PlayerMaps::allow, as a street.add each, with the
@@ -37,35 +41,63 @@ use Minn\RestError;
  */
 final readonly class AdminMapImport
 {
-    /** Up to 40 pieces, 16 MiB of them kept, as base64 with their 3x files, and the zone: the request's most. */
-    private const MAX_BODY = 64_000_000;
-
     public function __construct(private Seams $minn)
     {
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/maps/import/art', policy: new Policy(Access::Public))]
+    public function piece(Request $request): Response
+    {
+        $who = $this->gate($request);
+        $db = $this->minn->db;
+        $assets = new BuilderAssets($db);
+        $assets->sweepPending();
+        $body = json_decode($request->body, true, 16);
+        if (!is_array($body) || array_is_list($body)) {
+            throw self::bad('body', 'Send {owner, name, file2, ...} as a JSON object.');
+        }
+        $owner = $this->owner($body['owner'] ?? null);
+        $name = PlayerMaps::artName($owner, $body['name'] ?? null);
+        if ($name === null || $name !== ($body['name'] ?? null)) {
+            throw self::bad('name', "The name is the owner's own (gz_u{$owner}_<lowercase words>).");
+        }
+        $pending = $assets->pending($owner, $name);
+        if ($pending === null && $assets->find($name) !== null) {
+            throw new RestError('builder_asset_name_taken', "{$name} is already another picture. Pick a new name.", 409, ['name' => $name]);
+        }
+        $limits = BuilderOps::PLAYER_LIMITS;
+        if ($pending === null && $assets->pendingUsage($owner)['pieces'] >= $limits['artPieces']) {
+            throw PlayerMaps::quotaRefusal($assets->pendingUsage($owner));
+        }
+        $done = PlayerMaps::intakeArt($body, $owner, PlayerMaps::nameOf($this->minn, $owner), StaticRoot::fromSite($this->minn)->dir);
+        if ($done === null || !$done['ok']) {
+            $report = $done['report'] ?? [];
+            throw new RestError('builder_asset_refused', PlayerMaps::firstRefusal($report), 422, ['report' => $report]);
+        }
+        $sha = (string) $done['asset']['sha256'];
+        if ($pending !== null && ($pending['asset']['sha256'] ?? null) === $sha) {
+            return Response::json(['name' => $name, 'sha256' => $sha, 'kept' => false, 'pending' => true, 'report' => $done['report']])->withHeader('Cache-Control', 'no-store');
+        }
+        $db->transaction(function () use ($assets, $owner, $name, $pending, $done, $who): void {
+            if ($pending !== null) {
+                $assets->dropPending($owner, $name);
+            }
+            $assets->keepPlayer(BuilderAssets::PENDING, $owner, $done, $who->author);
+        });
+        return Response::json(['name' => $name, 'sha256' => $sha, 'kept' => true, 'pending' => true, 'report' => $done['report']], 201)->withHeader('Cache-Control', 'no-store');
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/maps/import', policy: new Policy(Access::Public))]
     public function import(Request $request): Response
     {
-        $who = (new BuilderAuth($this->minn))->gate($request, 'drafts:write', 'write');
-        if (!$who->can('assets:write')) {
-            throw new RestError('builder_key_scope', 'This key lacks the assets:write scope.', 403, ['scope' => 'assets:write']);
-        }
-        if (!PlayerMaps::enabled($this->minn)) {
-            throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404);
-        }
-        if (strlen($request->body) > self::MAX_BODY) {
-            throw new RestError('builder_too_large', 'An import is at most ' . intdiv(self::MAX_BODY, 1_000_000) . ' MB.', 413);
-        }
+        $who = $this->gate($request);
+        $db = $this->minn->db;
+        (new BuilderAssets($db))->sweepPending();
         $body = json_decode($request->body, false, 512);
         if (!$body instanceof \stdClass) {
-            throw self::bad('body', 'Send {owner, title, zone, art} as a JSON object.');
+            throw self::bad('body', 'Send {owner, title, zone} as a JSON object.');
         }
-        $owner = is_int($body->owner ?? null) ? $body->owner : (is_string($body->owner ?? null) && ctype_digit($body->owner) ? (int) $body->owner : 0);
-        $db = $this->minn->db;
-        if ($owner <= 0 || $db->value('SELECT 1 FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$owner]) === null) {
-            throw new RestError('maps_import_owner', 'The owner must be a player with a character.', 404);
-        }
+        $owner = $this->owner($body->owner ?? null);
         if (PlayerMaps::titleRefused($body->title ?? null) !== null) {
             throw new RestError('maps_bad_title', PlayerMaps::OP_REFUSED['title'], 400);
         }
@@ -82,15 +114,13 @@ final readonly class AdminMapImport
             throw self::bad('art', 'art is a list of {name, file2, ...}.');
         }
         $limits = BuilderOps::PLAYER_LIMITS;
-        if (count($art) > $limits['artPieces']) {
-            throw PlayerMaps::quotaRefusal(['pieces' => count($art), 'bytes' => 0]);
-        }
         $store = new BuilderStore($db);
         if ($store->live($owner) >= PlayerMaps::MAX_DRAFTS) {
             throw new RestError('maps_quota', 'That player has ' . PlayerMaps::MAX_DRAFTS . ' maps already.', 429, ['maxDrafts' => PlayerMaps::MAX_DRAFTS]);
         }
 
-        // The art's names first: the owner's, each once, and none already taken.
+        // The art's names first: the owner's, each once, and none already taken; then the pieces
+        // sent ahead (import/art) that the zone names.
         $assets = new BuilderAssets($db);
         $names = [];
         foreach ($art as $i => $item) {
@@ -103,11 +133,19 @@ final readonly class AdminMapImport
             }
             $names[$name] = true;
         }
+        $packAssets = ($zone->assets ?? null) instanceof \stdClass ? get_object_vars($zone->assets) : [];
+        $wanted = array_values(array_filter(array_map('strval', array_keys($packAssets)), static fn (string $n): bool => str_starts_with($n, 'gz_') && !isset($names[$n])));
+        $ahead = $assets->pendingRows($owner, $wanted);
+        foreach ($ahead as $name => $_) {
+            $names[$name] = true;
+        }
+        if (count($names) > $limits['artPieces']) {
+            throw PlayerMaps::quotaRefusal(['pieces' => count($names), 'bytes' => 0]);
+        }
 
         // The zone through the community allowlist, as the map maker's own ops would be.
         $hub = (object) ['id' => PlayerMaps::HUB_ID, 'name' => $title];
         $built = (object) ['format' => 'groddle-zone/1', 'id' => 'import', 'title' => $title, 'rev' => 1, 'hub' => $hub, 'streets' => [], 'edits' => [], 'assets' => new \stdClass()];
-        $packAssets = ($zone->assets ?? null) instanceof \stdClass ? get_object_vars($zone->assets) : [];
         foreach ($packAssets as $name => $row) {
             $name = (string) $name;
             if (str_starts_with($name, 'gz_')) {
@@ -132,6 +170,10 @@ final readonly class AdminMapImport
         $author = PlayerMaps::nameOf($this->minn, $owner);
         $done = [];
         $bytes = 0;
+        foreach ($ahead as $name => $p) {
+            $bytes += $p['bytes'];
+            $built->assets->{$name} = json_decode((string) json_encode($p['asset']));
+        }
         foreach ($art as $i => $item) {
             $in = json_decode((string) json_encode($item), true);
             $d = PlayerMaps::intakeArt(is_array($in) ? $in : [], $owner, $author, $root);
@@ -144,7 +186,7 @@ final readonly class AdminMapImport
             $built->assets->{(string) $d['report']['name']} = json_decode((string) json_encode($d['asset']));
         }
         if ($bytes > $limits['artMB'] * 1048576) {
-            throw PlayerMaps::quotaRefusal(['pieces' => count($done), 'bytes' => $bytes]);
+            throw PlayerMaps::quotaRefusal(['pieces' => count($names), 'bytes' => $bytes]);
         }
         // Every gz_ sprite a street draws is one of the pack's art (allow() held them to the names; this to the files).
         foreach ($built->streets as $row) {
@@ -159,7 +201,7 @@ final readonly class AdminMapImport
         }
 
         $share = ($body->share ?? false) === true;
-        $made = $db->transaction(function () use ($store, $assets, $owner, $title, $hub, $built, $done, $who, $share): array {
+        $made = $db->transaction(function () use ($store, $assets, $owner, $title, $hub, $built, $done, $ahead, $who, $share): array {
             for ($try = 0; ; $try++) {
                 $id = 'm' . $owner . '-' . bin2hex(random_bytes(3));
                 try {
@@ -172,6 +214,10 @@ final readonly class AdminMapImport
                 }
             }
             $kept = [];
+            $assets->attach($owner, array_map('strval', array_keys($ahead)), $id);
+            foreach ($ahead as $name => $p) {
+                $kept[] = ['name' => (string) $name, 'sha256' => (string) ($p['asset']['sha256'] ?? ''), 'kept' => $p['bytes']];
+            }
             foreach ($done as $d) {
                 [$asset] = $assets->keepPlayer($id, $owner, $d, $who->author);
                 $kept[] = ['name' => (string) $d['report']['name'], 'sha256' => (string) $asset['sha256'], 'kept' => (int) ($d['report']['kept']['bytes'] ?? 0)];
@@ -179,7 +225,7 @@ final readonly class AdminMapImport
             $at = $share ? $store->share($id, true) : null;
             return ['id' => $id, 'art' => $kept, 'shared' => $at !== null];
         });
-        AdminConsole::recordAction($db, $who->admin, $owner, 'builder', ['draft' => $made['id'], 'title' => $title, 'text' => 'imported map ' . $title . ' for player ' . $owner . ' (' . count($done) . ' pieces of art' . ($made['shared'] ? ', shared' : '') . ')'] + ($who->isKey() ? ['key' => $who->keyId] : []), 'stored');
+        AdminConsole::recordAction($db, $who->admin, $owner, 'builder', ['draft' => $made['id'], 'title' => $title, 'text' => 'imported map ' . $title . ' for player ' . $owner . ' (' . count($names) . ' pieces of art' . ($made['shared'] ? ', shared' : '') . ')'] + ($who->isKey() ? ['key' => $who->keyId] : []), 'stored');
         return Response::json([
             'id' => $made['id'],
             'rev' => 1,
@@ -188,6 +234,33 @@ final readonly class AdminMapImport
             'shared' => $made['shared'],
             'art' => $made['art'],
         ], 201)->withHeader('Cache-Control', 'no-store');
+    }
+
+    /** Who may import: an administrator's session, or a key with drafts:write and assets:write; the map maker on; the body under MAX_ART_BODY. */
+    private function gate(Request $request): BuilderActor
+    {
+        $who = (new BuilderAuth($this->minn))->gate($request, 'drafts:write', 'write');
+        if (!$who->can('assets:write')) {
+            throw new RestError('builder_key_scope', 'This key lacks the assets:write scope.', 403, ['scope' => 'assets:write']);
+        }
+        if (!PlayerMaps::enabled($this->minn)) {
+            throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404);
+        }
+        if (strlen($request->body) > PlayerMaps::MAX_ART_BODY) {
+            throw PlayerMaps::bodyRefusal();
+        }
+        return $who;
+    }
+
+    /** The owner a request names: a player with a character, or 404 maps_import_owner. */
+    private function owner(mixed $raw): int
+    {
+        $owner = is_int($raw) ? $raw : (is_string($raw) && ctype_digit($raw) ? (int) $raw : 0);
+        $db = $this->minn->db;
+        if ($owner <= 0 || $db->value('SELECT 1 FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$owner]) === null) {
+            throw new RestError('maps_import_owner', 'The owner must be a player with a character.', 404);
+        }
+        return $owner;
     }
 
     /** One op of the pack through the allowlist and BuilderOps, or the refusal naming where it was. @param array<string, bool> $own */

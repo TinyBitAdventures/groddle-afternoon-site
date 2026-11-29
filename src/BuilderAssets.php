@@ -28,7 +28,10 @@ use Minn\RestError;
  * or another player's upload), so a player row's sha256 column is then a key made from its name and
  * the picture's hash (playerKey), and the picture's own hash stays in its meta (the zone's row).
  * Player art is found by name, never by that column. A moderator's removal (remove) empties a
- * player row's files and marks its origin "removed": the name and the picture stay taken.
+ * player row's files and marks its origin "removed": the name and the picture stay taken. A piece an
+ * administrator sends ahead of an import (AdminMapImport) is a player row with draft_id '' until the
+ * import attaches it; one no import takes within PENDING_TTL is swept (sweepPending), and a
+ * throwaway's go with its owner_id in the smoke cleanup like its other uploads.
  */
 final class BuilderAssets
 {
@@ -38,6 +41,10 @@ final class BuilderAssets
     /** A player's upload; and one a moderator removed (its files emptied, its name and picture kept taken). */
     public const PLAYER = 'player';
     public const REMOVED = 'removed';
+    /** A piece sent ahead of an administrator's import (AdminMapImport) is a player row in no map yet: draft_id ''. */
+    public const PENDING = '';
+    /** How long a piece no import took is kept (seconds). */
+    public const PENDING_TTL = 86400;
     private const COLUMNS = 'name, sha256, draft_id, origin, licence, meta, width, height, bytes, LENGTH(file3) AS bytes3, report, created_by, created_at, owner_id';
 
     public function __construct(private Db $db)
@@ -132,6 +139,62 @@ final class BuilderAssets
             }
             return [$asset, true];
         });
+    }
+
+    /** A pending piece of one owner by name (draft_id ''), or null. @return array<string, mixed>|null */
+    public function pending(int $owner, string $name): ?array
+    {
+        $row = $this->find($name);
+        return $row !== null && $row['draft'] === self::PENDING && $row['owner'] === $owner && $row['origin'] === self::PLAYER ? $row : null;
+    }
+
+    /** One owner's pending pieces: how many and their kept bytes (2x and 3x). @return array{pieces: int, bytes: int} */
+    public function pendingUsage(int $owner): array
+    {
+        $r = $this->db->row('SELECT COUNT(*) AS n, COALESCE(SUM(bytes + COALESCE(LENGTH(file3), 0)), 0) AS b FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? AND owner_id = ? AND origin = ?', [self::PENDING, $owner, self::PLAYER]);
+        return ['pieces' => (int) ($r['n'] ?? 0), 'bytes' => (int) ($r['b'] ?? 0)];
+    }
+
+    /** Pending pieces of one owner by name: their meta (the zone's row) and kept bytes. @param list<string> $names @return array<string, array{asset: array<string, mixed>, bytes: int}> */
+    public function pendingRows(int $owner, array $names): array
+    {
+        if ($names === []) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->rows('SELECT name, meta, bytes + COALESCE(LENGTH(file3), 0) AS b FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? AND owner_id = ? AND origin = ? AND name IN (?)', [self::PENDING, $owner, self::PLAYER, $names]) as $r) {
+            $meta = json_decode((string) $r['meta'], true);
+            if (is_array($meta)) {
+                $out[(string) $r['name']] = ['asset' => $meta, 'bytes' => (int) $r['b']];
+            }
+        }
+        return $out;
+    }
+
+    /** Pending pieces of one owner put into a map (inside the import's transaction). @param list<string> $names */
+    public function attach(int $owner, array $names, string $draft): void
+    {
+        if ($names !== []) {
+            $this->db->execute('UPDATE ' . $this->db->table(self::TABLE) . ' SET draft_id = ? WHERE draft_id = ? AND owner_id = ? AND origin = ? AND name IN (?)', [$draft, self::PENDING, $owner, self::PLAYER, $names]);
+        }
+    }
+
+    /** Delete one pending piece (a newer picture under its name replaces it). */
+    public function dropPending(int $owner, string $name): void
+    {
+        $this->db->execute('DELETE FROM ' . $this->db->table(self::TABLE) . ' WHERE name = ? AND draft_id = ? AND owner_id = ? AND origin = ?', [$name, self::PENDING, $owner, self::PLAYER]);
+    }
+
+    /** Delete pending pieces older than PENDING_TTL (no import took them); how many went. */
+    public function sweepPending(?int $now = null): int
+    {
+        $t = $this->db->table(self::TABLE);
+        $cut = gmdate('Y-m-d H:i:s', ($now ?? time()) - self::PENDING_TTL);
+        $n = (int) $this->db->value("SELECT COUNT(*) FROM {$t} WHERE draft_id = ? AND origin = ? AND created_at < ?", [self::PENDING, self::PLAYER, $cut]);
+        if ($n > 0) {
+            $this->db->execute("DELETE FROM {$t} WHERE draft_id = ? AND origin = ? AND created_at < ?", [self::PENDING, self::PLAYER, $cut]);
+        }
+        return $n;
     }
 
     /** PURE: a player row's sha256 column when the picture's own hash is already another row's. */
