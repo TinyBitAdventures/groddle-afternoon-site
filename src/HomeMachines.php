@@ -112,7 +112,7 @@ use Minn\RestError;
  * taken).
  *
  *   POST groddle/v1/homes/machines   (the realtime server, signed; home_machines.go)
- *        {"op":"hm-<16 hex>","owner":7,"actor":9,"place":"street|house|house:<1..2>|tower:<0..8>","verb":"place|take|use|collect|refuel|music|check|move|disassemble|disassemble_full|pickup",
+ *        {"op":"hm-<16 hex>","owner":7,"actor":9,"place":"street|house|house:<1..2>|tower:<0..8>","verb":"place|take|use|collect|refuel|music|check|move|disassemble|disassemble_full|pickup|stand_assemble|add|install|assemble_full",
  *         "id":"hm-…","class":"fuelmaker","rx":120,"from":{"rx":340,"dy":0},"fuel":50,"key":"fuel_cell","qty":2,"all":true,"force":true,"on":true}
  *        200 {"status":"settled","machine":{…}|null,"gone":"hm-…"?,"receipt":{"op","gave"|"got"}?,"taken":{"class","fuel"}?,"paid":[…],"now":ms}
  *        | 409 {"status":"refused","why":"…","text":"…","machine":{…}|null,"now":ms}
@@ -128,7 +128,11 @@ final readonly class HomeMachines
     public const ROUTE = '/groddle/v1/homes/machines';
     public const SLICE = 'home-machines';
     public const STREET = 'RH_HOME_EXT';
-    public const VERBS = ['place', 'take', 'use', 'collect', 'refuel', 'music', 'check', 'move', 'disassemble', 'disassemble_full', 'pickup'];
+    public const VERBS = ['place', 'take', 'use', 'collect', 'refuel', 'music', 'check', 'move', 'disassemble', 'disassemble_full', 'pickup', 'stand_assemble', 'add', 'install', 'assemble_full'];
+    /** Lane partsback: the parts-back acts (build()), as Glitch's machine_stand and machine_base verbs. */
+    public const BUILD_VERBS = ['stand_assemble', 'add', 'install', 'assemble_full'];
+    /** machine_stand.js assemble_*'s card (Master Assembler). */
+    public const ASSEMBLER = 'engineering_assemble_machine';
     /** #781: the taking-apart acts (apart()), as Glitch's machine_base and machine_part_base verbs. */
     public const APART_VERBS = ['disassemble', 'disassemble_full', 'pickup'];
     public const STAND = 'machine_stand';
@@ -172,6 +176,12 @@ final readonly class HomeMachines
     public const TEXT_DENIED_APART = 'Only the owner or a keyholder of this location can disassemble this %s'; // fuelmaker.js:322
     public const TEXT_OTHERS_APART = 'Are you sure you want to disassemble this? The machine contains items belonging to other players that will be destroyed.'; // fuelmaker.js:1573
     public const TEXT_EXPLODER = 'You need the Master Exploder upgrade.'; // ours (Glitch hid fully disassemble without it, fuelmaker.js:55)
+    /** A part that does not go on next, out of order or for another machine (machine_stand.js:584, the part's own place). */
+    public const TEXT_NOT_NEEDED = 'There are no nearby machines currently in need of this part.';
+    public const TEXT_STAND_DOWN = 'The Machine Stand must be assembled'; // machine_stand.js:166
+    public const TEXT_ASSEMBLER = 'You need the Master Assembler upgrade.'; // ours (Glitch hid assemble_* without it, machine_stand.js:153)
+    /** Ours: Glitch let anyone place and install; here, as for taking apart, the owner or a key-holder. */
+    public const TEXT_DENIED_BUILD = 'Only the owner or a keyholder of this location can build this %s.';
     /** #730 (G1333): ours. Glitch's move (main.js doModifyItem 4853) said "You are not at home". */
     public const TEXT_MOVE = 'Only the owner can move a machine.';
     public const TEXT_BLOCKED = 'You can\'t do that here.';
@@ -196,7 +206,8 @@ final readonly class HomeMachines
         $actor = $b['actor'] ?? null;
         $verb = $b['verb'] ?? null;
         if (!self::opId($op) || !is_int($owner) || !is_int($actor) || $owner <= 0 || $actor <= 0 || !in_array($verb, self::VERBS, true)
-            || ($verb !== 'place' && $verb !== 'check' && !self::opId($b['id'] ?? null))) {
+            || ($verb !== 'place' && $verb !== 'check' && !self::opId($b['id'] ?? null))
+            || (($verb === 'add' || $verb === 'assemble_full') && (!is_string($b['class'] ?? null) || !preg_match('/^[a-z][a-z_]{2,40}$/', $b['class'])))) {
             throw new RestError('groddle_machine_invalid', 'Name the act.', 400);
         }
         $place = $b['place'] ?? self::PLACE_STREET;
@@ -208,7 +219,7 @@ final readonly class HomeMachines
         }
         $b['place'] = $place;
         // A machine room has no key-holders: only the owner picks one up there.
-        $mayTake = ($verb === 'take' || in_array($verb, self::APART_VERBS, true)) && ($owner === $actor || (!self::isRoom($place) && (new Neighbours($this->minn))->holdsKeyTo($owner, $actor)));
+        $mayTake = ($verb === 'take' || in_array($verb, self::APART_VERBS, true) || in_array($verb, self::BUILD_VERBS, true)) && ($owner === $actor || (!self::isRoom($place) && (new Neighbours($this->minn))->holdsKeyTo($owner, $actor)));
         $out = Ledger::atomically($this->minn->db, fn (): array => $this->run($op, $owner, $actor, $verb, $b, $mayTake));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -281,6 +292,9 @@ final readonly class HomeMachines
         }
 
         $id = (string) $b['id'];
+        if (in_array($verb, self::BUILD_VERBS, true)) {
+            return $this->build($op, $owner, $actor, $verb, $b, $mayTake, $rows, $rules, $now, $answer, $refuse);
+        }
         if (in_array($verb, self::APART_VERBS, true)) {
             return $this->apart($op, $owner, $actor, $verb, $b, $mayTake, $rows, $rules, $now, $answer, $refuse);
         }
@@ -890,7 +904,7 @@ final readonly class HomeMachines
         if ($verb === 'disassemble_full' && !in_array(self::EXPLODER, HomeYard::upgrades($actorState), true)) {
             return $refuse('card', self::TEXT_EXPLODER, $row);
         }
-        $step = self::apartStep($rules, $row, $verb);
+        $step = self::apartStep($rules, $row, $verb, $actor);
         if ($step === null) {
             return $refuse('state', self::TEXT_GONE, $row);
         }
@@ -903,9 +917,160 @@ final readonly class HomeMachines
             $db->execute("DELETE FROM {$t} WHERE id = ?", [$id]);
             return $answer('settled', ['machine' => null, 'gone' => $id, 'receipt' => ['op' => $op, 'got' => self::goods($items)]]);
         }
-        $db->execute("UPDATE {$t} SET class_tsid = ?, step = ?, loose = ?, fuel = ?, job = ?, contents = ?, updated_at = ? WHERE id = ?",
-            [$next['class'], $next['step'], $next['loose'] ? 1 : 0, $next['fuel'], $next['job'] === null ? null : json_encode($next['job'], JSON_UNESCAPED_SLASHES), self::contentsJson($next['contents']), $stamp, $id]);
+        $this->store($id, $next, $stamp);
         return $answer('settled', ['machine' => self::view($next)] + ($items !== [] ? ['receipt' => ['op' => $op, 'got' => self::goods($items)]] : []));
+    }
+
+    /** A row's build state written back (apart and build). */
+    private function store(string $id, array $next, string $stamp): void
+    {
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute("UPDATE {$t} SET class_tsid = ?, step = ?, loose = ?, fuel = ?, job = ?, contents = ?, assembler = ?, disassembler = ?, updated_at = ? WHERE id = ?",
+            [$next['class'], $next['step'], $next['loose'] ? 1 : 0, $next['fuel'], $next['job'] === null ? null : json_encode($next['job'], JSON_UNESCAPED_SLASHES), self::contentsJson($next['contents']),
+                ($next['assembler'] ?? null) ?: null, ($next['disassembler'] ?? null) ?: null, $stamp, $id]);
+    }
+
+    /**
+     * Lane partsback (Austin 2026-11-28: "players can put parts back onto a placed machine stand in place";
+     * the game's js/home-machines.js BUILD and buildAct, the same rules): stand_assemble stands a folded
+     * stand up (machine_stand.js assemble 652-740), add puts a part on (the standing stand's add component
+     * 31-111, any first part, the stand becoming that part's machine with a quarter tank; a machine's
+     * place 107-200, only getNextPartClass), install fixes a loose part on (202-294; the fourth assembles
+     * it), assemble_full builds the whole machine on the standing stand with Master Assembler (136-400).
+     * A part is taken from the actor's ledger as a spend (the op its trade id, so a retried act takes it
+     * once); a part out of order or for another machine is refused with the part's own words. Only the
+     * owner or a key-holder, never in a machine room, with Engineering. Energy is the actor's game's.
+     *
+     * @return array<string, mixed>
+     */
+    private function build(string $op, int $owner, int $actor, string $verb, array $b, bool $mayTake, array $rows, array $rules, int $now, callable $answer, callable $refuse): array
+    {
+        $db = $this->minn->db;
+        $id = (string) $b['id'];
+        $row = $rows[$id] ?? null;
+        $trades = $db->table(Ledger::TRADES);
+        $had = $db->row("SELECT status, a_gave FROM {$trades} WHERE trade_id = ? FOR UPDATE", [$op]);
+        if ($had !== null) {
+            $view = $row !== null && $row['status'] === 'placed' ? self::view($row) : null;
+            return $had['status'] === 'settled'
+                ? $answer('settled', ['machine' => $view, 'receipt' => ['op' => $op, 'gave' => json_decode((string) $had['a_gave'], true)]])
+                : $answer('refused', ['why' => 'short', 'text' => self::TEXT_SHORT, 'machine' => $view]);
+        }
+        if ($row === null || $row['status'] !== 'placed' || $row['place'] !== $b['place']) {
+            return $refuse('gone', self::TEXT_GONE);
+        }
+        $label = $row['class'] === self::STAND ? 'Machine Stand' : self::label($rules, $row['class']);
+        if (self::isRoom($row['place'])) {
+            return $refuse('room', self::TEXT_BLOCKED, $row);
+        }
+        if (!$mayTake) {
+            return $refuse('denied', sprintf(self::TEXT_DENIED_BUILD, $label), $row);
+        }
+        $actorState = Neighbours::state($db, $actor);
+        if (!in_array(self::ENGINEERING, HomeYard::learned($actorState), true)) {
+            return $refuse('engineering', self::TEXT_ENGINEERING, $row);
+        }
+        if ($verb === 'assemble_full' && !in_array(self::ASSEMBLER, HomeYard::upgrades($actorState), true)) {
+            return $refuse('card', self::TEXT_ASSEMBLER, $row);
+        }
+        $step = self::buildStep($rules, $row, $verb, (string) ($b['class'] ?? ''), $actor);
+        if (isset($step['why'])) {
+            return $refuse($step['why'], $step['text'], $row);
+        }
+        $next = $step['row'];
+        $spend = $step['spend'];
+        if ($spend !== []) {
+            $ledger = Ledger::fromSeams($this->minn);
+            $state = $ledger->lock($actor, time());
+            foreach ($spend as $c => $n) {
+                if (($state['items'][$c] ?? 0) < $n) {
+                    $db->execute("INSERT INTO {$trades} (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'void', ?, 0, ?, '{\"items\":[],\"currants\":0}', NULL, ?)", [$op, $actor, self::goodsJson($spend), gmdate('Y-m-d H:i:s')]);
+                    $ledger->log($actor, 'refuse', ['spend' => $op, 'why' => 'home_machine_part', 'short' => ['id' => $actor, 'c' => (string) $c]], time());
+                    $waiting = $ledger->waitingFor($actor, ['items' => $spend, 'currants' => 0], 'use', time());
+                    return $waiting === null ? $refuse('short', self::TEXT_SHORT, $row) : $answer('refused', $waiting + ['machine' => self::view($row)]);
+                }
+            }
+            $this->spend($ledger, $op, $actor, $state, $spend, 'home_machine_part');
+        }
+        $this->store($id, $next, gmdate('Y-m-d H:i:s'));
+        return $answer('settled', ['machine' => self::view($next)] + ($spend !== [] ? ['receipt' => ['op' => $op, 'gave' => self::goods($spend)]] : []));
+    }
+
+    /**
+     * Lane partsback: one parts-back act on a row (the game's home-machines.js buildAct): ['row' => after,
+     * 'spend' => items from the actor, 'counts' => this act assembled it and the actor is the stand's
+     * assembler (machines_assembled, onAssembled 1279-1282)] or ['why' => 'order'|'fit'|'state', 'text'].
+     * A machine's parts in the order they go on are data/home-machines.json parts after the stand.
+     *
+     * @return array<string, mixed>
+     */
+    public static function buildStep(array $rules, array $row, string $verb, string $part, int $actor): array
+    {
+        $no = static fn (string $why): array => ['why' => $why, 'text' => $why === 'state' ? self::TEXT_GONE : self::TEXT_NOT_NEEDED];
+        $partsOf = static fn (string $m): array => array_values(array_filter(array_keys($rules['machines'][$m]['parts'] ?? []), static fn (string $c): bool => $c !== self::STAND));
+        $firstFor = static function (string $cls) use ($rules, $partsOf): string {
+            foreach (array_keys($rules['machines']) as $m) {
+                if (($partsOf((string) $m)[0] ?? null) === $cls) {
+                    return (string) $m;
+                }
+            }
+            return '';
+        };
+        $isPart = static function (string $cls) use ($rules, $partsOf): bool {
+            foreach (array_keys($rules['machines']) as $m) {
+                if (in_array($cls, $partsOf((string) $m), true)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        $step = (int) ($row['step'] ?? ($row['class'] === self::STAND ? 1 : 4));
+        $loose = (bool) ($row['loose'] ?? false);
+        $assembler = (int) ($row['assembler'] ?? 0);
+        $keep = $assembler === $actor ? $actor : null; // another's place or install drops it (fuelmaker.js 183-186, 270-273)
+        $fresh = (int) $rules['fresh']; // machine_base onCreate 1295-1299: a quarter tank
+        if ($verb === 'stand_assemble') {
+            return $row['class'] === self::STAND && $step === 0 ? ['row' => ['step' => 1, 'assembler' => $actor] + $row, 'spend' => [], 'counts' => false] : $no('state');
+        }
+        if ($verb === 'assemble_full') {
+            $parts = $partsOf($part);
+            if ($row['class'] !== self::STAND || $step !== 1 || count($parts) !== 3) {
+                return $no('state');
+            }
+            $spend = [];
+            foreach ($parts as $p) {
+                $spend[$p] = ($spend[$p] ?? 0) + 1;
+            }
+            return ['row' => ['class' => $part, 'step' => 4, 'loose' => false, 'fuel' => $fresh, 'job' => null, 'contents' => [], 'assembler' => $actor, 'disassembler' => null] + $row, 'spend' => $spend, 'counts' => true];
+        }
+        if ($verb === 'add') {
+            if ($row['class'] === self::STAND) {
+                if ($step !== 1) {
+                    return $no('state');
+                }
+                $m = $firstFor($part);
+                if ($m === '') {
+                    return $no($isPart($part) ? 'order' : 'fit');
+                }
+                // applyPart copies the stand's assembler to the machine (machine_stand.js 829-831).
+                return ['row' => ['class' => $m, 'step' => 2, 'loose' => true, 'fuel' => $fresh, 'job' => null, 'contents' => [], 'disassembler' => null] + $row, 'spend' => [$part => 1], 'counts' => false];
+            }
+            $parts = $partsOf((string) $row['class']);
+            if (count($parts) !== 3 || $loose || $step < 2 || $step > 3) {
+                return $no('state');
+            }
+            if ($part !== $parts[$step - 1]) {
+                return $no(in_array($part, $parts, true) ? 'order' : 'fit');
+            }
+            return ['row' => ['step' => $step + 1, 'loose' => true, 'assembler' => $keep] + $row, 'spend' => [$part => 1], 'counts' => false];
+        }
+        if ($verb === 'install') {
+            if ($row['class'] === self::STAND || !$loose || count($partsOf((string) $row['class'])) !== 3) {
+                return $no('state');
+            }
+            return ['row' => ['loose' => false, 'assembler' => $keep] + $row, 'spend' => [], 'counts' => $step === 4 && $keep !== null];
+        }
+        return $no('state');
     }
 
     /** A machine whole and working (is_assembled): every part on, none loose. */
@@ -921,12 +1086,12 @@ final readonly class HomeMachines
      *
      * @return array{0: ?array, 1: array<string, int>}|null
      */
-    public static function apartStep(array $rules, array $row, string $verb): ?array
+    public static function apartStep(array $rules, array $row, string $verb, int $actor = 0): ?array
     {
         $step = (int) ($row['step'] ?? 4);
         if ($row['class'] === self::STAND) {
             if ($verb === 'disassemble' && $step === 1) {
-                return [['step' => 0] + $row, []];
+                return [['step' => 0, 'assembler' => null] + $row, []];
             }
             if ($verb === 'pickup' && $step === 0) {
                 return [null, [self::STAND => 1]];
@@ -937,9 +1102,12 @@ final readonly class HomeMachines
         if (count($parts) !== 3 || $step < 2 || $step > 4) {
             return null;
         }
-        $stand = ['class' => self::STAND, 'step' => 1, 'loose' => false, 'fuel' => 0, 'job' => null, 'contents' => []] + $row;
+        $stand = ['class' => self::STAND, 'step' => 1, 'loose' => false, 'fuel' => 0, 'job' => null, 'contents' => [], 'assembler' => null, 'disassembler' => null] + $row;
         if ($verb === 'disassemble' && !($row['loose'] ?? false)) {
-            return [['loose' => true, 'job' => null, 'contents' => []] + $row, []];
+            // onDisassemble 1347-1352: fuel in it makes the actor its disassembler; none keeps the actor's, drops another's.
+            $was = (int) ($row['disassembler'] ?? 0);
+            $dis = (int) $row['fuel'] >= 1 || $was === $actor ? ($actor ?: null) : null;
+            return [['loose' => true, 'job' => null, 'contents' => [], 'disassembler' => $dis] + $row, []];
         }
         if ($verb === 'pickup' && ($row['loose'] ?? false)) {
             $part = $parts[$step - 2];
@@ -972,6 +1140,9 @@ final readonly class HomeMachines
             // #781: how far it is built (4 assembled; the stand 1 standing, 0 folded) and a loose top part.
             'step' => (int) ($row['step'] ?? ($row['class'] === self::STAND ? 1 : 4)),
             'loose' => (bool) ($row['loose'] ?? false),
+            // Lane partsback: who assembled the stand under it and who began taking it apart (the items' assembler, disassembler).
+            'assembler' => isset($row['assembler']) && (int) $row['assembler'] > 0 ? (int) $row['assembler'] : null,
+            'disassembler' => isset($row['disassembler']) && (int) $row['disassembler'] > 0 ? (int) $row['disassembler'] : null,
         ];
     }
 
@@ -1007,6 +1178,8 @@ final readonly class HomeMachines
             'taker' => isset($r['taker_id']) ? (int) $r['taker_id'] : null,
             'step' => isset($r['step']) ? (int) $r['step'] : ((string) $r['class_tsid'] === self::STAND ? 1 : 4),
             'loose' => isset($r['loose']) && (int) $r['loose'] === 1,
+            'assembler' => isset($r['assembler']) ? (int) $r['assembler'] : null,
+            'disassembler' => isset($r['disassembler']) ? (int) $r['disassembler'] : null,
         ];
     }
 
