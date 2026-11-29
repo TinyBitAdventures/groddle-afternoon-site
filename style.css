@@ -1149,3 +1149,30 @@ a.cc-name:focus { outline: none; }
   .nc-steps li::before { margin: -2px 0 0; width: 30px; height: 30px; font-size: 17px; }
   .nc-medal { width: 92px; height: 92px; padding: 18px; }
 }
+
+/* The Map maker page (/map-maker/, made by the game's tools/map-maker/to-minn.mjs; the limits block is src/MapMakerPage.php): pictures of the editor framed like windows, points with a bold lead-in, the limits as figures. */
+.maker-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; }
+.maker-actions a { display: inline-flex; align-items: center; padding: 9px 18px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-weight: 800; text-decoration: none; }
+.maker-actions a:hover { border-color: var(--moss); }
+.maker-actions a.maker-cta { background: var(--play-bg); border-color: var(--play-bg); color: var(--play-fg); }
+.maker-actions a.maker-cta::before { content: ''; margin-right: 8px; border-left: 8px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.maker-actions a.maker-cta:hover { background: var(--play-hover); border-color: var(--play-hover); }
+.maker-actions a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.maker-shot { margin: 0 0 26px; }
+.maker-shot img { width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); box-shadow: 0 6px 22px var(--lift-shadow); background: var(--surface); }
+.maker-shot a { display: block; border-radius: var(--radius-lg, 14px); }
+.maker-shot a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.maker-shot figcaption { margin-top: 8px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.maker-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 22px; }
+.maker-points { list-style: none; padding: 0; margin: 0 0 30px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px 22px; max-width: none; }
+.maker-points li { margin: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); background: var(--surface); line-height: 1.5; }
+.maker-points strong { display: block; margin-bottom: 4px; color: var(--fg); font-size: 17px; }
+.maker-note { max-width: 44em; color: var(--muted); font-size: 15px; }
+.maker-limits { list-style: none; padding: 0; margin: 0 0 8px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px; }
+.maker-limits li { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 12px 14px; border-radius: var(--radius-lg, 14px); background: var(--chip-bg, var(--surface)); border: 1px solid var(--border); }
+.maker-limits b { font-size: 24px; line-height: 1.1; color: var(--fg); }
+.maker-limits span { color: var(--muted); font-size: 15px; line-height: 1.4; }
+@media (max-width: 720px) {
+  .maker-pair { grid-template-columns: 1fr; }
+  .maker-actions a { padding: 8px 15px; }
+}

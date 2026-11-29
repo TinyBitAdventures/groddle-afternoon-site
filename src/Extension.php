@@ -115,6 +115,7 @@ final class Extension implements MinnExtension
         RestorationMaps::register($minn, $root);
         Musicblocks::register($minn, $root);
         StreetMusic::register($minn, $root);
+        MapMakerPage::register($minn);
         Codebase::register($minn, $root);
         Contribute::register($minn, $root);
         ContributeCredits::register($minn);
