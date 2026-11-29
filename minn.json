@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.69",
+  "version": "0.5.70",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -119,6 +119,18 @@
       "budget double NOT NULL DEFAULT 0",
       "budget_at bigint(20) unsigned NOT NULL DEFAULT 0",
       "seeded varchar(16) NOT NULL DEFAULT ''",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (user_id)"
+    ],
+    "groddle_leaderboard": [
+      "user_id bigint(20) unsigned NOT NULL",
+      "version bigint(20) unsigned NOT NULL DEFAULT 0",
+      "xp bigint(20) unsigned NOT NULL DEFAULT 0",
+      "currants bigint(20) unsigned NOT NULL DEFAULT 0",
+      "streets int(10) unsigned NOT NULL DEFAULT 0",
+      "badges int(10) unsigned NOT NULL DEFAULT 0",
+      "quests int(10) unsigned NOT NULL DEFAULT 0",
+      "staff tinyint(1) NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (user_id)"
     ],
