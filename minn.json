@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.69",
+  "version": "0.5.70",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -418,7 +418,8 @@
       "selling tinyint(1) unsigned NOT NULL DEFAULT 0",
       "income bigint(20) unsigned NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
-      "PRIMARY KEY  (owner_id,uid)"
+      "PRIMARY KEY  (owner_id,uid)",
+      "KEY class_selling (class_tsid,selling,price)"
     ],
     "groddle_home_box_ops": [
       "op varchar(40) NOT NULL",
