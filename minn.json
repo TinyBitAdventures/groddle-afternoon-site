@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.70",
+  "version": "0.5.71",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -876,6 +876,18 @@
       "last_used_at datetime NULL",
       "revoked_at datetime NULL",
       "PRIMARY KEY  (key_id)"
+    ],
+    "groddle_map_keys": [
+      "key_id char(16) NOT NULL",
+      "owner_id bigint(20) unsigned NOT NULL",
+      "secret_hash char(64) NOT NULL",
+      "created_at datetime NOT NULL",
+      "last_used_at datetime NULL DEFAULT NULL",
+      "revoked_at datetime NULL DEFAULT NULL",
+      "reads_minute int(10) unsigned NOT NULL DEFAULT 0",
+      "reads_n int(10) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (key_id)",
+      "KEY owner (owner_id)"
     ],
     "groddle_builder_nonces": [
       "key_id char(16) NOT NULL",

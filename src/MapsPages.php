@@ -110,7 +110,7 @@ final readonly class MapsPages
         };
         $maps = $status === 'allowed' ? $this->sharedCards() : [];
         $as = $status === 'allowed' ? PlayerMaps::nameOf($this->minn, $user) : '';
-        $body = self::listBody($maps, ['as' => $as, 'me' => $user, 'now' => $now, 'note' => $note, 'testers' => $status === 'allowed']);
+        $body = self::listBody($maps, ['as' => $as, 'me' => $user, 'now' => $now, 'note' => $note, 'testers' => $status === 'allowed', 'agents' => MapsAgentsPage::available($this->minn)]);
         return $this->listPage($body);
     }
 
@@ -182,10 +182,10 @@ final readonly class MapsPages
      * PURE: the listing's masthead and main: the header (what Community maps are, the maker, the
      * agents' guide), then $o['note'] (why a reader sees no maps) or the tabs and cards.
      * $o: as (the reader's character name, '' for none), me (their user id), now, note (HTML),
-     * testers (phase A: say only testers see it).
+     * testers (phase A: say only testers see it), agents (the agents' readme is served: no "coming soon").
      *
      * @param list<array<string, mixed>> $maps
-     * @param array{as?: string, me?: int, now?: int, note?: string, testers?: bool, sort?: string} $o
+     * @param array{as?: string, me?: int, now?: int, note?: string, testers?: bool, sort?: string, agents?: bool} $o
      */
     public static function listBody(array $maps, array $o = []): string
     {
@@ -205,7 +205,7 @@ final readonly class MapsPages
             . '    <h1>' . Html::esc(self::LIST_TITLE) . "</h1>\n"
             . '    <p class="lead">' . Html::esc($c['lead']) . "</p>\n"
             . '    <p class="maps-links"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($c['make']) . '</a>'
-            . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a> <span class="maps-soon">(' . Html::esc($c['soon']) . ")</span></span></p>\n"
+            . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a>' . (empty($o['agents']) ? ' <span class="maps-soon">(' . Html::esc($c['soon']) . ')</span>' : '') . "</span></p>\n"
             . "  </div>\n</header>\n";
         $main = "<main class=\"band maps\">\n  <div class=\"wrap\">\n";
         if ($note !== '') {

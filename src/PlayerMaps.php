@@ -87,6 +87,72 @@ use Minn\RestError;
  *
  *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,shared,updatedBy,updatedAt,createdAt}
  *
+ *   Agent access (MapKeys; Austin 2026-11-29: a tester points an AI agent at /maps/agents.md and lets
+ *   it work in their own maps with a key, as /groddle-make does for administrators). A map key is
+ *   one player's, made, listed and revoked with the session only (a key here is 403 maps_key_scope):
+ *
+ *   GET  maps/keys                        {"keys":[Key], "active": Key|null}: the caller's keys, newest
+ *                                         first (the active one and the last MapKeys::KEEP revoked)
+ *   POST maps/keys                        201 {"key": Key, "token": "gmk_<16 hex id>_<43 base64url>",
+ *                                         "revoked": [<id>]}: a new key. The token is in this answer
+ *                                         and nowhere else (the database keeps its sha256). One active
+ *                                         key a player: making one revokes the one before (listed in
+ *                                         revoked), so "Make a new key" is this call again
+ *   POST maps/keys/{id}/revoke            {"id","state":"revoked","revokedAt"} (the same again for a
+ *                                         key already revoked); 404 maps_key_not_found when it is not
+ *                                         one of the caller's
+ *
+ *   Key: {id, createdAt, lastUsedAt|null, revokedAt|null, state: "active"|"revoked"}. Keys never
+ *   expire (Austin 2026-11-29); lastUsedAt is written at most once a minute (MapKeys::TOUCH_EVERY).
+ *
+ *   The bearer: Authorization: Bearer gmk_<id>_<secret> (or X-Groddle-Map-Key: <the same>, for a
+ *   host that drops Authorization). A request carrying one is judged by the key alone, never by a
+ *   cookie, and acts as the key's player:
+ *   - 401 maps_key_refused {reason: shape|unknown|revoked} for a token that is not a live key;
+ *   - then the session's gate, for the key's player, at every request: maps off 404 maps_disabled;
+ *     not a tester (any more) or no character 403 maps_not_allowed; suspended 403 maps_suspended.
+ *     So a key stops at once when its player leaves groddle_maps_testers or groddle_maps_enabled
+ *     goes off (and works again if both come back: revoke it to end it for good);
+ *   - it reaches maps/me (with "key": {id}), maps/drafts (list, create, fork), maps/drafts/{id},
+ *     ops, archive, play, art (list and upload), maps/shared, maps/guide and
+ *     maps/drafts/{id}/validate. share, unshare and maps/keys answer it 403 maps_key_scope (the
+ *     player shares and makes keys in the maker); every other route, the admin ones and the import
+ *     included, reads it as signed out (the engine reads no Bearer token);
+ *   - an art upload with a key takes "dedicateCC0": true in place of the form's tick (cc0 is not
+ *     read; 400 maps_art_cc0 without it): sending it says what CC0_TICK says, for the player;
+ *   - rates: writes (create, ops) share PLAYER_LIMITS writesPerMinute (20) with the player's own
+ *     session, counted from the revisions; uploads ART_PER_MINUTE a minute and, through keys,
+ *     MapKeys::ART_PER_HOUR (20) an hour; every other keyed call MapKeys::READS_PER_MINUTE (120)
+ *     a minute a key. Over any: 429 maps_rate {retryAfter} with Retry-After;
+ *   - every keyed write is in the revision log with author "key:<id>" (the draft's owner stays the
+ *     player), and a keyed upload's created_by is "key:<id>".
+ *
+ *   Helpers for agents (the session or a key; read only):
+ *   GET  maps/guide                       MapsGuide::guide(): {format: "groddle-maps-guide/1", readme,
+ *                                         limits (PLAYER_LIMITS), maxDrafts, hubId, rates, art (the
+ *                                         upload's rules), templates [{id, name, words, profile,
+ *                                         height, roles}] (the editor's js/builder/templates.js),
+ *                                         ops [{op, allowed, why?}], refused (OP_REFUSED), street
+ *                                         {size bands, max}, layerRoles (the shipped streets' bands,
+ *                                         style-profiles.json's default, as the CLI's guide prints
+ *                                         them), decoCatalog (its URL), decoArt (a deco's picture URL)}
+ *   POST maps/drafts/{id}/validate        501 maps_validate_local {how, context}: the community
+ *                                         profile's validator is the game's (public/js/builder/
+ *                                         validate.js with reach-graph.js's jump physics), too big to
+ *                                         keep twice in PHP, and the site's builder worker is not on
+ *                                         the live host. Run it locally from the public game repo
+ *                                         (/maps/agents.md says how); context is what it needs that
+ *                                         the draft does not hold: {rev, profile: "community", owner,
+ *                                         artUsage {pieces, bytes}, basedOn, ownLabels [the street
+ *                                         names on the caller's other maps, lower case]}. 404 as play
+ *
+ *   The readme's pages (MapsAgentsPage), to anyone while groddle_maps_enabled is on (else the
+ *   site's 404), drawn from the game build's public/assets/content/maps-agents.md (a byte copy of
+ *   the game's docs/maps/agents.md; a 404 until a build carries it):
+ *   GET  /maps/agents.md                  text/markdown; charset=utf-8, the file as it is
+ *   GET  /maps/agents/                    the same text as a page in the site's look, drawn here from
+ *                                         the markdown, so the page and the .md never drift
+ *
  * The art itself is a page route, so an image request with the session cookie can load it:
  *
  *   GET  /maps-art/{id}/{sha256}[?size=3] the kept WebP (2x, or the 3x), only for art of origin
@@ -343,8 +409,11 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/me', policy: new Policy(Access::Public))]
     public function me(Request $request): Response
     {
-        [$status, $user] = self::access($this->minn);
+        [$status, $user, $key] = $this->status($request);
         $this->refuseOff($status);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
         $allowed = $status === 'allowed';
         return self::fresh(Response::json([
             'enabled' => true,
@@ -354,20 +423,23 @@ final readonly class PlayerMaps
             'maxDrafts' => self::MAX_DRAFTS,
             'limits' => BuilderOps::PLAYER_LIMITS,
             'hubId' => self::HUB_ID,
-        ]));
+        ] + ($key === null ? [] : ['key' => ['id' => $key]])));
     }
 
     #[Route(Method::Get, self::BASE . '/drafts', policy: new Policy(Access::Public))]
     public function drafts(Request $request): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
         return self::fresh(Response::json(['drafts' => $this->store()->owned($user), 'maxDrafts' => self::MAX_DRAFTS]));
     }
 
     #[Route(Method::Post, self::BASE . '/drafts', policy: new Policy(Access::Public))]
     public function create(Request $request): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
         $body = BuilderOps::decode($request->body);
         $title = is_object($body) ? ($body->title ?? null) : null;
         if (self::titleRefused($title) !== null) {
@@ -401,7 +473,7 @@ final readonly class PlayerMaps
                 $basedOn = $made['basedOn'];
             }
             try {
-                $zone = $store->create($id, $title, $hub, (string) $user, $user, null, $user, $streets, $assets, $basedOn);
+                $zone = $store->create($id, $title, $hub, $this->author($request, $user), $user, null, $user, $streets, $assets, $basedOn);
             } catch (RestError $e) {
                 if ($e->errorCode === 'builder_exists' && $try < 3) {
                     continue;
@@ -418,7 +490,10 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}', policy: new Policy(Access::Public))]
     public function draft(Request $request, string $id): Response
     {
-        $row = $this->own($this->gate(), $id);
+        $row = $this->own($this->gate($request), $id);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
         $etag = '"' . $row['rev'] . '"';
         if (trim((string) $request->header('if-none-match')) === $etag) {
             return (new Response(304, ['ETag' => $etag, 'Cache-Control' => 'no-store']))->withoutBody();
@@ -429,7 +504,7 @@ final readonly class PlayerMaps
     #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/ops', policy: new Policy(Access::Public))]
     public function ops(Request $request, string $id): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
         $this->own($user, $id);
         $ifMatch = AdminBuilder::ifMatch($request);
         $limits = BuilderOps::PLAYER_LIMITS;
@@ -472,14 +547,14 @@ final readonly class PlayerMaps
                 $zone->hub->name = $zone->title;
             }
             return [$zone, BuilderOps::summary($ops), count($ops), ['changed' => $changed]];
-        }, (string) $user, $user, $note);
+        }, $this->author($request, $user), $user, $note);
         return Response::json(['rev' => $done['rev'], 'changed' => $done['extra']['changed'] ?? []])->withHeader('ETag', '"' . $done['rev'] . '"');
     }
 
     #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/archive', policy: new Policy(Access::Public))]
     public function archive(Request $request, string $id): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
         $this->own($user, $id);
         $this->store()->archive($id, $user);
         return Response::json(['id' => $id, 'state' => 'archived'])->withHeader('Cache-Control', 'no-store');
@@ -488,7 +563,10 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/play', policy: new Policy(Access::Public))]
     public function play(Request $request, string $id): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
         $row = $this->playable($user, $id);
         $art = self::artFor($row['zone'], $id, (new BuilderAssets($this->minn->db))->ownedNames($id, $row['owner']));
         $extra = ['shared' => $row['shared'], 'mine' => $row['owner'] === $user, 'author' => ['id' => $row['owner'], 'name' => self::nameOf($this->minn, $row['owner'])]];
@@ -539,7 +617,7 @@ final readonly class PlayerMaps
     #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/art', policy: new Policy(Access::Public))]
     public function upload(Request $request, string $id): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
         $this->own($user, $id);
         if (strlen($request->body) > self::MAX_ART_BODY) {
             throw self::bodyRefusal();
@@ -548,14 +626,17 @@ final readonly class PlayerMaps
         if (!is_array($body) || array_is_list($body)) {
             throw new RestError('builder_bad_asset', 'Send the art as a JSON object: {name, file2, cc0, ...}.', 400);
         }
-        if (($body['cc0'] ?? null) !== true) {
-            throw new RestError('maps_art_cc0', 'Tick the box to share your art as CC0: ' . self::CC0_TICK, 400);
+        $key = $this->keyId($request);
+        if ($key !== null ? ($body['dedicateCC0'] ?? null) !== true : ($body['cc0'] ?? null) !== true) {
+            throw $key !== null
+                ? new RestError('maps_art_cc0', 'Send "dedicateCC0": true to say this: ' . self::CC0_TICK, 400)
+                : new RestError('maps_art_cc0', 'Tick the box to share your art as CC0: ' . self::CC0_TICK, 400);
         }
         $name = self::artName($user, $body['name'] ?? null);
         if ($name === null) {
             throw new RestError('maps_art_bad_name', 'Name your art in lowercase words joined by _ (mossy_stump).', 400);
         }
-        if (($wait = $this->artRateWait($user)) !== null) {
+        if (($wait = $this->artRateWait($user)) !== null || ($key !== null && ($wait = MapKeys::artWait($this->minn->db, $user)) !== null)) {
             return $wait;
         }
         $assets = new BuilderAssets($this->minn->db);
@@ -574,14 +655,17 @@ final readonly class PlayerMaps
         if (!$again && $usage['bytes'] + $size > $limits['artMB'] * 1048576) {
             throw self::quotaRefusal($usage);
         }
-        [$asset, $new] = $assets->keepPlayer($id, $user, $done, (string) $user);
+        [$asset, $new] = $assets->keepPlayer($id, $user, $done, $this->author($request, $user));
         return Response::json(['report' => $done['report'], 'asset' => $asset, 'op' => ['op' => 'asset.set', 'name' => $name, 'asset' => $asset], 'kept' => $new, 'name' => $name, 'usage' => $assets->usage($id)], $new ? 201 : 200)->withHeader('Cache-Control', 'no-store');
     }
 
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/art', policy: new Policy(Access::Public))]
     public function art(Request $request, string $id): Response
     {
-        $user = $this->gate();
+        $user = $this->gate($request);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
         $row = $this->own($user, $id);
         $assets = new BuilderAssets($this->minn->db);
         $named = $row['zone']->assets ?? null;
@@ -613,7 +697,7 @@ final readonly class PlayerMaps
     #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/share', policy: new Policy(Access::Public))]
     public function share(Request $request, string $id): Response
     {
-        $this->own($this->gate(), $id);
+        $this->own($this->gate($request, false), $id);
         $at = $this->store()->share($id, true);
         return self::fresh(Response::json(['id' => $id, 'shared' => $at !== null, 'sharedAt' => $at]));
     }
@@ -621,7 +705,7 @@ final readonly class PlayerMaps
     #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/unshare', policy: new Policy(Access::Public))]
     public function unshare(Request $request, string $id): Response
     {
-        $this->own($this->gate(), $id);
+        $this->own($this->gate($request, false), $id);
         $this->store()->share($id, false);
         return self::fresh(Response::json(['id' => $id, 'shared' => false, 'sharedAt' => null]));
     }
@@ -629,7 +713,10 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/shared', policy: new Policy(Access::Public))]
     public function shared(Request $request): Response
     {
-        $this->gate();
+        $this->gate($request);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
         $rows = $this->store()->sharedMaps(self::MAX_SHARED);
         $owners = [];
         foreach ($rows as $r) {
@@ -651,6 +738,46 @@ final readonly class PlayerMaps
             ];
         }
         return self::fresh(Response::json(['maps' => $out]));
+    }
+
+    #[Route(Method::Get, self::BASE . '/guide', policy: new Policy(Access::Public))]
+    public function guide(Request $request): Response
+    {
+        $this->gate($request);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
+        return self::fresh(Response::json(MapsGuide::guide(StaticRoot::fromSite($this->minn)->dir)));
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/validate', policy: new Policy(Access::Public))]
+    public function validate(Request $request, string $id): Response
+    {
+        $user = $this->gate($request);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
+        $row = $this->playable($user, $id);
+        $labels = [];
+        foreach ($row['owner'] === $user ? $this->store()->owned($user) : [] as $d) {
+            foreach ($d['id'] === $id ? [] : $d['streets'] as $s) {
+                $l = mb_strtolower(trim((string) ($s['label'] ?? '')));
+                if ($l !== '' && !in_array($l, $labels, true)) {
+                    $labels[] = $l;
+                }
+            }
+        }
+        throw new RestError('maps_validate_local', 'Maps are validated with the game repo\'s validator, run on your own machine (the community profile). See /maps/agents.md.', 501, [
+            'how' => 'node tools/builder/cli.mjs in a clone of github.com/TinyBitAdventures/groddle-afternoon (public/js/builder/validate.js, profile community), with this context; /maps/agents.md has the command.',
+            'context' => [
+                'rev' => $row['rev'],
+                'profile' => 'community',
+                'owner' => $row['owner'],
+                'artUsage' => (new BuilderAssets($this->minn->db))->usage($id),
+                'basedOn' => $row['basedOn'],
+                'ownLabels' => $labels,
+            ],
+        ]);
     }
 
     /**
@@ -767,16 +894,53 @@ final readonly class PlayerMaps
         return true;
     }
 
-    /** The caller, once the gate lets them through (see the class comment). */
-    private function gate(): int
+    /**
+     * The caller, once the gate lets them through (see the class comment): the session's user, or
+     * the player whose map key the request carries ($keys false: a key is 403 maps_key_scope).
+     */
+    private function gate(Request $request, bool $keys = true): int
     {
-        [$status, $user] = self::access($this->minn);
+        if (!$keys && MapKeys::tokenOf($request) !== null) {
+            throw new RestError('maps_key_scope', 'A map key cannot share or unshare a map. Do that in the map maker.', 403);
+        }
+        [$status, $user] = $this->status($request);
         $this->refuseOff($status);
         return match ($status) {
             'allowed' => $user,
             'suspended' => throw new RestError('maps_suspended', AdminConsole::SUSPENDED, 403),
             default => throw new RestError('maps_not_allowed', 'The map maker is with a few testers for now.', 403),
         };
+    }
+
+    /**
+     * access() for this request: a request carrying a map key is judged by the key alone, as its
+     * player (MapKeys::caller; 401 maps_key_refused for one that is not live), never the cookie.
+     *
+     * @return array{0: string, 1: int, 2: ?string} status, user, the key's id
+     */
+    private function status(Request $request): array
+    {
+        $key = MapKeys::caller($this->minn->db, $request);
+        if ($key === null) {
+            return [...self::access($this->minn), null];
+        }
+        if (!self::enabled($this->minn)) {
+            return ['disabled', 0, $key['id']];
+        }
+        return [self::allowedUser($this->minn, $key['owner']), $key['owner'], $key['id']];
+    }
+
+    /** The map key this request was judged by, or null for the session. */
+    private function keyId(Request $request): ?string
+    {
+        return MapKeys::caller($this->minn->db, $request)['id'] ?? null;
+    }
+
+    /** Who a write is by in the revision log and on art rows: key:<id> for a keyed one, else the user id. */
+    private function author(Request $request, int $user): string
+    {
+        $key = $this->keyId($request);
+        return $key === null ? (string) $user : MapKeys::author($key);
     }
 
     private function refuseOff(string $status): void
