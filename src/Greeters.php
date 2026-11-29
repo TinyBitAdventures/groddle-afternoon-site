@@ -26,7 +26,8 @@ use Minn\RestError;
  * Ours (ruling "Austin 2026-11-28 (in chat): self-sufficient greeters, level 10+ and tutorial
  * finished"): no staff pick. Any character the ledger has credited level LEVEL or more who has
  * finished the tutorial (Neighbours::finishedTutorial on a stored multiplayer save; Austin 2026-11-28:
- * skipping it does not count, a skipper finishes it through Back to Gentle Island first) opts in or out
+ * skipping it does not count, a skipper finishes it through Back to Gentle Island first; a character
+ * from before the tutorial, newxp status 'off', counts as finished) opts in or out
  * from the game; the site checks it, never the client. SEEDS (Austin's characters) are graduated
  * greeters who may always opt in (as Glitch's staff were). New players rate the greeter who came
  * as well as full greeters rating a trainee, and both count toward GRADUATE Great!s, so training
@@ -168,8 +169,9 @@ final class Greeters
 
     /**
      * PURE: why a character may not opt in now ('' when they may): barred (until a time still to come),
-     * save (no stored multiplayer save), tutorial (not played to its end: in it, skipped, left partway
-     * or never started), level (under LEVEL). A seed is only ever barred.
+     * save (no stored multiplayer save), tutorial (not played to its end: in it, skipped or left
+     * partway; a character from before the tutorial counts as finished), level (under LEVEL). A seed
+     * is only ever barred.
      */
     public static function why(bool $seed, int $level, bool $hasSave, bool $tutorialDone, int $barredUntil, int $now): string
     {
