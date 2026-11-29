@@ -185,6 +185,8 @@ final readonly class HomeMachines
     /** #730 (G1333): ours. Glitch's move (main.js doModifyItem 4853) said "You are not at home". */
     public const TEXT_MOVE = 'Only the owner can move a machine.';
     public const TEXT_BLOCKED = 'You can\'t do that here.';
+    /** #781 (reopened): ours (the game's js/home-machines.js standHome): a stand goes down only where its Assemble works. */
+    public const TEXT_STAND_HOME = 'You can only set a Machine Stand down in your own home (on your home street, in your house or in your Tower).';
 
     public function __construct(private Seams $minn)
     {
@@ -240,14 +242,21 @@ final readonly class HomeMachines
         $refuse = fn (string $why, string $text, ?array $row = null): array => $answer('refused', ['why' => $why, 'text' => $text, 'machine' => $row !== null ? self::view($row) : null]);
 
         if ($verb === 'place') {
+            $trades = $db->table(Ledger::TRADES);
             if (isset($rows[$op])) {
-                return $answer('settled', ['machine' => self::view($rows[$op])]);
+                // #781 (reopened): a retried stand's place brings its receipt again (the pack applies it once).
+                $had = $rows[$op]['class'] === self::STAND ? $db->row("SELECT a_gave FROM {$trades} WHERE trade_id = ? AND status = 'settled'", [$op]) : null;
+                return $answer('settled', ['machine' => self::view($rows[$op])] + ($had !== null ? ['receipt' => ['op' => $op, 'gave' => json_decode((string) $had['a_gave'], true)]] : []));
             }
             if ($actor !== $owner) {
                 return $refuse('own', self::TEXT_OWN);
             }
             $class = $b['class'] ?? null;
             $place = (string) $b['place'];
+            $start = self::placeStart($rules, $class, $place, $b['fuel'] ?? null, $class !== self::STAND || in_array(self::ENGINEERING, HomeYard::learned(Neighbours::state($db, $owner)), true));
+            if (isset($start['why'])) {
+                return $refuse($start['why'], $start['why'] === 'room' ? self::TEXT_STAND_HOME : self::TEXT_ENGINEERING);
+            }
             $fixed = [];
             if (self::isRoom($place)) {
                 // Everyone's machines in the room, locked so two never land within 200 px of each other.
@@ -278,12 +287,27 @@ final readonly class HomeMachines
                     default => sprintf(self::TEXT_HERE, self::label($rules, is_string($class) ? $class : '')),
                 });
             }
-            $fuel = max(0, min((int) $rules['maxFuel'], is_int($b['fuel'] ?? null) ? $b['fuel'] : (int) $rules['fresh']));
-            $row = ['id' => $op, 'owner' => $owner, 'class' => $class, 'place' => $place, 'rx' => (int) $b['rx'], 'fuel' => $fuel, 'music' => true, 'job' => null, 'contents' => [], 'status' => 'placed', 'taken_op' => null, 'taker' => null];
+            $fuel = $start['fuel'];
+            $row = ['id' => $op, 'owner' => $owner, 'class' => $class, 'place' => $place, 'rx' => (int) $b['rx'], 'fuel' => $fuel, 'music' => true, 'job' => null, 'contents' => [], 'status' => 'placed', 'taken_op' => null, 'taker' => null, 'step' => $start['step'], 'loose' => false];
+            $spend = $start['spend'];
+            if ($spend !== []) {
+                // #781 (reopened): the stand leaves the owner's ledger here, once (the op its trade id), as a part put on does (build).
+                $ledger = Ledger::fromSeams($this->minn);
+                $state = $ledger->lock($owner, time());
+                foreach ($spend as $c => $n) {
+                    if (($state['items'][$c] ?? 0) < $n) {
+                        $db->execute("INSERT INTO {$trades} (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'void', ?, 0, ?, '{\"items\":[],\"currants\":0}', NULL, ?)", [$op, $owner, self::goodsJson($spend), gmdate('Y-m-d H:i:s')]);
+                        $ledger->log($owner, 'refuse', ['spend' => $op, 'why' => 'home_machine_stand', 'short' => ['id' => $owner, 'c' => (string) $c]], time());
+                        $waiting = $ledger->waitingFor($owner, ['items' => $spend, 'currants' => 0], 'use', time());
+                        return $waiting === null ? $refuse('short', self::TEXT_SHORT) : $answer('refused', $waiting + ['machine' => null]);
+                    }
+                }
+                $this->spend($ledger, $op, $owner, $state, $spend, 'home_machine_stand');
+            }
             $stamp = gmdate('Y-m-d H:i:s');
-            $db->execute("INSERT INTO {$t} (id, owner_id, class_tsid, place, rx, fuel, music, job, contents, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, '{}', 'placed', ?, ?)",
-                [$op, $owner, $class, $place, $row['rx'], $fuel, $stamp, $stamp]);
-            return $answer('settled', ['machine' => self::view($row)]);
+            $db->execute("INSERT INTO {$t} (id, owner_id, class_tsid, place, rx, fuel, music, job, contents, status, step, loose, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, '{}', 'placed', ?, 0, ?, ?)",
+                [$op, $owner, $class, $place, $row['rx'], $fuel, $start['step'], $stamp, $stamp]);
+            return $answer('settled', ['machine' => self::view($row)] + ($spend !== [] ? ['receipt' => ['op' => $op, 'gave' => self::goods($spend)]] : []));
         }
 
         if ($verb === 'check') {
@@ -526,7 +550,29 @@ final readonly class HomeMachines
 
     public static function label(array $rules, string $class): string
     {
-        return (string) ($rules['machines'][$class]['label'] ?? $class);
+        return (string) ($rules['machines'][$class]['label'] ?? ($class === ($rules['stand']['class'] ?? self::STAND) ? ($rules['stand']['label'] ?? 'Machine Stand') : $class));
+    }
+
+    /**
+     * #781 (reopened): how a placed row starts. A machine (no ledger class: it leaves the pack by the save's
+     * placed list) keeps its tank; the folded Machine Stand out of the pack (machine_stand.js place 507-650,
+     * takeable_drop after canDrop 770-794) stands folded (step 0, no tank), is taken from the owner's ledger
+     * (spend, the op its trade id: a retried place takes it once), and goes down only in the owner's own home
+     * (its Assemble and Pick up are refused in a machine room, which is no POL), by someone with Engineering
+     * (place conditions 563-566). Its row is the owner's like any machine's: only the owner or a key-holder
+     * stands it up or picks it up (apart, build: $mayTake), never a floor stack anyone takes.
+     *
+     * @return array{step: int, fuel: int, spend: array<string, int>}|array{why: string}
+     */
+    public static function placeStart(array $rules, mixed $class, string $place, mixed $fuel, bool $engineering): array
+    {
+        if ($class === self::STAND) {
+            if (self::isRoom($place)) {
+                return ['why' => 'room'];
+            }
+            return $engineering ? ['step' => 0, 'fuel' => 0, 'spend' => [self::STAND => 1]] : ['why' => 'engineering'];
+        }
+        return ['step' => 4, 'fuel' => max(0, min((int) $rules['maxFuel'], is_int($fuel) ? $fuel : (int) $rules['fresh'])), 'spend' => []];
     }
 
     public static function placeId(mixed $place): bool
@@ -653,7 +699,8 @@ final readonly class HomeMachines
      */
     public static function placeWhy(array $rules, array $placed, mixed $class, mixed $rx, ?array $span = null, array $fixed = [], ?array $from = null): ?string
     {
-        if (!is_string($class) || !isset($rules['machines'][$class])) {
+        // #781 (reopened): the four machines, and the folded Machine Stand (data/home-machines.json stand).
+        if (!is_string($class) || (!isset($rules['machines'][$class]) && $class !== ($rules['stand']['class'] ?? null))) {
             return 'class';
         }
         if (count($placed) >= (int) $rules['max']) {
