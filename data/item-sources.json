@@ -426,7 +426,7 @@
 "mike_tyson_grill":{"cat":"Tools","src":["sold","made","other"],"ok":1,"price":175},
 "mild_sauce":{"cat":"Food","src":["made"],"ok":1,"price":26},
 "milk_butterfly":{"cat":"Drinks","src":["harvest","other"],"ok":1,"price":8},
-"million_currant_trophy":{"cat":"Other","src":[],"ok":0,"price":1000000,"rare":1,"why":"Left out of the remake"},
+"million_currant_trophy":{"cat":"Other","src":["sold"],"ok":1,"price":1000000,"rare":1},
 "molybdenum":{"cat":"Resources","src":["made"],"ok":1,"price":100},
 "moon":{"cat":"Tools","src":["sold"],"ok":1,"price":99},
 "mushroom":{"cat":"Food","src":["sold","other"],"ok":1,"price":3},
