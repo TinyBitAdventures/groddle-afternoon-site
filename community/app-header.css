@@ -1,0 +1,19 @@
+/* The chat app's header on the editor's shell (src/AdminBuilderPage.php shell: the map maker at /maps/make/
+   and the level builder at /console/builder/; Austin 2026-11-29: "The map maker should have the expanded
+   header treatment, same as the community pages"). community.css draws the header (full width, compact,
+   the phone menu, the bell and its panel); this file, loaded after it, sets what community.css gives its
+   own pages: the row's height, the rail the wordmark sits over (here the editor's left column, the game's
+   css/builder.css .builder-left at 17rem) and the header's surface.
+   The header wears the site's palette (restoration.css), as the editor under it does, the way /chat/'s
+   header wears the chat's: the bar's surface and hairline, the page being read as a soft accent pill,
+   Play and the counts in the site's orange. app-header.js folds the links on a phone and runs the bell. */
+
+.builder-page { --site-nav-h: 48px; --cx-rail-w: 17rem; --cx-soft: color-mix(in srgb, var(--accent) 18%, transparent); }
+.builder-page .site-nav.site-nav-app { position: relative; z-index: 30; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 1px solid var(--border); }
+.builder-page .site-nav-app .site-nav-play { background: var(--accent); color: #1f1407; }
+.builder-page .site-nav-app .site-nav-play:hover { background: var(--accent); filter: brightness(1.08); }
+.builder-page .site-nav-app .site-nav-badge, .builder-page .site-nav-app .site-nav-bell-n { background: var(--accent); color: #1f1407; }
+
+@media (max-width: 720px) {
+  .builder-page { --site-nav-h: 46px; }
+}

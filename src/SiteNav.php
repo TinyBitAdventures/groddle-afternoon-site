@@ -195,7 +195,10 @@ final class SiteNav
      * count) the notifications bell; on a phone the links fold behind a menu button
      * (community.js). site/site-nav.css names the header, its mark and name, the links and the theme
      * button for the page-to-page View Transition, so the centred header stretches into this one and back.
-     * The console draws the same layout ($app['console']: the Console link as the page being read).
+     * The console draws the same layout ($app['console']: the Console link, as the page being read
+     * on /console/ and under it), and so does the editor's shell (AdminBuilderPage::shell: the map
+     * maker at /maps/make/ and the level builder at /console/builder/; Austin 2026-11-29), where
+     * $app['console'] is the reader being an administrator.
      *
      * @param list<array{0: string, 1: string, 2: string, 3?: list<array{0: string, 1: string, 2: string, 3?: list<array{0: string, 1: string, 2: string}>}>}> $links
      * @param array<string, int> $badges href => a count its link shows (badges())
@@ -224,7 +227,7 @@ final class SiteNav
                 . $theme;
         }
         $bell = isset($app['bell']) ? self::bell((int) $app['bell']) . "\n" : '';
-        $console = !empty($app['console']) ? '    ' . self::consoleLink(true) . "\n" : '';
+        $console = !empty($app['console']) ? '    ' . self::consoleLink(str_starts_with($path, self::CONSOLE)) . "\n" : '';
         return '<nav class="site-nav site-nav-app" aria-label="Site">' . "\n"
             . '  <div class="site-nav-row">' . "\n"
             . $wordmark
@@ -239,7 +242,8 @@ final class SiteNav
      * The administrators' Console link (Austin 2026-11-09): a round icon beside the bell and the theme
      * button, its word for a screen reader and a tooltip, and on /console/ itself the page being read,
      * a pill with the word showing (site/site-nav.css). Drawn here only on the console, a page only an
-     * administrator is ever served (AdminConsolePage, no-store). Every other page, built, cached or drawn
+     * administrator is ever served (AdminConsolePage, no-store), and on the editor's shell for an
+     * administrator (AdminBuilderPage::shell, no-store, per reader). Every other page, built, cached or drawn
      * by Minn, gets it from site/theme.js after GET /console/me says the reader is an administrator, so
      * no page's HTML carries it. The same markup as theme.js builds.
      */

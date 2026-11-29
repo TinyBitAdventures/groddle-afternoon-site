@@ -39,6 +39,9 @@ final readonly class AdminBuilderPage
     public const EDITOR = 'js/builder/editor.js';
     public const STYLES = 'css/builder.css';
     public const PIXI = 'vendor/pixi/pixi-8.23.0.min.js';
+    /** The shell's header: the editor's side of the chat app's header (its palette, the phone menu and the bell). */
+    public const HEADER_CSS = CommunityPages::ASSETS . 'app-header.css';
+    public const HEADER_JS = CommunityPages::ASSETS . 'app-header.js';
 
     public function __construct(private Seams $minn)
     {
@@ -92,16 +95,66 @@ final readonly class AdminBuilderPage
     public static function shell(Seams $minn, string $path, string $mode, string $title, string $noscript, string $back = ''): string
     {
         $root = StaticRoot::fromSite($minn)->dir;
-        $editor = self::key($root, self::EDITOR);
-        $url = static fn (string $file): string => '/' . $file . '?v=' . (self::key($root, $file) ?: 'none');
+        $user = $minn->user();
+        $admin = $user !== null && Capabilities::fromDb($minn->db)->can($user->id, 'manage_options');
+        $nav = self::header(SiteNav::links($minn, 0), $path, SiteNav::badges($minn), $user !== null, $admin);
+        $keys = [];
+        foreach ([self::EDITOR, self::STYLES, self::PIXI, 'js/data-versions.js', 'js/data-urls.js'] as $file) {
+            $keys[$file] = self::key($root, $file);
+        }
+        $head = Extension::head() . self::headerAssets(Extension::keyed(self::HEADER_CSS), Extension::keyed(self::HEADER_JS));
+        return self::shellDocument($head, $nav, $keys, $mode, $title, $noscript, $back);
+    }
+
+    /**
+     * PURE: what the header needs beside the site's head, and no more of the chat app: community.css
+     * (the app header's layout, its phone menu and the bell's panel, at CommunityPages::ASSET_KEY as
+     * /chat/ and the console load it), app-header.css over it (the editor's palette on that header)
+     * and app-header.js (the phone menu and the bell; it loads community/notifications.js at the key
+     * on its script, data-community-v). $css and $js are those two files' content-keyed addresses.
+     */
+    public static function headerAssets(string $css, string $js): string
+    {
+        $v = Html::attr(CommunityPages::ASSET_KEY);
+        return '<link rel="stylesheet" href="' . CommunityPages::ASSETS . 'community.css?v=' . $v . "\" />\n"
+            . '<link rel="stylesheet" href="' . Html::attr($css) . "\" />\n"
+            . '<script type="module" src="' . Html::attr($js) . '" data-community-v="' . $v . "\"></script>\n";
+    }
+
+    /**
+     * PURE: the shell's header, the chat app's (Austin 2026-11-29: "The map maker should have the
+     * expanded header treatment, same as the community pages"; CommunityPages::page, the console):
+     * SiteNav::nav with the app layout, full width over the editor, the menu's badges, the bell for a
+     * signed-in reader, and the Console link for an administrator (the page being read under
+     * /console/, so on the level builder). The page is no-store and drawn per reader, so the link
+     * may be in its HTML.
+     *
+     * @param list<array{0: string, 1: string, 2: string, 3?: list<array{0: string, 1: string, 2: string, 3?: list<array{0: string, 1: string, 2: string}>}>}> $links
+     * @param array<string, int> $badges
+     */
+    public static function header(array $links, string $path, array $badges, bool $signed, bool $admin): string
+    {
+        return SiteNav::nav($links, $path, $badges, ['bell' => $signed ? ($badges[SiteNav::COMMUNITY] ?? 0) : null, 'console' => $admin]);
+    }
+
+    /**
+     * PURE: the whole shell document around its parts: $head the site's head with the header's
+     * assets (Extension::head, headerAssets()), $nav the header (header()), $keys each game file's
+     * key (key(); '' when this build lacks it). The editor's stylesheet loads after the head.
+     *
+     * @param array<string, string> $keys
+     */
+    public static function shellDocument(string $head, string $nav, array $keys, string $mode, string $title, string $noscript, string $back = ''): string
+    {
+        $url = static fn (string $file): string => '/' . $file . '?v=' . (($keys[$file] ?? '') ?: 'none');
         $head = "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<meta charset=\"UTF-8\" />\n"
             . "<base href=\"/\" />\n"
             . "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
             . "<meta name=\"robots\" content=\"noindex\" />\n"
             . '<title>' . Html::esc($title) . " &#8211; Groddle Afternoon</title>\n"
-            . Extension::head()
+            . $head
             . '<link rel="stylesheet" href="' . Html::esc($url(self::STYLES)) . "\" />\n";
-        $nav = SiteNav::nav(SiteNav::links($minn, 0), $path);
+        $editor = $keys[self::EDITOR] ?? '';
         if ($editor === '') {
             return $head . "</head>\n<body class=\"notes builder-page\">\n" . $nav
                 . "\n<main class=\"band\"><div class=\"wrap\"><h1>" . Html::esc($title) . '</h1><p>This build of the game has no level builder yet. Sync a build that has <code>js/builder/editor.js</code>.</p>' . $back . "</div></main>\n</body>\n</html>\n";
