@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.69",
+  "version": "0.5.70",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -828,9 +828,11 @@
       "published_commit varchar(40) NULL",
       "owner_id bigint(20) unsigned NOT NULL DEFAULT 0",
       "based_on varchar(160) NOT NULL DEFAULT ''",
+      "shared_at datetime NULL",
       "PRIMARY KEY  (id)",
       "KEY state_updated (state,updated_at)",
-      "KEY owner (owner_id,state)"
+      "KEY owner (owner_id,state)",
+      "KEY shared (shared_at)"
     ],
     "groddle_builder_revisions": [
       "draft_id varchar(48) NOT NULL",
@@ -858,9 +860,11 @@
       "report mediumtext NOT NULL",
       "created_by varchar(24) NOT NULL",
       "created_at datetime NOT NULL",
+      "owner_id bigint(20) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (name)",
       "UNIQUE KEY sha256 (sha256)",
-      "KEY draft_id (draft_id)"
+      "KEY draft_id (draft_id)",
+      "KEY owner (owner_id)"
     ],
     "groddle_builder_keys": [
       "key_id char(16) NOT NULL",
