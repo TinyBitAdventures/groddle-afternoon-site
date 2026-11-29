@@ -68,7 +68,7 @@ final class BuilderStore
     public function sharedMaps(int $limit = 200): array
     {
         $t = $this->db->table(self::DRAFTS);
-        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at FROM {$t} WHERE shared_at IS NOT NULL AND owner_id > 0 AND state <> 'archived' ORDER BY shared_at DESC, id LIMIT " . max(1, min(1000, $limit))));
+        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at FROM {$t} WHERE shared_at IS NOT NULL AND owner_id > 0 AND state <> 'archived' ORDER BY shared_at DESC, id LIMIT " . max(1, min(1000, $limit))), true);
     }
 
     /** Share a player's map with the testers, or stop (null); returns when it was shared, or null. */
@@ -97,17 +97,27 @@ final class BuilderStore
         return is_array($v) && is_string($v['tsid'] ?? null) ? ['tsid' => $v['tsid'], 'name' => (string) ($v['name'] ?? ''), 'street' => (string) ($v['street'] ?? '')] : null;
     }
 
-    /** @param list<array<string, mixed>> $rows @return list<array<string, mixed>> */
-    private function rows(array $rows): array
+    /**
+     * $sky: each row also carries `sky`, its first street's gradient {top, bottom} or null (the
+     * shared maps, for the Community maps card's drawn picture, MapsPages::picture).
+     *
+     * @param list<array<string, mixed>> $rows @return list<array<string, mixed>>
+     */
+    private function rows(array $rows, bool $sky = false): array
     {
         $out = [];
         foreach ($rows as $r) {
             $zone = BuilderOps::decode((string) $r['zone']);
             $streets = [];
+            $first = null;
             foreach (is_object($zone) && is_array($zone->streets ?? null) ? $zone->streets : [] as $s) {
                 $streets[] = ['key' => (string) ($s->key ?? ''), 'tsid' => (string) ($s->street->tsid ?? ''), 'label' => (string) ($s->street->label ?? '')];
+                $g = $s->street->gradient ?? null;
+                if ($sky && $first === null && $g instanceof \stdClass && is_string($g->top ?? null) && is_string($g->bottom ?? null)) {
+                    $first = ['top' => $g->top, 'bottom' => $g->bottom];
+                }
             }
-            $out[] = [
+            $row = [
                 'id' => (string) $r['id'],
                 'title' => (string) $r['title'],
                 'rev' => (int) $r['rev'],
@@ -121,6 +131,7 @@ final class BuilderStore
                 'updatedAt' => SaveShape::time((string) $r['updated_at']),
                 'createdAt' => SaveShape::time((string) $r['created_at']),
             ];
+            $out[] = $sky ? $row + ['sky' => $first] : $row;
         }
         return $out;
     }
