@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Auth\Nonce;
 use Minn\Extension\Seams;
 use Minn\Html;
 use Minn\Http\Access;
@@ -13,6 +14,7 @@ use Minn\Http\Request;
 use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\Http\RouteMiss;
+use Minn\RestError;
 
 /**
  * /maps/make/, the players' map maker (community maps phase A; PlayerMaps holds the maps). For a
@@ -28,16 +30,24 @@ use Minn\Http\RouteMiss;
  *
  * Every answer is no-store and noindex: the page differs by who is reading.
  *
- * /maps/, "Community maps" (plan section 3.1, the start of phase B's public section): the maps a
- * player may play, as cards drawn here so the page reads without JavaScript. Behind the same gate as
- * the maker; while phase A it lists the maps shared with testers (BuilderStore::sharedMaps, the rows
- * GET maps/shared answers) to signed-in testers only, and says why to everyone else. Each card: the
- * map's picture (its `thumb` when there is one; phase A stores none, so a picture drawn from its
- * first street's sky and its title), title, "by <author>" (their profile linked when it is public),
- * "Based on <street>" for a fork, streets, last updated, its up-votes (shown, inert until voting
- * opens in phase B: up only, after playing, never your own) and Play: "Play as <character>"
- * (/play/?mapdraft=<id>&as=online, scratchpad maps-visit.md) and "Fresh character". Tabs New and
- * Top (Top waits for votes). The header points at the maker and the agents' readme (/maps/agents/).
+ * /maps/, "Community maps" (plan section 3.1, the start of phase B's public section): every map
+ * shared with testers whose owner the gate still allows (BuilderStore::sharedMaps, the rows GET
+ * maps/shared answers), as cards drawn here so the page reads without JavaScript, to everyone while
+ * groddle_maps_enabled is on: signed in or out, tester or not (Austin 2026-11-29: "Everyone should
+ * be able to vote on maps"). The maker stays the testers'. Each card: the map's picture (its `thumb`
+ * when there is one; none are stored yet, so a picture drawn from its first street's sky and its
+ * title), title, "by <author>" (their profile linked when it is public), "Based on <street>" for a
+ * fork, streets, last updated, its up-votes (MapVotes) and Play. A player with a character plays
+ * "as <character>" (/play/?mapdraft=<id>&as=online, a visit, scratchpad maps-visit.md) or with a
+ * "Fresh character"; anyone else, a guest too, plays with a fresh character (the play bundle and a
+ * shared map's art answer guests: play only, a practice copy, nothing saved).
+ *
+ * The vote button (up only, after playing, never your own, one a login): a form that posts to
+ * /maps/{id}/vote/ with the page's REST nonce (vote(), below) and comes back to the card, which
+ * maps/maps.js takes over to call groddle/v1/maps/{id}/vote in place. Before the reader may vote
+ * the count is shown with the reason (sign in, play it first, your own map); after voting the card
+ * says "You voted", and a second press takes it back. Tabs: New (newest shared first) and Top (most
+ * votes, ties newest), ?sort=top. The header points at the maker and the agents' readme (/maps/agents/).
  */
 final readonly class MapsPages
 {
@@ -50,21 +60,37 @@ final readonly class MapsPages
     public const LIST_COPY = [
         'kicker' => 'Made by players',
         'lead' => 'Streets that players build with the map maker. Play any map in solo, as your own character or a fresh one. Nothing you do on a map is saved.',
-        'testers' => 'Only testers can see this page for now. These are the maps testers have shared with each other.',
-        'signedOut' => 'Community maps are open to players whose reports have helped the game. Sign in to see them.',
-        'notAllowed' => PlayerMaps::NOT_ALLOWED,
-        'empty' => 'No maps shared yet. Make one in the map maker and share it with the testers.',
+        'signedOut' => 'Anyone can play these maps with a fresh character. Sign in to play as your own character and to vote.',
+        'empty' => 'No maps shared yet.',
         'make' => 'Make a map',
+        'makeTesters' => PlayerMaps::NOT_ALLOWED,
         'agents' => 'Building with an AI agent? Read the agents\' guide',
         'soon' => 'coming soon',
         'cc0' => 'Every map here is dedicated to the public domain (CC0), with its maker credited on its card.',
-        'votes' => 'Voting opens when maps go public: one up-vote each, after you play a map, never on your own.',
-        'top' => 'Top opens once maps can be voted on.',
+        'votes' => 'One up-vote a player for each map, after you play it, never on your own. Press it again to take your vote back.',
         'fresh' => 'Fresh character',
+        'play' => 'Play',
+        'playFresh' => 'Play with a fresh character. Nothing is saved.',
+        'vote' => 'Vote',
+        'voted' => 'You voted',
+        'voteTitle' => 'Vote for this map',
+        'votedTitle' => 'You voted for this map. Press again to take your vote back.',
         'noPicture' => 'No picture yet',
     ];
-    /** The sorts: New is the only one with an order until votes exist. */
+    /** What a vote posted without JavaScript came back with (?vote=). */
+    public const VOTE_SAID = [
+        'voted' => 'Thanks for voting.',
+        'back' => 'Your vote is taken back.',
+        'own' => 'You can\'t vote on your own map.',
+        'not_played' => 'Play the map first, then you can vote on it.',
+        'rate' => 'That is a lot of voting at once. Try again in a moment.',
+        'signed_out' => 'Sign in to vote.',
+        'failed' => 'That didn\'t work. Try again in a moment.',
+    ];
+    /** The sorts: New (newest shared first) and Top (most votes, ties newest). */
     public const SORTS = ['new' => 'New', 'top' => 'Top'];
+    /** The vote button's script (takes the form over, calls groddle/v1/maps/{id}/vote in place). */
+    public const SCRIPT = '/wp-content/themes/groddle/maps/maps.js';
     public const TITLE = 'Map maker';
     public const COPY = [
         'signedOut' => 'Sign in to make your own maps for Groddle Afternoon.',
@@ -98,21 +124,75 @@ final readonly class MapsPages
     #[Route(Method::Get, self::LIST_PATH, policy: new Policy(Access::Public))]
     public function listing(Request $request): Response
     {
-        [$status, $user] = PlayerMaps::access($this->minn);
+        [$status] = PlayerMaps::access($this->minn);
         if ($status === 'disabled') {
             throw new RouteMiss();
         }
+        [$standing, $user] = MapVotes::viewer($this->minn);
         $now = time();
-        $note = match ($status) {
-            'allowed' => '',
-            'signed_out' => '<p class="maps-note" data-maps-note>' . Html::esc(self::LIST_COPY['signedOut']) . '</p>' . CommunityPages::signInLinks(),
-            'suspended' => '<p class="maps-note" data-maps-note>' . Html::esc(self::COPY['suspended']) . '</p>',
-            default => '<p class="maps-note" data-maps-note>' . Html::esc(self::LIST_COPY['notAllowed']) . '</p>',
-        };
-        $maps = $status === 'allowed' ? $this->sharedCards() : [];
-        $as = $status === 'allowed' ? PlayerMaps::nameOf($this->minn, $user) : '';
-        $body = self::listBody($maps, ['as' => $as, 'me' => $user, 'now' => $now, 'note' => $note, 'testers' => $status === 'allowed', 'agents' => MapsAgentsPage::available($this->minn)]);
+        $sort = $request->query('sort') === 'top' ? 'top' : 'new';
+        $note = $standing === 'signed_out'
+            ? '<div class="maps-signin"><p class="maps-note" data-maps-note>' . Html::esc(self::LIST_COPY['signedOut']) . '</p>' . CommunityPages::signInLinks() . '</div>'
+            : ($standing === 'suspended' ? '<p class="maps-note" data-maps-note>' . Html::esc(self::COPY['suspended']) . '</p>' : '');
+        $said = (string) ($request->query('vote') ?? '');
+        $reader = $this->minn->reader;
+        $body = self::listBody($this->cards($standing, $user, $sort), [
+            'as' => $standing === 'player' ? PlayerMaps::nameOf($this->minn, $user) : '',
+            'me' => $user,
+            'now' => $now,
+            'note' => $note,
+            'sort' => $sort,
+            'maker' => $status === 'allowed',
+            'agents' => MapsAgentsPage::available($this->minn),
+            'nonce' => $standing === 'player' && $reader->sessionToken !== '' ? Nonce::create($reader->userId, $reader->sessionToken) : '',
+            'said' => isset(self::VOTE_SAID[$said]) ? $said : '',
+        ]);
         return $this->listPage($body);
+    }
+
+    /**
+     * A vote from a card without JavaScript (maps/maps.js calls groddle/v1/maps/{id}/vote instead):
+     * do=up votes, do=back takes it back, as the reader (never the form), with the page's REST
+     * nonce; then back to the card with what happened (?vote=, VOTE_SAID). The rules are MapVotes'.
+     */
+    #[Route(Method::Post, '/maps/{id:[a-z0-9-]+}/vote/', policy: new Policy(Access::Public))]
+    public function vote(Request $request, string $id): Response
+    {
+        if (!PlayerMaps::enabled($this->minn)) {
+            throw new RouteMiss();
+        }
+        $form = $request->json();
+        $sort = ($form['sort'] ?? '') === 'top' ? 'top' : 'new';
+        $reader = $this->minn->reader;
+        $nonce = is_string($form['_wpnonce'] ?? null) ? $form['_wpnonce'] : '';
+        $said = 'signed_out';
+        if ($reader->userId > 0) {
+            $said = 'failed';
+            if ($nonce !== '' && $reader->sessionToken !== '' && Nonce::verify($nonce, $reader->userId, $reader->sessionToken)) {
+                [$standing, $user] = MapVotes::viewer($this->minn);
+                $up = ($form['do'] ?? 'up') !== 'back';
+                try {
+                    MapVotes::change($this->minn, $id, $up, $standing, $user);
+                    $said = $up ? 'voted' : 'back';
+                } catch (RestError $e) {
+                    $said = match ($e->errorCode) {
+                        'maps_vote_own' => 'own',
+                        'maps_vote_not_played' => 'not_played',
+                        'maps_rate' => 'rate',
+                        'rest_not_logged_in' => 'signed_out',
+                        default => 'failed',
+                    };
+                }
+            }
+        }
+        return Response::redirect(self::listUrl($sort, ['vote' => $said]) . '#map-' . preg_replace('/[^a-z0-9-]/', '', $id), 303);
+    }
+
+    /** PURE: the listing's address for a sort, with more query ($more). @param array<string, string> $more */
+    public static function listUrl(string $sort, array $more = []): string
+    {
+        $q = ($sort === 'top' ? ['sort' => 'top'] : []) + $more;
+        return self::LIST_PATH . ($q === [] ? '' : '?' . http_build_query($q));
     }
 
     #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]
@@ -132,21 +212,18 @@ final readonly class MapsPages
     }
 
     /**
-     * The maps shared with testers as cards' data, newest first: GET maps/shared's rows (owners the
-     * gate allows), with each street count, the first street's sky and the author's profile slug
-     * when their profile is public (level Profiles::LISTED_LEVEL or more).
+     * The listed maps as cards' data, newest shared first (or most votes first for top): GET
+     * maps/shared's rows (owners the gate allows), with each street count, the first street's sky,
+     * the author's profile slug when their profile is public (level Profiles::LISTED_LEVEL or
+     * more), the votes and the reader's own side of them (MapVotes::mine).
      *
      * @return list<array<string, mixed>>
      */
-    private function sharedCards(): array
+    private function cards(string $standing, int $user, string $sort): array
     {
         $db = $this->minn->db;
-        $rows = (new BuilderStore($db))->sharedMaps(PlayerMaps::MAX_SHARED);
-        $owners = [];
-        foreach ($rows as $r) {
-            $owners[$r['owner']] ??= PlayerMaps::allowedUser($this->minn, $r['owner']) === 'allowed';
-        }
-        $ids = array_keys(array_filter($owners));
+        $rows = PlayerMaps::listedRows($this->minn, (new BuilderStore($db))->sharedMaps(PlayerMaps::MAX_SHARED));
+        $ids = array_values(array_unique(array_column($rows, 'owner')));
         $names = (new Characters($db))->namesOf($ids);
         $listed = [];
         if ($ids !== []) {
@@ -158,12 +235,11 @@ final readonly class MapsPages
             }
         }
         $slugs = $listed === [] ? [] : Profiles::slugs($db);
+        $votes = MapVotes::counts($db, array_column($rows, 'id'));
+        $mine = MapVotes::mine($db, array_column($rows, 'owner', 'id'), $standing, $user);
         $out = [];
         foreach ($rows as $r) {
             $owner = (int) $r['owner'];
-            if (!$owners[$owner]) {
-                continue;
-            }
             $out[] = [
                 'id' => $r['id'],
                 'title' => $r['title'],
@@ -173,47 +249,52 @@ final readonly class MapsPages
                 'updatedAt' => $r['updatedAt'],
                 'sky' => $r['sky'] ?? null,
                 'thumb' => null,
-                'votes' => 0,
+                'votes' => $votes[$r['id']] ?? 0,
+                'mine' => $mine[$r['id']] ?? null,
             ];
         }
-        return $out;
+        return $sort === 'top' ? PlayerMaps::topFirst($out) : $out;
     }
 
     /**
      * PURE: the listing's masthead and main: the header (what Community maps are, the maker, the
-     * agents' guide), then $o['note'] (why a reader sees no maps) or the tabs and cards.
-     * $o: as (the reader's character name, '' for none), me (their user id), now, note (HTML),
-     * testers (phase A: say only testers see it), agents (the agents' readme is served: no "coming soon").
+     * agents' guide), $o['note'] (a line for a guest or a suspended reader), what a vote without
+     * JavaScript came back with, then the tabs and cards.
+     * $o: as (the reader's character name, '' plays fresh only), me (their user id), now, note
+     * (HTML), sort (new|top), maker (the reader may use the maker: no "testers only" line), agents
+     * (the agents' readme is served: no "coming soon"), nonce (the reader's REST nonce: the vote
+     * buttons post with it; '' draws no button), said (a VOTE_SAID key).
      *
      * @param list<array<string, mixed>> $maps
-     * @param array{as?: string, me?: int, now?: int, note?: string, testers?: bool, sort?: string, agents?: bool} $o
+     * @param array{as?: string, me?: int, now?: int, note?: string, sort?: string, maker?: bool, agents?: bool, nonce?: string, said?: string} $o
      */
     public static function listBody(array $maps, array $o = []): string
     {
         $c = self::LIST_COPY;
         $now = (int) ($o['now'] ?? time());
         $note = (string) ($o['note'] ?? '');
-        $sort = 'new';
+        $sort = ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new';
         $tabs = '';
         foreach (self::SORTS as $key => $label) {
             $tabs .= $key === $sort
-                ? '<span class="maps-tab" aria-current="true">' . $label . '</span>'
-                // Top has no order until votes exist: shown so the page's shape is known, not a link yet.
-                : '<span class="maps-tab" aria-disabled="true" title="' . Html::attr($c['top']) . '">' . $label . '<span class="maps-sr"> (' . Html::esc($c['top']) . ')</span></span>';
+                ? '<span class="maps-tab" aria-current="page">' . $label . '</span>'
+                : '<a class="maps-tab" href="' . Html::attr(self::listUrl($key)) . '">' . $label . '</a>';
         }
+        $maker = !empty($o['maker']) ? '' : '<span class="maps-make-who">' . Html::esc($c['makeTesters']) . '</span>';
         $head = '<header class="masthead note-head maps-head">' . "\n  <div class=\"wrap\">\n"
             . '    <p class="kicker">' . Html::esc($c['kicker']) . "</p>\n"
             . '    <h1>' . Html::esc(self::LIST_TITLE) . "</h1>\n"
             . '    <p class="lead">' . Html::esc($c['lead']) . "</p>\n"
-            . '    <p class="maps-links"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($c['make']) . '</a>'
+            . '    <p class="maps-links"><span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($c['make']) . '</a>' . $maker . '</span>'
             . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a>' . (empty($o['agents']) ? ' <span class="maps-soon">(' . Html::esc($c['soon']) . ')</span>' : '') . "</span></p>\n"
             . "  </div>\n</header>\n";
         $main = "<main class=\"band maps\">\n  <div class=\"wrap\">\n";
         if ($note !== '') {
-            return $head . $main . '    ' . $note . "\n  </div>\n</main>";
+            $main .= '    ' . $note . "\n";
         }
-        if (!empty($o['testers'])) {
-            $main .= '    <p class="maps-testers">' . Html::esc($c['testers']) . "</p>\n";
+        $said = (string) ($o['said'] ?? '');
+        if (isset(self::VOTE_SAID[$said])) {
+            $main .= '    <p class="maps-said" role="status" data-maps-said="' . Html::attr($said) . '">' . Html::esc(self::VOTE_SAID[$said]) . "</p>\n";
         }
         $count = count($maps) === 1 ? '1 map' : number_format(count($maps)) . ' maps';
         $main .= '    <div class="maps-bar"><nav class="maps-tabs" aria-label="Sort maps">' . $tabs . '</nav><p class="maps-count">' . $count . "</p></div>\n";
@@ -222,7 +303,7 @@ final readonly class MapsPages
         } else {
             $items = '';
             foreach ($maps as $m) {
-                $items .= self::card($m, (string) ($o['as'] ?? ''), (int) ($o['me'] ?? 0), $now);
+                $items .= self::card($m, (string) ($o['as'] ?? ''), (int) ($o['me'] ?? 0), $now, ['nonce' => (string) ($o['nonce'] ?? ''), 'sort' => $sort]);
             }
             $main .= "    <ul class=\"maps-grid\">{$items}\n    </ul>\n";
         }
@@ -233,12 +314,14 @@ final readonly class MapsPages
     /**
      * PURE: one map's card. $m: id, title, author {id, name, slug?}, basedOn {name}|null, streets
      * (a count or the list), updatedAt (ISO), sky {top, bottom}|null, thumb (a picture's address)|null,
-     * votes, sample (a made-up card in a preview: a "Sample" chip). $as: the reader's character
-     * name ('' plays a fresh character only); $me: the reader's user id.
+     * votes, mine (MapVotes' Mine for the reader, or null), sample (a made-up card in a preview: a
+     * "Sample" chip). $as: the reader's character name ('' plays a fresh character only); $me: the
+     * reader's user id; $o: nonce (the vote form's; '' draws no button), sort (the form comes back to it).
      *
      * @param array<string, mixed> $m
+     * @param array{nonce?: string, sort?: string} $o
      */
-    public static function card(array $m, string $as, int $me, int $now): string
+    public static function card(array $m, string $as, int $me, int $now, array $o = []): string
     {
         $c = self::LIST_COPY;
         $id = (string) $m['id'];
@@ -247,12 +330,11 @@ final readonly class MapsPages
         $author = is_array($m['author'] ?? null) ? $m['author'] : [];
         $name = trim((string) ($author['name'] ?? '')) !== '' ? (string) $author['name'] : 'a tester';
         $slug = is_string($author['slug'] ?? null) && $author['slug'] !== '' ? $author['slug'] : null;
-        $mine = $me > 0 && (int) ($author['id'] ?? 0) === $me;
+        $mine = $me > 0 && ((int) ($author['id'] ?? 0) === $me || (($m['mine']['why'] ?? null) === 'own'));
         $by = $slug !== null ? '<a href="/players/' . Html::attr($slug) . '/">' . Html::esc($name) . '</a>' : Html::esc($name);
         $based = is_array($m['basedOn'] ?? null) && trim((string) ($m['basedOn']['name'] ?? '')) !== '' ? (string) $m['basedOn']['name'] : '';
         $n = is_array($m['streets'] ?? null) ? count($m['streets']) : (int) ($m['streets'] ?? 0);
         $at = is_string($m['updatedAt'] ?? null) ? strtotime($m['updatedAt']) : false;
-        $votes = max(0, (int) ($m['votes'] ?? 0));
         $facts = [];
         if ($n > 0) {
             $facts[] = $n === 1 ? '1 street' : $n . ' streets';
@@ -261,20 +343,54 @@ final readonly class MapsPages
             $facts[] = 'Updated ' . CommunityPages::time($at, $now);
         }
         $play = '/play/?mapdraft=' . rawurlencode($id);
-        $buttons = ($as !== '' ? '<a class="map-play-as" href="' . Html::attr($play . '&as=online') . '" data-map-play="online">Play as ' . Html::esc($as) . '</a>' : '')
-            . '<a class="' . ($as !== '' ? 'map-play-fresh' : 'map-play-as') . '" href="' . Html::attr($play) . '" data-map-play="fresh">' . Html::esc($as !== '' ? $c['fresh'] : 'Play') . '</a>';
-        $voteWhy = $mine ? 'You can\'t vote on your own map.' : $c['votes'];
-        $voteWords = $votes === 1 ? '1 up-vote' : number_format($votes) . ' up-votes';
-        return "\n      <li class=\"map-card\"><article class=\"map-card-in\" aria-labelledby=\"{$hid}\">"
+        $buttons = $as !== ''
+            ? '<a class="map-play-as" href="' . Html::attr($play . '&as=online') . '" data-map-play="online">Play as ' . Html::esc($as) . '</a>'
+                . '<a class="map-play-fresh" href="' . Html::attr($play) . '" data-map-play="fresh">' . Html::esc($c['fresh']) . '</a>'
+            : '<a class="map-play-as" href="' . Html::attr($play) . '" data-map-play="fresh" title="' . Html::attr($c['playFresh']) . '">' . Html::esc($c['play']) . '<span class="maps-sr"> (' . Html::esc($c['fresh']) . ')</span></a>';
+        return "\n      <li class=\"map-card\"><article class=\"map-card-in\" id=\"{$hid}\" aria-labelledby=\"{$hid}-title\">"
             . self::picture($m, $title)
             . '<div class="map-body">'
-            . '<h2 class="map-title" id="' . $hid . '">' . Html::esc($title) . (!empty($m['sample']) ? ' <span class="map-chip">Sample</span>' : '') . '</h2>'
+            . '<h2 class="map-title" id="' . $hid . '-title">' . Html::esc($title) . (!empty($m['sample']) ? ' <span class="map-chip">Sample</span>' : '') . '</h2>'
             . '<p class="map-by">by ' . $by . ($mine ? ' <span class="map-you">(you)</span>' : '') . '</p>'
             . ($based !== '' ? '<p class="map-based">Based on <span>' . Html::esc($based) . '</span></p>' : '')
             . '<div class="map-meta"><p class="map-facts">' . implode('<span aria-hidden="true"> · </span>', $facts) . '</p>'
-            . '<span class="map-votes" aria-disabled="true" title="' . Html::attr($voteWhy) . '">' . self::ICON_UP . '<span aria-hidden="true">' . number_format($votes) . '</span><span class="maps-sr">' . $voteWords . '. ' . Html::esc($voteWhy) . '</span></span></div>'
+            . self::voteControl($m, (string) ($o['nonce'] ?? ''), ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new') . '</div>'
             . '<div class="map-play">' . $buttons . '</div>'
             . '</div></article></li>';
+    }
+
+    /**
+     * PURE: a card's votes: the count, and for a reader who may vote (or has) a button, a form
+     * posting to vote() that maps/maps.js takes over; otherwise the count with the reason
+     * (MapVotes::WHY). A cast vote reads "You voted" and takes it back on a second press.
+     *
+     * @param array<string, mixed> $m
+     */
+    public static function voteControl(array $m, string $nonce, string $sort): string
+    {
+        $c = self::LIST_COPY;
+        $id = (string) $m['id'];
+        $votes = max(0, (int) ($m['votes'] ?? 0));
+        $mine = is_array($m['mine'] ?? null) ? $m['mine'] : null;
+        $voted = (bool) ($mine['voted'] ?? false);
+        $words = $votes === 1 ? '1 up-vote' : number_format($votes) . ' up-votes';
+        if ($mine !== null && $nonce !== '' && ($voted || !empty($mine['canVote']))) {
+            return '<form class="map-vote" method="post" action="/maps/' . Html::attr(rawurlencode($id)) . '/vote/" data-map-vote data-map-id="' . Html::attr($id) . '"'
+                . ' data-label-vote="' . Html::attr($c['vote']) . '" data-label-voted="' . Html::attr($c['voted']) . '" data-title-vote="' . Html::attr($c['voteTitle']) . '" data-title-voted="' . Html::attr($c['votedTitle']) . '">'
+                . '<input type="hidden" name="_wpnonce" value="' . Html::attr($nonce) . '" />'
+                . '<input type="hidden" name="do" value="' . ($voted ? 'back' : 'up') . '" />'
+                . '<input type="hidden" name="sort" value="' . $sort . '" />'
+                . '<button type="submit" class="map-votes map-vote-btn" aria-pressed="' . ($voted ? 'true' : 'false') . '" title="' . Html::attr($voted ? $c['votedTitle'] : $c['voteTitle']) . '">'
+                . self::ICON_UP . '<span class="map-vote-n" aria-hidden="true">' . number_format($votes) . '</span>'
+                . '<span class="map-vote-word">' . Html::esc($voted ? $c['voted'] : $c['vote']) . '</span>'
+                . '<span class="maps-sr map-vote-sr">, ' . $words . '</span></button>'
+                . '<span class="map-vote-note maps-sr" role="status"></span></form>';
+        }
+        $why = (string) ($mine['why'] ?? 'signed_out');
+        $reason = $voted ? $c['voted'] : (MapVotes::WHY[$why] ?? MapVotes::WHY['signed_out']);
+        return '<span class="map-votes' . ($voted ? ' map-votes-voted' : '') . '" data-map-votes="' . Html::attr($voted ? 'voted' : $why) . '" title="' . Html::attr($reason) . '">' . self::ICON_UP
+            . '<span aria-hidden="true">' . number_format($votes) . '</span>' . ($voted ? '<span class="map-vote-word">' . Html::esc($c['voted']) . '</span>' : '')
+            . '<span class="maps-sr">' . $words . '. ' . Html::esc($reason) . '</span></span>';
     }
 
     /**
@@ -340,6 +456,7 @@ final readonly class MapsPages
             $body,
             trim($footer),
             Extension::head() . '<link rel="stylesheet" href="' . Html::attr(Extension::keyed(self::STYLESHEET)) . "\" />\n"
+                . '<script src="' . Html::attr(Extension::keyed(self::SCRIPT)) . "\" defer></script>\n"
         );
         return Response::html($this->minn->frontBar($html))
             ->withHeader('Cache-Control', 'no-store')

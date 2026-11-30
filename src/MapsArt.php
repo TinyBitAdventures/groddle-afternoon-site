@@ -22,9 +22,10 @@ use Minn\Http\RouteMiss;
  *
  * Served only while groddle_maps_enabled is on, only for art of origin player that the map names
  * (its zone's assets{} row with that sha256) or, for the map's owner, art uploaded into it and not
- * placed yet, and only to someone the play route would answer: the owner, or an allowed player on a
- * shared map whose owner the gate still allows; administrators (manage_options) may look at any
- * map's, for moderation. Art a moderator removed has no file. Every miss is the site's 404. The
+ * placed yet, and only to someone the play route would answer: the owner (while the gate lets them
+ * make maps), or anyone, signed in or not, on a shared map whose owner the gate still allows (the
+ * maps /maps/ lists, Austin 2026-11-29); administrators (manage_options) may look at any map's, for
+ * moderation. Unplaced art is the owner's and the administrators' only. Art a moderator removed has no file. Every miss is the site's 404. The
  * bytes come from the database, only a WebP intake wrote, with /builder-art/'s closed headers
  * (BuilderArt::headers: image/webp, nosniff, CSP default-src 'none'; sandbox, private, no-store).
  */
@@ -40,23 +41,17 @@ final readonly class MapsArt
         if (!PlayerMaps::enabled($this->minn)) {
             throw new RouteMiss();
         }
-        $user = $this->minn->user();
-        if ($user === null) {
-            throw new RouteMiss();
-        }
+        $viewer = $this->minn->user()?->id ?? 0;
         $draft = (new BuilderStore($this->minn->db))->find($id);
         if ($draft === null || $draft['owner'] <= 0 || $draft['state'] === 'archived') {
             throw new RouteMiss();
         }
-        $admin = Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options');
-        $mine = $draft['owner'] === $user->id;
-        if (!$admin) {
-            if (PlayerMaps::allowedUser($this->minn, $user->id) !== 'allowed') {
-                throw new RouteMiss();
-            }
-            if (!$mine && (!$draft['shared'] || PlayerMaps::allowedUser($this->minn, $draft['owner']) !== 'allowed')) {
-                throw new RouteMiss();
-            }
+        $admin = $viewer > 0 && Capabilities::fromDb($this->minn->db)->can($viewer, 'manage_options');
+        $mine = $viewer > 0 && $draft['owner'] === $viewer && PlayerMaps::allowedUser($this->minn, $viewer) === 'allowed';
+        // A shared map's art is anyone's to see (signed in or not), as its play bundle is; the rest only its owner's.
+        $listed = $draft['shared'] && PlayerMaps::allowedUser($this->minn, $draft['owner']) === 'allowed';
+        if (!$admin && !$mine && !$listed) {
+            throw new RouteMiss();
         }
         $assets = new BuilderAssets($this->minn->db);
         $name = self::named($draft['zone'], $sha);
