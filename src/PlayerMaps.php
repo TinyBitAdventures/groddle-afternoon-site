@@ -41,11 +41,16 @@ use Minn\RestError;
  *                                         map's own uploads it names: name => {sha256, url} (url is
  *                                         /maps-art/<id>/<sha256>, below; art a moderator removed is
  *                                         left out, so the game draws its missing-art fallback);
- *                                         draft also has basedOn, shared, mine (the caller owns it)
- *                                         and author {id, name}. The owner's map, or any allowed
- *                                         player's look at a shared map whose owner the gate still
- *                                         allows (play only: never the zone, ops or revisions)
- *                                         (js/builder/draft-play.js ?mapdraft=)
+ *                                         draft also has basedOn, shared, mine (the caller owns it),
+ *                                         author {id, name} and vote ({votes} + MapVotes' Mine, or null
+ *                                         for a map not listed or a keyed fetch). The owner's map
+ *                                         (while the gate lets them make maps), or anyone's look at
+ *                                         a shared map whose owner the gate still allows: any
+ *                                         signed-in player and guests too, no tester needed (Austin
+ *                                         2026-11-29, votes; play only: never the zone, ops or
+ *                                         revisions). Loading a shared map's bundle with a player's
+ *                                         own session records their play (MapVotes::recordPlay), which
+ *                                         lets them vote on it (js/builder/draft-play.js ?mapdraft=)
  *
  *   Players' own art (an upload runs BuilderIntake exactly as admin/builder/assets does; owner only):
  *   POST maps/drafts/{id}/art {name, file2, file3?, cc0: true, tool?, prompt?, inputs?, role?}
@@ -81,10 +86,15 @@ use Minn\RestError;
  *   Sharing with testers (owner only, for share and unshare):
  *   POST maps/drafts/{id}/share           {"id","shared":true,"sharedAt"}
  *   POST maps/drafts/{id}/unshare         {"id","shared":false,"sharedAt":null}
- *   GET  maps/shared                      {"maps":[{id, title, author:{id, name}, basedOn:{tsid, name}|null,
- *                                         streets:[{key, tsid, label}], updatedAt}]}: every shared
- *                                         map, the caller's own too, whose owner the gate allows,
- *                                         newest first (MAX_SHARED)
+ *   GET  maps/shared[?sort=top]           {"maps":[{id, title, author:{id, name}, basedOn:{tsid, name}|null,
+ *                                         streets:[{key, tsid, label}], updatedAt, votes, mine?}]}:
+ *                                         every shared map, the caller's own too, whose owner the
+ *                                         gate allows, newest shared first, or with sort=top most
+ *                                         votes first (ties newest). To anyone, signed in or not;
+ *                                         mine is MapVotes' Mine for the caller (left out for a key)
+ *
+ *   Votes on shared maps: POST and DELETE maps/{id}/vote, and the administrators' GET
+ *   admin/maps/votes, are MapVotes' (up only, after playing, never your own, one a login).
  *
  *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,shared,updatedBy,updatedAt,createdAt}
  *
@@ -227,6 +237,9 @@ use Minn\RestError;
  * answers them with allowed false). A
  * draft that is not the caller's, or is archived, is 404 maps_not_found (a shared one is the
  * caller's to play only). The owner is always the session's user, never anything the request says.
+ * Two routes only look, and answer anyone while groddle_maps_enabled is on (looker()): the play
+ * bundle (for a shared map, or the caller's own) and maps/shared. Making, editing, art and sharing
+ * stay with the testers.
  *
  * A player's map is held to BuilderOps::PLAYER_LIMITS (4 streets, 6,000 by 3,000, 512 KB, 200 ops
  * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 40 pieces and 16 MiB of own art) and
@@ -609,13 +622,22 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/play', policy: new Policy(Access::Public))]
     public function play(Request $request, string $id): Response
     {
-        $user = $this->gate($request);
+        [$user, $standing] = $this->looker($request);
         if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
             return $wait;
         }
         $row = $this->playable($user, $id);
-        $art = self::artFor($row['zone'], $id, (new BuilderAssets($this->minn->db))->ownedNames($id, $row['owner']));
-        $extra = ['shared' => $row['shared'], 'mine' => $row['owner'] === $user, 'author' => ['id' => $row['owner'], 'name' => self::nameOf($this->minn, $row['owner'])]];
+        $db = $this->minn->db;
+        $listed = MapVotes::listed($this->minn, $row);
+        // The play that unlocks voting: a player's own session loading a listed map (never a guest's, never a key's).
+        if ($listed && $standing === 'player') {
+            MapVotes::recordPlay($db, $id, $user);
+        }
+        $art = self::artFor($row['zone'], $id, (new BuilderAssets($db))->ownedNames($id, $row['owner']));
+        $extra = ['shared' => $row['shared'], 'mine' => $user > 0 && $row['owner'] === $user, 'author' => ['id' => $row['owner'], 'name' => self::nameOf($this->minn, $row['owner'])]];
+        $extra['vote'] = $listed && $standing !== 'key'
+            ? ['votes' => MapVotes::counts($db, [$id])[$id]] + MapVotes::mine($db, [$id => $row['owner']], $standing, $user)[$id]
+            : null;
         return self::fresh(Response::json(self::bundle($row['zone'], $row['basedOn'], $art, $extra)));
     }
 
@@ -759,21 +781,18 @@ final readonly class PlayerMaps
     #[Route(Method::Get, self::BASE . '/shared', policy: new Policy(Access::Public))]
     public function shared(Request $request): Response
     {
-        $this->gate($request);
+        [$user, $standing] = $this->looker($request);
         if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
             return $wait;
         }
-        $rows = $this->store()->sharedMaps(self::MAX_SHARED);
-        $owners = [];
-        foreach ($rows as $r) {
-            $owners[$r['owner']] ??= self::allowedUser($this->minn, $r['owner']) === 'allowed';
-        }
-        $names = (new Characters($this->minn->db))->namesOf(array_keys(array_filter($owners)));
+        $rows = self::listedRows($this->minn, $this->store()->sharedMaps(self::MAX_SHARED));
+        $db = $this->minn->db;
+        $ids = array_column($rows, 'id');
+        $votes = MapVotes::counts($db, $ids);
+        $mine = $standing === 'key' ? [] : MapVotes::mine($db, array_column($rows, 'owner', 'id'), $standing, $user);
+        $names = (new Characters($db))->namesOf(array_values(array_unique(array_column($rows, 'owner'))));
         $out = [];
         foreach ($rows as $r) {
-            if (!$owners[$r['owner']]) {
-                continue;
-            }
             $out[] = [
                 'id' => $r['id'],
                 'title' => $r['title'],
@@ -781,9 +800,43 @@ final readonly class PlayerMaps
                 'basedOn' => $r['basedOn'] === null ? null : ['tsid' => $r['basedOn']['tsid'], 'name' => $r['basedOn']['name']],
                 'streets' => $r['streets'],
                 'updatedAt' => $r['updatedAt'],
-            ];
+                'votes' => $votes[$r['id']] ?? 0,
+            ] + (isset($mine[$r['id']]) ? ['mine' => $mine[$r['id']]] : []);
+        }
+        if ($request->query('sort') === 'top') {
+            $out = self::topFirst($out);
         }
         return self::fresh(Response::json(['maps' => $out]));
+    }
+
+    /**
+     * BuilderStore::sharedMaps' rows whose owner the gate still allows (the maps everyone sees:
+     * maps/shared, /maps/), newest shared first.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    public static function listedRows(Seams $minn, array $rows): array
+    {
+        $owners = [];
+        foreach ($rows as $r) {
+            $owners[$r['owner']] ??= self::allowedUser($minn, $r['owner']) === 'allowed';
+        }
+        return array_values(array_filter($rows, static fn (array $r): bool => $owners[$r['owner']]));
+    }
+
+    /**
+     * PURE: maps with the most votes first; ties keep their order (newest first). Each row has `votes`.
+     *
+     * @param list<array<string, mixed>> $maps
+     * @return list<array<string, mixed>>
+     */
+    public static function topFirst(array $maps): array
+    {
+        $order = array_flip(array_keys($maps));
+        $keyed = $maps;
+        uksort($keyed, static fn (int $a, int $b): int => ((int) ($maps[$b]['votes'] ?? 0) <=> (int) ($maps[$a]['votes'] ?? 0)) ?: $order[$a] <=> $order[$b]);
+        return array_values($keyed);
     }
 
     #[Route(Method::Get, self::BASE . '/guide', policy: new Policy(Access::Public))]
@@ -959,6 +1012,27 @@ final readonly class PlayerMaps
     }
 
     /**
+     * Who may look (the play bundle, maps/shared): anyone while groddle_maps_enabled is on, signed in
+     * or not, tester or not (Austin 2026-11-29: "Everyone should be able to vote on maps"); a
+     * request with a map key still passes the testers' gate (gate()). Answers the user id (0 for a
+     * guest) and their standing for votes: MapVotes::viewer's (signed_out, not_player, suspended,
+     * player), or 'key' for a keyed request, which never records a play and never votes.
+     *
+     * @return array{0: int, 1: string}
+     */
+    private function looker(Request $request): array
+    {
+        if (MapKeys::tokenOf($request) !== null) {
+            return [$this->gate($request), 'key'];
+        }
+        if (!self::enabled($this->minn)) {
+            throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404);
+        }
+        [$standing, $user] = MapVotes::viewer($this->minn);
+        return [$user, $standing];
+    }
+
+    /**
      * access() for this request: a request carrying a map key is judged by the key alone, as its
      * player (MapKeys::caller; 401 maps_key_refused for one that is not live), never the cookie.
      *
@@ -1000,15 +1074,21 @@ final readonly class PlayerMaps
     }
 
     /**
-     * A map the caller may play: their own, or a shared one whose owner the gate allows; not
-     * archived. Anything else is 404 (the same answer as a map that is not there).
+     * A map the caller may play: their own, or a shared one whose owner the gate allows (to anyone,
+     * a guest ($user 0) included); not archived. Anything else is 404 (the same answer as a map that
+     * is not there).
      *
      * @return array{id: string, title: string, rev: int, state: string, owner: int, basedOn: ?array, shared: bool, zone: \stdClass}
      */
     private function playable(int $user, string $id): array
     {
         $row = $this->store()->find($id);
-        if ($row === null || $row['state'] === 'archived' || $row['owner'] <= 0 || ($row['owner'] !== $user && (!$row['shared'] || self::allowedUser($this->minn, $row['owner']) !== 'allowed'))) {
+        if ($row === null || $row['state'] === 'archived' || $row['owner'] <= 0) {
+            throw new RestError('maps_not_found', 'You have no map with that id.', 404);
+        }
+        // A shared map is everyone's to play; an unshared one only its owner's, while the gate lets them make maps.
+        $listed = $row['shared'] && self::allowedUser($this->minn, $row['owner']) === 'allowed';
+        if (!$listed && ($user <= 0 || $row['owner'] !== $user || self::allowedUser($this->minn, $user) !== 'allowed')) {
             throw new RestError('maps_not_found', 'You have no map with that id.', 404);
         }
         return $row;

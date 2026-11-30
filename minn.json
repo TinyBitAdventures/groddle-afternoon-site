@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.73",
+  "version": "0.5.74",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -901,6 +901,33 @@
       "reads_n int(10) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (key_id)",
       "KEY owner (owner_id)"
+    ],
+    "groddle_map_votes": [
+      "map_id varchar(48) NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (map_id,login_id)",
+      "KEY user_id (user_id)",
+      "KEY login_id (login_id)"
+    ],
+    "groddle_map_plays": [
+      "map_id varchar(48) NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "day date NOT NULL",
+      "PRIMARY KEY  (map_id,user_id,day)",
+      "KEY user_id (user_id)"
+    ],
+    "groddle_map_vote_log": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "map_id varchar(48) NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "act varchar(8) NOT NULL",
+      "at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY login_at (login_id,at)",
+      "KEY user_id (user_id)"
     ],
     "groddle_builder_nonces": [
       "key_id char(16) NOT NULL",
