@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.74",
+  "version": "0.5.75",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -566,8 +566,20 @@
       "look varchar(8) NOT NULL DEFAULT ''",
       "show_name tinyint(1) NOT NULL DEFAULT 1",
       "lot_name varchar(32) NOT NULL DEFAULT ''",
+      "paid int(11) NOT NULL DEFAULT 0",
       "PRIMARY KEY  (street,lot)",
       "UNIQUE KEY user_id (user_id)"
+    ],
+    "groddle_quarter_ops": [
+      "op varchar(40) NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "kind varchar(8) NOT NULL",
+      "street varchar(20) NOT NULL",
+      "lot int(11) NOT NULL",
+      "currants int(11) NOT NULL DEFAULT 0",
+      "at datetime NOT NULL",
+      "PRIMARY KEY  (op)",
+      "KEY user_id (user_id)"
     ],
     "groddle_mp_saves": [
       "user_id bigint(20) unsigned NOT NULL",
