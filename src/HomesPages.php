@@ -41,7 +41,7 @@ final readonly class HomesPages
 
     public const TITLE = 'Homes';
     public const DESCRIPTION = 'Every Quarter lot and tower apartment in Groddle Afternoon multiplayer, claimed or still for sale.';
-    public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still for sale. Each player has one home: buy one in the game.";
+    public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot and one apartment: buy them in the game.";
 
     /** The owner's own house mark (the Groddle Cottage's icon) for a lot left on its default look. */
     public const OWN_HOUSE = 'assets/sprites/icons/furniture_chassis.webp';

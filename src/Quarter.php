@@ -587,10 +587,21 @@ final readonly class Quarter
         if (!$has('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, 'kind'])) {
             return; // the declaration is not applied yet: the next request
         }
+        // A street whose JSON can't be read now (the deploy's game swap leaves ~/web/game missing for a moment) can't
+        // be told apart: leave the keys alone and try again on the next request, so no apartment stays marked a lot.
+        $unread = false;
         foreach ($db->rows("SELECT DISTINCT street FROM {$t} WHERE kind = ?", [self::KIND_LOT]) as $r) {
-            if (self::kindOf($this->blockStreet((string) $r['street'])) === self::KIND_APARTMENT) {
+            $block = $this->blockStreet((string) $r['street']);
+            if ($block === null) {
+                $unread = true;
+                continue;
+            }
+            if (self::kindOf($block) === self::KIND_APARTMENT) {
                 $db->execute("UPDATE {$t} SET kind = ? WHERE street = ?", [self::KIND_APARTMENT, (string) $r['street']]);
             }
+        }
+        if ($unread) {
+            return;
         }
         $index = static fn (string $name): bool => $has('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?', [$t, $name]);
         try {
