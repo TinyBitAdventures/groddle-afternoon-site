@@ -22,8 +22,9 @@ use Minn\Http\RouteMiss;
  *
  * - groddle_maps_enabled off: no page at all (a 404, like /console/builder/ with the builder off);
  * - signed out: sign in, or make a player (the game's gate, CommunityPages::signInLinks);
- * - signed in but not let in yet (phase A: not on groddle_maps_testers; or no character, or
- *   suspended): "The map maker is with a few testers for now."
+ * - signed in but not let in yet (PlayerMaps::letIn: not an administrator, not on
+ *   groddle_maps_testers and no report credited with points; or no character): PlayerMaps::NOT_ALLOWED,
+ *   which says how to get in; suspended: that the account is suspended.
  *
  * Every answer is no-store and noindex: the page differs by who is reading.
  *
@@ -50,8 +51,8 @@ final readonly class MapsPages
         'kicker' => 'Made by players',
         'lead' => 'Streets that players build with the map maker. Play any map in solo, as your own character or a fresh one. Nothing you do on a map is saved.',
         'testers' => 'Only testers can see this page for now. These are the maps testers have shared with each other.',
-        'signedOut' => 'Community maps are with a few testers for now. Sign in to see them.',
-        'notAllowed' => 'Community maps are with a few testers for now.',
+        'signedOut' => 'Community maps are open to players whose reports have helped the game. Sign in to see them.',
+        'notAllowed' => PlayerMaps::NOT_ALLOWED,
         'empty' => 'No maps shared yet. Make one in the map maker and share it with the testers.',
         'make' => 'Make a map',
         'agents' => 'Building with an AI agent? Read the agents\' guide',
@@ -67,7 +68,7 @@ final readonly class MapsPages
     public const TITLE = 'Map maker';
     public const COPY = [
         'signedOut' => 'Sign in to make your own maps for Groddle Afternoon.',
-        'notAllowed' => 'The map maker is with a few testers for now.',
+        'notAllowed' => PlayerMaps::NOT_ALLOWED,
         'suspended' => 'This account is suspended.',
         'noscript' => 'The map maker needs JavaScript.',
     ];

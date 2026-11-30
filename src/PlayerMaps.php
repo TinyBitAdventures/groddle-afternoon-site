@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Groddle\Minn;
 
 use Minn\Auth\Capabilities;
+use Minn\Db;
 use Minn\Extension\Seams;
 use Minn\Http\Access;
 use Minn\Http\Method;
@@ -110,9 +111,10 @@ use Minn\RestError;
  *   cookie, and acts as the key's player:
  *   - 401 maps_key_refused {reason: shape|unknown|revoked} for a token that is not a live key;
  *   - then the session's gate, for the key's player, at every request: maps off 404 maps_disabled;
- *     not a tester (any more) or no character 403 maps_not_allowed; suspended 403 maps_suspended.
- *     So a key stops at once when its player leaves groddle_maps_testers or groddle_maps_enabled
- *     goes off (and works again if both come back: revoke it to end it for good);
+ *     not let in (any more) or no character 403 maps_not_allowed; suspended 403 maps_suspended.
+ *     So a key stops at once when its player is no longer let in (letIn: off the testers list with
+ *     no scored report, or their credits taken back) or groddle_maps_enabled goes off (and works
+ *     again if both come back: revoke it to end it for good);
  *   - it reaches maps/me (with "key": {id}), maps/drafts (list, create, fork), maps/drafts/{id},
  *     ops, archive, play, art (list and upload), maps/shared, maps/guide and
  *     maps/drafts/{id}/validate. share, unshare and maps/keys answer it 403 maps_key_scope (the
@@ -218,8 +220,11 @@ use Minn\RestError;
  *
  * The gate, first in every route: the site option groddle_maps_enabled off answers 404
  * maps_disabled to everyone (a release ships it dark, like groddle_builder_enabled); signed out 401;
- * then, phase A, only the players named in groddle_maps_testers (user ids) and with a character,
- * not suspended: anyone else 403 maps_not_allowed (maps/me answers them with allowed false). A
+ * then only the players let in (letIn: an administrator, a player named in groddle_maps_testers
+ * (user ids), or, since Austin 2026-11-29 "open it for anyone who's received any scoring", a player
+ * whose login has a report credit worth more than 0 points on any of its characters, ReportCredits)
+ * and with a character, not suspended: anyone else 403 maps_not_allowed with NOT_ALLOWED (maps/me
+ * answers them with allowed false). A
  * draft that is not the caller's, or is archived, is 404 maps_not_found (a shared one is the
  * caller's to play only). The owner is always the session's user, never anything the request says.
  *
@@ -260,6 +265,8 @@ final readonly class PlayerMaps
         'connect_out' => 'A signpost in a map leads only to the map\'s own streets.',
         'title' => 'Give the map a title of up to 48 characters, with no rude words.',
     ];
+    /** What a player not let in is told (the refusals' message and /maps/make/'s note), in Austin's words. */
+    public const NOT_ALLOWED = 'I\'ve opened the map maker to everyone whose reports have helped the game. Send me a report from the game, and once it leads to a change, you\'re in.';
     private const BASE = '/groddle/v1/maps';
 
     public function __construct(private Seams $minn)
@@ -288,7 +295,7 @@ final readonly class PlayerMaps
     }
 
     /**
-     * Who may make maps here: 'disabled', 'signed_out', 'not_allowed' (phase A: not a tester),
+     * Who may make maps here: 'disabled', 'signed_out', 'not_allowed' (not let in: letIn),
      * 'not_player' (no character), 'suspended', or 'allowed'; and the user's id.
      *
      * @return array{0: string, 1: int}
@@ -306,15 +313,16 @@ final readonly class PlayerMaps
     }
 
     /**
-     * The gate for one user, signed in or not (a shared map's owner is judged by it too):
-     * 'not_allowed' (phase A: not a tester), 'not_player' (no character), 'suspended' or 'allowed'.
+     * The gate for one user, signed in or not (a shared map's owner and a map key's player are judged
+     * by it too, at every request): 'not_allowed' (not let in: letIn), 'not_player' (no character),
+     * 'suspended' or 'allowed'.
      */
     public static function allowedUser(Seams $minn, int $id): string
     {
-        if ($id <= 0 || !in_array($id, self::testers($minn), true)) {
+        $db = $minn->db;
+        if (!self::letIn($minn, $id)) {
             return 'not_allowed';
         }
-        $db = $minn->db;
         if ($db->value('SELECT 1 FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$id]) === null && !Capabilities::fromDb($db)->can($id, 'manage_options')) {
             return 'not_player';
         }
@@ -322,6 +330,44 @@ final readonly class PlayerMaps
             return 'suspended';
         }
         return 'allowed';
+    }
+
+    /**
+     * Whether this account is let into the map maker, before the character and suspension checks:
+     * named in groddle_maps_testers, an administrator, or scored. Cheapest first: the option, the
+     * account's roles, then one indexed query (scored).
+     */
+    public static function letIn(Seams $minn, int $id): bool
+    {
+        if ($id <= 0) {
+            return false;
+        }
+        return in_array($id, self::testers($minn), true)
+            || Capabilities::fromDb($minn->db)->can($id, Team::CAP)
+            || self::scored($minn->db, $id);
+    }
+
+    /**
+     * Whether any character of this account's login (Logins: the login's own row and its extra
+     * characters, retired ones included) has a report credit worth more than 0 points, the credits
+     * the Contribute page's board adds up (ReportCredits; ReportCredits::EXCLUDED's never count, as
+     * they are never on the board). One query on the credits' (player_user_id, points) key, the
+     * login's characters found by the logins table's own keys inside it; read fresh every request,
+     * so a credit lets its player in at once and a credit taken back shuts the maker (and their
+     * keys) again.
+     */
+    public static function scored(Db $db, int $id): bool
+    {
+        if ($id <= 0) {
+            return false;
+        }
+        $logins = $db->table(Logins::TABLE);
+        return $db->value('SELECT 1 FROM ' . $db->table(ReportCredits::TABLE) . ' c WHERE c.points > 0 AND c.player_user_id NOT IN (?) AND c.player_user_id IN ('
+            . 'SELECT ?'
+            . " UNION SELECT login_id FROM {$logins} WHERE user_id = ?"
+            . " UNION SELECT user_id FROM {$logins} WHERE login_id = ?"
+            . " UNION SELECT s.user_id FROM {$logins} s JOIN {$logins} me ON me.login_id = s.login_id WHERE me.user_id = ?"
+            . ') LIMIT 1', [ReportCredits::EXCLUDED, $id, $id, $id, $id]) !== null;
     }
 
     /**
@@ -908,7 +954,7 @@ final readonly class PlayerMaps
         return match ($status) {
             'allowed' => $user,
             'suspended' => throw new RestError('maps_suspended', AdminConsole::SUSPENDED, 403),
-            default => throw new RestError('maps_not_allowed', 'The map maker is with a few testers for now.', 403),
+            default => throw new RestError('maps_not_allowed', self::NOT_ALLOWED, 403),
         };
     }
 

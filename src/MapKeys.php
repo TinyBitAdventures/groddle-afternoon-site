@@ -286,7 +286,7 @@ final class MapKeys
             'disabled' => throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404),
             'signed_out' => throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401),
             'suspended' => throw new RestError('maps_suspended', AdminConsole::SUSPENDED, 403),
-            default => throw new RestError('maps_not_allowed', 'The map maker is with a few testers for now.', 403),
+            default => throw new RestError('maps_not_allowed', PlayerMaps::NOT_ALLOWED, 403),
         };
     }
 }
