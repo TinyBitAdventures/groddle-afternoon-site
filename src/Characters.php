@@ -59,6 +59,26 @@ final readonly class Characters
     }
 
     /**
+     * When each character was made (groddle_players.created_at, UTC 'Y-m-d H:i:s'): id => time, leaving
+     * out ids with no character row. The game's Ur-days (js/ur-birthday.js, GSJS common.js isBirthday).
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function madeOf(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $table = $this->db->table(self::TABLE);
+        $out = [];
+        foreach ($this->db->rows("SELECT user_id, created_at FROM {$table} WHERE user_id IN (?)", [array_values(array_unique($ids))]) as $row) {
+            $out[(int) $row['user_id']] = (string) $row['created_at'];
+        }
+        return $out;
+    }
+
+    /**
      * Whether a character, or any account's display name, already has this name (letter case aside).
      * A retired character's name is free again once Logins::NAME_HOLD has passed. So is the name a
      * player changed away from (CharacterName, G1213): held as long, so nobody can take it and pass

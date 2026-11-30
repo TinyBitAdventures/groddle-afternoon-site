@@ -74,9 +74,14 @@ final readonly class Player
         return $id > 0 && Capabilities::fromDb($db)->can($id, self::ADMIN);
     }
 
-    /** The player as the game shows them: the character's name (Characters), never the username underneath. */
+    /**
+     * The player as the game shows them: the character's name (Characters), never the username underneath,
+     * and when the character was made (`imagined`, ISO UTC, null without a character row) for its Ur-day
+     * (the Butler's birthday wishes, js/ur-birthday.js).
+     */
     public static function describe(UserRecord $user, Characters $characters): array
     {
-        return ['id' => $user->id, 'name' => $characters->nameOf($user)];
+        $made = $characters->madeOf([$user->id])[$user->id] ?? null;
+        return ['id' => $user->id, 'name' => $characters->nameOf($user), 'imagined' => SaveShape::time($made)];
     }
 }
