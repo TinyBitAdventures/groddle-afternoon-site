@@ -24,14 +24,22 @@ use Minn\RestError;
  * "Glitch's own prices"): pols_canBuy 38-43 (no_money) and pols_buyHouse 65-95 (stats_try_remove_currants,
  * "Not enough currants!"), the price being the block's in the game's street JSON (`quarter.price`,
  * inc_data_pols_prod.js: a Groddle quarter lot 4,000, Apartment 1 1,500), read here, never taken from
- * the request. Selling it back pays 80% of what was paid (pols_sellHouse 126-158, factor 0.8). One per
- * player, and giving it up puts it back on sale. Lots claimed while they were free keep paid 0, so
- * giving one up brings nothing back (the ruling: current holders keep their lots free).
+ * the request. Selling it back pays 80% of what was paid (pols_sellHouse 126-158, factor 0.8), and
+ * giving it up puts it back on sale. Lots claimed while they were free keep paid 0, so giving one up
+ * brings nothing back (the ruling: current holders keep their lots free).
+ *
+ * One of each kind (Austin 2026-11-30): a player may hold one Quarter lot and one apartment at once,
+ * where Glitch allowed one location in all (pols_canBuy has_other, 31-36). A row's `kind` is
+ * "apartment" when its block's street JSON says `quarter.style` "apartment" (a tower floor), else
+ * "lot" (kindOf). The table's unique key is (user_id, kind); tables declared in minn.json only ever
+ * gain columns and keys, so migrate() backfills the kinds of the rows from before and drops the old
+ * one-per-player key, once (option groddle_quarter_kinds), before any route reads the table.
  *
  * The realtime server (groddle-afternoon-server quarter.go) decides who asked first and tells the
  * block; this keeps the claims (table groddle_quarter_lots: its primary key is the street and the
- * lot, so a lot has one owner, and user_id is unique, so a player has one lot across every block of
- * every quarter, however claims race; lot numbers are "<x><y>##", so no two blocks of one quarter
+ * lot, so a lot has one owner, and (user_id, kind) is unique, so a player has one Quarter lot across
+ * every block of every quarter and one apartment across every floor, however claims race; lot
+ * numbers are "<x><y>##", so no two blocks of one quarter
  * share one, but two quarters do: Marylpole Mount Quarter and Mien Evoke Quarter both have an 1105,
  * told apart by the street):
  *
@@ -40,7 +48,9 @@ use Minn\RestError;
  *   POST groddle/v1/ledger/quarter/claim    (signed) {"op":"quarter-<16 hex>","id":7,"street":"GQR…","lot":1105}
  *        200 {"status":"settled","lot":1105,"currants":4000,"lots":[Row]}
  *        | 409 {"status":"refused","why":"lot|taken|have|currants|no_home|newxp","text":"…","lots":[Row]}
- *   POST groddle/v1/ledger/quarter/release  (signed) {"op":"quarter-…","id":7}
+ *   POST groddle/v1/ledger/quarter/release  (signed) {"op":"quarter-…","id":7,"street"?:"GQR…","lot"?:1105,"kind"?:"lot"|"apartment"}
+ *        the holding of the kind named, or of the street's kind (the server sends the street and
+ *        lot it gives up), or the only one held; two held and neither named: refused "which".
  *        200 {"status":"settled","street":"GQR…","lot":1105,"currants":3200,"lots":[Row]} | 409 {"status":"refused","why":"none","lots":[Row]}
  *
  *   Row: {"street","lot","owner":7,"name":"Ada"}. `currants`: what this op took out of the
@@ -95,7 +105,15 @@ final readonly class Quarter
     public const ROWS_MAX = 2000;
 
     public const TEXT_TAKEN = 'Someone else has just claimed that lot.'; // ours
-    public const TEXT_HAVE = "This location is for sale. You already own a location, which you'll need to sell before you can buy a new one."; // inc_houses.js:344
+    public const TEXT_HAVE = "This location is for sale. You already own a Quarter lot, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named (one of each, 2026-11-30)
+    public const TEXT_HAVE_APARTMENT = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
+    public const TEXT_WHICH = 'Say which home to give up: your Quarter lot or your apartment.'; // ours
+
+    /** A row's kind of home (one of each per player, 2026-11-30). */
+    public const KIND_LOT = 'lot';
+    public const KIND_APARTMENT = 'apartment';
+    /** Set once migrate() has backfilled the kinds and dropped the one-per-player key. */
+    public const MIGRATED = 'groddle_quarter_kinds';
     public const TEXT_CURRANTS = 'Not enough currants!'; // inc_pols.js:83 (pols_buyHouse)
     public const TEXT_LOT = 'There is no lot like that here.'; // ours
     public const TEXT_NONE = "You don't have a lot in the Quarter."; // ours
@@ -117,6 +135,7 @@ final readonly class Quarter
     public function lotsRoute(Request $request): Response
     {
         $this->signed($request, self::LOTS);
+        $this->migrate();
         return Response::json(['lots' => $this->table()]);
     }
 
@@ -128,10 +147,12 @@ final readonly class Quarter
         if ($call === null) {
             throw new RestError('groddle_ledger_invalid', 'Not a claim.', 400);
         }
+        $this->migrate();
         $street = $this->blockStreet($call['street']);
         $all = self::lotsOf($street);
         // The price is the game's street JSON's, never a number in the request.
         $price = self::priceOf($street, $call['lot']);
+        $call['kind'] = self::kindOf($street);
         $state = Neighbours::state($this->minn->db, $call['id']);
         $out = Ledger::atomically($this->minn->db, fn () => $this->claim($call, $all, $price, Neighbours::hasHome($state), Neighbours::inTutorial($state), time()));
         $out['lots'] = $this->table();
@@ -146,7 +167,10 @@ final readonly class Quarter
         if ($call === null) {
             throw new RestError('groddle_ledger_invalid', 'Not a release.', 400);
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->release($call['op'], $call['id'], time()));
+        $this->migrate();
+        // Which holding: the kind named, else the street's kind (the server names the lot it gives up), else the only one.
+        $kind = $call['kind'] !== '' ? $call['kind'] : ($call['street'] !== '' && ($street = $this->blockStreet($call['street'])) !== null ? self::kindOf($street) : '');
+        $out = Ledger::atomically($this->minn->db, fn () => $this->release($call['op'], $call['id'], $kind, time()));
         $out['lots'] = $this->table();
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -167,13 +191,15 @@ final readonly class Quarter
         if ($read['change'] === null) {
             throw new RestError('groddle_invalid', $read['why'], 422, ['fields' => ['name' => $read['why']]]);
         }
+        $this->migrate();
         $t = $db->table(self::TABLE);
-        $row = $db->row("SELECT street, lot, look, show_name, lot_name FROM {$t} WHERE user_id = ?", [$me]);
+        // An apartment draws no house or sign: the look is the Quarter lot's.
+        $row = $db->row("SELECT street, lot, look, show_name, lot_name FROM {$t} WHERE user_id = ? AND kind = ?", [$me, self::KIND_LOT]);
         if ($row === null) {
             throw new RestError('groddle_quarter_none', self::TEXT_NONE, 409);
         }
         $next = $read['change'] + ['look' => (string) $row['look'], 'show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name']];
-        $db->execute("UPDATE {$t} SET look = ?, show_name = ?, lot_name = ? WHERE user_id = ?", [$next['look'], $next['show_name'], $next['lot_name'], $me]);
+        $db->execute("UPDATE {$t} SET look = ?, show_name = ?, lot_name = ? WHERE user_id = ? AND kind = ?", [$next['look'], $next['show_name'], $next['lot_name'], $me, self::KIND_LOT]);
         return Response::json([
             'status' => 'saved',
             'street' => (string) $row['street'],
@@ -186,9 +212,11 @@ final readonly class Quarter
     public function block(Request $request, string $street): Response
     {
         $street = 'G' . substr($street, 1);
-        if ($this->blockLots($street) === []) {
+        $json = $this->blockStreet($street);
+        if (self::lotsOf($json) === []) {
             throw new RestError('groddle_quarter_street', 'That street is not in a Quarter.', 404);
         }
+        $this->migrate();
         $db = $this->minn->db;
         $rows = $db->rows('SELECT lot, user_id, look, show_name, lot_name FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
@@ -201,7 +229,10 @@ final readonly class Quarter
             $state = Neighbours::state($db, $id);
             $lots[] = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (string) ($r['look'] ?? ''), (int) ($r['show_name'] ?? 1) !== 0, (string) ($r['lot_name'] ?? ''));
         }
-        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => self::heldRow($db, (int) $this->minn->reader->userId)]);
+        $me = (int) $this->minn->reader->userId;
+        // `mine`: the caller's home of this block's kind (one of each); `held`: both kinds.
+        $held = [self::KIND_LOT => self::heldRow($db, $me, self::KIND_LOT), self::KIND_APARTMENT => self::heldRow($db, $me, self::KIND_APARTMENT)];
+        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held]);
     }
 
     /**
@@ -212,22 +243,23 @@ final readonly class Quarter
      */
     public static function held(Db $db, int $id): ?array
     {
-        $row = self::heldRow($db, $id);
+        // The home street's quarter arm points at the Quarter lot; a player with only an apartment, at that.
+        $row = self::heldRow($db, $id, self::KIND_LOT) ?? self::heldRow($db, $id, self::KIND_APARTMENT);
         return $row === null ? null : ['street' => $row['street'], 'lot' => $row['lot']];
     }
 
     /**
-     * The lot a player holds with what they paid for it, or null: only ever told to that player
+     * The home of one kind a player holds with what they paid for it, or null: only ever told to that player
      * (block's `mine`, for the game's sell verb), never to a visitor (held).
      *
      * @return array{street: string, lot: int, paid: int}|null
      */
-    public static function heldRow(Db $db, int $id): ?array
+    public static function heldRow(Db $db, int $id, string $kind = self::KIND_LOT): ?array
     {
         if ($id <= 0) {
             return null;
         }
-        $row = $db->row('SELECT street, lot, paid FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ?', [$id]);
+        $row = $db->row('SELECT street, lot, paid FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
         return $row === null ? null : ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'paid' => (int) $row['paid']];
     }
 
@@ -236,7 +268,9 @@ final readonly class Quarter
     /**
      * A claim or a release as the realtime server sends it, checked: null when it is not one.
      *
-     * @return array{op: string, id: int, street: string, lot: int}|null
+     * A release may name the street and lot it gives up and the kind ('' when not named).
+     *
+     * @return array{op: string, id: int, street: string, lot: int, kind: string}|null
      */
     public static function call(mixed $body, bool $claim): ?array
     {
@@ -248,20 +282,25 @@ final readonly class Quarter
         if (!is_string($op) || preg_match('/^quarter-[0-9a-f]{16}$/', $op) !== 1 || !is_int($id) || $id <= 0) {
             return null;
         }
-        if (!$claim) {
-            return ['op' => $op, 'id' => $id, 'street' => '', 'lot' => 0];
-        }
         $street = $body['street'] ?? null;
         $lot = $body['lot'] ?? null;
-        if (!is_string($street) || preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_int($lot) || $lot < 100 || $lot > 9999) {
+        $place = is_string($street) && preg_match('/^G[A-Z0-9]{12,14}$/', $street) === 1 && is_int($lot) && $lot >= 100 && $lot <= 9999;
+        if (!$claim) {
+            $kind = $body['kind'] ?? '';
+            if (!in_array($kind, ['', self::KIND_LOT, self::KIND_APARTMENT], true)) {
+                return null;
+            }
+            return ['op' => $op, 'id' => $id, 'street' => $place ? $street : '', 'lot' => $place ? $lot : 0, 'kind' => $kind];
+        }
+        if (!$place) {
             return null;
         }
-        return ['op' => $op, 'id' => $id, 'street' => $street, 'lot' => $lot];
+        return ['op' => $op, 'id' => $id, 'street' => $street, 'lot' => $lot, 'kind' => ''];
     }
 
     /**
      * pols_canBuy for one lot: null when $me may claim $lot, else why ('lot' not on the block,
-     * 'taken' owned by another, 'have' a lot already, 'currants' fewer than its $price (no_money,
+     * 'taken' owned by another, 'have' a home of the block's kind already (one of each), 'currants' fewer than its $price (no_money,
      * inc_pols.js 38-43), 'newxp' in the tutorial, 'no_home' no home street for the front to lead
      * to). $owner is who holds $lot (0: nobody); $mine the lot $me holds anywhere (0: none);
      * $currants what $me's ledger holds. The game (js/quarter.js judgeClaim) checks the same, and the
@@ -295,11 +334,12 @@ final readonly class Quarter
         return null;
     }
 
-    public static function text(string $why): string
+    public static function text(string $why, string $kind = self::KIND_LOT): string
     {
         return match ($why) {
             'taken' => self::TEXT_TAKEN,
-            'have' => self::TEXT_HAVE,
+            'have' => $kind === self::KIND_APARTMENT ? self::TEXT_HAVE_APARTMENT : self::TEXT_HAVE,
+            'which' => self::TEXT_WHICH,
             'currants' => self::TEXT_CURRANTS,
             'none' => self::TEXT_NONE,
             'newxp' => Neighbours::TEXT_NEWXP_US,
@@ -324,6 +364,12 @@ final readonly class Quarter
             }
         }
         return $out;
+    }
+
+    /** A block's kind of home from its street JSON: 'apartment' for a tower floor (quarter.style "apartment"), else 'lot'. */
+    public static function kindOf(mixed $street): string
+    {
+        return is_array($street) && (($street['quarter']['style'] ?? '') === 'apartment') ? self::KIND_APARTMENT : self::KIND_LOT;
     }
 
     /**
@@ -436,7 +482,8 @@ final readonly class Quarter
         if ($asked !== null) {
             return ['status' => 'settled', 'lot' => $asked['lot'], 'currants' => $asked['currants']];
         }
-        $mine = $db->row("SELECT street, lot FROM {$t} WHERE user_id = ? FOR UPDATE", [$call['id']]);
+        // One of each kind: the home of this block's kind the caller holds anywhere.
+        $mine = $db->row("SELECT street, lot FROM {$t} WHERE user_id = ? AND kind = ? FOR UPDATE", [$call['id'], $call['kind']]);
         $held = $db->row("SELECT user_id FROM {$t} WHERE street = ? AND lot = ? FOR UPDATE", [$call['street'], $call['lot']]);
         $owner = $held === null ? 0 : (int) $held['user_id'];
         // The lot the caller holds elsewhere (this one counts as $owner).
@@ -448,14 +495,14 @@ final readonly class Quarter
             $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, $purse, $price);
         }
         if ($why !== null) {
-            return ['status' => 'refused', 'why' => $why, 'text' => self::text($why)];
+            return ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $call['kind'])];
         }
         if ($owner === $call['id']) {
             $this->record($call['op'], $call['id'], 'claim', $call['street'], $call['lot'], 0, $now);
             return ['status' => 'settled', 'lot' => $call['lot'], 'currants' => 0];
         }
         // The keys hold the rules if two claims race past the reads above: one lot, one owner.
-        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, claimed_at, paid) VALUES (?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], gmdate('Y-m-d H:i:s', $now), $price]);
+        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid) VALUES (?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price]);
         if ($made === 0) {
             return ['status' => 'refused', 'why' => 'taken', 'text' => self::TEXT_TAKEN];
         }
@@ -477,7 +524,7 @@ final readonly class Quarter
      *
      * @return array{status: string, why?: string, text?: string, street?: string, lot?: int, currants?: int}
      */
-    private function release(string $op, int $id, int $now): array
+    private function release(string $op, int $id, string $kind, int $now): array
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
@@ -485,12 +532,17 @@ final readonly class Quarter
         if ($asked !== null) {
             return ['status' => 'settled', 'street' => $asked['street'], 'lot' => $asked['lot'], 'currants' => $asked['currants']];
         }
-        $mine = $db->row("SELECT street, lot, paid FROM {$t} WHERE user_id = ? FOR UPDATE", [$id]);
-        if ($mine === null) {
+        $rows = $db->rows("SELECT street, lot, paid, kind FROM {$t} WHERE user_id = ?" . ($kind !== '' ? ' AND kind = ?' : '') . ' FOR UPDATE', $kind !== '' ? [$id, $kind] : [$id]);
+        if ($rows === []) {
             return ['status' => 'refused', 'why' => 'none', 'text' => self::TEXT_NONE];
         }
+        if (count($rows) > 1) {
+            return ['status' => 'refused', 'why' => 'which', 'text' => self::TEXT_WHICH];
+        }
+        $mine = $rows[0];
         $back = self::sellBack((int) $mine['paid']);
-        $db->execute("DELETE FROM {$t} WHERE user_id = ?", [$id]);
+        // Only that one: giving up the lot never touches the apartment, or the other way round.
+        $db->execute("DELETE FROM {$t} WHERE user_id = ? AND kind = ?", [$id, (string) $mine['kind']]);
         if ($back > 0) {
             $paid = (new LedgerProject($this->minn))->settle($op, $id, ['items' => [], 'currants' => 0], ['items' => [], 'currants' => $back], $now);
             if ($paid['status'] !== 'settled') {
@@ -514,6 +566,47 @@ final readonly class Quarter
     private function record(string $op, int $id, string $kind, string $street, int $lot, int $currants, int $now): void
     {
         $this->minn->db->execute('INSERT INTO ' . $this->minn->db->table(self::OPS) . ' (op, user_id, kind, street, lot, currants, at) VALUES (?, ?, ?, ?, ?, ?, ?)', [$op, $id, $kind, $street, $lot, $currants, gmdate('Y-m-d H:i:s', $now)]);
+    }
+
+    /**
+     * One of each kind, on a table from before it (once; safe to run again and on a live table): the
+     * `kind` column and the (user_id, kind) key come from minn.json, which only adds; the rows from
+     * before are all one per player, so every one is valid under either key. Each row on an
+     * apartment floor (its street JSON's quarter.style) becomes kind "apartment", then the old
+     * one-per-player key (user_id) is dropped, the new one added first if it is missing. DDL commits
+     * by itself, so this runs before a route's transaction, never inside one. Nothing is deleted.
+     */
+    public function migrate(): void
+    {
+        $db = $this->minn->db;
+        if ((string) ($this->minn->site->option(self::MIGRATED) ?? '') === '1') {
+            return;
+        }
+        $t = $db->table(self::TABLE);
+        $has = static fn (string $sql, array $args): bool => (int) $db->value($sql, $args) > 0;
+        if (!$has('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, 'kind'])) {
+            return; // the declaration is not applied yet: the next request
+        }
+        foreach ($db->rows("SELECT DISTINCT street FROM {$t} WHERE kind = ?", [self::KIND_LOT]) as $r) {
+            if (self::kindOf($this->blockStreet((string) $r['street'])) === self::KIND_APARTMENT) {
+                $db->execute("UPDATE {$t} SET kind = ? WHERE street = ?", [self::KIND_APARTMENT, (string) $r['street']]);
+            }
+        }
+        $index = static fn (string $name): bool => $has('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?', [$t, $name]);
+        try {
+            if (!$index('user_kind')) {
+                $db->execute("ALTER TABLE {$t} ADD UNIQUE KEY user_kind (user_id, kind)");
+            }
+            if ($index('user_id')) {
+                $db->execute("ALTER TABLE {$t} DROP INDEX user_id");
+            }
+        } catch (\mysqli_sql_exception $e) {
+            // Another request did it first: fine when the keys are as wanted, else the next request tries again.
+            if ($index('user_id') || !$index('user_kind')) {
+                return;
+            }
+        }
+        $this->minn->site->setOption(self::MIGRATED, '1');
     }
 
     /** Every claimed lot with its owner's name. @return list<array{street: string, lot: int, owner: int, name: string}> */
