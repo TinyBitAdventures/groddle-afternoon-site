@@ -67,7 +67,7 @@ final readonly class MapsPages
         'agents' => 'Building with an AI agent? Read the agents\' guide',
         'soon' => 'coming soon',
         'cc0' => 'Every map here is dedicated to the public domain (CC0), with its maker credited on its card.',
-        'votes' => 'One up-vote a player for each map, after you play it, never on your own. Press it again to take your vote back.',
+        'votes' => 'One up-vote a player for each map, after you play it, never on your own, from level 5 with an account at least 3 days old. Press it again to take your vote back.',
         'fresh' => 'Fresh character',
         'play' => 'Play',
         'playFresh' => 'Play with a fresh character. Nothing is saved.',
@@ -83,6 +83,7 @@ final readonly class MapsPages
         'back' => 'Your vote is taken back.',
         'own' => 'You can\'t vote on your own map.',
         'not_played' => 'Play the map first, then you can vote on it.',
+        'minimum' => 'You can vote once you reach level 5 and your account is 3 days old.',
         'rate' => 'That is a lot of voting at once. Try again in a moment.',
         'signed_out' => 'Sign in to vote.',
         'failed' => 'That didn\'t work. Try again in a moment.',
@@ -178,6 +179,7 @@ final readonly class MapsPages
                     $said = match ($e->errorCode) {
                         'maps_vote_own' => 'own',
                         'maps_vote_not_played' => 'not_played',
+                        'maps_vote_minimum' => 'minimum',
                         'maps_rate' => 'rate',
                         'rest_not_logged_in' => 'signed_out',
                         default => 'failed',
@@ -355,8 +357,23 @@ final readonly class MapsPages
             . ($based !== '' ? '<p class="map-based">Based on <span>' . Html::esc($based) . '</span></p>' : '')
             . '<div class="map-meta"><p class="map-facts">' . implode('<span aria-hidden="true"> · </span>', $facts) . '</p>'
             . self::voteControl($m, (string) ($o['nonce'] ?? ''), ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new') . '</div>'
+            . self::voteWhy($m)
             . '<div class="map-play">' . $buttons . '</div>'
             . '</div></article></li>';
+    }
+
+    /**
+     * PURE: the words under a card's votes when the reader is below the minimum to vote or has not
+     * played the map yet (MapVotes::WHY, Austin's words), else ''.
+     *
+     * @param array<string, mixed> $m
+     */
+    public static function voteWhy(array $m): string
+    {
+        $why = is_array($m['mine'] ?? null) && empty($m['mine']['voted']) ? (string) ($m['mine']['why'] ?? '') : '';
+        return in_array($why, ['level_new', 'level', 'new', 'not_played'], true)
+            ? '<p class="map-vote-why" data-map-vote-why="' . Html::attr($why) . '">' . Html::esc(MapVotes::WHY[$why]) . '</p>'
+            : '';
     }
 
     /**

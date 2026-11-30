@@ -28,6 +28,9 @@ use Minn\RestError;
  *   groddle_map_plays). A guest's play is not recorded, and a map key's fetch never is (an agent
  *   playing is not the person playing).
  * - Never your own: the owner's whole login (any of the owner's characters) cannot vote on it.
+ * - A minimum (Austin 2026-11-29): the voter's login has a character at MIN_LEVEL (5) or higher and
+ *   an account at least MIN_DAYS (3) old (minimum()). Below it the button says why. Taking a vote
+ *   back never needs it.
  * - Players only: signed in, with a character, not suspended. A map key cannot vote (a vote is
  *   the person's): 403 maps_key_scope.
  * - Rate: PER_MINUTE changes a minute and PER_HOUR an hour a login (a cast or a take-back, logged in
@@ -40,16 +43,18 @@ use Minn\RestError;
  *   POST   maps/{id}/vote          {"id","votes","mine":Mine}: the caller's login votes (200 the same
  *                                  when it already had). 401 signed out; 403 maps_key_scope,
  *                                  maps_not_player, maps_suspended, maps_vote_own,
- *                                  maps_vote_not_played; 404 maps_not_found (not a listed map); 429 maps_rate
+ *                                  maps_vote_minimum {why, minLevel, minDays}, maps_vote_not_played;
+ *                                  404 maps_not_found (not a listed map); 429 maps_rate
  *   DELETE maps/{id}/vote          {"id","votes","mine":Mine}: the vote taken back (200 the same when
- *                                  there was none); the same refusals but own and not played
+ *                                  there was none); the same refusals but own, the minimum and not played
  *   GET    admin/maps/votes[?map=] {"maps":[{id, title, owner:{id, name}, votes, plays,
  *                                  voters:[{user:{id, name}, login, at}]}]}: manage_options only,
  *                                  every listed map (or the one asked for), most votes first;
  *                                  plays counts the characters who loaded it. 404 maps_disabled too
  *
  *   Mine: {voted, played, canVote, why}: why is null when canVote, else signed_out, not_player,
- *   suspended, own or not_played (the reason the vote button is off). The play bundle carries the
+ *   suspended, own, level_new, level, new (the minimum) or not_played (the reason the vote button
+ *   is off; WHY has each in words). The play bundle carries the
  *   same under draft.vote with the count (PlayerMaps play), and maps/shared on each row.
  *
  * The /maps/ cards' button posts to MapsPages' form route (no JavaScript), or calls these routes
@@ -63,11 +68,18 @@ final readonly class MapVotes
     /** Vote changes (cast or take back) a login may make in a minute, and in an hour. */
     public const PER_MINUTE = 10;
     public const PER_HOUR = 60;
+    /** The minimum to vote (Austin 2026-11-29): a character of the login at this level or higher ... */
+    public const MIN_LEVEL = 5;
+    /** ... and the login's account at least this many days old. */
+    public const MIN_DAYS = 3;
     public const WHY = [
         'signed_out' => 'Sign in and play a map to vote on it.',
         'not_player' => 'Make a character to vote on maps.',
         'suspended' => 'This account is suspended.',
         'own' => 'You can\'t vote on your own map.',
+        'level_new' => 'You can vote once you reach level 5 and your account is 3 days old.',
+        'level' => 'You can vote once you reach level 5.',
+        'new' => 'You can vote once your account is 3 days old.',
         'not_played' => 'Play this map first, then you can vote on it.',
     ];
     private const BASE = '/groddle/v1/maps';
@@ -160,6 +172,7 @@ final readonly class MapVotes
             }
         }
         $ownerLogins = $logins->loginsOf(array_values($owners));
+        $short = $viewer > 0 && $standing === 'player' ? self::minimum($db, $viewer) : null;
         foreach ($owners as $map => $owner) {
             $map = (string) $map;
             $own = $viewer > 0 && ($ownerLogins[$owner] ?? $owner) === $login;
@@ -167,12 +180,38 @@ final readonly class MapVotes
                 $standing === 'signed_out' => 'signed_out',
                 $standing !== 'player' => $standing,
                 $own => 'own',
+                $short !== null => $short,
                 !isset($played[$map]) => 'not_played',
                 default => null,
             };
             $out[$map] = ['voted' => isset($voted[$map]), 'played' => isset($played[$map]), 'canVote' => $why === null, 'why' => $why];
         }
         return $out;
+    }
+
+    /**
+     * The minimum to vote, for the viewer's login (Logins: every character of it, retired ones
+     * included): one of its characters at MIN_LEVEL or higher (the level the players page reads,
+     * the multiplayer save's level column) and the login's account at least MIN_DAYS old (the
+     * oldest of its characters' accounts, users.user_registered). Null when both are met, else the
+     * WHY key: level_new, level or new.
+     */
+    public static function minimum(Db $db, int $viewer, ?int $now = null): ?string
+    {
+        $now ??= time();
+        $chars = (new Logins($db))->siblings($viewer) ?: [$viewer];
+        $marks = implode(',', array_fill(0, count($chars), '?'));
+        $level = (int) $db->value('SELECT MAX(level) FROM ' . $db->table(MultiplayerSave::TABLE) . " WHERE user_id IN ({$marks})", $chars);
+        $since = $db->value('SELECT MIN(user_registered) FROM ' . $db->table('users') . " WHERE ID IN ({$marks})", $chars);
+        $at = is_string($since) && $since !== '' ? strtotime($since . ' UTC') : false;
+        $low = $level < self::MIN_LEVEL;
+        $new = $at === false || $at > $now - self::MIN_DAYS * 86400;
+        return match (true) {
+            $low && $new => 'level_new',
+            $low => 'level',
+            $new => 'new',
+            default => null,
+        };
     }
 
     /**
@@ -204,6 +243,9 @@ final readonly class MapVotes
         if ($up && !$mine['voted']) {
             if ($mine['why'] === 'own') {
                 throw new RestError('maps_vote_own', self::WHY['own'], 403);
+            }
+            if (in_array($mine['why'], ['level_new', 'level', 'new'], true)) {
+                throw new RestError('maps_vote_minimum', self::WHY[$mine['why']], 403, ['why' => $mine['why'], 'minLevel' => self::MIN_LEVEL, 'minDays' => self::MIN_DAYS]);
             }
             if ($mine['why'] === 'not_played') {
                 throw new RestError('maps_vote_not_played', self::WHY['not_played'], 403);
