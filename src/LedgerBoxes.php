@@ -64,6 +64,15 @@ use Minn\RestError;
  *   POST   groddle/v1/homes/boxes/{uid}/collect       {"op":"sdbc-<16 hex>"} 200 {"status":"collected|done","credit","currants","class"}
  *   GET    groddle/v1/homes/{owner}/cabinets/{uid}    the owner or a key-holder: {"uid","class","contents"}
  *
+ * Find Sellers (Austin 2026-11-29): also a box on a floor of the owner's Tower
+ * (systems.features.homes.towerDecor[floor].placed), which every visitor may
+ * buy from, as Glitch's Tower was a public home location (GSJS
+ * locations/tower.js is_public) where its SDB shops stood (blog 2012-09-04,
+ * 2012-11-01); a piece's id is its room's own, so a Tower box's uid is
+ * TOWER_UID_BASE x (floor + 1) + id (place(), the game's js/home-storage.js
+ * boxSiteUid, the realtime server's home_boxes.go boxStreet). Cabinets stay
+ * the house's.
+ *
  * Only the ground floor (systems.features.homes.decor.placed), the room
  * visitors walk in, as for furniture sales. Tables groddle_home_boxes and
  * groddle_home_box_ops (minn.json).
@@ -77,6 +86,10 @@ final readonly class LedgerBoxes
     public const ROUTE_CABINET = '/groddle/v1/ledger/cabinet';
 
     public const SDB = 'bag_furniture_sdb';
+
+    /** A Tower box's uid: TOWER_UID_BASE x (floor + 1) + its piece id; floors 0 to TOWER_FLOORS - 1 (locations/tower.js MAX_FLOORS). */
+    public const TOWER_UID_BASE = 1000000;
+    public const TOWER_FLOORS = 9;
 
     /**
      * classProps width (cols) x height (rows): bag_furniture_cabinet.js and its variants, and (G683)
@@ -480,7 +493,7 @@ final readonly class LedgerBoxes
             $db->execute("UPDATE {$t} SET selling = 0, updated_at = ? WHERE owner_id = ? AND uid = ?", [$stamp, $owner, $uid]);
             return;
         }
-        $row = LedgerFurniture::placed(Neighbours::state($db, $owner), $uid);
+        $row = self::boxRow(Neighbours::state($db, $owner), $uid);
         if ($row === null || (string) ($row->classTsid ?? '') !== self::SDB) {
             throw new RestError('groddle_box_here', self::TEXT_NOT_HERE, 404);
         }
@@ -558,7 +571,7 @@ final readonly class LedgerBoxes
      */
     public static function stockOf(Db $db, int $owner, ?object $state, int $uid, string $class): int
     {
-        $row = LedgerFurniture::placed($state, $uid);
+        $row = self::boxRow($state, $uid);
         if ($row === null || (string) ($row->classTsid ?? '') !== self::SDB || !is_object($row->display ?? null) || (string) ($row->display->classTsid ?? '') !== $class) {
             return 0;
         }
@@ -570,6 +583,41 @@ final readonly class LedgerBoxes
         }
         $held = (int) ($db->value('SELECT count FROM ' . $db->table(Ledger::ITEMS) . ' WHERE user_id = ? AND class_tsid = ?', [$owner, $class]) ?? 0);
         return max(0, min($n, $held));
+    }
+
+    /** Where a box's uid stands: ['tower' => floor or null (the house's ground floor), 'id' => the room's piece id]. */
+    public static function place(int $uid): array
+    {
+        if ($uid < self::TOWER_UID_BASE) {
+            return ['tower' => null, 'id' => $uid];
+        }
+        return ['tower' => intdiv($uid, self::TOWER_UID_BASE) - 1, 'id' => $uid % self::TOWER_UID_BASE];
+    }
+
+    /** The uid of piece $id on Tower floor $floor. */
+    public static function towerUid(int $floor, int $id): int
+    {
+        return self::TOWER_UID_BASE * ($floor + 1) + $id;
+    }
+
+    /** The placed row a box's uid names: on the house's ground floor, or on a floor of the Tower. */
+    public static function boxRow(?object $state, int $uid): ?object
+    {
+        $at = self::place($uid);
+        if ($at['tower'] === null) {
+            return LedgerFurniture::placed($state, $uid);
+        }
+        if ($at['tower'] < 0 || $at['tower'] >= self::TOWER_FLOORS || $at['id'] <= 0) {
+            return null;
+        }
+        $floors = $state?->systems?->features?->homes?->towerDecor ?? null;
+        $placed = is_array($floors) && is_object($floors[$at['tower']] ?? null) ? ($floors[$at['tower']]->placed ?? null) : null;
+        foreach (is_array($placed) ? $placed : [] as $row) {
+            if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $at['id']) {
+                return $row;
+            }
+        }
+        return null;
     }
 
     /** A cabinet's slots now: the stored save's, with the ops its save has not applied. */
@@ -742,9 +790,11 @@ final readonly class LedgerBoxes
         if ($o === null || !$state instanceof \stdClass || in_array($p['trade'], LedgerMath::applied($entries), true)) {
             return LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
         }
-        $decor = $state->systems->features->homes->decor ?? null;
+        $at = self::place((int) $o['uid']);
+        $homes = $state->systems->features->homes ?? null;
+        $decor = $at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null);
         $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : [];
-        $uid = (int) $o['uid'];
+        $uid = $at['id'];
         $class = (string) $o['class_tsid'];
         $n = (int) $o['n'];
         $kind = (string) $o['kind'];
