@@ -317,7 +317,7 @@ final readonly class LedgerBoxes
             return $refuse('zero', self::TEXT_ZERO);
         }
         if (self::blocked($db, $owner, $buyer)) {
-            return $refuse('blocked', Neighbours::TEXT_BLOCKED);
+            return $refuse('blocked', self::blockingText($db, $owner));
         }
         if ($version === null) {
             return $refuse('gone', self::TEXT_NOT_SELLING);
@@ -400,7 +400,7 @@ final readonly class LedgerBoxes
             return $refuse('key', self::TEXT_NO_KEY);
         }
         if (self::blocked($db, $owner, $actor)) {
-            return $refuse('blocked', Neighbours::TEXT_BLOCKED);
+            return $refuse('blocked', self::blockingText($db, $owner));
         }
         $cabinet = $row !== null ? (string) ($row->classTsid ?? '') : '';
         if ($version === null || !isset(self::CABINETS[$cabinet])) {
@@ -717,6 +717,13 @@ final readonly class LedgerBoxes
     public static function hasKey(Db $db, int $owner, int $holder, string $place = Neighbours::PLACE_HOUSE): bool
     {
         return Neighbours::keyIn($db, $owner, $holder, $place);
+    }
+
+    /** inc_houses.js 452-457: what a blocked visitor hears in a house or apartment, "<Name> is blocking you." */
+    public static function blockingText(Db $db, int $owner): string
+    {
+        $name = (new Characters($db))->namesOf([$owner])[$owner] ?? '';
+        return $name !== '' ? $name . ' is blocking you.' : Neighbours::TEXT_BLOCKED;
     }
 
     private static function blocked(Db $db, int $owner, int $other): bool
