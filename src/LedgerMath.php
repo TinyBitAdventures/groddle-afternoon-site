@@ -376,6 +376,22 @@ final class LedgerMath
                 }
             }
             $features = is_array($state['systems']['features'] ?? null) ? $state['systems']['features'] : [];
+            // G683: a packed Moving Box (the game's features/moving-box-feature.js boxes; GSJS bag_moving_box.js
+            // kept it out of sight, store 216-218) holds the stacks and furniture it took, until Unpack sets them
+            // down, so packing and unpacking are moves.
+            foreach (is_array($features['moving-box']['boxes'] ?? null) ? $features['moving-box']['boxes'] : [] as $box) {
+                if (!is_array($box)) {
+                    continue;
+                }
+                foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
+                    if (is_array($it)) {
+                        $add($it['classTsid'] ?? null, $it['count'] ?? 0);
+                    }
+                }
+                foreach (is_array($box['furniture'] ?? null) ? $box['furniture'] : [] as $class => $n) {
+                    $add($class, $n);
+                }
+            }
             // G948 (G942 gap A3): the Craftybot's jobs hold what it fetched (holder general) and what it made
             // (holder complete) until Collect (js/craftybot.js hold / unhold, collectJob; GSJS
             // npc_crafty_bot.js). Fetching, crafting and collecting are then moves and same-write
