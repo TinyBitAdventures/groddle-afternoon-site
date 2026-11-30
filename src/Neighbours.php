@@ -318,7 +318,8 @@ final readonly class Neighbours
 
     /**
      * acl_keys_grant 7-42 for one place: refused without the place ($has) or past a limit
-     * (config_prod.js:48-49, per place); true when they held that key already (nothing changes).
+     * (config_prod.js:48-49: what one place gave out, per place; what the holder holds, across both
+     * places, receivedKeys); true when they held that key already (nothing changes).
      */
     public static function grantKey(Db $db, int $owner, int $to, string $place, bool $has, string $at): bool
     {
@@ -337,11 +338,25 @@ final readonly class Neighbours
                 ? new RestError('groddle_key_apartment_full', self::TEXT_KEY_APARTMENT_FULL, 400, ['limit' => self::HOUSE_LIMIT])
                 : new RestError('groddle_key_house_full', self::TEXT_KEY_HOUSE_FULL, 400, ['limit' => self::HOUSE_LIMIT]);
         }
-        if ((int) $db->value("SELECT COUNT(*) FROM {$keys} WHERE holder_id = ?", [$to]) >= self::PLAYER_LIMIT) {
+        if (self::receivedKeys($db, $to) >= self::PLAYER_LIMIT) {
             throw new RestError('groddle_key_ring_full', self::TEXT_KEY_RING_FULL, 400, ['limit' => self::PLAYER_LIMIT]);
         }
         $db->execute("INSERT IGNORE INTO {$keys} (owner_id, holder_id, granted_at) VALUES (?, ?, ?)", [$owner, $to, $at]);
         return false;
+    }
+
+    /**
+     * How many keys a player holds on their one keyring (players/inc_acl_keys.js acl_keys_count_received
+     * 121-125: every location's key, so the house's and the apartment's together; the per-player limit,
+     * config_prod.js:49, is on this count, where the per-place limit is on what one place gave out).
+     */
+    public static function receivedKeys(Db $db, int $holder): int
+    {
+        $n = 0;
+        foreach ([self::PLACE_HOUSE, self::PLACE_APARTMENT] as $place) {
+            $n += (int) $db->value('SELECT COUNT(*) FROM ' . self::keysTable($db, $place) . ' WHERE holder_id = ?', [$holder]);
+        }
+        return $n;
     }
 
     /** acl_keys_remove for one place: whether there was a key to take back. */
