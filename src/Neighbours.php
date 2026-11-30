@@ -77,6 +77,10 @@ use Minn\RestError;
  */
 final readonly class Neighbours
 {
+    /** The places a let-in proof names (the realtime server's homes.go placeHouse, placeApartment). */
+    public const PLACE_HOUSE = 'house';
+    public const PLACE_APARTMENT = 'apartment';
+
     public const KEYS = 'groddle_house_keys';
 
     public const VISITORS = 'groddle_home_visitors';
@@ -301,7 +305,7 @@ final readonly class Neighbours
      *
      * @return array<string, mixed>|string
      */
-    private function visit(int $me, int $owner, bool $letIn = false): array|string
+    private function visit(int $me, int $owner, ?string $letIn = null): array|string
     {
         $db = $this->minn->db;
         if ($owner !== $me && $this->ignoring($owner, $me)) {
@@ -328,19 +332,24 @@ final readonly class Neighbours
             return 'player_not_found';
         }
         $key = $owner === $me || $this->holdsKey($owner, $me);
+        // The places this visitor may see inside: the house (and its back yard) by a key or a let-in at
+        // its door; the apartment by a let-in at its door only (a house key is the house's: Glitch kept
+        // keys per place, inc_acl_keys.js acl_keys_player_has_key). The owner sees both.
+        $house = $key || $letIn === self::PLACE_HOUSE;
+        $apartment = $owner === $me || $letIn === self::PLACE_APARTMENT;
         return self::forVisitor([
             'owner' => ['id' => $owner, 'name' => $name],
             'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
             'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner)),
             'butler' => self::butlerView($theirs),
-            'gnomes' => self::gnomeRows($theirs, $key || $letIn),
+            'gnomes' => self::gnomeRows($theirs, $house),
             // #697: with each one's shared actions and last tither as the site keeps them (HomeIcons).
             'icons' => HomeIcons::overlay($db, $owner, self::iconRows($theirs)),
             'stacks' => self::stackRows(self::savedEntry($db, $owner, 'droppedItems'), self::feature($theirs, 'homes')),
             'key' => $key,
             'pass' => $this->pass($me, $owner, $name, $key),
-        ], $key || $letIn);
+        ], $house, $apartment);
     }
 
     /**
@@ -353,15 +362,21 @@ final readonly class Neighbours
      * @param array<string, mixed> $view
      * @return array<string, mixed>
      */
-    public static function forVisitor(array $view, bool $inside): array
+    public static function forVisitor(array $view, bool $inside, bool $apartment = false): array
     {
         $view['inside'] = $inside;
+        $view['insideApartment'] = $apartment;
+        if (!$apartment && is_object($view['homes'] ?? null)) {
+            $homes = clone $view['homes'];
+            unset($homes->apartment);
+            $view['homes'] = $homes;
+        }
         if ($inside) {
             return $view;
         }
         if (is_object($view['homes'] ?? null)) {
             $homes = clone $view['homes'];
-            unset($homes->decor, $homes->floors, $homes->backYard, $homes->yardStyle, $homes->apartment);
+            unset($homes->decor, $homes->floors, $homes->backYard, $homes->yardStyle);
             $view['homes'] = $homes;
         }
         foreach (['gnomes', 'stacks', 'icons'] as $k) {
@@ -387,17 +402,17 @@ final readonly class Neighbours
         return self::mayEnterWith($owner, $me, $owner !== $me && $this->holdsKeyTo($owner, $me), $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time());
     }
 
-    /** mayEnter's rule (pure): the owner, a key-holder ($key), or a good let-in proof ($token). */
+    /** mayEnter's rule (pure): the owner, a key-holder ($key), or a good let-in proof for the house ($token). */
     public static function mayEnterWith(int $owner, int $me, bool $key, ?string $token, ?string $secret, int $now): bool
     {
         return $owner === $me || $key || ($token !== null && $token !== '' && self::insideProof($token, $secret, $me, $owner, $now));
     }
 
-    /** The realtime server's let-in proof in the request (?in=) holds for me at owner's. */
-    private function letIn(Request $request, int $me, int $owner): bool
+    /** The place the realtime server's let-in proof in the request (?in=) lets me into at owner's, or null. */
+    private function letIn(Request $request, int $me, int $owner): ?string
     {
         $token = $request->query('in');
-        return $token !== null && $token !== '' && self::insideProof($token, (new RealtimeTicket($this->minn))->secret(), $me, $owner, time());
+        return $token !== null && $token !== '' ? self::insidePlace($token, (new RealtimeTicket($this->minn))->secret(), $me, $owner, time()) : null;
     }
 
     /**
@@ -406,16 +421,31 @@ final readonly class Neighbours
      */
     public static function insideProof(string $token, ?string $secret, int $me, int $owner, int $now): bool
     {
+        return self::insidePlace($token, $secret, $me, $owner, $now) === self::PLACE_HOUSE;
+    }
+
+    /**
+     * The place a good let-in proof lets me into (homes.go insideProof's "at"): PLACE_HOUSE (the house and
+     * its back yard) or PLACE_APARTMENT, or null for a bad proof. A proof from before "at" (an older
+     * realtime server) is the house's, the one place it meant then.
+     */
+    public static function insidePlace(string $token, ?string $secret, int $me, int $owner, int $now): ?string
+    {
         if ($secret === null || strlen($token) > 1024 || preg_match('/^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/', $token, $m) !== 1) {
-            return false;
+            return null;
         }
         $want = rtrim(strtr(base64_encode(hash_hmac('sha256', $m[1], $secret, true)), '+/', '-_'), '=');
         if (!hash_equals($want, $m[2])) {
-            return false;
+            return null;
         }
         $claims = json_decode((string) base64_decode(strtr($m[1], '-_', '+/'), true), true);
-        return is_array($claims) && ($claims['k'] ?? null) === 'house_in' && ($claims['sub'] ?? null) === $me && ($claims['o'] ?? null) === $owner
+        $good = is_array($claims) && ($claims['k'] ?? null) === 'house_in' && ($claims['sub'] ?? null) === $me && ($claims['o'] ?? null) === $owner
             && is_int($claims['exp'] ?? null) && $claims['exp'] >= $now && $claims['exp'] <= $now + self::INSIDE_TTL_MAX && $me !== $owner;
+        if (!$good) {
+            return null;
+        }
+        $at = $claims['at'] ?? self::PLACE_HOUSE;
+        return in_array($at, [self::PLACE_HOUSE, self::PLACE_APARTMENT], true) ? $at : null;
     }
 
     private static function refusal(string $error): RestError
