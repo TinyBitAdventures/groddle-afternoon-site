@@ -64,8 +64,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots. */
-    public const FORMAT = 1;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price). */
+    public const FORMAT = 2;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -188,7 +188,8 @@ final readonly class HomesMap
                     continue;
                 }
                 $sprite = is_string($spot['sprite'] ?? null) && preg_match(self::SPRITE, $spot['sprite']) === 1 ? $spot['sprite'] : '';
-                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite];
+                // What it costs, as Quarter charges it (the street JSON's price, Quarter::priceOf).
+                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => Quarter::priceOf($street, $lot)];
             }
             if ($lots === []) {
                 if ($tower) {
@@ -270,7 +271,7 @@ final readonly class HomesMap
                         }
                         $claim = $tower ? ['look' => '', 'name' => '', 'slug' => '', 'lotName' => ''] : self::shown($r);
                     }
-                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $spot['sprite'], 'claim' => $claim];
+                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim];
                 }
                 $a['claimed'] += $p['claimed'];
                 $a['total'] += $p['total'];

@@ -40,8 +40,8 @@ final readonly class HomesPages
     public const CSS = '/wp-content/themes/groddle/homes/homes.css';
 
     public const TITLE = 'Homes';
-    public const DESCRIPTION = 'Every Quarter lot and tower apartment in Groddle Afternoon multiplayer, claimed or still free.';
-    public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still free. Each player has one home: claim a free one in the game.";
+    public const DESCRIPTION = 'Every Quarter lot and tower apartment in Groddle Afternoon multiplayer, claimed or still for sale.';
+    public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot and one apartment: buy them in the game.";
 
     /** The owner's own house mark (the Groddle Cottage's icon) for a lot left on its default look. */
     public const OWN_HOUSE = 'assets/sprites/icons/furniture_chassis.webp';
@@ -149,7 +149,7 @@ final readonly class HomesPages
             $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
         }
         $out .= '    <p class="homes-foot">Counted every minute. A Quarter lot shows its owner\'s name only where they show it on the lot\'s sign and their character has a public page, and its lot name when they gave it one. Apartments show only whether they are taken.'
-            . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to claim one.') . "</p>\n";
+            . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to buy one.') . "</p>\n";
         return $out . "  </div>\n</main>";
     }
 
@@ -175,7 +175,7 @@ final readonly class HomesPages
     {
         return "    <ul class=\"homes-legend\" aria-label=\"Key\">\n"
             . "      <li><span class=\"homes-key\" data-state=\"claimed\" aria-hidden=\"true\"></span>Claimed</li>\n"
-            . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale (free)</li>\n"
+            . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale</li>\n"
             . "    </ul>\n";
     }
 
@@ -203,7 +203,9 @@ final readonly class HomesPages
         $sprite = $lot['sprite'] !== '' ? $assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp' : '';
         if ($c === null) {
             $img = $sprite === '' ? '' : '<img class="homes-house" src="' . self::esc($sprite) . '" alt="" loading="lazy" />';
-            return "            <li class=\"homes-lot\" data-state=\"free\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">For sale</span></li>\n";
+            $price = self::price((int) ($lot['price'] ?? 0));
+            $cost = $price === '' ? '' : "<span class=\"homes-lot-price\">{$price}</span>";
+            return "            <li class=\"homes-lot\" data-state=\"free\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">For sale</span>{$cost}</li>\n";
         }
         $own = $c['look'] !== 'plain';
         $src = $own ? $assets . self::OWN_HOUSE : $sprite;
@@ -224,12 +226,14 @@ final readonly class HomesPages
         foreach (array_reverse($area['parts']) as $part) {
             $half = intdiv(count($part['lots']), 2);
             $out .= '          <li class="homes-floor"' . ($part['claimed'] >= $part['total'] ? ' data-full=""' : '') . ">\n"
-                . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></p>\n"
+                . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . '</span>' . self::floorPrice($part) . "</p>\n"
                 . "            <ol class=\"homes-doors\">\n";
             foreach ($part['lots'] as $i => $lot) {
                 $taken = $lot['claim'] !== null;
+                $price = $taken ? '' : self::price((int) ($lot['price'] ?? 0));
+                $sale = $price === '' ? 'for sale' : "for sale, {$price}";
                 $out .= ($i === $half ? "              <li class=\"homes-lift\" aria-hidden=\"true\"></li>\n" : '')
-                    . '              <li class="homes-door" data-state="' . ($taken ? 'claimed' : 'free') . '"><img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span><span class="visually-hidden">, ' . ($taken ? 'taken' : 'free') . "</span></li>\n";
+                    . '              <li class="homes-door" data-state="' . ($taken ? 'claimed' : 'free') . '"' . ($price === '' ? '' : ' title="' . self::esc(ucfirst($sale)) . '"') . '><img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span><span class="visually-hidden">, ' . ($taken ? 'taken' : self::esc($sale)) . "</span></li>\n";
             }
             $out .= "            </ol>\n            " . self::bar((int) $part['claimed'], (int) $part['total']) . "\n          </li>\n";
         }
@@ -297,6 +301,19 @@ final readonly class HomesPages
     {
         $pct = HomesMap::percent($claimed, $total);
         return '<div class="homes-bar"' . ($hot ? ' data-hot=""' : '') . ' role="img" aria-label="' . $claimed . ' of ' . $total . ' claimed"><span style="width: ' . $pct . '%"></span></div>';
+    }
+
+    /** A For sale box's price: "4,000 currants" ('' for none: a lot with no price in its street JSON). */
+    public static function price(int $currants): string
+    {
+        return $currants > 0 ? number_format($currants) . ' currants' : '';
+    }
+
+    /** A floor's price for its doors still for sale, when they share one: " · 1,500 currants each". @param array<string, mixed> $part */
+    private static function floorPrice(array $part): string
+    {
+        $prices = array_unique(array_map(static fn (array $l): int => (int) ($l['price'] ?? 0), array_filter($part['lots'], static fn (array $l): bool => $l['claim'] === null)));
+        return count($prices) === 1 && self::price((int) reset($prices)) !== '' ? ' <span class="homes-floor-price">' . self::price((int) reset($prices)) . ' each</span>' : '';
     }
 
     public static function esc(string $s): string
