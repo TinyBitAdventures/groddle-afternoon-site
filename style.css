@@ -188,6 +188,34 @@ html:has(.report-menu) { scroll-padding-top: calc(var(--report-menu-h) + 14px); 
   .hood-lot, .hood-house { width: 260px; }
   .hood-house { height: 136px; }
 }
+/* The leaderboards (src/Leaderboards.php, ?board=): a ranked list, phone first; rank, picture, name and level, the count. */
+.players-boards { margin: 0 0 18px; color: var(--muted); font-size: 15px; }
+.players-boards-label { font-weight: 700; color: var(--fg); }
+.players-boards [aria-current] { font-weight: 700; color: var(--fg); }
+.players-boards a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.board-title { margin: 0 0 4px; }
+.board-about { margin: 0 0 14px; max-width: 44em; color: var(--muted); font-size: 15px; }
+.board-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 760px; }
+.board-row a { display: grid; grid-template-columns: 2.6em 44px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 64px; padding: 6px 14px 6px 8px; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--fg); text-decoration: none; }
+.board-row a:hover { border-color: var(--accent); }
+.board-row a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.board-rank { justify-self: center; font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.board-top .board-rank { display: grid; place-items: center; width: 2.1em; height: 2.1em; border-radius: 50%; background: color-mix(in srgb, var(--tone, var(--sun)) 30%, var(--surface)); border: 2px solid var(--tone, var(--sun)); color: var(--fg); }
+.board-top-1 { --tone: var(--sun); }
+.board-top-2 { --tone: var(--sky); }
+.board-top-3 { --tone: var(--plum); }
+.board-pic { display: block; width: 44px; height: 63px; overflow: hidden; }
+.board-art { display: block; width: 44px; height: 63px; object-fit: contain; }
+.board-who { display: flex; flex-direction: column; min-width: 0; }
+.board-name { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.board-level { color: var(--muted); font-size: 13px; }
+.board-count { text-align: right; font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.board-unit { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+[data-players-list][aria-busy="true"] .board-list { opacity: 0.6; }
+@media (max-width: 380px) {
+  .board-row a { grid-template-columns: 2.2em 34px minmax(0, 1fr) auto; gap: 4px 8px; padding-right: 10px; }
+  .board-pic, .board-art { width: 34px; height: 49px; }
+}
 .profile-top { display: flex; flex-wrap: wrap; gap: 20px 36px; align-items: flex-end; }
 .profile-avatar { flex: none; margin: 0; width: 172px; height: 248px; display: grid; place-items: end center; }
 .profile-avatar-art { width: 172px; height: 248px; object-fit: contain; }

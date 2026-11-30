@@ -201,6 +201,11 @@ final readonly class PlayerPages
         if ($request->query('visit') !== null) {
             return $this->visit($from, $reader);
         }
+        // The leaderboards (Leaderboards): ?board=xp|badges|streets|quests, over the same players.
+        $board = Leaderboards::boardOf($request->query('board'));
+        if ($board !== null) {
+            return $this->board($board, $from, Leaderboards::pageOf($request->query('page')), $player, $now);
+        }
         // "Appear offline" (PresenceSetting): never online here, and sorted as never seen; their last time is never read.
         $hidden = "EXISTS (SELECT 1 FROM {$meta} ho WHERE ho.user_id = c.user_id AND ho.meta_key = '" . PresenceSetting::META . "' AND ho.meta_value = '1')";
         $played = $player ? "CASE WHEN {$hidden} THEN NULL ELSE (SELECT MAX(CAST(pl.meta_value AS UNSIGNED)) FROM {$meta} pl WHERE pl.user_id = c.user_id AND pl.meta_key = '" . PlayTime::LAST . "') END" : 'NULL';
@@ -285,6 +290,7 @@ final readonly class PlayerPages
             . "<main class=\"band players\">\n  <div class=\"wrap\" data-players-list=\"\">\n"
             . '    <div class="players-bar"><p class="players-count">' . ($filtered === '' ? $count($all) : number_format($total) . ' of ' . $count($all)) . "</p>{$visit}</div>\n"
             . '    <nav class="players-sort" aria-label="Sort players">' . implode(' · ', $tabs) . "</nav>\n"
+            . self::boardsNav(null)
             . '    <div class="players-tools"><form class="players-filters" method="get" action="/players/" data-players-filters="">' . $form . '<button type="submit" class="players-apply">Show</button></form>'
             . '<nav class="players-view" aria-label="View">' . implode(' / ', $views) . "</nav></div>\n";
         if ($items === '') {
@@ -322,6 +328,76 @@ final readonly class PlayerPages
         $slugs = Profiles::slugs($db);
         $to = $id !== null && isset($slugs[(int) $id]) ? '/players/' . $slugs[(int) $id] . '/' : '/players/';
         return Response::redirect($to, 302)->withHeader('Cache-Control', 'no-store');
+    }
+
+    /**
+     * The leaderboards' row of links (Leaderboards::BOARDS), the one being read marked; under the
+     * sorts on the list and on each board, so every board is one click from anywhere on the page.
+     */
+    private static function boardsNav(?string $current): string
+    {
+        $links = [];
+        foreach (Leaderboards::BOARDS as $board => [$label]) {
+            $links[] = $board === $current ? '<span aria-current="true">' . $label . '</span>' : '<a href="' . Html::attr(Leaderboards::href($board)) . '" data-players-nav="">' . $label . '</a>';
+        }
+        return '    <nav class="players-boards" aria-label="Leaderboards"><span class="players-boards-label">Leaderboards:</span> ' . implode(' · ', $links) . "</nav>\n";
+    }
+
+    /**
+     * One leaderboard (Leaderboards): the players the list shows (the same $from), less staff and
+     * anyone with none of the count, highest first, PER_PAGE a page; ties share a rank. Reads the
+     * kept numbers only, refreshing them first when they are older than Leaderboards::REFRESH.
+     */
+    private function board(string $board, string $from, int $page, bool $player, int $now): Response
+    {
+        $db = $this->minn->db;
+        Leaderboards::refresh($db, $this->minn->site, $now);
+        [$label, $column, $unit, $about] = Leaderboards::BOARDS[$board];
+        $from .= ' JOIN ' . $db->table(Leaderboards::TABLE) . " lb ON lb.user_id = c.user_id AND lb.staff = 0 AND lb.{$column} > 0";
+        $total = (int) $db->value("SELECT COUNT(*) {$from}");
+        $pages = max(1, (int) ceil($total / Leaderboards::PER_PAGE));
+        $page = min($page, $pages);
+        $offset = ($page - 1) * Leaderboards::PER_PAGE;
+        $rows = $db->rows("SELECT c.user_id, c.name, s.level, p.avatar_at, lb.{$column} AS n {$from} ORDER BY lb.{$column} DESC, c.name_key ASC, c.user_id ASC LIMIT ? OFFSET ?", [Leaderboards::PER_PAGE, $offset]);
+        $counts = array_map(static fn (array $r): int => (int) $r['n'], $rows);
+        $above = $counts === [] ? 0 : (int) $db->value("SELECT COUNT(*) {$from} WHERE lb.{$column} > ?", [$counts[0]]);
+        $ranks = Leaderboards::ranks($counts, $above, $offset);
+        $slugs = Profiles::slugs($db);
+        $items = '';
+        foreach ($rows as $i => $row) {
+            $id = (int) $row['user_id'];
+            if (!isset($slugs[$id])) {
+                continue;
+            }
+            $at = $row['avatar_at'] ?? null;
+            $items .= Leaderboards::row(['id' => $id, 'name' => (string) $row['name'], 'slug' => $slugs[$id], 'avatar_at' => is_string($at) && $at !== '' ? $at : null, 'level' => (int) $row['level'], 'count' => $counts[$i], 'rank' => $ranks[$i]], $unit, '      ');
+        }
+        $list = PlayerList::options([], $player);
+        $tabs = [];
+        foreach (PlayerList::sorts($player) as $sort => $sortLabel) {
+            $tabs[] = '<a href="' . Html::attr(PlayerList::href($list, ['sort' => $sort])) . '" data-players-nav="">' . $sortLabel . '</a>';
+        }
+        $count = static fn (int $n): string => $n === 1 ? '1 character ranked' : number_format($n) . ' characters ranked';
+        $body = '<header class="masthead note-head">' . "\n  <div class=\"wrap\">\n"
+            . "    <p class=\"kicker\">Multiplayer</p>\n"
+            . "    <h1>Players</h1>\n"
+            . "    <p class=\"lead\">Every character in Groddle Afternoon's multiplayer from level " . Profiles::LISTED_LEVEL . " up, each in their own look. Pick one to see their home and badges.</p>\n"
+            . "  </div>\n</header>\n"
+            . "<main class=\"band players\">\n  <div class=\"wrap\" data-players-list=\"\">\n"
+            . '    <div class="players-bar"><p class="players-count">' . $count($total) . "</p></div>\n"
+            . '    <nav class="players-sort" aria-label="Sort players">' . implode(' · ', $tabs) . "</nav>\n"
+            . self::boardsNav($board)
+            . '    <section class="board" aria-labelledby="board-title">' . "\n"
+            . '      <h2 id="board-title" class="board-title">' . Html::esc($label) . "</h2>\n"
+            . '      <p class="board-about">' . Html::esc($about) . ' The numbers update every ' . intdiv(Leaderboards::REFRESH, 60) . " minutes.</p>\n";
+        $body .= $items === ''
+            ? "      <p class=\"players-empty\">Nobody on this board yet.</p>\n"
+            : "      <ol class=\"board-list\" start=\"" . ($offset + 1) . "\">{$items}\n      </ol>\n";
+        $body .= "    </section>\n";
+        $body .= self::pager($page, $pages, static fn (int $n): string => Leaderboards::href($board, $n));
+        $body .= "  </div>\n</main>";
+        $script = '<script src="' . Html::attr(AssetKeys::url(self::PLAYERS_JS, dirname(__DIR__), 'players/players.js')) . "\" defer></script>\n";
+        return $this->page($label . ' - Players', $label . ' among Groddle Afternoon\'s multiplayer characters.', $body, $script);
     }
 
     /**
