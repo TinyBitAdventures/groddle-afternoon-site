@@ -20,7 +20,7 @@ namespace Groddle\Minn;
  * gain): the pack and purse (playerState inventory, player.currants), the
  * trade hold (systems.features.trade.hold, js/trade.js), home furniture
  * storage, placed furniture, Storage Display Boxes and what cabinets hold (systems.features.
- * homes decor, towerDecor and the upper floors, floors.upper, js/home-decor.js; a
+ * homes decor, towerDecor, the upper floors, floors.upper, and the apartment, js/home-decor.js; a
  * cabinet's slots are its row's contents, js/home-storage.js) and stacks dropped on
  * streets (the droppedItems entry, js/world-items.js, a dropped bag with what it
  * holds). Smaller stashes are
@@ -344,7 +344,8 @@ final class LedgerMath
             $homes = $state['systems']['features']['homes'] ?? null;
             if (is_array($homes)) {
                 // G153: the floors above the ground floor (homes-feature save floors.upper) hold placed pieces too.
-                $decors = array_merge([$homes['decor'] ?? null], is_array($homes['towerDecor'] ?? null) ? $homes['towerDecor'] : [], is_array($homes['floors']['upper'] ?? null) ? $homes['floors']['upper'] : []);
+                // And the apartment (the game's js/apartment.js, homes-feature `apartment`): its pieces are the house's.
+                $decors = array_merge([$homes['decor'] ?? null], is_array($homes['towerDecor'] ?? null) ? $homes['towerDecor'] : [], is_array($homes['floors']['upper'] ?? null) ? $homes['floors']['upper'] : [], [$homes['apartment'] ?? null]);
                 foreach ($decors as $decor) {
                     if (!is_array($decor)) {
                         continue;
@@ -1314,7 +1315,7 @@ final class LedgerMath
                     $decors[] = $homes->decor;
                 }
                 $upper = ($homes->floors ?? null) instanceof \stdClass ? ($homes->floors->upper ?? null) : null;
-                foreach (array_merge(is_array($homes->towerDecor ?? null) ? $homes->towerDecor : [], is_array($upper) ? $upper : []) as $d) {
+                foreach (array_merge(is_array($homes->towerDecor ?? null) ? $homes->towerDecor : [], is_array($upper) ? $upper : [], [$homes->apartment ?? null]) as $d) {
                     if ($d instanceof \stdClass) {
                         $decors[] = $d;
                     }

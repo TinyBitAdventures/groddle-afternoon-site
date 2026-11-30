@@ -347,8 +347,8 @@ final readonly class Neighbours
      * G1018: a visit answer as someone who may (or may not) enter the house sees it. Inside: all of
      * it, and `inside` true. Outside: the home street (its cultivations and look, the Tower, the
      * Butler, the gnomes and stacks out there) and the house from outside (`home.house`), with no
-     * furniture or swatches of any floor (`decor`, the upper floors' `floors`), no back yard
-     * (`backYard`, `yardStyle`), and no gnome, stack or Icon on any floor of the house (R5).
+     * furniture or swatches of any floor (`decor`, the upper floors' `floors`) or of the apartment
+     * (`apartment`), no back yard (`backYard`, `yardStyle`), and no gnome, stack or Icon on any floor of the house (R5).
      *
      * @param array<string, mixed> $view
      * @return array<string, mixed>
@@ -361,7 +361,7 @@ final readonly class Neighbours
         }
         if (is_object($view['homes'] ?? null)) {
             $homes = clone $view['homes'];
-            unset($homes->decor, $homes->floors, $homes->backYard, $homes->yardStyle);
+            unset($homes->decor, $homes->floors, $homes->backYard, $homes->yardStyle, $homes->apartment);
             $view['homes'] = $homes;
         }
         foreach (['gnomes', 'stacks', 'icons'] as $k) {
@@ -910,6 +910,12 @@ final readonly class Neighbours
                 'upper' => array_map(static fn (mixed $d): mixed => is_object($d) ? self::withoutCabinets($d) : $d, array_slice($floors->upper, 0, 2)),
                 'links' => is_array($floors->links ?? null) ? array_slice($floors->links, 0, 2) : [],
             ];
+        }
+        // The owner's apartment (the game's js/apartment.js, homes-feature `apartment`): a room of the
+        // house's for who may enter (forVisitor), as Glitch's apartment let in a key-holder or one let
+        // in after a knock (inc_pols.js pols_canEnter 461-532).
+        if ($furniture && is_object($homes->apartment ?? null)) {
+            $out->apartment = self::withoutCabinets($homes->apartment);
         }
         foreach (['streetStyle', 'yardStyle'] as $key) {
             $value = $homes->{$key} ?? null;
