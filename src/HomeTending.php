@@ -47,7 +47,14 @@ use Minn\RestError;
  * goes from the table. A visit (Neighbours) shows the gardens with the
  * waiting acts on them, so the next visitor sees them watered.
  *
- *   POST groddle/v1/homes/{owner}/tend  {"acts":[{"yard":"street"|"back","garden":"<item id>","plot":"1-2","act":"water|plant|clear|harvest|guano","seed":"seed_carrot"}]}
+ * Apartment keys (Austin 2026-11-30): the gardens on the owner's apartment balcony
+ * (homes slice apartment.balcony, yard "balcony") are tended by the owner and the
+ * holders of the apartment's key, as Glitch's POL garden was (doGardenAction,
+ * main.js 6513-6518: acl_keys_player_has_key of the garden's own location); a
+ * house key is no key to them, nor an apartment key to the back yard's. Being let
+ * in (a knock answered) tends neither, as in Glitch (no key, "Nacho garden!").
+ *
+ *   POST groddle/v1/homes/{owner}/tend  {"acts":[{"yard":"street"|"back"|"balcony","garden":"<item id>","plot":"1-2","act":"water|plant|clear|harvest|guano","seed":"seed_carrot"}]}
  *        200 {"acts":[{"id":"tend-…","ok":true,…}|{"ok":false,"text":"…","plot":Plot}],"tell":"<proof>"}
  *   GET  groddle/v1/homes/tending        the signed-in owner's waiting acts, oldest first
  *
@@ -110,12 +117,15 @@ final readonly class HomeTending
         }
         $db = $this->minn->db;
         // G777: a key opens the back yard too; without one only the public home street, and not to a blocked player.
-        $key = (new Neighbours($this->minn))->holdsKeyTo($owner, $me);
-        if (!$key && $this->blocked($owner, $me)) {
+        $neighbours = new Neighbours($this->minn);
+        $key = $neighbours->holdsKeyTo($owner, $me);
+        // The balcony's gardens: the apartment's key (keys are per place).
+        $aptKey = $neighbours->holdsKeyTo($owner, $me, Neighbours::PLACE_APARTMENT);
+        if (!$key && !$aptKey && $this->blocked($owner, $me)) {
             throw new RestError('groddle_tend_blocked', Neighbours::TEXT_BLOCKED, 403);
         }
         $seeds = self::seeds();
-        $out = Ledger::atomically($db, function () use ($db, $owner, $me, $key, $acts, $seeds): array {
+        $out = Ledger::atomically($db, function () use ($db, $owner, $me, $key, $aptKey, $acts, $seeds): array {
             $saves = $db->table(MultiplayerSave::TABLE);
             $db->value("SELECT version FROM {$saves} WHERE user_id = ? FOR UPDATE", [$owner]);
             $homes = self::homesOf(Neighbours::state($db, $owner));
@@ -133,7 +143,7 @@ final readonly class HomeTending
                     $results[] = ['ok' => false, 'text' => self::TEXT_NO_PLOT];
                     continue;
                 }
-                if (!self::mayTend($act['yard'], $key)) {
+                if (!self::mayTend($act['yard'], $key, $aptKey)) {
                     $results[] = $act + ['ok' => false, 'text' => self::TEXT_NO_KEY];
                     continue;
                 }
@@ -298,11 +308,15 @@ final readonly class HomeTending
     /**
      * Whether a visitor may tend a garden in that yard (G777): the home street's are public
      * (include/garden.js isPublic 1244-1247, main.js doGardenAction 6513-6518), the back
-     * yard's need a key.
+     * yard's need the house's key, the apartment balcony's the apartment's.
      */
-    public static function mayTend(string $yard, bool $key): bool
+    public static function mayTend(string $yard, bool $key, bool $aptKey = false): bool
     {
-        return $key || $yard === 'street';
+        return match ($yard) {
+            'street' => true,
+            'balcony' => $aptKey,
+            default => $key,
+        };
     }
 
     /**
@@ -428,12 +442,12 @@ final readonly class HomeTending
     // —— Reading ——
 
     /** @return array{yard: string, garden: string, plot: string, act: string, seed: string}|null */
-    private static function act(mixed $raw): ?array
+    public static function act(mixed $raw): ?array
     {
         if (!is_array($raw)) {
             return null;
         }
-        $yard = ($raw['yard'] ?? 'street') === 'back' ? 'back' : 'street';
+        $yard = in_array($raw['yard'] ?? 'street', ['back', 'balcony'], true) ? $raw['yard'] : 'street';
         $garden = $raw['garden'] ?? null;
         $plot = $raw['plot'] ?? null;
         $act = $raw['act'] ?? null;
@@ -451,10 +465,14 @@ final readonly class HomeTending
         return is_object($homes) ? $homes : null;
     }
 
-    /** The garden's plots: the home street's cultivations (cult), or the back yard's. */
+    /** The garden's plots: the home street's cultivations (cult), the back yard's, or the apartment balcony's. */
     private static function garden(?object $homes, string $yard, string $id): ?object
     {
-        $where = $yard === 'back' ? ($homes?->backYard ?? null) : ($homes?->cult ?? null);
+        $where = match ($yard) {
+            'back' => $homes?->backYard ?? null,
+            'balcony' => $homes?->apartment?->balcony ?? null,
+            default => $homes?->cult ?? null,
+        };
         $garden = is_object($where?->gardens ?? null) ? ($where->gardens->{$id} ?? null) : null;
         return is_object($garden) && is_object($garden->plots ?? null) ? $garden : null;
     }

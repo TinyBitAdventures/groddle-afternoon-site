@@ -543,6 +543,12 @@ final readonly class Quarter
         $back = self::sellBack((int) $mine['paid']);
         // Only that one: giving up the lot never touches the apartment, or the other way round.
         $db->execute("DELETE FROM {$t} WHERE user_id = ? AND kind = ?", [$id, (string) $mine['kind']]);
+        // Giving the apartment up takes every key to it back (pols_sellHouse acl_keys_remove_all_keys,
+        // inc_pols.js 161); the realtime server walks its holders out (homes.go apartmentGone). No backup is
+        // kept: a new apartment starts with none (Austin 2026-11-30).
+        if ((string) $mine['kind'] === 'apartment') {
+            Neighbours::dropApartmentKeys($db, $id);
+        }
         if ($back > 0) {
             $paid = (new LedgerProject($this->minn))->settle($op, $id, ['items' => [], 'currants' => 0], ['items' => [], 'currants' => $back], $now);
             if ($paid['status'] !== 'settled') {

@@ -64,6 +64,14 @@ use Minn\RestError;
  *   POST   groddle/v1/homes/boxes/{uid}/collect       {"op":"sdbc-<16 hex>"} 200 {"status":"collected|done","credit","currants","class"}
  *   GET    groddle/v1/homes/{owner}/cabinets/{uid}    the owner or a key-holder: {"uid","class","contents"}
  *
+ * Apartment keys (Austin 2026-11-30): a cabinet in the owner's apartment (the
+ * game's js/apartment.js, systems.features.homes.apartment.placed) opens to the
+ * owner and the holders of the apartment's key (bag_cabinet_crap_2_3.js isOwner
+ * 88-96: the owner or a key-holder of its location); its uid is
+ * APARTMENT_UID_BASE + its piece id (place(), the game's js/home-storage.js
+ * boxSiteUid, the realtime server's home_boxes.go cabinetStreet). A house key
+ * opens the house's cabinets only, an apartment key the apartment's only.
+ *
  * Find Sellers (Austin 2026-11-29): also a box on a floor of the owner's Tower
  * (systems.features.homes.towerDecor[floor].placed), which every visitor may
  * buy from, as Glitch's Tower was a public home location (GSJS
@@ -90,6 +98,9 @@ final readonly class LedgerBoxes
     /** A Tower box's uid: TOWER_UID_BASE x (floor + 1) + its piece id; floors 0 to TOWER_FLOORS - 1 (locations/tower.js MAX_FLOORS). */
     public const TOWER_UID_BASE = 1000000;
     public const TOWER_FLOORS = 9;
+
+    /** A cabinet in the owner's apartment: APARTMENT_UID_BASE + its piece id (past every Tower floor's uids). */
+    public const APARTMENT_UID_BASE = 100000000;
 
     /**
      * classProps width (cols) x height (rows): bag_furniture_cabinet.js and its variants, and (G683)
@@ -207,10 +218,10 @@ final readonly class LedgerBoxes
         $db = $this->minn->db;
         $me = $this->minn->reader->userId;
         $owner = (int) $id;
-        if ($me !== $owner && (!self::hasKey($db, $owner, $me) || self::blocked($db, $owner, $me))) {
+        if ($me !== $owner && (!self::hasKey($db, $owner, $me, self::keyPlace((int) $uid)) || self::blocked($db, $owner, $me))) {
             throw new RestError('groddle_box_key', self::TEXT_NO_KEY, 403);
         }
-        $row = LedgerFurniture::placed(Neighbours::state($db, $owner), (int) $uid);
+        $row = self::cabinetRow(Neighbours::state($db, $owner), (int) $uid);
         if ($row === null || !isset(self::CABINETS[(string) ($row->classTsid ?? '')])) {
             throw new RestError('groddle_box_here', self::TEXT_NOT_HERE, 404);
         }
@@ -306,7 +317,7 @@ final readonly class LedgerBoxes
             return $refuse('zero', self::TEXT_ZERO);
         }
         if (self::blocked($db, $owner, $buyer)) {
-            return $refuse('blocked', Neighbours::TEXT_BLOCKED);
+            return $refuse('blocked', self::blockingText($db, $owner));
         }
         if ($version === null) {
             return $refuse('gone', self::TEXT_NOT_SELLING);
@@ -374,7 +385,7 @@ final readonly class LedgerBoxes
         $ops = $db->table(self::OPS);
         $had = $db->row("SELECT owner_id, actor_id, uid, kind, class_tsid, n, slot FROM {$ops} WHERE op = ? FOR UPDATE", [$op]);
         $state = Neighbours::state($db, $owner);
-        $row = LedgerFurniture::placed($state, $uid);
+        $row = self::cabinetRow($state, $uid);
         if ($had !== null) {
             if ((int) $had['actor_id'] !== $actor || (int) $had['owner_id'] !== $owner || $had['kind'] !== $kind) {
                 return $refuse('gone', self::TEXT_WRONG);
@@ -385,11 +396,11 @@ final readonly class LedgerBoxes
         if ($actor === $owner) {
             return $refuse('own', self::TEXT_OWN);
         }
-        if (!self::hasKey($db, $owner, $actor)) {
+        if (!self::hasKey($db, $owner, $actor, self::keyPlace($uid))) {
             return $refuse('key', self::TEXT_NO_KEY);
         }
         if (self::blocked($db, $owner, $actor)) {
-            return $refuse('blocked', Neighbours::TEXT_BLOCKED);
+            return $refuse('blocked', self::blockingText($db, $owner));
         }
         $cabinet = $row !== null ? (string) ($row->classTsid ?? '') : '';
         if ($version === null || !isset(self::CABINETS[$cabinet])) {
@@ -585,13 +596,47 @@ final readonly class LedgerBoxes
         return max(0, min($n, $held));
     }
 
-    /** Where a box's uid stands: ['tower' => floor or null (the house's ground floor), 'id' => the room's piece id]. */
+    /**
+     * Where a box's uid stands: ['tower' => floor or null, 'apartment' => true for the owner's apartment,
+     * 'id' => the room's piece id]; tower null and apartment false is the house's ground floor.
+     */
     public static function place(int $uid): array
     {
-        if ($uid < self::TOWER_UID_BASE) {
-            return ['tower' => null, 'id' => $uid];
+        if ($uid >= self::APARTMENT_UID_BASE) {
+            return ['tower' => null, 'apartment' => true, 'id' => $uid - self::APARTMENT_UID_BASE];
         }
-        return ['tower' => intdiv($uid, self::TOWER_UID_BASE) - 1, 'id' => $uid % self::TOWER_UID_BASE];
+        if ($uid < self::TOWER_UID_BASE) {
+            return ['tower' => null, 'apartment' => false, 'id' => $uid];
+        }
+        return ['tower' => intdiv($uid, self::TOWER_UID_BASE) - 1, 'apartment' => false, 'id' => $uid % self::TOWER_UID_BASE];
+    }
+
+    /** The uid of piece $id in the owner's apartment. */
+    public static function apartmentUid(int $id): int
+    {
+        return self::APARTMENT_UID_BASE + $id;
+    }
+
+    /** The place whose key opens a cabinet: the apartment's for one in it, else the house's. */
+    public static function keyPlace(int $uid): string
+    {
+        return $uid >= self::APARTMENT_UID_BASE ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_HOUSE;
+    }
+
+    /** The placed row a cabinet's uid names: on the house's ground floor, or in the owner's apartment (cabinets stay off the Tower). */
+    public static function cabinetRow(?object $state, int $uid): ?object
+    {
+        $at = self::place($uid);
+        if (!$at['apartment']) {
+            return $at['tower'] === null ? LedgerFurniture::placed($state, $uid) : null;
+        }
+        $placed = $state?->systems?->features?->homes?->apartment?->placed ?? null;
+        foreach (is_array($placed) ? $placed : [] as $row) {
+            if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $at['id'] && $at['id'] > 0) {
+                return $row;
+            }
+        }
+        return null;
     }
 
     /** The uid of piece $id on Tower floor $floor. */
@@ -604,6 +649,9 @@ final readonly class LedgerBoxes
     public static function boxRow(?object $state, int $uid): ?object
     {
         $at = self::place($uid);
+        if ($at['apartment']) {
+            return null;
+        }
         if ($at['tower'] === null) {
             return LedgerFurniture::placed($state, $uid);
         }
@@ -665,9 +713,17 @@ final readonly class LedgerBoxes
         return false;
     }
 
-    public static function hasKey(Db $db, int $owner, int $holder): bool
+    /** Whether holder has a key to owner's place (Neighbours::keyIn: the house's, or the apartment's). */
+    public static function hasKey(Db $db, int $owner, int $holder, string $place = Neighbours::PLACE_HOUSE): bool
     {
-        return $db->value('SELECT 1 FROM ' . $db->table(Neighbours::KEYS) . ' WHERE owner_id = ? AND holder_id = ?', [$owner, $holder]) !== null;
+        return Neighbours::keyIn($db, $owner, $holder, $place);
+    }
+
+    /** inc_houses.js 452-457: what a blocked visitor hears in a house or apartment, "<Name> is blocking you." */
+    public static function blockingText(Db $db, int $owner): string
+    {
+        $name = (new Characters($db))->namesOf([$owner])[$owner] ?? '';
+        return $name !== '' ? $name . ' is blocking you.' : Neighbours::TEXT_BLOCKED;
     }
 
     private static function blocked(Db $db, int $owner, int $other): bool
@@ -792,7 +848,7 @@ final readonly class LedgerBoxes
         }
         $at = self::place((int) $o['uid']);
         $homes = $state->systems->features->homes ?? null;
-        $decor = $at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null);
+        $decor = $at['apartment'] ? ($homes->apartment ?? null) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null));
         $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : [];
         $uid = $at['id'];
         $class = (string) $o['class_tsid'];

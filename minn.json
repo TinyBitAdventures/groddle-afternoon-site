@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.76",
+  "version": "0.5.77",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -186,6 +186,13 @@
       "KEY user_id (user_id,created_at)"
     ],
     "groddle_house_keys": [
+      "owner_id bigint(20) unsigned NOT NULL",
+      "holder_id bigint(20) unsigned NOT NULL",
+      "granted_at datetime NOT NULL",
+      "PRIMARY KEY  (owner_id,holder_id)",
+      "KEY holder_id (holder_id)"
+    ],
+    "groddle_apartment_keys": [
       "owner_id bigint(20) unsigned NOT NULL",
       "holder_id bigint(20) unsigned NOT NULL",
       "granted_at datetime NOT NULL",
