@@ -379,7 +379,8 @@ final class LedgerMath
             $features = is_array($state['systems']['features'] ?? null) ? $state['systems']['features'] : [];
             // G683: a packed Moving Box (the game's features/moving-box-feature.js boxes; GSJS bag_moving_box.js
             // kept it out of sight, store 216-218) holds the stacks and furniture it took, until Unpack sets them
-            // down, so packing and unpacking are moves.
+            // down, so packing and unpacking are moves. #873 (R63): each row is a whole stack (the game's
+            // js/whole-stack.js), so a bag in the box is the bag and what it holds, as a dropped one.
             foreach (is_array($features['moving-box']['boxes'] ?? null) ? $features['moving-box']['boxes'] : [] as $box) {
                 if (!is_array($box)) {
                     continue;
@@ -387,6 +388,11 @@ final class LedgerMath
                 foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
                     if (is_array($it)) {
                         $add($it['classTsid'] ?? null, $it['count'] ?? 0);
+                        foreach (is_array($it['contents'] ?? null) ? $it['contents'] : [] as $held) {
+                            if (is_array($held)) {
+                                $add($held['classTsid'] ?? null, $held['count'] ?? 0);
+                            }
+                        }
                     }
                 }
                 foreach (is_array($box['furniture'] ?? null) ? $box['furniture'] : [] as $class => $n) {
