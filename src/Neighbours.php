@@ -195,7 +195,12 @@ final readonly class Neighbours
             throw new RestError('groddle_home_player', self::TEXT_NOT_FOUND, 404);
         }
         $me = $this->me();
-        $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner));
+        // Austin 2026-12-01: a visit through a Quarter lot's front or an apartment door (`via`) names an
+        // owner who hides their name there only to those Quarter::nameShownTo allows.
+        $via = (string) ($request->query('via') ?? '');
+        $hide = in_array($via, [Quarter::KIND_LOT, Quarter::KIND_APARTMENT], true)
+            && !Quarter::nameShownTo($this->minn->db, $owner, $me, $via, Quarter::showsName($this->minn->db, $owner, $via));
+        $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner), $hide);
         if (is_string($view)) {
             throw self::refusal($view);
         }
@@ -395,7 +400,7 @@ final readonly class Neighbours
      *
      * @return array<string, mixed>|string
      */
-    private function visit(int $me, int $owner, ?string $letIn = null): array|string
+    private function visit(int $me, int $owner, ?string $letIn = null, bool $hideName = false): array|string
     {
         $db = $this->minn->db;
         if ($owner !== $me && $this->ignoring($owner, $me)) {
@@ -428,8 +433,12 @@ final readonly class Neighbours
         // location's own keys, inc_acl_keys.js acl_keys_player_has_key). The owner sees both.
         $house = $key || $letIn === self::PLACE_HOUSE;
         $apartment = $aptKey || $letIn === self::PLACE_APARTMENT;
+        // A hidden name (home() `via`): none in the answer, nor in the pass the realtime server reads.
+        if ($hideName) {
+            $name = '';
+        }
         return self::forVisitor([
-            'owner' => ['id' => $owner, 'name' => $name],
+            'owner' => $hideName ? ['id' => $owner, 'name' => null, 'hidden' => true] : ['id' => $owner, 'name' => $name],
             'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
             'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner)),

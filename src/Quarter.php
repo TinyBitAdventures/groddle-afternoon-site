@@ -129,6 +129,12 @@ final readonly class Quarter
     public const TEXT_LOOK = 'Not a lot look.'; // ours
     /** #854: the kinds of home whose own sign look/look route keeps (the block answer's signKinds; an apartment's name plaque). */
     public const SIGN_KINDS = [self::KIND_LOT, self::KIND_APARTMENT];
+    /**
+     * Austin 2026-12-01: an owner who hides their name (show_name off) is named by no route to another
+     * player, unless that player holds a key to the place or has the owner on their buddy list (they see
+     * the name there anyway). The block answer says so (`ownerNames`), so a game trusts the names it gets.
+     */
+    public const OWNER_NAMES = 'shown-only';
     public const TEXT_NO_APARTMENT = "You don't have an apartment."; // ours
 
     public function __construct(private Seams $minn)
@@ -229,19 +235,22 @@ final readonly class Quarter
         $rows = $db->rows('SELECT lot, user_id, look, show_name, lot_name FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         $lots = [];
+        $me = (int) $this->minn->reader->userId;
+        $kind = self::kindOf($json);
         foreach ($rows as $r) {
             $id = (int) $r['user_id'];
             if (!isset($names[$id])) {
                 continue;
             }
             $state = Neighbours::state($db, $id);
-            $lots[] = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (string) ($r['look'] ?? ''), (int) ($r['show_name'] ?? 1) !== 0, (string) ($r['lot_name'] ?? ''));
+            $showName = (int) ($r['show_name'] ?? 1) !== 0;
+            $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (string) ($r['look'] ?? ''), $showName, (string) ($r['lot_name'] ?? ''));
+            $lots[] = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
         }
-        $me = (int) $this->minn->reader->userId;
         // `mine`: the caller's home of this block's kind (one of each); `held`: both kinds.
         $held = [self::KIND_LOT => self::heldRow($db, $me, self::KIND_LOT), self::KIND_APARTMENT => self::heldRow($db, $me, self::KIND_APARTMENT)];
         // signKinds (#854): the kinds whose own sign look/look keeps, so a game knows an apartment's plaque may be hidden here.
-        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'signKinds' => self::SIGN_KINDS]);
+        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES]);
     }
 
     /**
@@ -410,6 +419,41 @@ final readonly class Quarter
     public static function front(int $lot, int $id, string $name, ?array $house, string $style, string $look = '', bool $showName = true, string $lotName = ''): array
     {
         return ['lot' => $lot, 'owner' => ['id' => $id, 'name' => $name], 'house' => $house, 'style' => $style] + self::lookOut($look, $showName, $lotName);
+    }
+
+    /**
+     * Austin 2026-12-01: whether `me` may read the name of `owner`, who holds a place of `kind` with
+     * show_name `showName`: always while it is shown; hidden, only the owner, a holder of that place's key
+     * (a Quarter lot leads to the house, an apartment to the apartment) or one with the owner on their buddy list.
+     */
+    public static function nameShownTo(Db $db, int $owner, int $me, string $kind, bool $showName): bool
+    {
+        if ($showName || ($me > 0 && $owner === $me)) {
+            return true;
+        }
+        if ($me <= 0 || $owner <= 0) {
+            return false;
+        }
+        $place = $kind === self::KIND_APARTMENT ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_HOUSE;
+        if (Neighbours::keyIn($db, $owner, $me, $place)) {
+            return true;
+        }
+        $buddies = $db->table(Buddies::TABLE);
+        return $db->value("SELECT 1 FROM {$buddies} WHERE user_id = ? AND buddy_id = ?", [$me, $owner]) !== null;
+    }
+
+    /** Whether the owner of `kind` keeps their name shown (no row: shown, the default). */
+    public static function showsName(Db $db, int $owner, string $kind): bool
+    {
+        $v = $db->value('SELECT show_name FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, $kind]);
+        return $v === null || (int) $v !== 0;
+    }
+
+    /** A front for one who may not read its owner's name: no name, and `hidden` says so. @param array<string, mixed> $front @return array<string, mixed> */
+    public static function withoutName(array $front): array
+    {
+        $front['owner'] = ['id' => $front['owner']['id'], 'name' => null, 'hidden' => true];
+        return $front;
     }
 
     /** #807: a lot's look as the game reads it ('' stored is the default, "own"). @return array{look: string, showName: bool, name: string} */
@@ -655,16 +699,18 @@ final readonly class Quarter
         $this->minn->site->setOption(self::MIGRATED, '1');
     }
 
-    /** Every claimed lot with its owner's name. @return list<array{street: string, lot: int, owner: int, name: string}> */
+    /** Every claimed lot with its owner's name ('' when hidden). @return list<array{street: string, lot: int, owner: int, name: string}> */
     private function table(): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT street, lot, user_id FROM ' . $db->table(self::TABLE) . ' ORDER BY street, lot LIMIT ' . self::ROWS_MAX);
+        $rows = $db->rows('SELECT street, lot, user_id, show_name FROM ' . $db->table(self::TABLE) . ' ORDER BY street, lot LIMIT ' . self::ROWS_MAX);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         $out = [];
         foreach ($rows as $r) {
             $id = (int) $r['user_id'];
-            $out[] = ['street' => (string) $r['street'], 'lot' => (int) $r['lot'], 'owner' => $id, 'name' => $names[$id] ?? ''];
+            // Austin 2026-12-01: the realtime server tells everyone on the block, so a hidden name stays out.
+            $shown = (int) ($r['show_name'] ?? 1) !== 0;
+            $out[] = ['street' => (string) $r['street'], 'lot' => (int) $r['lot'], 'owner' => $id, 'name' => $shown ? ($names[$id] ?? '') : ''];
         }
         return $out;
     }
