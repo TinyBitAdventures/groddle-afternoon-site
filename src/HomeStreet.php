@@ -56,7 +56,8 @@ use Minn\RestError;
  *   once, when it makes the project, and checks it against the floor's needs).
  *
  * - quarter: the owner's lot in the Quarter (Quarter::held), for the home
- *   street signpost's quarter arm (ours, Austin 2026-11-27), or null.
+ *   street signpost's quarter arm (ours, Austin 2026-11-27), or null; never
+ *   an apartment (Austin 2026-12-01, #854).
  *
  * Who may read it: the owner, or anyone Neighbours lets visit (not blocked,
  * neither in the tutorial, the owner has a home).

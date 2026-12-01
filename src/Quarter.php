@@ -236,15 +236,17 @@ final readonly class Quarter
     }
 
     /**
-     * The lot a player holds on any block, or null (the home street's quarter arm, HomeStreet; and
-     * the game's "one lot each" before it asks, block).
+     * The Quarter lot a player holds on any block, or null: the home street's quarter arm (HomeStreet),
+     * told to the owner and visitors alike, so without what was paid. Never an apartment (Austin
+     * 2026-12-01, #854: "I don't think the apartment should ever be listed on a quarter lot sign as
+     * they aren't close to each other"; the Map hops between home, house and apartment). The one of
+     * each kind checks read heldRow per kind (block's `mine` and `held`, claim's "have").
      *
      * @return array{street: string, lot: int}|null
      */
     public static function held(Db $db, int $id): ?array
     {
-        // The home street's quarter arm points at the Quarter lot; a player with only an apartment, at that.
-        $row = self::heldRow($db, $id, self::KIND_LOT) ?? self::heldRow($db, $id, self::KIND_APARTMENT);
+        $row = self::heldRow($db, $id, self::KIND_LOT);
         return $row === null ? null : ['street' => $row['street'], 'lot' => $row['lot']];
     }
 
