@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.77",
+  "version": "0.5.78",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -454,6 +454,19 @@
       "PRIMARY KEY  (op)",
       "KEY owner_uid (owner_id,uid)",
       "KEY actor_id (actor_id)"
+    ],
+    "groddle_home_restored": [
+      "job varchar(20) NOT NULL",
+      "owner_id bigint(20) unsigned NOT NULL",
+      "kind varchar(8) NOT NULL DEFAULT 'restore'",
+      "proto varchar(64) NOT NULL DEFAULT ''",
+      "yard varchar(8) NOT NULL DEFAULT ''",
+      "end_class varchar(64) NOT NULL DEFAULT ''",
+      "floor tinyint(3) unsigned NOT NULL DEFAULT 0",
+      "at_ms bigint(20) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (job)",
+      "KEY owner_id (owner_id)"
     ],
     "groddle_home_tending": [
       "id varchar(40) NOT NULL",

@@ -702,7 +702,11 @@ final readonly class Neighbours
 
     // —— Reading a save ——
 
-    /** A character's playerState from their multiplayer save, as objects (empty objects stay objects), or null. */
+    /**
+     * A character's playerState from their multiplayer save, as objects (empty objects stay objects), or null.
+     * #883: a restoration or Tower floor finished at their home that the save has not taken yet is on it
+     * (HomeRestored), as it is in the location for everyone at once in Glitch.
+     */
     public static function state(Db $db, int $id): ?object
     {
         $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$id]);
@@ -715,7 +719,8 @@ final readonly class Neighbours
             return null;
         }
         $state = json_decode($raw, false, 128);
-        return is_object($state) ? $state : null;
+        // #883: with what the realtime server finished at this home and the save has not taken yet.
+        return is_object($state) ? HomeRestored::apply($db, $id, $state) : null;
     }
 
     /** One entry of a character's stored multiplayer save (each is JSON text), as objects, or null. */
