@@ -79,7 +79,7 @@ function boot() {
   const section = el('section', { class: 'console-panel console-greeters', 'aria-labelledby': 'console-greeters-title', 'data-console-greeters': '' },
     el('div', { class: 'console-panel-head' },
       el('h2', { id: 'console-greeters-title' }, 'Greeters'),
-      el('p', { class: 'console-hint' }, 'Players level 10 and up who finished the tutorial opt in from the game. Trainees graduate after 3 Great! ratings; 3 Meh. with fewer Great! than Meh., or a block or report from a new player they greeted, takes the badge for 30 days.')),
+      el('p', { class: 'console-hint' }, 'Players level 10 and up who finished the tutorial opt in from the game. Trainees are called to new players too and graduate after 3 Great! ratings, each new player counting once; 3 Meh. with fewer Great! than Meh., or a block or report from a new player they greeted, takes the badge for 30 days.')),
     list, status);
   const cols = panel.querySelectorAll('.console-col');
   const col = cols[cols.length - 1] || panel;

@@ -31,7 +31,13 @@ use Minn\RestError;
  * from the game; the site checks it, never the client. SEEDS (Austin's characters) are graduated
  * greeters who may always opt in (as Glitch's staff were). New players rate the greeter who came
  * as well as full greeters rating a trainee, and both count toward GRADUATE Great!s, so training
- * never waits for a full greeter to be online. A greeter loses the badge, and may not opt in again
+ * never waits for a full greeter to be online. Trainees are called to new players too, after the
+ * full greeters free at the time (Austin 2026-12-01, report #868: "New players' Great ratings count,
+ * trainees get called too"; the realtime server's greeters.go), and may unmute the badge. So nobody
+ * farms ratings, a rating counts (toward graduation or removal) only when the greet's new player was
+ * a new character (newCharacter: under LEVEL, no greeter, made at most NEW_DAYS before the greet),
+ * and once for each new player: a new player's own rating once for each greeter, a full greeter's
+ * once for each trainee and new player they greeted together. A greeter loses the badge, and may not opt in again
  * for BAR_DAYS days (until an administrator clears it), when a new player they greeted blocks or
  * reports them, or once MEH_LIMIT Meh.s stand with fewer Great!s than Meh.s.
  *
@@ -39,7 +45,7 @@ use Minn\RestError;
  *   POST   groddle/v1/greeters/me     opt in: 200 State with "text" the welcome | 400 groddle_greeter_<why> (level|tutorial|barred|save)
  *   DELETE groddle/v1/greeters/me     opt out: State with "text" the goodbye
  *   POST   groddle/v1/greeters/greets {"token","rating":"great"|"meh"|null}
- *          200 {"status":"recorded"|"rated"|"already","greeter":{"id","name"},"graduated":bool,"removed":bool}
+ *          200 {"status":"recorded"|"rated"|"already","greeter":{"id","name"},"counted":bool,"graduated":bool,"removed":bool}
  *          400 groddle_greet_token, 403 groddle_greet_rater, 503 groddle_greet_off (no realtime secret)
  *
  *   State: {"opted","graduated","trainee","great","meh","eligible","why","text","level","need","barredUntil"}
@@ -71,6 +77,8 @@ final class Greeters
     public const BAR_DAYS = 30;
     /** Austin's characters: graduated, always eligible, never removed automatically. */
     public const SEEDS = [1, 54];
+    /** A new character, whose rating counts: made at most this many days before the greet (ours, #868). */
+    public const NEW_DAYS = 30;
     /** The longest a greet token lives (greeters.go signs exp = iat + 7 days). */
     public const TOKEN_LIFE = 7 * 86400;
 
@@ -81,7 +89,7 @@ final class Greeters
     public const TEXT_TUTORIAL = 'Finish the tutorial first. If you skipped it, the Magic Rock can send you back to Gentle Island to finish it.';
     public const TEXT_SAVE = 'Play online once first.';
     public const TEXT_BARRED = 'You can be a greeter again on %s.';
-    public const TEXT_TRAINEE = "You're a greeter in training. Your Greeter Badge is in your pack. Greet alongside a full greeter, or help new players, to graduate.";
+    public const TEXT_TRAINEE = "You're a greeter in training. Your Greeter Badge is in your pack: unmute it to be called when a new player needs you. Three Great! ratings graduate you.";
     public const TEXT_GREETER = "You're a greeter. Your Greeter Badge is in your pack: unmute it to be called when a new player needs you.";
     public const TEXT_OPTED_OUT = "You've stopped being a greeter. Thank you for all you did!";
     public const TEXT_TOKEN = "That greeting can't be rated any more.";
@@ -152,7 +160,7 @@ final class Greeters
             self::notify($this->minn, $claims['greeter']);
         }
         $name = (new Characters($db))->namesOf([$claims['greeter']])[$claims['greeter']] ?? Groups::UNNAMED_PLAYER;
-        return Response::json(['status' => $out['status'], 'greeter' => ['id' => $claims['greeter'], 'name' => $name], 'graduated' => $out['graduated'], 'removed' => $out['removed']]);
+        return Response::json(['status' => $out['status'], 'greeter' => ['id' => $claims['greeter'], 'name' => $name], 'counted' => $out['counted'], 'graduated' => $out['graduated'], 'removed' => $out['removed']]);
     }
 
     private function id(): int
@@ -213,6 +221,16 @@ final class Greeters
     {
         $removed = $opted && !$seed && $meh >= self::MEH_LIMIT && $great < $meh;
         return ['graduated' => !$removed && !$graduated && !$seed && $great >= self::GRADUATE, 'removed' => $removed];
+    }
+
+    /**
+     * PURE: whether a greet's new player was a new character, whose rating counts (ours, #868): under
+     * LEVEL (one who could not be a greeter yet), no greeter themselves, and made at most NEW_DAYS
+     * before the greet ($madeAt 0: no character row).
+     */
+    public static function newCharacter(int $level, bool $greeter, int $madeAt, int $greetAt): bool
+    {
+        return $level < self::LEVEL && !$greeter && $madeAt > 0 && $greetAt - $madeAt <= self::NEW_DAYS * 86400;
     }
 
     /** PURE: "f" a graduated greeter, "t" a trainee, "" not opted in (the watch's and the server's word). */
@@ -332,10 +350,13 @@ final class Greeters
 
     /**
      * One token: the greet row (once per n) and, with a rating, the rating (once per n) on the rated
-     * greeter's counts, then graduation or removal. In a transaction (Ledger::atomically).
+     * greeter's counts, then graduation or removal. In a transaction (Ledger::atomically). A rating is
+     * kept but not counted ("counted" false) when the greet's new player was no new character
+     * (newCharacter) or the same kind of rating from the same rater about the same greeter and new
+     * player was rated before (a new player rating a trainee once for each greet they call: #868).
      *
      * @param array{n: string, kind: string, rater: int, greeter: int, newbie: int, iat: int, exp: int} $c
-     * @return array{status: string, graduated: bool, removed: bool}
+     * @return array{status: string, counted: bool, graduated: bool, removed: bool}
      */
     public static function rate(Db $db, array $c, ?string $rating, int $now): array
     {
@@ -344,12 +365,20 @@ final class Greeters
         $at = gmdate('Y-m-d H:i:s', $now);
         $new = $db->execute("INSERT IGNORE INTO {$greets} (n, kind, greeter_id, rater_id, newbie_id, at) VALUES (?, ?, ?, ?, ?, ?)",
             [$c['n'], $c['kind'], $c['greeter'], $c['rater'], $c['newbie'], gmdate('Y-m-d H:i:s', $c['iat'])]) > 0;
-        $none = ['graduated' => false, 'removed' => false];
+        $none = ['counted' => false, 'graduated' => false, 'removed' => false];
         if ($rating === null) {
             return ['status' => $new ? 'recorded' : 'already'] + $none;
         }
+        // The rated greeter's row first: ratings of one greeter take turns, so two at once can't both count as the first.
+        $db->value("SELECT user_id FROM {$t} WHERE user_id = ? FOR UPDATE", [$c['greeter']]);
         if ($db->execute("UPDATE {$greets} SET rated = ?, rated_at = ? WHERE n = ? AND rated IS NULL", [$rating, $at, $c['n']]) === 0) {
             return ['status' => 'already'] + $none;
+        }
+        $before = $db->value("SELECT 1 FROM {$greets} WHERE kind = ? AND greeter_id = ? AND rater_id = ? AND newbie_id = ? AND rated IS NOT NULL AND n <> ? LIMIT 1 FOR UPDATE",
+            [$c['kind'], $c['greeter'], $c['rater'], $c['newbie'], $c['n']]) !== null;
+        $made = self::unix((new Characters($db))->madeOf([$c['newbie']])[$c['newbie']] ?? null);
+        if ($before || !self::newCharacter(RealtimeTicket::ledgerLevel($db, $c['newbie']), self::gr($db, $c['newbie']) !== '', $made, $c['iat'])) {
+            return ['status' => 'rated'] + $none;
         }
         $col = $rating === 'great' ? 'great' : 'meh';
         $db->execute("INSERT INTO {$t} (user_id, {$col}, updated_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE {$col} = {$col} + 1, updated_at = VALUES(updated_at)", [$c['greeter'], $at]);
@@ -360,7 +389,7 @@ final class Greeters
         } elseif ($j['graduated']) {
             $db->execute("UPDATE {$t} SET graduated = 1, graduated_at = ?, updated_at = ? WHERE user_id = ?", [$at, $at, $c['greeter']]);
         }
-        return ['status' => 'rated'] + $j;
+        return ['status' => 'rated', 'counted' => true] + $j;
     }
 
     /**
