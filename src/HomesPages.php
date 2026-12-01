@@ -18,9 +18,10 @@ use Minn\Http\Route;
  * see how full the game is. Each Quarter is its blocks as strips of lots along the road, each lot's
  * boundary drawn as on a plot map, claimed or for sale, with the lot's house where it is claimed
  * (the lot's own house for a plain look, the owner's own house mark for the default); each reopened
- * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8". At the
- * top: lots and apartments claimed of all, per quarter and tower, as figures and bars. HomesMap
- * holds the data and the privacy rules (names only as their owners chose; apartments occupancy only).
+ * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8", and a
+ * taken door its owner's name where they show it (2026-12-01). At the top: lots and apartments
+ * claimed of all, per quarter and tower, as figures and bars. HomesMap holds the data and the
+ * privacy rules (names only as their owners chose, the same rule for lots and apartments).
  *
  * /homes/admin/ is the same page for administrators (manage_options) with their part on top: each
  * area's share marked at HomesMap::FULL_AT, claims a day over HomesMap::DAYS days, a plain "time to
@@ -148,7 +149,7 @@ final readonly class HomesPages
         if ($snap['areas'] === []) {
             $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
         }
-        $out .= '    <p class="homes-foot">Counted every minute. A Quarter lot shows its owner\'s name only where they show it on the lot\'s sign and their character has a public page, and its lot name when they gave it one. Apartments show only whether they are taken.'
+        $out .= '    <p class="homes-foot">Counted every minute. A home shows its owner\'s name only where they show it on its sign or door plaque and their character has a public page. A Quarter lot also shows its lot name when they gave it one.'
             . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to buy one.') . "</p>\n";
         return $out . "  </div>\n</main>";
     }
@@ -229,15 +230,37 @@ final readonly class HomesPages
                 . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . '</span>' . self::floorPrice($part) . "</p>\n"
                 . "            <ol class=\"homes-doors\">\n";
             foreach ($part['lots'] as $i => $lot) {
-                $taken = $lot['claim'] !== null;
-                $price = $taken ? '' : self::price((int) ($lot['price'] ?? 0));
-                $sale = $price === '' ? 'for sale' : "for sale, {$price}";
-                $out .= ($i === $half ? "              <li class=\"homes-lift\" aria-hidden=\"true\"></li>\n" : '')
-                    . '              <li class="homes-door" data-state="' . ($taken ? 'claimed' : 'free') . '"' . ($price === '' ? '' : ' title="' . self::esc(ucfirst($sale)) . '"') . '><img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span><span class="visually-hidden">, ' . ($taken ? 'taken' : self::esc($sale)) . "</span></li>\n";
+                $out .= ($i === $half ? "              <li class=\"homes-lift\" aria-hidden=\"true\"></li>\n" : '') . self::door($lot, $assets);
             }
             $out .= "            </ol>\n            " . self::bar((int) $part['claimed'], (int) $part['total']) . "\n          </li>\n";
         }
         return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">Lobby</p>\n      </div>\n    </section>\n";
+    }
+
+    /**
+     * One apartment door of a floor: free with its price, or taken. A taken door names its owner
+     * under the number where they show it (HomesMap::door), linked to their Players page as a lot's
+     * name is, the full name in its title for when the narrow door cuts it short; an owner who hides
+     * it gets a taken door with no name, no link and no title.
+     *
+     * @param array<string, mixed> $lot
+     */
+    public static function door(array $lot, string $assets): string
+    {
+        $c = $lot['claim'];
+        $img = '<img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span>';
+        if ($c === null) {
+            $price = self::price((int) ($lot['price'] ?? 0));
+            $sale = $price === '' ? 'for sale' : "for sale, {$price}";
+            return '              <li class="homes-door" data-state="free"' . ($price === '' ? '' : ' title="' . self::esc(ucfirst($sale)) . '"') . ">{$img}<span class=\"visually-hidden\">, " . self::esc($sale) . "</span></li>\n";
+        }
+        $name = (string) ($c['name'] ?? '');
+        if ($name === '') {
+            return "              <li class=\"homes-door\" data-state=\"claimed\">{$img}<span class=\"visually-hidden\">, taken</span></li>\n";
+        }
+        $slug = (string) ($c['slug'] ?? '');
+        $who = $slug !== '' ? '<a href="/players/' . self::esc(rawurlencode($slug)) . '/">' . self::esc($name) . '</a>' : self::esc($name);
+        return '              <li class="homes-door" data-state="claimed" title="' . self::esc($name) . '">' . "{$img}<span class=\"visually-hidden\">, taken by </span><span class=\"homes-door-who\">{$who}</span></li>\n";
     }
 
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */

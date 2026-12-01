@@ -31,9 +31,12 @@ use Minn\Extension\Seams;
  *   default in the game, as the lot's sign) and their character is public (a Players page: level
  *   Profiles::LISTED_LEVEL up, not retired, not suspended; the name links there), and its lot name
  *   (lot_name, word-filtered when set) unless the owner is suspended; otherwise "Claimed";
- * - an apartment shows occupancy only: the game draws no sign on an apartment door and offers no
- *   look or name verbs there (quarter-feature.js: "an apartment draws no house or sign"), so its
- *   show_name is a default nobody chose.
+ * - an apartment (Austin 2026-12-01: "show player names on the apartments and make them clickable
+ *   for ones that allow it. If a player hides their name, it should be unlisted on the website")
+ *   shows its owner's name by the same rule as a lot, from the apartment's own show_name (the name
+ *   plaque on its door, #854, POST quarter/look with "kind":"apartment"): a public character with
+ *   the plaque on is named and linked to their Players page; one who hides it, or has no public
+ *   page, is a taken door with no name and no link. An apartment has no look or lot name.
  * Never an email, a login, an IP or a user id.
  */
 final readonly class HomesMap
@@ -64,8 +67,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price). */
-    public const FORMAT = 2;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name). */
+    public const FORMAT = 3;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -269,7 +272,7 @@ final readonly class HomesMap
                                 $a['week']++;
                             }
                         }
-                        $claim = $tower ? ['look' => '', 'name' => '', 'slug' => '', 'lotName' => ''] : self::shown($r);
+                        $claim = $tower ? self::door($r) : self::shown($r);
                     }
                     $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim];
                 }
@@ -307,6 +310,19 @@ final readonly class HomesMap
             'slug' => $public ? (string) ($r['slug'] ?? '') : '',
             'lotName' => (int) ($r['barred'] ?? 0) === 0 ? Quarter::cleanLotName((string) ($r['lot_name'] ?? '')) : '',
         ];
+    }
+
+    /**
+     * What an apartment door shows of its claim: its owner's name and Players page by the lot's rule
+     * (shown(), from the apartment's own show_name), never a look or a lot name (it has neither).
+     *
+     * @param array<string, mixed> $r a claims() row
+     * @return array{look: string, name: string, slug: string, lotName: string}
+     */
+    public static function door(array $r): array
+    {
+        $shown = self::shown($r);
+        return ['look' => '', 'name' => $shown['name'], 'slug' => $shown['slug'], 'lotName' => ''];
     }
 
     /** A whole share in percent (0 for an empty area). */
