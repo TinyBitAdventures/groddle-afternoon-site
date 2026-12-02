@@ -35,6 +35,11 @@ use Minn\RestError;
  * when the server starts). Nothing goes back to anyone: the Note left the
  * poster's ledger when it was pinned and no ledger gets it. One
  * groddle_admin_actions line (kind board_remove, the note's writer or poster).
+ *
+ * Notes on the ground (#891, GroundNotes) are listed beside them (id drop-…, "ground": true, the
+ * place named "… (on the ground)", status "pinned" while it lies there), and Remove takes one off the
+ * ground the same way: marked removed at the site, the realtime server's drop_remove
+ * (groddle-afternoon-server drops_notes.go) takes it off for everyone there, nobody gets it back.
  */
 final readonly class AdminBoards
 {
@@ -71,9 +76,14 @@ final readonly class AdminBoards
         $names = $ids === [] ? [] : (new Characters($db))->namesOf($ids);
         $streets = (new LedgerBoard($this->minn))->streetIndex();
         $out = array_map(static fn (array $r): array => self::row($r, $names, $streets), $rows);
+        // #891: notes on the ground, beside the boards' (GroundNotes).
+        $out = self::merged($out, GroundNotes::consoleRows($db, $show, $streets, self::LIST_MAX));
+        $drops = $db->table(LedgerDrop::TABLE);
+        $reports = $db->table(LedgerBoard::REPORTS);
         $counts = [
-            'pinned' => (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE status = 'pinned'"),
-            'reported' => (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE status = 'pinned' AND reports > 0"),
+            'pinned' => (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE status = 'pinned'") + (int) $db->value("SELECT COUNT(*) FROM {$drops} WHERE status = 'ground' AND class_tsid = ?", [GroundNotes::CLASS_ID]),
+            'reported' => (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE status = 'pinned' AND reports > 0")
+                + (int) $db->value("SELECT COUNT(DISTINCT d.id) FROM {$drops} d JOIN {$reports} r ON r.note_id = d.id WHERE d.status = 'ground' AND d.class_tsid = ?", [GroundNotes::CLASS_ID]),
         ];
         return Response::json(['notes' => $out, 'counts' => $counts])->withHeader('Cache-Control', 'no-store');
     }
@@ -105,6 +115,21 @@ final readonly class AdminBoards
         ];
     }
 
+    /**
+     * PURE: board notes and ground notes as one list, as each is ordered: reported ones still up first,
+     * then the newest, at most LIST_MAX.
+     *
+     * @param list<array<string, mixed>> $a
+     * @param list<array<string, mixed>> $b
+     * @return list<array<string, mixed>>
+     */
+    public static function merged(array $a, array $b): array
+    {
+        $all = array_merge($a, $b);
+        usort($all, static fn (array $x, array $y): int => [($y['status'] === 'pinned' && $y['reports'] > 0) ? 1 : 0, $y['at'], $y['id']] <=> [($x['status'] === 'pinned' && $x['reports'] > 0) ? 1 : 0, $x['at'], $x['id']]);
+        return array_slice($all, 0, self::LIST_MAX);
+    }
+
     #[Route(Method::Post, '/groddle/v1/admin/board_remove', policy: new Policy(Access::Cap, self::ADMIN))]
     public function remove(Request $request): Response
     {
@@ -113,6 +138,9 @@ final readonly class AdminBoards
             throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
         }
         $id = $request->json()['id'] ?? null;
+        if (LedgerDrop::opId($id)) {
+            return $this->removeGround($admin->id, $id);
+        }
         if (!LedgerBoard::noteId($id)) {
             throw new RestError('groddle_admin_no_note', 'Choose a note first.', 400);
         }
@@ -151,6 +179,41 @@ final readonly class AdminBoards
             'live' => "The note is off the board in {$label}. Everyone there saw it go, and nobody gets it back.",
             'none' => "The note is off the board in {$label}. Nobody gets it back.",
             default => "The note is removed, but the realtime server is not answering: players in {$label} see it until someone tries to take it or the server restarts.",
+        };
+    }
+
+    /** #891: Remove of a note on the ground (GroundNotes::remove, the realtime server's drop_remove). */
+    private function removeGround(int $admin, string $id): Response
+    {
+        $db = $this->minn->db;
+        $now = time();
+        $row = GroundNotes::remove($db, Ledger::fromSeams($this->minn), $id, $admin, $now);
+        if ($row === null) {
+            throw new RestError('groddle_admin_board_gone', 'That note is no longer on the ground.', 409);
+        }
+        $answer = (new RealtimeCall($this->minn))->post('drop_remove', ['id' => $id]);
+        $delivery = match ($answer['status'] ?? null) {
+            'removed' => 'live',
+            'none' => 'none',
+            default => 'down',
+        };
+        $dropper = (int) $row['dropper_id'];
+        $author = GroundNotes::authorOf($row['tag'] ?? null);
+        $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter([$dropper, $author]))));
+        $out = GroundNotes::consoleRow($row + ['n' => 0], $names, (new LedgerBoard($this->minn))->streetIndex());
+        $writer = $author > 0 ? $author : $dropper;
+        $detail = ['note' => $id, 'street' => $out['street'], 'title' => mb_substr((string) $out['title'], 0, 80), 'by' => $out['author']['name'] ?? $out['poster']['name'] ?? ''];
+        AdminConsole::recordAction($db, $admin, $writer, 'board_remove', $detail, $delivery, $now);
+        return Response::json(['id' => $id, 'street' => $out['street'], 'delivery' => $delivery, 'text' => self::removeGroundText($out['street']['label'], $delivery)]);
+    }
+
+    /** What the console says after a note on the ground is removed. */
+    public static function removeGroundText(string $label, string $delivery): string
+    {
+        return match ($delivery) {
+            'live' => "The note is off the ground in {$label}. Everyone there saw it go, and nobody gets it back.",
+            'none' => "The note is off the ground in {$label}. Nobody gets it back.",
+            default => "The note is removed, but the realtime server is not answering: players in {$label} see it until someone tries to pick it up or the server restarts.",
         };
     }
 }

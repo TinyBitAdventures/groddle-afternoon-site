@@ -132,6 +132,9 @@ use Minn\RestError;
  * (HOME-<owner>, HOUSE-<owner>, HOUSE-<owner>-<floor>, TOWER-<owner>-<floor>; drops.go dropSiteStreet,
  * G627, G1190 and R5, G1313), all within the street rule below.
  *
+ * A Note keeps its words on the ground (#891, GroundNotes): a drop's "t" is the note's title, body and
+ * the writer the game names, kept as the row's tag once the writer is found; a take, the ground list
+ * and a missed op send them out with the writer's name, and a load applies them to the carried notes.
  * Ours: only a class the ledger carries (Economy) is shared; the game drops
  * anything else as its own, as in solo. Words: inc_trading.js:456 for a
  * dropper whose ledger lacks the stack.
@@ -161,6 +164,9 @@ final readonly class LedgerDrop
     public const TEXT_RARE = 'This does not belong to you!';
 
     private const NONE = '{"items":[],"currants":0}';
+
+    /** #891: the Note, whose words its stack keeps (GroundNotes). */
+    private const NOTE = 'note';
 
     public function __construct(private Seams $minn)
     {
@@ -313,7 +319,14 @@ final readonly class LedgerDrop
         $street = $request->json()['street'] ?? null;
         $one = is_string($street) && preg_match('/^[A-Za-z0-9-]{1,32}$/', $street) === 1;
         $rows = $db->rows('SELECT id, dropper_id, street, x, y, class_tsid, count, points, tag, created_at FROM ' . $db->table(self::TABLE) . " WHERE status = 'ground'" . ($one ? ' AND street = ?' : '') . ' ORDER BY created_at, id LIMIT ' . self::LIST_MAX, $one ? [$street] : []);
-        $names = (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['dropper_id'], $rows))));
+        // #891: a note's writer is named too.
+        $who = array_map(static fn (array $r): int => (int) $r['dropper_id'], $rows);
+        foreach ($rows as $r) {
+            if ($r['class_tsid'] === self::NOTE) {
+                $who[] = GroundNotes::authorOf($r['tag'] ?? null);
+            }
+        }
+        $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter($who))));
         $out = [];
         foreach ($rows as $r) {
             $by = (int) $r['dropper_id'];
@@ -324,7 +337,7 @@ final readonly class LedgerDrop
             }
             // One copy's own words (CopyTags): a named Cubimal lies on the street with its name.
             if (isset($r['tag']) && ($t = CopyTags::decode($r['tag'])) !== null && (int) $r['count'] === 1) {
-                $row['t'] = $t;
+                $row['t'] = $r['class_tsid'] === self::NOTE ? GroundNotes::out($t, $names) : $t;
             }
             $out[] = $row;
         }
@@ -357,6 +370,13 @@ final readonly class LedgerDrop
         // The dropper's own copy's words, checked again (the realtime server checked them first).
         $t = isset($item['t']) ? CopyTags::json(Economy::shared(), $c, $n, $item['t']) : null;
         $out = ['op' => $op, 'id' => $id, 'street' => $street, 'x' => $x, 'y' => $y, 'c' => $c, 'n' => $n, 'r' => $r] + ($t !== null ? ['t' => $t] : []);
+        // #891: a Note's words (GroundNotes): the claim, until settle finds its writer. A note goes down one at a time.
+        if ($c === self::NOTE) {
+            if ($n !== 1) {
+                return null;
+            }
+            $out['note'] = GroundNotes::claim($item['t'] ?? null);
+        }
         // The like stack it lands on (a house or Tower floor, drops.go); its pile is the site's own (pileCap).
         $into = $body['into'] ?? null;
         if (self::opId($into) && $into !== $op) {
@@ -458,6 +478,10 @@ final readonly class LedgerDrop
                 $rest = $mine['status'] === 'ground' ? (int) $mine['count'] : 0;
                 return ['status' => 'settled', 'into' => (string) $mine['merged_into'], 'joined' => $drop['n'] - $rest, 'in' => (int) $in, 'n' => $rest];
             }
+            if (isset($drop['note']) && $mine !== null) {
+                $tag = $db->value("SELECT tag FROM {$drops} WHERE id = ?", [$drop['op']]);
+                return ['status' => 'settled', 't' => GroundNotes::outOne($db, $tag)];
+            }
             return ['status' => 'settled'];
         }
         $stamp = gmdate('Y-m-d H:i:s', $now);
@@ -482,18 +506,22 @@ final readonly class LedgerDrop
         // own either way (the trade's stack: GET groddle/v1/drops and catchUp find it), 'merged' when all joined.
         $joined = 0;
         $into = null;
-        if (isset($drop['into'])) {
+        if (isset($drop['into']) && !isset($drop['note'])) {
             $into = $db->row("SELECT status, street, class_tsid, count, points, tag, dropper_id FROM {$drops} WHERE id = ? FOR UPDATE", [$drop['into']]);
             $joined = self::joins($into, $drop['street'], $drop['c'], $drop['n'], $drop['r'], $drop['t'] ?? null, $drop['id']);
         }
         $rest = $drop['n'] - $joined;
+        if (isset($drop['note'])) {
+            // #891: the note's words and the writer found (GroundNotes::settledTag).
+            $drop['t'] = GroundNotes::settledTag($db, $drop['id'], $drop['note']);
+        }
         $db->execute("INSERT INTO {$drops} (id, dropper_id, street, x, y, class_tsid, count, points, tag, status, created_at, taken_at, why, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], $drop['c'], $rest, $drop['r'], $drop['t'] ?? null,
             $rest > 0 ? 'ground' : 'merged', $stamp, $rest > 0 ? null : $stamp, $rest > 0 ? '' : 'merged', $joined > 0 ? $drop['into'] : null,
         ]);
         $ledger->log($drop['id'], 'drop', ['drop' => $drop['op'], 'street' => $drop['street'], 'gave' => [$drop['c'] => $drop['n']]] + ($joined > 0 ? ['into' => $drop['into'], 'joined' => $joined] : []), $now);
         if ($joined < 1) {
-            return ['status' => 'settled'];
+            return ['status' => 'settled'] + (isset($drop['note']) ? ['t' => GroundNotes::outOne($db, $drop['t'])] : []);
         }
         $in = self::grow($db, (string) $drop['into'], (int) $into['count'], $joined);
         return ['status' => 'settled', 'into' => (string) $drop['into'], 'joined' => $joined, 'in' => $in, 'n' => $rest];
@@ -751,9 +779,9 @@ final readonly class LedgerDrop
         if ($row['points'] !== null) {
             $item['r'] = (int) $row['points'];
         }
-        // Whoever takes it gets the stack's own words, never a picker's.
+        // Whoever takes it gets the stack's own words, never a picker's (a note's with its writer's name, #891).
         if (isset($row['tag']) && ($t = CopyTags::decode($row['tag'])) !== null && $item['n'] === 1) {
-            $item['t'] = $t;
+            $item['t'] = $item['c'] === self::NOTE ? GroundNotes::outOne($db, $t) : $t;
         }
         // R64, rare_item canPickup (antique_spigot.js 326-334): a rare item on the ground is its dropper's
         // alone ("This does not belong to you!"); the realtime server refuses it first (drops.go).
@@ -848,7 +876,7 @@ final readonly class LedgerDrop
                 $item['r'] = (int) $r['points'];
             }
             if (!$part && isset($r['tag']) && ($t = CopyTags::decode($r['tag'])) !== null && $item['n'] === 1) {
-                $item['t'] = $t;
+                $item['t'] = $item['c'] === self::NOTE ? GroundNotes::outOne($db, $t) : $t;
             }
             $entry = ['op' => $trade, 'side' => $took ? 'took' : 'dropped', 'id' => (string) $r['id'], 'item' => $item];
             if ($took) {

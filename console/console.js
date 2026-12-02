@@ -379,7 +379,9 @@ export const COPY = Object.freeze({
   broadcastConfirm: (n) => (n === 1 ? 'Send to 1 player?' : `Send to ${n} players?`),
   rookEndConfirm: (label) => `End the Rook attack on ${label}?`,
   rookEndNote: 'The Rook flies off as when it leaves after its third wing beat. Everyone there sees it go. Nobody gets iMG or a badge for it, and what it rooked stays rooked until revived.',
-  boardRemoveConfirm: (label) => `Remove this note from the board in ${label}?`,
+  // #891: a note on the ground (its place says "(on the ground)") is removed from there.
+  boardRemoveConfirm: (label, ground = false) => (ground ? `Remove this note from ${label}?` : `Remove this note from the board in ${label}?`),
+  groundRemoveNote: 'It comes off the ground for everyone there. Nobody gets the note back, and the player who dropped it is not told.',
   boardRemoveNote: 'It comes off the board for everyone there. Nobody gets the note back, and the player who pinned it is not told.',
   communityNone: { reported: 'No post has been reported.', recent: 'Nobody has posted on the boards yet.', removed: 'No post has been removed.' },
   communityRemoveConfirm: (first) => (first ? 'Remove this thread from its board?' : 'Remove this post?'),
@@ -393,11 +395,19 @@ export const COPY = Object.freeze({
 /** A board note's status in words (src/LedgerBoard.php). */
 export const BOARD_STATUS = Object.freeze({ pinned: 'On the board', taken: 'Taken', removed: 'Removed' });
 
-/** Who wrote a board note, and who pinned it when that is someone else. */
+/** Who wrote a board note, and who pinned it (or, #891, dropped it on the ground) when that is someone else. */
 export function boardWho(n) {
   if (n?.remake) return 'The remake\'s own notice';
+  if (n?.ground && !n?.author) return n?.poster ? `Nobody (blank), dropped by ${n.poster.name}` : 'Nobody (blank)';
   const by = n?.author?.name || n?.poster?.name || 'Someone';
-  return n?.poster && n?.author && n.poster.id !== n.author.id ? `${by}, pinned by ${n.poster.name}` : by;
+  return n?.poster && n?.author && n.poster.id !== n.author.id ? `${by}, ${n?.ground ? 'dropped' : 'pinned'} by ${n.poster.name}` : by;
+}
+
+/** A board note's status in words; a note on the ground (#891) lies there rather than hangs. */
+export function boardStatus(n) {
+  if (n?.ground && n?.status === 'pinned') return 'On the ground';
+  if (n?.ground && n?.status === 'taken') return 'Picked up';
+  return BOARD_STATUS[n?.status] || n?.status || '';
 }
 
 /**
@@ -1447,7 +1457,7 @@ function boot() {
       el('td', { class: 'console-who' }, el('b', { text: n.street.label }), el('span', { class: 'console-sub', text: ` ${new Date(n.at).toLocaleString()}` })),
       el('td', { class: 'console-board-note' }, el('b', { text: n.title || '(no title)' }), el('p', { class: 'console-board-body', text: n.body || '(blank)' })),
       el('td', { text: boardWho(n) }),
-      el('td', {}, el('span', { text: BOARD_STATUS[n.status] || n.status }), boardReports(n) ? el('span', { class: 'console-tag console-tag-bad', text: boardReports(n) }) : null),
+      el('td', {}, el('span', { text: boardStatus(n) }), boardReports(n) ? el('span', { class: 'console-tag console-tag-bad', text: boardReports(n) }) : null),
       el('td', { class: 'console-act' }, boardRemovable(n)
         ? el('button', { type: 'button', class: 'console-small console-danger', text: 'Remove', 'aria-label': `Remove the note “${n.title || 'untitled'}” from the board in ${n.street.label}`, onclick: () => removeBoardNote(n) })
         : null))));
@@ -1467,7 +1477,7 @@ function boot() {
   }
   function removeBoardNote(n) {
     // Outward-facing: a confirm step, so nothing goes by accident.
-    dialog(COPY.boardRemoveConfirm(n.street.label), [el('p', { class: 'console-quote', text: `${n.title || '(no title)'}\n\n${n.body || '(blank)'}` }), el('p', { class: 'console-sub', text: `${boardWho(n)}. ${COPY.boardRemoveNote}` })], 'Remove', async () => {
+    dialog(COPY.boardRemoveConfirm(n.street.label, n.ground === true), [el('p', { class: 'console-quote', text: `${n.title || '(no title)'}\n\n${n.body || '(blank)'}` }), el('p', { class: 'console-sub', text: `${boardWho(n)}. ${n.ground ? COPY.groundRemoveNote : COPY.boardRemoveNote}` })], 'Remove', async () => {
       const r = await api.call('admin/board_remove', { method: 'POST', body: { id: n.id } });
       say(r.text || 'Removed.', r.delivery === 'down' ? 'bad' : 'ok');
       loadBoards();

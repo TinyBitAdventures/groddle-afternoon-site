@@ -457,7 +457,7 @@ HTML
           <button type="button" aria-pressed="false" data-show="all">All</button>
         </div>
       </div>
-      <p class="console-hint">What players pinned on the shared Notice Boards, reported ones first. A player's report is also in Reports. Remove takes a note off its board for everyone there; nobody gets it back.</p>
+      <p class="console-hint">What players pinned on the shared Notice Boards and the notes they dropped on the ground, reported ones first. A player's report is also in Reports. Remove takes a note off its board (or the ground) for everyone there; nobody gets it back.</p>
       <table class="console-table console-boardtable" data-console-boards hidden>
         <thead><tr><th scope="col">Board</th><th scope="col">Note</th><th scope="col">Written by</th><th scope="col">Status</th><th scope="col"><span class="console-sr">Actions</span></th></tr></thead>
         <tbody></tbody>

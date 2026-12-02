@@ -249,7 +249,18 @@ final readonly class LedgerBoard
     /** Whether $writer's very words reached $poster: a take of their note off a board, or their gift. */
     private function reached(int $poster, int $writer, string $title, string $body): bool
     {
-        $db = $this->minn->db;
+        return self::reachedBy($this->minn->db, $poster, $writer, $title, $body);
+    }
+
+    /**
+     * Whether $writer's very words reached $poster unchanged: a take of their note off a board, a pickup
+     * of their note off the ground (#891, GroundNotes), or their gift.
+     */
+    public static function reachedBy(Db $db, int $poster, int $writer, string $title, string $body): bool
+    {
+        if (GroundNotes::tookFromGround($db, $poster, $writer, $title, $body)) {
+            return true;
+        }
         $took = $db->value('SELECT 1 FROM ' . $db->table(self::TABLE) . " WHERE taker_id = ? AND author_id = ? AND status = 'taken' AND title = ? AND body = ? LIMIT 1", [$poster, $writer, $title, $body]);
         if ($took !== null) {
             return true;
