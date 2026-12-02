@@ -661,6 +661,8 @@ final readonly class Ledger
             LedgerFurniture::isSale($p['trade']) => LedgerFurniture::catchUp($this->db, $entries, $user, $p),
             // Ticket 51: a purchase from a box, or a key-holder's take or put, comes out of (or goes into) that very box or cabinet.
             LedgerBoxes::isOwnerSide($p['trade']) => LedgerBoxes::catchUp($this->db, $entries, $user, $p),
+            // #922: the buyer's side of a purchase of tools from a box keeps each one's wear.
+            LedgerBoxes::isBuyerSide($p['trade']) => LedgerBoxes::catchUpBuyer($this->db, $entries, $user, $p),
             // #891: a note dropped or picked up leaves (or joins) the carried notes with its words (GroundNotes).
             GroundNotes::isNoteOp($this->db, $p['trade']) => GroundNotes::catchUp($this->db, $entries, $user, $p),
             // A tool picked up keeps its wear (the stack's points), as a live pickup does.

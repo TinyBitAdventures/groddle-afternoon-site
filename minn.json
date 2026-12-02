@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.79",
+  "version": "0.5.80",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -450,6 +450,7 @@
       "n int(10) unsigned NOT NULL DEFAULT 0",
       "price int(10) unsigned NOT NULL DEFAULT 0",
       "slot smallint(6) NOT NULL DEFAULT -1",
+      "points text NULL",
       "created_at datetime NOT NULL",
       "PRIMARY KEY  (op)",
       "KEY owner_uid (owner_id,uid)",

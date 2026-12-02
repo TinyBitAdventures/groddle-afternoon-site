@@ -949,9 +949,18 @@ final readonly class LedgerDrop
      * is the first tool's; a held tool with no value of its own is new (null: full). `remaining`
      * and `broken` repeat the tool in use, the first with points left (tool_base isWorking).
      * $tag: the one copy's own words (CopyTags), kept in `tags` beside `copies` (js/tools.js row.tags).
+     * #922: $points may be a list, one per copy added (null: a new one), for copies that each came with
+     * their own (a purchase from a Storage Display Box, LedgerBoxes::catchUpBuyer); $n is then its length.
      */
-    public static function withToolPoints(array $entries, string $class, int $points, int $had, int $n = 1, mixed $tag = null): array
+    public static function withToolPoints(array $entries, string $class, int|array $points, int $had, int $n = 1, mixed $tag = null): array
     {
+        $add = is_array($points)
+            ? array_map(static fn ($r): ?int => is_numeric($r) ? max(0, (int) $r) : null, array_values($points))
+            : array_fill(0, max(1, $n), max(0, $points));
+        $n = count($add);
+        if ($n === 0) {
+            return $entries;
+        }
         $raw = $entries['playerState'] ?? null;
         $state = is_string($raw) && $raw !== '' ? json_decode($raw, false) : null;
         if (!$state instanceof \stdClass) {
@@ -977,8 +986,8 @@ final readonly class LedgerDrop
         while (count($copies) < $had) {
             $copies[] = null;
         }
-        for ($i = 0; $i < max(1, $n); $i++) {
-            $copies[] = max(0, $points);
+        foreach ($add as $r) {
+            $copies[] = $r;
         }
         $inUse = null;
         foreach ($copies as $r) {
