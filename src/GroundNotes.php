@@ -359,7 +359,7 @@ final readonly class GroundNotes
         $where = match ($show) {
             'reported' => 'n > 0',
             'all' => '1 = 1',
-            default => "d.status = 'ground'",
+            default => "status = 'ground'",
         };
         $rows = $db->rows("SELECT * FROM (SELECT d.id, d.street, d.dropper_id, d.tag, d.status, d.created_at, (SELECT COUNT(*) FROM {$r} WHERE note_id = d.id) AS n FROM {$t} d WHERE d.class_tsid = ? AND d.count <= 1) x WHERE {$where} ORDER BY (status = 'ground' AND n > 0) DESC, created_at DESC, id DESC LIMIT " . max(1, $max), [self::CLASS_ID]);
         $ids = [];
