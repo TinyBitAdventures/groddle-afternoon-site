@@ -223,7 +223,7 @@ export function startMenus(api) {
     const unread = kind === 'board' ? boardKeys().length : api.railUnread(key);
     menu.open({
       title: row.querySelector('.cx-label')?.textContent || '',
-      rows: railRows({ kind, unread, muted: kind !== 'board' && api.isMuted(key) }),
+      rows: railRows({ kind, unread, muted: kind !== 'board' && api.isMuted(key), group: row.hasAttribute('data-cx-group') }),
       at,
       anchor: row,
       keys,

@@ -4,7 +4,9 @@
  * around) and the first channel's lines; this keeps it live:
  *
  * - The rail: Channels (Global Chat, Live Help, the Trade Channel as the game allows them, with unread
- *   marks), Chats (your IMs, newest first: groddle/v1/chat/ims), Buddies (groddle/v1/buddies, online and
+ *   marks), Groups (the chats of the groups you are in, drawn by the page: chan:group-<id>, read and written
+ *   as a channel is, through the same routes and socket; Austin 2026-12-02, idea I338), Chats (your IMs,
+ *   newest first: groddle/v1/chat/ims), Buddies (groddle/v1/buddies, online and
  *   where from the realtime server), Boards (links; the topics are server-drawn pages in the same frame).
  * - A conversation: a channel's or an IM's lines as the drawer draws them (time lines after a gap, "name
  *   words", links that ask before another site, reactions as chips, the add-reaction button), Earlier
@@ -38,7 +40,7 @@
  * QA: main[data-cx-live] ("on" | "off"), [data-cx-conv] on the open conversation, window.groddleChat.
  */
 // The page's key on this one too: a bare path sits in a browser's cache for a year and goes out of step with the rest.
-const { MUTED_KEY, convPath, lineHash, readMuted } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
+const { MUTED_KEY, chatsWithMute, convPath, groupOf, isQuiet, lineHash, readMuted, webChannel } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
 
 // community.js hands over its helpers (start()): one copy of them and of its state.
 let main; let call; let say; let SAID; let openPicker; let live; let lineReact; let topicNow; let notif; let nav;
@@ -154,10 +156,14 @@ function convOf(key) {
   if (!c) {
     const [kind, rawId] = key.split(':');
     const id = kind === 'im' ? Number(rawId) : rawId;
-    c = { key, kind, id, label: kind === 'chan' ? CHANNELS[id] || id : nameOf(id), lines: new Map(), more: false, oldest: 0, newest: 0, since: 0, unread: 0, loaded: false, scroll: null };
+    c = { key, kind, id, label: kind === 'chan' ? CHANNELS[id] || rowLabel(key) || id : nameOf(id), lines: new Map(), more: false, oldest: 0, newest: 0, since: 0, unread: 0, loaded: false, scroll: null };
     convs.set(key, c);
   }
   return c;
+}
+/** A rail row's name (a group's, as the page drew it). */
+function rowLabel(key) {
+  return main?.querySelector(`[data-cx-open="${CSS.escape(key)}"] .cx-label`)?.textContent || '';
 }
 function nameOf(id) {
   return people.get(id)?.name || ims.find((x) => x.with.id === id)?.with.name || buddies.list.find((b) => b.id === id)?.name || around.get(id)?.name || 'A player';
@@ -292,11 +298,12 @@ function convSection(c) {
   const txt = el('div', { class: 'cx-head-txt' });
   txt.append(el('h2', { class: 'cx-head-name', id: 'cx-conv-title' }, c.label));
   const isBuddy = c.kind === 'im' && buddies.list.some((b) => b.id === c.id);
-  txt.append(el('small', { class: 'cx-note' }, c.kind === 'chan' ? 'Everyone' : isBuddy ? 'Buddy' : 'Player'));
+  const group = groupOf(c.key) > 0;
+  txt.append(el('small', { class: 'cx-note' }, group ? 'Group' : c.kind === 'chan' ? 'Everyone' : isBuddy ? 'Buddy' : 'Player'));
   const acts = el('div', { class: 'cx-head-acts' });
   if (aroundBox) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-around-open': '', 'aria-controls': 'cx-around', 'aria-expanded': String(main.dataset.cxAround !== 'off') }, 'Who\'s around'));
   head.append(back, avatar(c.label, 'cx-av-md'), txt, acts);
-  if (c.kind === 'chan') $('.cx-av', head).textContent = c.id === 'help' ? '?' : '#';
+  if (c.kind === 'chan' && !group) $('.cx-av', head).textContent = c.id === 'help' ? '?' : '#';
   const log = el('div', { class: 'cx-log', 'data-cx-log': '' });
   const more = el('button', { type: 'button', class: 'cx-chip cchan-more', 'data-chan-more': '', hidden: !c.more }, WORDS.earlier);
   const list = el('ol', { class: 'cchan-lines', role: 'log', 'aria-live': 'polite', 'data-chan-lines': '' });
@@ -310,7 +317,8 @@ function convSection(c) {
   send.innerHTML = ICON.send;
   row.append(send);
   form.append(row);
-  if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked web.'));
+  if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.'));
+  else if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked web.'));
   form.append(el('p', { class: 'csaid', role: 'status', 'aria-live': 'polite', 'data-chan-said': '' }));
   sec.append(head, log, form);
   return sec;
@@ -455,7 +463,7 @@ function menuApi() {
         readNotif(key);
       }
     },
-    isMuted: (key) => muted.has(key),
+    isMuted: (key) => isQuiet(key, muted, charMuted),
     setMuted,
     admin: main.dataset.chatAdmin === '1',
     deleteLine: async (conv, id, parent = 0) => {
@@ -694,7 +702,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
   const parent = c.lines.get(parentId);
   thread = { key, parent: parentId, lines: [] };
   main.dataset.cxThreaded = '';
-  if (c.kind === 'chan') readNotif(`th:${c.id}:${parentId}`);
+  if (c.kind === 'chan' && !groupOf(key)) readNotif(`th:${c.id}:${parentId}`);
   threadBox.hidden = false;
   const head = el('header', { class: 'cx-side-head' });
   head.append(el('h2', { class: 'cx-side-title', id: 'cx-thread-title' }, 'Thread'), el('small', { class: 'cx-note' }, c.label));
@@ -786,7 +794,7 @@ function markRail(c) {
   const row = rows.get(c.key);
   if (!row) return;
   const badge = $('[data-cx-unread]', row);
-  const quiet = muted.has(c.key);
+  const quiet = isQuiet(c.key, muted, charMuted);
   if (badge) {
     badge.hidden = !c.unread || quiet;
     badge.textContent = c.unread > 99 ? '99+' : String(c.unread);
@@ -797,10 +805,34 @@ function markRail(c) {
 
 /** Channels and chats muted on this browser (chat-menus.js Mute): no count for new lines. */
 let muted = new Set();
-function setMuted(key, on) {
+/**
+ * The group chats muted for the character in the game ("group:<id>", Groups::chats, kept per character):
+ * drawn muted here too. The page drew them (data-cx-muted); groddle/v1/groups brings them again.
+ */
+let charMuted = new Set();
+/** The character's chats list as the site last answered it (null: the game has stored none yet). */
+let charChats = null;
+function keepChats(chats) {
+  charChats = chats && typeof chats === 'object' ? chats : null;
+  charMuted = new Set((charChats?.muted || []).filter((m) => /^group:[1-9]\d{0,18}$/.test(m)));
+  for (const key of rows.keys()) if (groupOf(key)) markRail(convOf(key));
+}
+async function setMuted(key, on) {
   if (on) muted.add(key);
   else muted.delete(key);
   try { localStorage.setItem(MUTED_KEY, JSON.stringify([...muted])); } catch { /* private window */ }
+  if (groupOf(key)) {
+    // A group's chat: muted for the character too (the game reads the same list), when the game keeps one.
+    const name = `group:${groupOf(key)}`;
+    if (on) charMuted.add(name);
+    else charMuted.delete(name);
+    const fresh = await call('groups');
+    const next = chatsWithMute(fresh.ok ? fresh.data?.chats : charChats, key, on);
+    if (next) {
+      const r = await call('groups/chats', { method: 'PUT', body: next });
+      if (r.ok) keepChats(r.data?.chats);
+    }
+  }
   if (rows.has(key)) markRail(convOf(key));
   if (key.startsWith('im:')) drawIms();
 }
@@ -1038,6 +1070,7 @@ async function poll() {
 
 async function watchTokens() {
   const [b, g] = await Promise.all([loadBuddies(), call('groups')]);
+  if (g.ok) keepChats(g.data?.chats);
   return { buddies: b, groups: g.ok ? g.data?.watch?.token || null : null };
 }
 
@@ -1101,7 +1134,7 @@ function onMessage(m) {
   if (m.t === 'thread_said' || m.t === 'board_post' || m.t === 'buddy_added' || (m.t === 'im' && Number(m.line?.from) !== ME)) notif?.soon();
   switch (m.t) {
     case 'channel_said': {
-      const key = `chan:${m.channel}`;
+      const key = `chan:${webChannel(m.channel)}`;
       if (!rows.has(key) && !convs.has(key)) return;
       const c = convOf(key);
       if (!c.loaded && open !== key) {
@@ -1120,19 +1153,22 @@ function onMessage(m) {
       return;
     }
     case 'thread_said': {
-      const c = convOf(`chan:${m.channel}`);
+      const ch = webChannel(m.channel);
+      if (!ch || (!rows.has(`chan:${ch}`) && !convs.has(`chan:${ch}`))) return;
+      const c = convOf(`chan:${ch}`);
       addReply(c, Number(m.parent), m.line, { n: Number(m.n) || 1, last: m.last });
       // A reply under your own line, while that thread is not open: the bell has it at once.
       const parent = c.lines.get(Number(m.parent));
       const by = Number(m.line?.id);
-      if (parent?.from === ME && by !== ME && !blocked(by) && !(thread && thread.key === c.key && thread.parent === Number(m.parent))) {
+      // The bell keeps channel threads (src/Notifications.php): a group's thread is counted on its row only.
+      if (!groupOf(c.key) && parent?.from === ME && by !== ME && !blocked(by) && !(thread && thread.key === c.key && thread.parent === Number(m.parent))) {
         notif?.hint({ key: `th:${m.channel}:${Number(m.parent)}`, kind: 'thread', at: Number(m.line?.at) || Date.now(), from: { id: by, name: String(m.line?.name || '') }, text: `${m.line?.name || 'Someone'} replied to your line in ${c.label}`, snippet: parent.text, url: `/chat/?c=${m.channel}#t${Number(m.parent)}`, open: { conv: c.key, thread: Number(m.parent) } });
       }
       return;
     }
     case 'chat_deleted': {
       const sum = m.n === undefined ? undefined : Number(m.n) > 0 ? { n: Number(m.n), last: m.last } : null;
-      dropLine(`chan:${m.channel}`, Number(m.lid), Number(m.parent) || 0, sum);
+      dropLine(`chan:${webChannel(m.channel)}`, Number(m.lid), Number(m.parent) || 0, sum);
       return;
     }
     case 'chat_purged': {
@@ -1253,8 +1289,11 @@ export function start(helpers) {
   try {
     for (const r of JSON.parse(main.dataset.reactions || '[]')) REACT_DEFS.set(r.key, { glyph: r.glyph, label: r.label, art: r.art });
   } catch { /* none */ }
-  // The channels the page drew in the rail.
-  for (const a of main.querySelectorAll('[data-cx-open^="chan:"]')) rows.set(a.dataset.cxOpen, a);
+  // The channels and group chats the page drew in the rail (a group muted in the game: data-cx-muted).
+  for (const a of main.querySelectorAll('[data-cx-open^="chan:"]')) {
+    rows.set(a.dataset.cxOpen, a);
+    if (a.hasAttribute('data-cx-muted') && groupOf(a.dataset.cxOpen)) charMuted.add(`group:${groupOf(a.dataset.cxOpen)}`);
+  }
   main.addEventListener('click', (e) => {
     // A rail row: in place (Cmd, Ctrl, Shift, Alt and the middle button keep the link's new tab).
     const row = e.target.closest('[data-cx-open]');
@@ -1336,7 +1375,7 @@ export function start(helpers) {
   if (notif) {
     notif.app.looking = () => [
       ...(open.startsWith('im:') ? [open] : []),
-      ...(thread && thread.key.startsWith('chan:') ? [`th:${thread.key.slice(5)}:${thread.parent}`] : []),
+      ...(thread && thread.key.startsWith('chan:') && !groupOf(thread.key) ? [`th:${thread.key.slice(5)}:${thread.parent}`] : []),
     ];
     notif.app.open = ({ conv, thread: lid }) => {
       if (!/^(?:chan:(?:global|help|trade)|im:\d+)$/.test(conv) || (conv.startsWith('chan:') && !rows.has(conv))) return false;

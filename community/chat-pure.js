@@ -61,14 +61,18 @@ export function postRows({ quote = false, react = false, edit = false, del = fal
   ];
 }
 
-/** A rail row's rows: a channel or a chat can be read and muted (muting keeps its count quiet on this browser); a board can be read. */
-export function railRows({ kind = 'chan', unread = 0, muted = false } = {}) {
+/**
+ * A rail row's rows: a channel or a chat can be read and muted (muting keeps its count quiet on this browser); a
+ * board can be read. A group's chat (group) mutes for the character, as the game's mute does, once the game keeps
+ * the character's chats (chatsWithMute).
+ */
+export function railRows({ kind = 'chan', unread = 0, muted = false, group = false } = {}) {
   const read = { id: 'read', label: 'Mark as read', tip: kind === 'board' ? 'Its notifications too.' : 'Clear its count.', disabled: !(unread > 0), reason: 'Nothing new here.' };
   if (kind === 'board') return [{ id: 'open', label: 'Open', tip: 'Its topics.' }, read];
   return [
-    { id: 'open', label: 'Open', tip: kind === 'im' ? 'The conversation.' : 'The channel.' },
+    { id: 'open', label: 'Open', tip: kind === 'im' ? 'The conversation.' : group ? 'The group\'s chat.' : 'The channel.' },
     read,
-    muted ? { id: 'unmute', label: 'Unmute', tip: 'Count new lines again.' } : { id: 'mute', label: 'Mute', tip: 'No count for new lines, on this browser.' },
+    muted ? { id: 'unmute', label: 'Unmute', tip: 'Count new lines again.' } : { id: 'mute', label: 'Mute', tip: group ? 'No count for new lines, here and in the game.' : 'No count for new lines, on this browser.' },
   ];
 }
 
@@ -90,7 +94,7 @@ export function lineHash(hash) {
 // —— Muted rows (this browser only) ——
 
 export const MUTED_KEY = 'groddle-chat-muted';
-const ROW_KEY = /^(?:chan:(?:global|help|trade)|im:[1-9]\d{0,18})$/;
+const ROW_KEY = /^(?:chan:(?:global|help|trade|group-[1-9]\d{0,18})|im:[1-9]\d{0,18})$/;
 
 export function readMuted(json) {
   try {
@@ -99,6 +103,48 @@ export function readMuted(json) {
   } catch {
     return new Set();
   }
+}
+
+// —— Group chats (Austin 2026-12-02, idea I338) ——
+// The website names a group's chat group-<id> (an address, src/ChatHistory.php's key); the game and the
+// realtime server name it group:<id> (channels.go). A conversation is chan:group-<id>.
+
+/** The website's key for a channel the server names ('global', 'group:12' -> 'group-12'), or '' when it is none. */
+export function webChannel(channel) {
+  const s = String(channel || '');
+  const m = /^group:([1-9]\d{0,18})$/.exec(s);
+  if (m) return `group-${m[1]}`;
+  return /^(?:global|help|trade)$/.test(s) ? s : '';
+}
+
+/** The group id of a conversation key (chan:group-12 -> 12), else 0. */
+export function groupOf(key) {
+  const m = /^chan:group-([1-9]\d{0,18})$/.exec(String(key || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Whether a rail row is quiet (no count): muted on this browser (local), or, for a group's chat, muted for the
+ * character in the game (Groups::chats muted, "group:<id>", kept per character so a phone and a computer match).
+ */
+export function isQuiet(key, local, character) {
+  if (local?.has?.(key)) return true;
+  const g = groupOf(key);
+  return g > 0 && Boolean(character?.has?.(`group:${g}`));
+}
+
+/**
+ * The character's chats list after muting or unmuting a group's chat here (PUT groddle/v1/groups/chats), or
+ * null when the game has stored none yet (chats null: the browser's own mute then, nothing written for the
+ * game). Channels and closed group chats stay as they are.
+ */
+export function chatsWithMute(chats, key, on) {
+  const g = groupOf(key);
+  if (!g || !chats || typeof chats !== 'object') return null;
+  const name = `group:${g}`;
+  const muted = (Array.isArray(chats.muted) ? chats.muted : []).filter((m) => m !== name);
+  if (on) muted.push(name);
+  return { channels: Array.isArray(chats.channels) ? [...chats.channels] : [], muted, closed: Array.isArray(chats.closed) ? [...chats.closed] : [] };
 }
 
 // —— Notifications ——

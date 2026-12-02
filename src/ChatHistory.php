@@ -38,7 +38,9 @@ use Minn\RestError;
  *
  *   key: global, help (Live Help: the newbie room under level 11, as the
  *   game), trade (with the Trade Channelling upgrade), group-<id> (a group's
- *   members; read only here, the game is where group chat is written).
+ *   chat, for its members only: read and written here as in the game, Austin
+ *   2026-12-02, idea I338; the server's web_say checks the group is one the
+ *   site names as theirs, as channel_join does).
  *   Line: {"lid","id","name","text","at","web","r":[{"e","by":[{id,name}]}],"th"?:{"n","last":{id,name}}}
  *
  * Threads (Austin 2026-11-04, groddle-afternoon-server threads.go): a reply
@@ -457,8 +459,34 @@ final readonly class ChatHistory
         return $out;
     }
 
+    /**
+     * The chats of the groups a player is in, by group id: [the group's name, its room], by name as the
+     * game's Groups list has them (Groups::answer); none for a reader who is not a player. /chat/ lists
+     * them under Groups (Austin 2026-12-02, idea I338: "I'd like to be able to check in on group chats
+     * here, too."). A group is never listed, read or written by a player outside it.
+     *
+     * @return array<int, array{0: string, 1: string}>
+     */
+    public function groupChats(int $me): array
+    {
+        if ($me <= 0) {
+            return [];
+        }
+        try {
+            $this->playerCheck($me);
+        } catch (RestError) {
+            return [];
+        }
+        $db = $this->minn->db;
+        $out = [];
+        foreach ($db->rows('SELECT g.id, g.name FROM ' . $db->table(Groups::MEMBERS) . ' m JOIN ' . $db->table(Groups::TABLE) . ' g ON g.id = m.group_id WHERE m.user_id = ? ORDER BY g.name_key ASC, g.id ASC', [$me]) as $r) {
+            $out[(int) $r['id']] = [(string) $r['name'], 'group:' . (int) $r['id']];
+        }
+        return $out;
+    }
+
     /** A line written on the website: the server makes it a real channel line (webchat.go web_say). */
-    #[Route(Method::Post, '/groddle/v1/chat/channels/{key:global|help|trade}', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Post, '/groddle/v1/chat/channels/{key:global|help|trade|group-[1-9][0-9]{0,18}}', policy: new Policy(Access::SignedIn))]
     public function say(Request $request, string $key): Response
     {
         return $this->sayFrom($request, $this->player(), $key, 0, false);
@@ -472,7 +500,9 @@ final readonly class ChatHistory
             throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
         }
         $c = (new Groups($this->minn))->channels($me);
-        if ($this->roomFor($key, $c) === null) {
+        // A group's chat: its members only (readable), as the game's channel_join (channels.go roomFor).
+        $group = preg_match('/^group-([1-9]\d{0,18})$/', $key, $g) === 1 ? (int) $g[1] : 0;
+        if ($group > 0 ? $this->readable($me, $key) === null : $this->roomFor($key, $c) === null) {
             throw new RestError('groddle_chat_closed', $key === 'trade' ? 'The Trade Channel needs the Trade Channelling upgrade.' : 'That chat is not open to you.', 403);
         }
         $text = $request->json()['text'] ?? '';
@@ -486,7 +516,11 @@ final readonly class ChatHistory
         }
         $name = (new Characters($db))->namesOf([$me])[$me] ?? '';
         $silence = array_values(array_unique([...$c['silenced'], ...Moderation::silenced($db, $me)])); // a moderator's silence too
-        $call = ['player' => $me, 'name' => $name, 'channel' => $key, 'rooms' => implode(',', $rooms), 'silence' => implode(',', $silence), 'text' => mb_substr($text, 0, self::TEXT_MAX)];
+        $call = ['player' => $me, 'name' => $name, 'channel' => $group > 0 ? "group:{$group}" : $key, 'rooms' => implode(',', $rooms), 'silence' => implode(',', $silence), 'text' => mb_substr($text, 0, self::TEXT_MAX)];
+        if ($group > 0) {
+            // The groups the player is in, the token's g (the server opens group:<id> only when it is one of them).
+            $call['groups'] = array_keys($this->groupChats($me));
+        }
         if ($parent > 0) {
             $call['parent'] = $parent;
             $call['kept'] = $kept;
@@ -653,7 +687,7 @@ final readonly class ChatHistory
     }
 
     /** A reply written on the website, under a line of the channel (the server's web_say with "parent"). */
-    #[Route(Method::Post, '/groddle/v1/chat/channels/{key:global|help|trade}/threads/{lid:[1-9][0-9]{0,18}}', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Post, '/groddle/v1/chat/channels/{key:global|help|trade|group-[1-9][0-9]{0,18}}/threads/{lid:[1-9][0-9]{0,18}}', policy: new Policy(Access::SignedIn))]
     public function reply(Request $request, string $key, string $lid): Response
     {
         $me = $this->player();
