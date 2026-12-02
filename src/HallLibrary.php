@@ -1,0 +1,522 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Db;
+use Minn\Extension\Seams;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+use Minn\RestError;
+
+/**
+ * A Group Hall's Bookcase and its charter wall (lane hallbooks1203, idea I270: clubs running a
+ * "university" or a "historical society" wanted to publish little papers again, keep a reading room,
+ * grant degrees and keep a list of their members' publications). All of it is ours: Glitch had no
+ * books, no bookcase you could shelve in and no charter wall (inventions: hall-books, hall-charter).
+ * What it echoes: a group's levels had a name of their own the administrators chose ("label_single",
+ * GameServerJS groups/group.js 46-58), and a Notice Board kept notes for everyone on its street
+ * (bag_notice_board.js; LedgerBoard here).
+ *
+ * The hall is its group's: the built row of groddle_group_halls for the hall job (LedgerHall), and
+ * only the group's members may use what is in it (pols_canEnter, locations/inc_pols.js 286-349).
+ * The game offers these on the hall's street only (js/features/hall-books-feature.js); the site
+ * checks the membership on every call.
+ *
+ *   GET  groddle/v1/hall-library/{job}               the bookcase: {job, group, admin, capacity, books: [Card], log: [Line]}
+ *   GET  groddle/v1/hall-library/books/{key}         one book's words: Book (members of the group whose hall holds or held it)
+ *   POST groddle/v1/hall-library/{job}/shelve        {"op":"hb-<16 hex>","book":{"key"?,"title","pages":[{"title","body","author"}]}}
+ *        200 {"status":"shelved","book":Book} | 409 {"status":"refused","why":"full|empty","text"}
+ *   POST groddle/v1/hall-library/{job}/take          {"key":"<16 hex>"}
+ *        200 {"status":"taken","book":Book} | 409 {"status":"refused","why":"gone","text"}
+ *   POST groddle/v1/hall-library/books/{key}/report  {"why"}  201 {"status":"reported","ticket"} | 200 {"status":"already"}
+ *   GET  groddle/v1/hall-charter/{job}               {job, group: {id, name, founded, founder}, builtAt, upgrades, members: [Member], admin}
+ *   PUT  groddle/v1/hall-charter/{job}/titles/{user} {"title"}   the group's administrators only; '' takes it away
+ *
+ *   Card: {key, title, authors: [{id, name}], pages, shelvedBy: {id, name}, at}
+ *   Book: Card + {pages: [{title, body, author: {id, name} | null}]}  (pages is then the list)
+ *   Line: {what: shelved|took, key, title, who: {id, name}, at}
+ *   Member: {id, name, role: admin|member, title, books: [{key, title}]}
+ *
+ * A book's words. A Book is bound from written notes in the game (js/books.js) and is not traded,
+ * mailed or auctioned (it is no tradeable class), so the bookcase is the one way a book reaches
+ * another player, and the site keeps its words: title and pages cleaned as a note's (LedgerGift::text,
+ * the word filter) when it is shelved. Each page names its writer as a note does: the one shelving
+ * it (author 0), or another player whose very words reached the shelver unchanged (a gift, a trade,
+ * a letter, an auction, a board, the ground: LedgerBoard::reachedBy, NoteTrail); any other name falls
+ * back to the one shelving it, as a note handed on does (NoteTrail). A book taken out keeps its key: put
+ * back on any hall's bookcase by the one who took it out, it is the same book with the words and
+ * writers the site kept, whatever the game sends.
+ *
+ * The log: every shelving and every taking out, with who and when ("who took what is logged").
+ * The publications list on the charter wall: every book of the group's halls whose pages a member
+ * wrote, on the shelf or out.
+ */
+final readonly class HallLibrary
+{
+    public const BOOKS = 'groddle_hall_books';
+    public const LOG = 'groddle_hall_book_log';
+    public const REPORTS = 'groddle_hall_book_reports';
+    public const TITLES = 'groddle_group_titles';
+
+    /** Books one bookcase holds (ours). */
+    public const CAPACITY = 60;
+    /** Pages one book holds (js/books.js BOOK_LIMITS.pages). */
+    public const PAGES = 10;
+    /** A book's title (js/books.js BOOK_LIMITS.title). */
+    public const TITLE = 64;
+    /** A member's title on the charter wall (js/group-hall-books.js CHARTER_TITLE_MAX). */
+    public const MEMBER_TITLE = 24;
+    /** Log lines the bookcase shows. */
+    public const LOG_SHOWN = 20;
+    /** A report's own words, at most. */
+    public const WHY_MAX = 500;
+
+    public const TEXT_FULL = 'The bookcase is full. Take a book out first.';
+    public const TEXT_EMPTY = 'That book has no words in it.';
+    public const TEXT_GONE = 'Someone else took that book out.';
+    public const TEXT_NOT_MEMBER = 'Only its members can use what is in this hall.';
+    public const TEXT_NO_HALL = 'This group hall isn\'t built yet.';
+    public const TEXT_NOT_ADMIN = 'Only the group\'s administrators can give titles.';
+
+    public function __construct(private Seams $minn)
+    {
+    }
+
+    // —— The bookcase ——
+
+    #[Route(Method::Get, '/groddle/v1/hall-library/{job:\d{1,6}}', policy: new Policy(Access::SignedIn))]
+    public function library(Request $request, string $job): Response
+    {
+        $hall = $this->memberHall($job);
+        $db = $this->minn->db;
+        $rows = $db->rows('SELECT book_key, title, authors, page_count, poster_id, shelved_at FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . self::CAPACITY, [$hall['group'], $job]);
+        $log = $db->rows('SELECT what, book_key, title, user_id, at FROM ' . $db->table(self::LOG) . ' WHERE group_id = ? AND job_id = ? ORDER BY at DESC, id DESC LIMIT ' . self::LOG_SHOWN, [$hall['group'], $job]);
+        $ids = [];
+        foreach ($rows as $r) {
+            $ids = [...$ids, (int) $r['poster_id'], ...self::authorIds((string) $r['authors'])];
+        }
+        foreach ($log as $l) {
+            $ids[] = (int) $l['user_id'];
+        }
+        $names = $this->names($ids);
+        return Response::json([
+            'job' => $job,
+            'group' => ['id' => $hall['group'], 'name' => $hall['name']],
+            'admin' => $hall['admin'],
+            'capacity' => self::CAPACITY,
+            'books' => array_map(static fn (array $r): array => self::card($r, $names), $rows),
+            'log' => array_map(static fn (array $l): array => [
+                'what' => $l['what'] === 'took' ? 'took' : 'shelved',
+                'key' => (string) $l['book_key'],
+                'title' => (string) $l['title'],
+                'who' => self::person((int) $l['user_id'], $names),
+                'at' => SaveShape::time((string) $l['at']),
+            ], $log),
+        ]);
+    }
+
+    #[Route(Method::Get, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}', policy: new Policy(Access::SignedIn))]
+    public function book(Request $request, string $key): Response
+    {
+        $row = $this->bookRow($key);
+        if ($row === null || $row['status'] === 'removed') {
+            throw new RestError('groddle_hall_book_missing', 'That book is not in any bookcase.', 404);
+        }
+        $me = $this->me();
+        // Its group's members read it, and whoever has it out.
+        if ((int) $row['taker_id'] !== $me || $row['status'] !== 'taken') {
+            $this->requireMember((int) $row['group_id']);
+        }
+        return Response::json(self::full($row, $this->names(self::rowIds($row))));
+    }
+
+    #[Route(Method::Post, '/groddle/v1/hall-library/{job:\d{1,6}}/shelve', policy: new Policy(Access::SignedIn))]
+    public function shelveRoute(Request $request, string $job): Response
+    {
+        $hall = $this->memberHall($job);
+        $body = $request->json();
+        $op = $body['op'] ?? null;
+        if (!is_string($op) || preg_match('/^hb-[0-9a-f]{16}$/', $op) !== 1 || !is_array($body['book'] ?? null)) {
+            throw new RestError('groddle_hall_book_invalid', 'Not a book.', 400);
+        }
+        $out = Ledger::atomically($this->minn->db, fn () => $this->shelve($hall, $job, $op, $body['book'], $this->me(), time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/hall-library/{job:\d{1,6}}/take', policy: new Policy(Access::SignedIn))]
+    public function takeRoute(Request $request, string $job): Response
+    {
+        $hall = $this->memberHall($job);
+        $key = $request->json()['key'] ?? null;
+        if (!self::isKey($key)) {
+            throw new RestError('groddle_hall_book_invalid', 'Not a book.', 400);
+        }
+        $out = Ledger::atomically($this->minn->db, fn () => $this->take($hall, $job, $key, $this->me(), time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}/report', policy: new Policy(Access::SignedIn))]
+    public function report(Request $request, string $key): Response
+    {
+        $user = $this->minn->user();
+        if ($user === null) {
+            throw new RestError('groddle_feedback_signed_out', 'Sign in to send us feedback.', 401);
+        }
+        $db = $this->minn->db;
+        $row = $this->bookRow($key);
+        if ($row === null || $row['status'] === 'removed') {
+            throw new RestError('groddle_hall_book_missing', 'That book is not in any bookcase.', 404);
+        }
+        if ((int) $row['taker_id'] !== $user->id || $row['status'] !== 'taken') {
+            $this->requireMember((int) $row['group_id']);
+        }
+        $reports = $db->table(self::REPORTS);
+        // Once a login a book (Logins), as a board note.
+        if ($db->value("SELECT 1 FROM {$reports} WHERE book_key = ? AND reporter_id IN (?) LIMIT 1", [$key, (new Logins($db))->siblings($user->id)]) !== null) {
+            return Response::json(['status' => 'already']);
+        }
+        $store = new TicketStore($db);
+        $now = time();
+        if ($store->openedSince($user->id, BugReports::WINDOW, $now) >= BugReports::PER_WINDOW || $store->openedSince($user->id, 86400, $now) >= BugReports::PER_DAY) {
+            throw new RestError('groddle_feedback_slow', 'Thanks! You have sent a few reports just now. Try again in a little while.', 429);
+        }
+        $body = $request->json();
+        $why = BugReports::clean(is_string($body['why'] ?? null) ? $body['why'] : '', self::WHY_MAX, true);
+        $book = self::full($row, $this->names(self::rowIds($row)));
+        $group = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [(int) $row['group_id']]) ?? '');
+        $message = self::reportMessage($group, $book, $why);
+        $context = BugReports::context(['page' => "hall-book:{$key}"]);
+        $ticket = $store->open($user->id, $message, $context, $now);
+        if ($ticket <= 0) {
+            throw new RestError('groddle_feedback_failed', 'That didn\'t send. Try again in a moment.', 500);
+        }
+        $made = $db->execute("INSERT IGNORE INTO {$reports} (book_key, reporter_id, ticket_id, created_at) VALUES (?, ?, ?, ?)", [$key, $user->id, $ticket, gmdate('Y-m-d H:i:s', $now)]);
+        if ($made > 0) {
+            $db->execute('UPDATE ' . $db->table(self::BOOKS) . ' SET reports = reports + 1 WHERE book_key = ?', [$key]);
+        }
+        return Response::json(['status' => 'reported', 'ticket' => $ticket], 201);
+    }
+
+    /** A report's first message: whose hall (its first line is the ticket's subject), the book, every page and its writer, and why. */
+    public static function reportMessage(string $group, array $book, string $why): string
+    {
+        $lines = ['Reporting a book in ' . ($group === '' ? 'a Group Hall' : "{$group}'s Group Hall"), '', 'Title: ' . ($book['title'] === '' ? '(none)' : $book['title']), 'Shelved by: ' . ($book['shelvedBy']['name'] ?? 'Someone'), ''];
+        foreach ($book['pages'] as $i => $p) {
+            $lines[] = 'Page ' . ($i + 1) . ': ' . ($p['title'] === '' ? '(no title)' : $p['title']) . ' (written by ' . ($p['author']['name'] ?? 'nobody') . ')';
+            $lines[] = $p['body'] === '' ? '(blank)' : $p['body'];
+            $lines[] = '';
+        }
+        $lines[] = $why === '' ? 'Why: (no reason given)' : "Why: {$why}";
+        $lines[] = "Book: {$book['key']}";
+        return mb_substr(implode("\n", $lines), 0, BugReports::MAX_MESSAGE);
+    }
+
+    /** @return array{status: string, book?: array, why?: string, text?: string} */
+    private function shelve(array $hall, string $job, string $op, array $sent, int $me, int $now): array
+    {
+        $db = $this->minn->db;
+        $books = $db->table(self::BOOKS);
+        $log = $db->table(self::LOG);
+        // The same op again answers as it was settled (a lost answer, a retry).
+        $done = $db->row("SELECT book_key FROM {$log} WHERE op = ?", [$op]);
+        if ($done !== null) {
+            $row = $this->bookRow((string) $done['book_key']);
+            return $row === null ? self::refused('empty', self::TEXT_EMPTY) : ['status' => 'shelved', 'book' => self::full($row, $this->names(self::rowIds($row)))];
+        }
+        // One bookcase's shelf at a time, so two shelvings never pass the capacity together.
+        $db->row('SELECT id FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ? FOR UPDATE', [$hall['group']]);
+        $count = (int) $db->value("SELECT COUNT(*) FROM {$books} WHERE group_id = ? AND job_id = ? AND status = 'shelved'", [$hall['group'], $job]);
+        if ($count >= self::CAPACITY) {
+            return self::refused('full', self::TEXT_FULL);
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $key = $sent['key'] ?? null;
+        $back = self::isKey($key) ? $db->row("SELECT * FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]) : null;
+        if ($back !== null && $back['status'] === 'taken' && (int) $back['taker_id'] === $me) {
+            // The book that was taken out comes back: its words and writers are the site's.
+            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, $key]);
+        } else {
+            $words = self::words($sent);
+            if ($words === null) {
+                return self::refused('empty', self::TEXT_EMPTY);
+            }
+            $pages = [];
+            foreach ($words['pages'] as $p) {
+                $pages[] = ['title' => $p['title'], 'body' => $p['body'], 'author' => $this->writer($me, $p)];
+            }
+            $key = bin2hex(random_bytes(8));
+            $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
+            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0)", [
+                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp,
+            ]);
+        }
+        $row = $this->bookRow($key);
+        $db->execute("INSERT INTO {$log} (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (?, ?, ?, ?, ?, ?, 'shelved', ?)", [$op, $hall['group'], $job, $key, (string) $row['title'], $me, $stamp]);
+        return ['status' => 'shelved', 'book' => self::full($row, $this->names(self::rowIds($row)))];
+    }
+
+    /** @return array{status: string, book?: array, why?: string, text?: string} */
+    private function take(array $hall, string $job, string $key, int $me, int $now): array
+    {
+        $db = $this->minn->db;
+        $books = $db->table(self::BOOKS);
+        $row = $db->row("SELECT * FROM {$books} WHERE book_key = ? AND group_id = ? AND job_id = ? FOR UPDATE", [$key, $hall['group'], $job]);
+        if ($row === null || $row['status'] === 'removed') {
+            return self::refused('gone', self::TEXT_GONE);
+        }
+        if ($row['status'] === 'taken') {
+            // Asking again for the same taker answers as recorded; anyone else hears it is gone.
+            return (int) $row['taker_id'] === $me ? ['status' => 'taken', 'book' => self::full($row, $this->names(self::rowIds($row)))] : self::refused('gone', self::TEXT_GONE);
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $db->execute("UPDATE {$books} SET status = 'taken', taker_id = ?, taken_at = ? WHERE book_key = ?", [$me, $stamp, $key]);
+        $db->execute('INSERT INTO ' . $db->table(self::LOG) . " (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (NULL, ?, ?, ?, ?, ?, 'took', ?)", [$hall['group'], $job, $key, (string) $row['title'], $me, $stamp]);
+        $row = $this->bookRow($key);
+        return ['status' => 'taken', 'book' => self::full($row, $this->names(self::rowIds($row)))];
+    }
+
+    /**
+     * A page's writer: the shelver (0, or their own id), or another player whose very words reached
+     * the shelver (LedgerBoard::reachedBy: the ground, a board, a gift, a trade, a letter, an auction,
+     * a Butler parcel); anyone else falls back to the shelver (NoteTrail's rule).
+     */
+    private function writer(int $me, array $page): int
+    {
+        $claim = $page['author'];
+        if ($claim <= 0 || $claim === $me) {
+            return $me;
+        }
+        return LedgerBoard::reachedBy($this->minn->db, $me, $claim, $page['title'], $page['body']) ? $claim : $me;
+    }
+
+    /**
+     * PURE: a book as the game sends it, cleaned as notes are (LedgerGift::text, the word filter):
+     * {title, pages: [{title, body, author}]}, at most PAGES pages with words, or null with none.
+     * A book with no title takes its first page's.
+     *
+     * @return array{title: string, pages: list<array{title: string, body: string, author: int}>}|null
+     */
+    public static function words(array $sent): ?array
+    {
+        $pages = [];
+        foreach (array_slice(is_array($sent['pages'] ?? null) ? array_values($sent['pages']) : [], 0, self::PAGES) as $p) {
+            if (!is_array($p)) {
+                continue;
+            }
+            $title = LedgerGift::text($p['title'] ?? '', LedgerBoard::TITLE, false);
+            $body = LedgerGift::text($p['body'] ?? '', LedgerBoard::BODY, true);
+            if ($title === '' && $body === '') {
+                continue;
+            }
+            $author = $p['author'] ?? 0;
+            $pages[] = ['title' => $title, 'body' => $body, 'author' => is_int($author) && $author > 0 && $author < 1e15 ? $author : 0];
+        }
+        if ($pages === []) {
+            return null;
+        }
+        $title = LedgerGift::text($sent['title'] ?? '', self::TITLE, false);
+        if ($title === '') {
+            $title = mb_substr($pages[0]['title'], 0, self::TITLE);
+        }
+        return ['title' => $title, 'pages' => $pages];
+    }
+
+    // —— The charter wall ——
+
+    #[Route(Method::Get, '/groddle/v1/hall-charter/{job:\d{1,6}}', policy: new Policy(Access::SignedIn))]
+    public function charter(Request $request, string $job): Response
+    {
+        $hall = $this->memberHall($job);
+        return Response::json($this->charterOf($hall, $job));
+    }
+
+    #[Route(Method::Put, '/groddle/v1/hall-charter/{job:\d{1,6}}/titles/{user:\d+}', policy: new Policy(Access::SignedIn))]
+    public function setTitle(Request $request, string $job, string $user): Response
+    {
+        $hall = $this->memberHall($job);
+        if (!$hall['admin']) {
+            throw new RestError('groddle_hall_not_admin', self::TEXT_NOT_ADMIN, 403);
+        }
+        $db = $this->minn->db;
+        $who = (int) $user;
+        if ($db->value('SELECT 1 FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? AND user_id = ?', [$hall['group'], $who]) === null) {
+            throw new RestError('groddle_hall_not_member', 'That player is not in the group.', 404);
+        }
+        $title = self::memberTitle($request->json()['title'] ?? '');
+        $titles = $db->table(self::TITLES);
+        if ($title === '') {
+            $db->execute("DELETE FROM {$titles} WHERE group_id = ? AND user_id = ?", [$hall['group'], $who]);
+        } else {
+            $db->execute("INSERT INTO {$titles} (group_id, user_id, title, set_by, set_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE title = VALUES(title), set_by = VALUES(set_by), set_at = VALUES(set_at)", [$hall['group'], $who, $title, $this->me(), gmdate('Y-m-d H:i:s')]);
+        }
+        return Response::json($this->charterOf($hall, $job));
+    }
+
+    /** PURE: a member's title as the wall keeps it: one short line, no tags or control characters, the word filter. */
+    public static function memberTitle(mixed $s): string
+    {
+        return LedgerGift::text($s, self::MEMBER_TITLE, false);
+    }
+
+    private function charterOf(array $hall, string $job): array
+    {
+        $db = $this->minn->db;
+        $group = $db->row('SELECT id, name, mode, created_by, created_at FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$hall['group']]);
+        $members = $db->rows('SELECT user_id, role, joined_at FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$hall['group']]);
+        $titles = [];
+        foreach ($db->rows('SELECT user_id, title FROM ' . $db->table(self::TITLES) . ' WHERE group_id = ?', [$hall['group']]) as $t) {
+            $titles[(int) $t['user_id']] = (string) $t['title'];
+        }
+        // Publications: every book of the group's halls a member wrote a page of, shelved or out.
+        $written = [];
+        foreach ($db->rows('SELECT book_key, title, authors FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND status <> 'removed' ORDER BY shelved_at ASC, book_key ASC", [$hall['group']]) as $b) {
+            foreach (self::authorIds((string) $b['authors']) as $a) {
+                $written[$a][] = ['key' => (string) $b['book_key'], 'title' => (string) $b['title']];
+            }
+        }
+        $founder = (int) ($group['created_by'] ?? 0);
+        $names = $this->names([$founder, ...array_map(static fn (array $m): int => (int) $m['user_id'], $members)]);
+        $list = array_map(static fn (array $m): array => [
+            'id' => (int) $m['user_id'],
+            'name' => $names[(int) $m['user_id']] ?? 'Someone',
+            'role' => $m['role'] === 'admin' ? 'admin' : 'member',
+            'title' => $titles[(int) $m['user_id']] ?? '',
+            'books' => $written[(int) $m['user_id']] ?? [],
+            'joined' => (string) $m['joined_at'],
+        ], $members);
+        // As Groups lists them: the administrators first, then by joining.
+        usort($list, static fn (array $a, array $b): int => [$a['role'] !== 'admin', $a['joined'], $a['id']] <=> [$b['role'] !== 'admin', $b['joined'], $b['id']]);
+        $built = $db->value('SELECT built_at FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND group_id = ? AND status = 'built' ORDER BY built_at ASC LIMIT 1", [$job, $hall['group']]);
+        return [
+            'job' => $job,
+            'group' => [
+                'id' => $hall['group'],
+                'name' => $hall['name'],
+                'founded' => SaveShape::time((string) ($group['created_at'] ?? '')),
+                'founder' => $founder > 0 && isset($names[$founder]) ? ['id' => $founder, 'name' => $names[$founder]] : null,
+            ],
+            'builtAt' => is_string($built) ? SaveShape::time($built) : null,
+            // The hall's finished upgrades: none are built yet (the hall's upgrades are another lane's);
+            // each will be {id, label, at}.
+            'upgrades' => [],
+            'members' => array_map(static function (array $m): array {
+                unset($m['joined']);
+                return $m;
+            }, $list),
+            'admin' => $hall['admin'],
+        ];
+    }
+
+    // —— Helpers ——
+
+    /** The built hall of `job` and the caller's place in its group: {group, name, admin}; refused unless a member. */
+    private function memberHall(string $job): array
+    {
+        $db = $this->minn->db;
+        $gid = $db->value('SELECT group_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND status = 'built' ORDER BY built_at ASC LIMIT 1", [$job]);
+        if ($gid === null) {
+            throw new RestError('groddle_hall_unbuilt', self::TEXT_NO_HALL, 404);
+        }
+        $role = $this->requireMember((int) $gid);
+        $group = $db->row('SELECT name, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [(int) $gid]);
+        return ['group' => (int) $gid, 'name' => (string) ($group['name'] ?? ''), 'admin' => $role === 'admin'];
+    }
+
+    /** The caller's role in the group; refused (403) unless a member. */
+    private function requireMember(int $gid): string
+    {
+        $db = $this->minn->db;
+        $role = $db->value('SELECT role FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? AND user_id = ?', [$gid, $this->me()]);
+        if ($role === null) {
+            throw new RestError('groddle_hall_not_member', self::TEXT_NOT_MEMBER, 403);
+        }
+        if ($role !== 'admin' && $db->value('SELECT 1 FROM ' . $db->table(Groups::MEMBERS) . " WHERE group_id = ? AND role = 'admin' LIMIT 1", [$gid]) === null) {
+            // Groups::members: with no administrator left, the longest member is one (get_promote_candidate).
+            $first = $db->value('SELECT user_id FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC LIMIT 1', [$gid]);
+            if ((int) $first === $this->me()) {
+                return 'admin';
+            }
+        }
+        return (string) $role;
+    }
+
+    private function bookRow(string $key): ?array
+    {
+        return $this->minn->db->row('SELECT * FROM ' . $this->minn->db->table(self::BOOKS) . ' WHERE book_key = ?', [$key]);
+    }
+
+    private function me(): int
+    {
+        return $this->minn->reader->userId;
+    }
+
+    /** @param list<int> $ids @return array<int, string> */
+    private function names(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter($ids, static fn (int $i): bool => $i > 0)));
+        return $ids === [] ? [] : (new Characters($this->minn->db))->namesOf($ids);
+    }
+
+    public static function isKey(mixed $key): bool
+    {
+        return is_string($key) && preg_match('/^[0-9a-f]{16}$/', $key) === 1;
+    }
+
+    /** @return list<int> */
+    private static function authorIds(string $text): array
+    {
+        return array_values(array_filter(array_map('intval', explode(',', $text)), static fn (int $i): bool => $i > 0));
+    }
+
+    /** @param list<int> $ids */
+    private static function authorText(array $ids): string
+    {
+        return implode(',', array_slice($ids, 0, self::PAGES));
+    }
+
+    /** @return list<int> */
+    private static function rowIds(array $row): array
+    {
+        return [(int) $row['poster_id'], ...self::authorIds((string) $row['authors'])];
+    }
+
+    private static function person(int $id, array $names): ?array
+    {
+        return $id > 0 ? ['id' => $id, 'name' => $names[$id] ?? 'Someone'] : null;
+    }
+
+    private static function card(array $r, array $names): array
+    {
+        return [
+            'key' => (string) $r['book_key'],
+            'title' => (string) $r['title'],
+            'authors' => array_map(static fn (int $a): array => self::person($a, $names), self::authorIds((string) $r['authors'])),
+            'pages' => (int) $r['page_count'],
+            'shelvedBy' => self::person((int) $r['poster_id'], $names),
+            'at' => SaveShape::time((string) $r['shelved_at']),
+        ];
+    }
+
+    private static function full(array $r, array $names): array
+    {
+        $pages = json_decode((string) $r['pages'], true);
+        $out = self::card($r, $names);
+        $out['pages'] = array_map(static fn (array $p): array => [
+            'title' => (string) ($p['title'] ?? ''),
+            'body' => (string) ($p['body'] ?? ''),
+            'author' => self::person((int) ($p['author'] ?? 0), $names),
+        ], is_array($pages) ? array_values(array_filter($pages, 'is_array')) : []);
+        return $out;
+    }
+
+    private static function refused(string $why, string $text): array
+    {
+        return ['status' => 'refused', 'why' => $why, 'text' => $text];
+    }
+}
