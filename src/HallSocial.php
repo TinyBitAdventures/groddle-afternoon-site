@@ -27,7 +27,8 @@ use Minn\RestError;
  *   decorate. What the pieces hold leaves the decorator's ledger when they
  *   put it in the hall and comes back to whoever takes it out: each change is
  *   the difference between the old and new layout's holdings (holdings()),
- *   one settled trade the decorator's save applies once.
+ *   one settled trade the decorator's save applies once (classes the ledger does not
+ *   carry, such as much furniture and the trophies, in the trade row only).
  * - The group cabinet (bag_furniture_cabinet's 4 x 8 slots, LedgerBoxes'
  *   slot rules): any member puts in or takes out, through the realtime
  *   server, which checks they stand in the hall's room.
@@ -219,14 +220,20 @@ final readonly class HallSocial
             }
         }
         foreach ($gave as $c => $n) {
-            if (!$economy->tradeable((string) $c)) {
+            if ($c === 'contraband') {
                 $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'cant'], $now);
                 return ['status' => 'refused', 'why' => 'cant', 'text' => self::TEXT_HALL_CANT, 'job' => $hall['job']];
             }
         }
+        // A class the ledger carries moves through it (the decorator must hold it); one it does not
+        // carry (much furniture, trophies: not in data/economy.json) moves in the trade row only, which
+        // the save applies once, as LedgerMath::holdings trusts the save for those.
         $state = $ledger->lock($me, $now);
         $items = $state['items'];
         foreach ($gave as $c => $n) {
+            if (!$economy->tradeable((string) $c)) {
+                continue;
+            }
             if ((int) ($items[$c] ?? 0) < $n) {
                 $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'short'], $now);
                 return ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT, 'job' => $hall['job']];
@@ -234,7 +241,9 @@ final readonly class HallSocial
             $items[$c] -= $n;
         }
         foreach ($got as $c => $n) {
-            $items[$c] = ($items[$c] ?? 0) + $n;
+            if ($economy->tradeable((string) $c)) {
+                $items[$c] = ($items[$c] ?? 0) + $n;
+            }
         }
         $stamp = gmdate('Y-m-d H:i:s', $now);
         if ($gave !== [] || $got !== []) {
