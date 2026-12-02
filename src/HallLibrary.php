@@ -77,6 +77,12 @@ final readonly class HallLibrary
     /** A report's own words, at most. */
     public const WHY_MAX = 500;
 
+    /** A hall's upgrades by the realtime server's id (the game's js/group-hall-upgrades.js, ours: lane hall1203). */
+    public const UPGRADE_LABELS = ['garden' => 'Community Garden', 'mining' => 'Mining Area'];
+
+    /** How long the charter waits for the realtime server's list of upgrades (none listed when it does not answer). */
+    public const UPGRADES_TIMEOUT = 1.5;
+
     public const TEXT_FULL = 'The bookcase is full. Take a book out first.';
     public const TEXT_EMPTY = 'That book has no words in it.';
     public const TEXT_GONE = 'Someone else took that book out.';
@@ -402,9 +408,8 @@ final readonly class HallLibrary
                 'founder' => $founder > 0 && isset($names[$founder]) ? ['id' => $founder, 'name' => $names[$founder]] : null,
             ],
             'builtAt' => is_string($built) ? SaveShape::time($built) : null,
-            // The hall's finished upgrades: none are built yet (the hall's upgrades are another lane's);
-            // each will be {id, label, at}.
-            'upgrades' => [],
+            // The hall's finished upgrades, {id, label, at}, as the realtime server keeps them (hall_upgrades).
+            'upgrades' => self::upgradesFrom((new RealtimeCall($this->minn))->post('hall_upgrades', ['job' => $job], self::UPGRADES_TIMEOUT), is_string($built) ? $built : null),
             'members' => array_map(static function (array $m): array {
                 unset($m['joined']);
                 return $m;
@@ -414,6 +419,33 @@ final readonly class HallLibrary
     }
 
     // —— Helpers ——
+
+    /**
+     * The charter's upgrades from the realtime server's hall_upgrades answer: [{id, label, at}], oldest
+     * first, only those finished since this group's hall was built (`builtAt`, the stored UTC datetime;
+     * five minutes' grace for the two clocks). Nothing when the server did not answer.
+     *
+     * @return list<array{id: string, label: string, at: string}>
+     */
+    public static function upgradesFrom(?array $answer, ?string $builtAt): array
+    {
+        if (($answer['status'] ?? '') !== 'ok' || !is_array($answer['upgrades'] ?? null)) {
+            return [];
+        }
+        $since = $builtAt !== null && ($t = strtotime($builtAt . ' UTC')) !== false ? ($t - 300) * 1000 : 0;
+        $out = [];
+        foreach ($answer['upgrades'] as $u) {
+            $id = is_array($u) ? (string) ($u['id'] ?? '') : '';
+            $at = is_array($u) && is_numeric($u['at'] ?? null) ? (int) $u['at'] : 0;
+            if (!isset(self::UPGRADE_LABELS[$id]) || $at <= 0 || $at < $since) {
+                continue;
+            }
+            $out[$id] = ['id' => $id, 'label' => self::UPGRADE_LABELS[$id], 'at' => gmdate('Y-m-d\\TH:i:s\\Z', intdiv($at, 1000))];
+        }
+        $out = array_values($out);
+        usort($out, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
+        return $out;
+    }
 
     /** The built hall of `job` and the caller's place in its group: {group, name, admin}; refused unless a member. */
     private function memberHall(string $job): array
