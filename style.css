@@ -945,6 +945,11 @@ a.cc-name:focus { outline: none; }
 .made-facts > div { padding-top: 8px; border-top: 1px solid var(--row-line); }
 .made-facts dt { font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--lead); }
 .made-facts dd { margin: 2px 0 0; font-size: 15px; line-height: 1.5; }
+.made-piece-feature .made-pair { flex-wrap: wrap; } /* A new way to play (made.json ours kind "feature", lane promo1202): its In Glitch words stand where a Tiny Speck picture would, then the game's picture; on a narrow card the picture takes its own row under the words. */
+.made-piece-feature .made-fig-glitch { flex: 1 1 180px; }
+.made-piece-feature .made-fig-made { flex: 0 1 calc(var(--w) * 1px); }
+.made-glitch { margin: 0; padding: 14px 16px; background: var(--track); border-radius: var(--radius); border-left: 4px solid var(--border); font-size: 15px; line-height: 1.5; color: var(--fg); }
+.made-glitch p { margin: 0; }
 @media (max-width: 860px) { .made-piece { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .made-piece { padding: 14px; } .made-pair { gap: 10px; } }
 /* The Maps page (/restoration/maps/, src/RestorationMaps.php, restoration/maps.js): a card per map, the picture before beside the picture in the game now. Restored regions and the World map's charts are wide cards (the pair beside the words); the regions painted from a thumbnail are a grid, the painting first and Tiny Speck's thumbnail at its own size under it. With the script each pair becomes one box to flip or wipe, with the compare tools above it and a larger preview. Colours are restoration.css tokens, so it reads in both themes. */

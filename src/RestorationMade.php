@@ -24,7 +24,9 @@ use Minn\Extension\Seams;
  * #699, G1308) is drawn the same way from made.json `ours`: each addition of
  * ours (an icon set, a colourway) beside the Tiny Speck original it stands in
  * for, from groddle-afternoon tools/made-art/compare.json, so the same compare
- * popup (restoration/made-compare.js) flips between them.
+ * popup (restoration/made-compare.js) flips between them. A new way to play
+ * (kind "feature", lane promo1202: a house and an apartment) has no Tiny Speck
+ * picture: its In Glitch words stand in that place, beside the game's picture.
  *
  * Plain PHP with no engine classes in draw(), so tests run it with php -r.
  */
@@ -90,6 +92,8 @@ final class RestorationMade
         $figures = [];
         if (is_array($p['original'] ?? null)) {
             $figures[] = self::figure($p['original'], $height, 'made-fig-' . (($p['original']['kind'] ?? '') === 'guide' ? 'guide' : 'original'));
+        } elseif (is_array($p['inGlitch'] ?? null)) {
+            $figures[] = self::inGlitch($p['inGlitch']);
         }
         if (is_array($p['image'] ?? null)) {
             $figures[] = self::figure($p['image'], $height, 'made-fig-made');
@@ -100,7 +104,8 @@ final class RestorationMade
         foreach ($p['facts'] ?? [] as $fact) {
             $facts .= '<div><dt>' . self::esc($fact['label'] ?? '') . '</dt><dd>' . self::esc($fact['text'] ?? '') . '</dd></div>';
         }
-        return '<article class="made-piece" id="' . $anchor . '" aria-labelledby="' . $anchor . '-h" style="--pair:' . $pairWidth . '">'
+        $feature = !is_array($p['original'] ?? null) && is_array($p['inGlitch'] ?? null);
+        return '<article class="made-piece' . ($feature ? ' made-piece-feature' : '') . '" id="' . $anchor . '" aria-labelledby="' . $anchor . '-h" style="--pair:' . $pairWidth . '">'
             . '<div class="made-pair">'
             . implode('', array_map(static fn (array $f): string => $f[0], $figures)) . '</div>'
             . '<div class="made-words">'
@@ -109,6 +114,28 @@ final class RestorationMade
             . '<p class="made-caption">' . self::esc($p['caption'] ?? '') . '</p>'
             . ($facts === '' ? '' : '<dl class="made-facts">' . $facts . '</dl>')
             . '</div></article>';
+    }
+
+    /** How wide the In Glitch words stand beside a new way to play's picture (style.css .made-fig-glitch). */
+    private const GLITCH_WIDTH = 200;
+
+    /**
+     * A new way to play's In Glitch words (made.json `ours` kind "feature", lane promo1202): a short
+     * text where a Tiny Speck picture would stand, so the card still reads Glitch first, then Groddle.
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    private static function inGlitch(array $g): ?array
+    {
+        $text = trim((string) ($g['text'] ?? ''));
+        if ($text === '') {
+            return null;
+        }
+        return [
+            '<figure class="made-fig made-fig-glitch" style="--w:' . self::GLITCH_WIDTH . '"><blockquote class="made-glitch"><p>' . self::esc($text) . '</p></blockquote>'
+                . '<figcaption>' . self::esc($g['label'] ?? 'In Glitch') . '</figcaption></figure>',
+            self::GLITCH_WIDTH,
+        ];
     }
 
     /**
