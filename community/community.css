@@ -488,7 +488,9 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 }
 
 /* The chat app's header on a phone: one compact bar, the mark, the bell, the theme button and a menu
-   button (community.js; data-menu once it runs) that drops the menu's links down under the bar. */
+   button (community.js; data-menu once it runs) that drops the menu's links down under the bar.
+   /chat/ and the editor's shell never scroll, so the open list is held to the
+   screen under the bar and scrolls inside itself, as site/site-nav.css's phone menu does (#899). */
 @media (max-width: 720px) {
   .community-page { --site-nav-h: 46px; }
   .site-nav-app .site-nav-row { gap: 8px; padding: 0 10px 0 0; }
@@ -498,7 +500,7 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .site-nav-app[data-menu] .site-nav-theme { order: 2; }
   .site-nav-app[data-menu] .site-nav-menu { order: 3; display: inline-grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 7h16M4 12h16M4 17h16'/%3E%3C/svg%3E"); }
   .site-nav-app[data-menu="open"] .site-nav-menu { color: var(--fg); border-color: var(--muted); --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E"); }
-  .site-nav-app[data-menu] .site-nav-links { position: absolute; top: 100%; left: 0; right: 0; display: none; flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 4px 16px 14px; overflow: visible; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 16px 28px -20px rgba(0, 0, 0, 0.5); }
+  .site-nav-app[data-menu] .site-nav-links { position: absolute; top: 100%; left: 0; right: 0; display: none; flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 4px 16px 14px; max-height: calc(100dvh - var(--site-nav-h) - env(safe-area-inset-top)); box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 16px 28px -20px rgba(0, 0, 0, 0.5); }
   .site-nav-app[data-menu="open"] .site-nav-links { display: flex; }
   .site-nav-app[data-menu] .site-nav-links a:not(.site-nav-play) { padding: 11px 2px; font-size: 16px; border-bottom: 1px solid var(--row-line); white-space: normal; }
   .site-nav-app[data-menu] .site-nav-links a:not(.site-nav-play) { border-radius: 0; background: none; }
