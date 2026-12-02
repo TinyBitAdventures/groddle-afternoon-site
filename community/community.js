@@ -2,7 +2,8 @@
  * The Community pages' script (src/CommunityPages.php draws them whole; they read and post without
  * this). With it:
  * - the reply box grows with what you write and Enter sends it (Shift+Enter for a new line), and the
- *   forms post through groddle/v1/community (src/Community.php) without a reload;
+ *   forms post through groddle/v1/community (src/Community.php) without a reload; on a phone or a tablet
+ *   (a touch keyboard has no Shift+Enter) Enter makes a new line and the send button sends (sendKey);
  * - Quote, React (the chat's set as chips), Edit (15 minutes), Delete and Report on each post;
  * - new and changed posts come in while the thread is open (GET community/threads/<id>/updates every
  *   POLL_MS while the tab is visible): appended on the newest page, a "new posts" link on older ones;
@@ -39,6 +40,7 @@ const SAID = {
   deleteAsk: 'Delete this post? It shows as deleted in the thread.',
   newPosts: (n) => (n === 1 ? '1 new post: see it' : `${n} new posts: see them`),
   enterHint: 'Enter sends, Shift+Enter for a new line.',
+  enterHintTouch: 'Enter makes a new line. Tap the send button to post.',
   signIn: 'Sign in here',
   // The game's js/account-forms.js FORM_COPY.google.
   google: {
@@ -54,7 +56,7 @@ const SAID = {
 let nonce = main?.dataset.nonce || '';
 /** Whether the chat app's socket is up (chat-app.js sets it): the topic's poll waits while it is. */
 export const live = { on: false };
-export { main, call, fromHtml, say, grow, GROW_ROWS, sendKey, REACTIONS, SAID, openPicker, closePicker };
+export { main, call, fromHtml, say, grow, GROW_ROWS, sendKey, touchKeys, TOUCH_KEYS, REACTIONS, SAID, openPicker, closePicker };
 
 async function freshNonce() {
   try {
@@ -122,8 +124,32 @@ function grow(field, maxRows = GROW_ROWS) {
   return fit;
 }
 
-/** Enter (no Shift, Alt, Ctrl or Cmd, not composing) sends (the game's js/ui/chat-input.js sendKey). */
-const sendKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+/**
+ * A touch keyboard (a phone's, a tablet's): the primary pointer is coarse and can't hover. It has no
+ * Shift+Enter, so Enter is its only way to a new line (a player: "I can't seem to line break on my phone").
+ */
+const TOUCH_KEYS = '(hover: none) and (pointer: coarse)';
+function touchKeys() {
+  try { return Boolean(globalThis.matchMedia?.(TOUCH_KEYS).matches); } catch { return false; }
+}
+
+/**
+ * Whether a key press sends: Enter (no Shift, Alt, Ctrl or Cmd, not composing), as the game's
+ * js/ui/chat-input.js sendKey, on a computer. On a touch keyboard Enter makes a new line and the
+ * send button sends.
+ */
+const sendKey = (e, touch = touchKeys()) => !touch && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+
+/** The reply box's hint for this device, before the box's own words (data-reply-hint keeps them in data-base). */
+function enterHints(root = document) {
+  const words = touchKeys() ? SAID.enterHintTouch : SAID.enterHint;
+  for (const hint of root.querySelectorAll('[data-reply-hint]')) {
+    if (hint.dataset.base === undefined) hint.dataset.base = hint.textContent;
+    hint.textContent = `${words} ${hint.dataset.base}`;
+  }
+}
+// A tablet that gets a keyboard and trackpad (or loses them) changes its hint with it.
+try { globalThis.matchMedia?.(TOUCH_KEYS).addEventListener?.('change', () => enterHints()); } catch { /* an old browser keeps its first hint */ }
 
 // —— Links to other sites ask first ——
 
@@ -419,8 +445,7 @@ function wirePage() {
     const note = replyForm.querySelector('.csaid');
     const quoteField = replyForm.querySelector('[data-quote-field]');
     const quoting = replyForm.querySelector('[data-quoting]');
-    const hint = replyForm.querySelector('[data-reply-hint]');
-    if (hint) hint.textContent = `${SAID.enterHint} ${hint.textContent}`;
+    enterHints(replyForm);
     const fit = grow(field);
     let busy = false;
     field.addEventListener('keydown', (e) => {
