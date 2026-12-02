@@ -328,6 +328,12 @@ final readonly class LedgerBoxes
             return $refuse('gone', self::TEXT_NOT_SELLING);
         }
         $class = (string) $box['class_tsid'];
+        // A class that may not trade (soulbound, no_trade: not in the ledger's table) is never sold, as the
+        // cabinet path refuses it (cabinetMove): a box put on sale while its class still traded keeps its
+        // stock, untouched, for the owner (Austin 2026-12-01: "Stop new sales; leave the item in the box").
+        if (!Economy::shared()->tradeable($class)) {
+            return $refuse('untradeable', self::TEXT_NOT_SELLING);
+        }
         $state = Neighbours::state($db, $owner);
         // isForSale: a box up for sale itself sells as furniture, not what is in it (canVend).
         if (LedgerFurniture::opId(self::listingOf($db, $owner, $uid))) {
