@@ -1,14 +1,12 @@
 /**
  * The chat app's header on a page that is not the chat app (src/AdminBuilderPage.php shell: the map maker at
- * /maps/make/ and the level builder at /console/builder/; Austin 2026-11-29). Only the header's two moving
- * parts, never the chat app: on a phone the menu's links fold behind the menu button (community.css,
- * data-menu; as community.js and console.js do it), and the bell opens community/notifications.js's panel,
- * asking groddle/v1/notifications with the session's REST nonce. notifications.js loads at the key on this
- * file's script (data-community-v, CommunityPages::ASSET_KEY), so it pairs with the community.css the page
- * loads. Without JavaScript the header still reads: its links stay in the row.
+ * /maps/make/ and the level builder at /console/builder/; Austin 2026-11-29). Only the bell, never the chat
+ * app: it opens community/notifications.js's panel, asking groddle/v1/notifications with the session's REST
+ * nonce. notifications.js loads at the key on this file's script (data-community-v, CommunityPages::ASSET_KEY),
+ * so it pairs with the community.css the page loads. The phone menu is the site's own (site/theme.js), as on
+ * every page with the header.
  */
 
-const PHONE = '(max-width: 720px)';
 const FAILED = 'That didn\'t work. Try again in a moment.';
 
 /** groddle/v1 calls in community.js's shape: { ok, status, data }, never a throw (what notifications.js speaks). */
@@ -46,38 +44,10 @@ export function createCall(fetcher = (...a) => fetch(...a)) {
   };
 }
 
-/** The phone menu: the links drop down under the bar from the menu button. */
-export function wireMenu(appNav, phone = null) {
-  const menuButton = appNav?.querySelector('.site-nav-menu');
-  const links = appNav?.querySelector('.site-nav-links');
-  if (!menuButton || !links) return null;
-  phone ||= matchMedia(PHONE);
-  const setOpen = (on, focusBack = false) => {
-    appNav.dataset.menu = on ? 'open' : 'closed';
-    menuButton.setAttribute('aria-expanded', String(on));
-    if (on) links.querySelector('a')?.focus({ preventScroll: true });
-    else if (focusBack) menuButton.focus({ preventScroll: true });
-  };
-  menuButton.hidden = false;
-  setOpen(false);
-  menuButton.addEventListener('click', () => setOpen(appNav.dataset.menu !== 'open'));
-  appNav.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || appNav.dataset.menu !== 'open' || !phone.matches) return;
-    if (links.querySelector('.site-nav-panel:not([hidden])')) return; // a submenu closes first (site/theme.js)
-    e.preventDefault();
-    setOpen(false, true);
-  });
-  document.addEventListener('pointerdown', (e) => { if (appNav.dataset.menu === 'open' && !appNav.contains(e.target)) setOpen(false); });
-  links.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
-  phone.addEventListener('change', () => setOpen(false));
-  return { setOpen };
-}
-
-/** The header: its menu, then the bell (drawn only for a signed-in reader, SiteNav::bell). */
+/** The header's bell (drawn only for a signed-in reader, SiteNav::bell). */
 export function wireAppHeader({ call = createCall() } = {}) {
   const appNav = document.querySelector('.site-nav-app');
   if (!appNav) return;
-  wireMenu(appNav);
   const v = document.querySelector('script[data-community-v]')?.dataset.communityV;
   if (!appNav.querySelector('[data-notif]') || !v) return;
   import(`/wp-content/themes/groddle/community/notifications.js?v=${encodeURIComponent(v)}`)

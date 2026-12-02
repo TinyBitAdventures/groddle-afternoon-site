@@ -192,8 +192,8 @@ final class SiteNav
      * The header. $app draws the chat app's layout instead (Austin 2026-11-04, /chat/ only,
      * CommunityPages): the same block, links and theme button, full width in one compact row,
      * the wordmark over the app's left rail, and for a signed-in reader ($app['bell'], the unread
-     * count) the notifications bell; on a phone the links fold behind a menu button
-     * (community.js). site/site-nav.css names the header, its mark and name, the links and the theme
+     * count) the notifications bell; on a phone the links fold behind its menu button into the
+     * site's own phone menu, each section behind its toggle (site/theme.js shows the button, #899). site/site-nav.css names the header, its mark and name, the links and the theme
      * button for the page-to-page View Transition, so the centred header stretches into this one and back.
      * The console draws the same layout ($app['console']: the Console link, as the page being read
      * on /console/ and under it), and so does the editor's shell (AdminBuilderPage::shell: the map

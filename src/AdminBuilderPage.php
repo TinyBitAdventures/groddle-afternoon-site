@@ -39,7 +39,7 @@ final readonly class AdminBuilderPage
     public const EDITOR = 'js/builder/editor.js';
     public const STYLES = 'css/builder.css';
     public const PIXI = 'vendor/pixi/pixi-8.23.0.min.js';
-    /** The shell's header: the editor's side of the chat app's header (its palette, the phone menu and the bell). */
+    /** The shell's header: the editor's side of the chat app's header (its palette and the bell). */
     public const HEADER_CSS = CommunityPages::ASSETS . 'app-header.css';
     public const HEADER_JS = CommunityPages::ASSETS . 'app-header.js';
 
@@ -108,10 +108,10 @@ final readonly class AdminBuilderPage
 
     /**
      * PURE: what the header needs beside the site's head, and no more of the chat app: community.css
-     * (the app header's layout, its phone menu and the bell's panel, at CommunityPages::ASSET_KEY as
+     * (the app header's layout, its phone bar and the bell's panel, at CommunityPages::ASSET_KEY as
      * /chat/ and the console load it), app-header.css over it (the editor's palette on that header)
-     * and app-header.js (the phone menu and the bell; it loads community/notifications.js at the key
-     * on its script, data-community-v). $css and $js are those two files' content-keyed addresses.
+     * and app-header.js (the bell; it loads community/notifications.js at the key on its script,
+     * data-community-v). The phone menu is the site's own (site/theme.js, site/site-nav.css). $css and $js are those two files' content-keyed addresses.
      */
     public static function headerAssets(string $css, string $js): string
     {

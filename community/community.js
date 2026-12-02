@@ -9,8 +9,8 @@
  * - a link to another site asks first (the game's own js/chat-links.js, as in its chat);
  * - a sign-in panel can sign you in here (groddle/v1/session), then the page reloads; when the site
  *   has a Google client id it carries Continue with Google too, as the game's forms do;
- * - the chat app's header (src/SiteNav.php app layout): its links fold behind a menu button on a
- *   phone; for a signed-in player the bell (notifications.js) starts first and is handed to the app;
+ * - the chat app's header (src/SiteNav.php app layout): for a signed-in player the bell (notifications.js)
+ *   starts first and is handed to the app (its phone menu is the site's own, site/theme.js);
  * - moving around /chat/ never reloads (chat-nav.js): a board, a topic or a conversation comes in
  *   place with pushState, so the forms and the topic's poll below are wired again for each view
  *   (wirePage), and the chat app's live socket stays connected.
@@ -749,35 +749,4 @@ if (main?.matches('.cx[data-signed="1"]')) {
     .catch((e) => { console.warn('notifications', e); return null; })
     .then((notif) => import(`./chat-app.js${v}`).then((m) => m.start({ main, call, say, SAID, openPicker, live, lineReact, topicNow, notif, nav })))
     .catch((e) => console.warn('chat app', e));
-}
-
-// —— The chat app's header on a phone: the menu's links fold behind a menu button (SiteNav app layout) ——
-
-const appNav = document.querySelector('.site-nav-app');
-const menuButton = appNav?.querySelector('.site-nav-menu');
-if (appNav && menuButton) {
-  const links = appNav.querySelector('.site-nav-links');
-  const phone = matchMedia('(max-width: 720px)');
-  const setOpen = (on, focusBack = false) => {
-    appNav.dataset.menu = on ? 'open' : 'closed';
-    menuButton.setAttribute('aria-expanded', String(on));
-    if (on) links?.querySelector('a')?.focus({ preventScroll: true });
-    else if (focusBack) menuButton.focus({ preventScroll: true });
-  };
-  menuButton.hidden = false;
-  setOpen(false);
-  menuButton.addEventListener('click', () => setOpen(appNav.dataset.menu !== 'open'));
-  appNav.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && appNav.dataset.menu === 'open' && phone.matches) {
-      // A submenu panel open inside closes first (site/theme.js has it).
-      if (links?.querySelector('.site-nav-panel:not([hidden])')) return;
-      e.preventDefault();
-      setOpen(false, true);
-    }
-  });
-  document.addEventListener('pointerdown', (e) => {
-    if (appNav.dataset.menu === 'open' && !appNav.contains(e.target)) setOpen(false);
-  });
-  links?.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
-  phone.addEventListener('change', () => setOpen(false));
 }

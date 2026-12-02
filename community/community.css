@@ -82,7 +82,6 @@ body.community-page { display: flex; flex-direction: column; height: 100vh; heig
 .site-nav-app .site-nav-links { gap: 2px; font-family: Nunito, ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif; }
 .site-nav-app .site-nav-links a:not(.site-nav-play) { padding: 5px 10px; border: 0; border-radius: 999px; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .site-nav-app .site-nav-links a:not(.site-nav-play):hover { background: color-mix(in srgb, var(--cx-soft) 60%, transparent); }
-.site-nav-app .site-nav-links a[aria-current="page"] { color: var(--fg); background: var(--cx-soft); }
 .site-nav-app .site-nav-sub { gap: 0; }
 .site-nav-app .site-nav-sub > a:not(.site-nav-play) { padding-right: 4px; }
 .site-nav-app .site-nav-play { min-height: 30px; margin-left: 8px; padding: 0 14px; background: var(--play-bg); color: var(--play-fg); font-size: 14px; }
@@ -487,12 +486,14 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .cchan-line:hover > time { display: none; }
 }
 
-/* The chat app's header on a phone: one compact bar, the mark, the bell, the theme button and a menu
-   button (community.js; data-menu once it runs) that drops the menu's links down under the bar.
-   /chat/ and the editor's shell never scroll, so the open list is held to the
-   screen under the bar and scrolls inside itself, as site/site-nav.css's phone menu does (#899). */
+/* The chat app's header on a phone: one compact bar, the mark, the bell, the theme button and its menu
+   button (shown by site/theme.js, which sets data-menu: closed|open). The links open under the bar as the
+   rest of the site's phone menu, each section folded behind its toggle: site/site-nav.css draws that panel
+   for every header (#899), held to the screen under the bar less the safe area this bar pads. Play has no
+   place in this bar, so it stays at the end of the list. */
 @media (max-width: 720px) {
   .community-page { --site-nav-h: 46px; }
+  .site-nav-app { --site-nav-inset-top: env(safe-area-inset-top); }
   .site-nav-app .site-nav-row { gap: 8px; padding: 0 10px 0 0; }
   .site-nav-app .wordmark { width: auto; padding: 0 4px 0 12px; border-right: 0; font-size: 17px; }
   .site-nav-app[data-menu] .wordmark { margin-right: auto; }
@@ -500,25 +501,7 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .site-nav-app[data-menu] .site-nav-theme { order: 2; }
   .site-nav-app[data-menu] .site-nav-menu { order: 3; display: inline-grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 7h16M4 12h16M4 17h16'/%3E%3C/svg%3E"); }
   .site-nav-app[data-menu="open"] .site-nav-menu { color: var(--fg); border-color: var(--muted); --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E"); }
-  .site-nav-app[data-menu] .site-nav-links { position: absolute; top: 100%; left: 0; right: 0; display: none; flex-direction: column; align-items: stretch; gap: 0; margin: 0; padding: 4px 16px 14px; max-height: calc(100dvh - var(--site-nav-h) - env(safe-area-inset-top)); box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 16px 28px -20px rgba(0, 0, 0, 0.5); }
-  .site-nav-app[data-menu="open"] .site-nav-links { display: flex; }
-  .site-nav-app[data-menu] .site-nav-links a:not(.site-nav-play) { padding: 11px 2px; font-size: 16px; border-bottom: 1px solid var(--row-line); white-space: normal; }
-  .site-nav-app[data-menu] .site-nav-links a:not(.site-nav-play) { border-radius: 0; background: none; }
-  .site-nav-app[data-menu] .site-nav-links a[aria-current="page"] { border-bottom-color: var(--row-line); box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; }
-  .site-nav-app[data-menu] .site-nav-links .site-nav-play { position: static; align-self: flex-start; margin-top: 12px; box-shadow: none; padding: 0 18px; font-size: 15px; min-height: 36px; }
-  .site-nav-app[data-menu] .site-nav-sub { display: block; }
-  .site-nav-app[data-menu] .site-nav-toggle { display: none; }
-  .site-nav-app[data-menu] .site-nav-panel, .site-nav-app[data-menu] .site-nav-panel[hidden] { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; min-width: 0; margin: 0 0 4px; padding: 2px 0 6px 14px; border: 0; border-radius: 0; background: none; box-shadow: none; }
-  .site-nav-app[data-menu] .site-nav-panel::before { display: none; }
-  .site-nav-app[data-menu] .site-nav-links .site-nav-panel a { padding: 8px 4px; font-size: 14px; color: var(--muted); border-bottom: 0; }
-  /* A panel with groups (site/site-nav.css): each group under its heading, two links to a row, then its footer links. */
-  .site-nav-app[data-menu] .site-nav-panel-groups, .site-nav-app[data-menu] .site-nav-panel-groups[hidden] { display: block; max-height: none; overflow: visible; padding: 0 0 6px 14px; }
-  .site-nav-app[data-menu] .site-nav-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
-  .site-nav-app[data-menu] .site-nav-head { grid-column: 1 / -1; padding: 8px 4px 0; }
-  .site-nav-app[data-menu] .site-nav-panel-foot { justify-content: flex-start; margin-top: 4px; padding-top: 2px; }
-  /* A third level (site/site-nav.css): one column, the nested links indented along their guide. */
-  .site-nav-app[data-menu] .site-nav-panel-nest, .site-nav-app[data-menu] .site-nav-panel-nest[hidden] { display: block; }
-  .site-nav-app[data-menu] .site-nav-nest { margin-left: 8px; }
+  .site-nav-app[data-menu] .site-nav-links .site-nav-play { position: static; align-self: flex-start; margin: 12px 0 0 8px; box-shadow: none; padding: 0 18px; font-size: 15px; min-height: 36px; }
   .notif-panel { position: fixed; top: calc(var(--site-nav-h) + env(safe-area-inset-top) + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--site-nav-h) - env(safe-area-inset-top) - 16px); }
 }
 @media (max-width: 440px) {
