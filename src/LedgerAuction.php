@@ -205,7 +205,7 @@ final readonly class LedgerAuction
         return Response::json([
             'active' => $this->listings($active),
             'ended' => $this->listings($ended),
-            'deliveries' => array_map(fn (array $r): array => self::delivery($r, $me), $deliveries),
+            'deliveries' => array_map(fn (array $r): ?array => $this->deliveryOf($r, $me), $deliveries),
             'receipts' => $this->receipts($me),
             'listable' => (object) $listable,
             'currants' => (int) ($held['currants'] ?? 0),
@@ -231,6 +231,11 @@ final readonly class LedgerAuction
         }
         $me = $this->me();
         $tag = isset($body['t']) && is_string($c) && is_int($n) ? CopyTags::json(Economy::shared(), $c, $n, $body['t']) : null;
+        // R63: a note listed keeps its words and the writer the site finds (the seller, unless the named
+        // writer's very words reached them), as a note on the ground (GroundNotes).
+        if ($tag !== null && $c === CopyTags::NOTE) {
+            $tag = GroundNotes::settledTag($this->minn->db, $me, GroundNotes::claim(CopyTags::decode($tag)));
+        }
         $out = Ledger::atomically($this->minn->db, fn () => $this->list($id, $me, $c, $n, $cost, is_int($r) && $r >= 0 && $r <= 1000000 ? $r : null, time(), $tag));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -293,7 +298,7 @@ final readonly class LedgerAuction
         }
         if ($row['status'] === 'bought') {
             return (int) $row['buyer_id'] === $me
-                ? ['status' => 'bought', 'auction' => $this->listings([$row])[0], 'receipt' => $this->receipt(self::op($id, 'b')), 'delivery' => self::delivery($row, $me)]
+                ? ['status' => 'bought', 'auction' => $this->listings([$row])[0], 'receipt' => $this->receipt(self::op($id, 'b')), 'delivery' => $this->deliveryOf($row, $me)]
                 : self::refused('sold', self::TEXT_SNOOZE);
         }
         if ($row['status'] !== 'active') {
@@ -323,7 +328,7 @@ final readonly class LedgerAuction
             $me, $proceeds, $stamp, $me, gmdate('Y-m-d H:i:s', $now + self::DELIVERY), $id,
         ]);
         $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
-        return ['status' => 'bought', 'auction' => $this->listings([$row])[0], 'receipt' => $this->receipt(self::op($id, 'b')), 'delivery' => self::delivery($row, $me)];
+        return ['status' => 'bought', 'auction' => $this->listings([$row])[0], 'receipt' => $this->receipt(self::op($id, 'b')), 'delivery' => $this->deliveryOf($row, $me)];
     }
 
     #[Route(Method::Post, '/groddle/v1/auctions/{id:[0-9a-f]+}/cancel', policy: new Policy(Access::SignedIn))]
@@ -342,7 +347,7 @@ final readonly class LedgerAuction
                 return self::refused('not_found', self::TEXT_NOT_YOURS);
             }
             if ($row['status'] === 'cancelled') {
-                return ['status' => 'cancelled', 'auction' => $this->listings([$row])[0], 'delivery' => self::delivery($row, $me)];
+                return ['status' => 'cancelled', 'auction' => $this->listings([$row])[0], 'delivery' => $this->deliveryOf($row, $me)];
             }
             if ($row['status'] !== 'active') {
                 return self::refused($row['status'] === 'bought' ? 'sold' : 'not_found', $row['status'] === 'bought' ? 'Someone already bought it.' : self::TEXT_ENDED);
@@ -351,7 +356,7 @@ final readonly class LedgerAuction
             $db->execute("UPDATE {$t} SET status = 'cancelled', ended_at = ?, deliver_to = seller_id, deliver_at = ? WHERE id = ?", [$stamp, gmdate('Y-m-d H:i:s', $now + self::DELIVERY), $id]);
             (Ledger::fromSeams($this->minn))->log($me, 'auction', ['auction' => $id, 'did' => 'cancel'], $now);
             $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
-            return ['status' => 'cancelled', 'auction' => $this->listings([$row])[0], 'delivery' => self::delivery($row, $me)];
+            return ['status' => 'cancelled', 'auction' => $this->listings([$row])[0], 'delivery' => $this->deliveryOf($row, $me)];
         });
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -374,7 +379,7 @@ final readonly class LedgerAuction
             }
             $op = self::op($id, 'd');
             if ($row['collected_at'] !== null) {
-                return ['status' => 'done', 'receipt' => $this->receipt($op), 'delivery' => self::delivery($row, $me)];
+                return ['status' => 'done', 'receipt' => $this->receipt($op), 'delivery' => $this->deliveryOf($row, $me)];
             }
             if (strtotime((string) $row['deliver_at'] . ' UTC') > $now) {
                 return self::refused('early', self::TEXT_EARLY);
@@ -382,7 +387,7 @@ final readonly class LedgerAuction
             $this->settleAlone($op, $me, ['items' => [], 'currants' => 0], ['items' => [(string) $row['class_tsid'] => (int) $row['count']], 'currants' => 0], 'collect', $now);
             $db->execute("UPDATE {$t} SET collected_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s', $now), $id]);
             $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
-            return ['status' => 'collected', 'receipt' => $this->receipt($op), 'delivery' => self::delivery($row, $me)];
+            return ['status' => 'collected', 'receipt' => $this->receipt($op), 'delivery' => $this->deliveryOf($row, $me)];
         });
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -508,6 +513,9 @@ final readonly class LedgerAuction
             if ($r['buyer_id'] !== null) {
                 $ids[] = (int) $r['buyer_id'];
             }
+            if ($r['class_tsid'] === CopyTags::NOTE && ($a = GroundNotes::authorOf($r['tag'] ?? null)) > 0) {
+                $ids[] = $a;
+            }
         }
         $names = (new Characters($this->minn->db))->namesOf($ids);
         $me = $this->me();
@@ -531,7 +539,8 @@ final readonly class LedgerAuction
                 $row['r'] = (int) $r['r'];
             }
             if (isset($r['tag']) && ($tag = CopyTags::decode($r['tag'])) !== null && (int) $r['count'] === 1) {
-                $row['t'] = $tag;
+                // R63: a note's words go out with their writer's name, as on the ground.
+                $row['t'] = $r['class_tsid'] === CopyTags::NOTE ? GroundNotes::out($tag, $names) : $tag;
             }
             if ($r['status'] !== 'active') {
                 $row['ended'] = self::ms($r['ended_at']);
@@ -569,6 +578,16 @@ final readonly class LedgerAuction
         // The listing's own words go with it, to the buyer or back to the seller.
         if (isset($r['tag']) && ($tag = CopyTags::decode($r['tag'])) !== null && (int) $r['count'] === 1) {
             $out['item']['t'] = $tag;
+        }
+        return $out;
+    }
+
+    /** A delivery, a note's words with their writer's name (R63, GroundNotes::outOne). */
+    private function deliveryOf(array $r, int $me): ?array
+    {
+        $out = self::delivery($r, $me);
+        if ($out !== null && isset($out['item']['t']) && $out['item']['c'] === CopyTags::NOTE) {
+            $out['item']['t'] = GroundNotes::outOne($this->minn->db, $r['tag']);
         }
         return $out;
     }

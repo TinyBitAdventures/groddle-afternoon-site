@@ -326,6 +326,11 @@ final readonly class LedgerMail
             $waiting = $short === 'void' ? null : Ledger::fromSeams($this->minn)->waitingFor($me, $gave, 'send', $now);
             return $waiting ?? ($short === 'currants' ? self::refused('no_cash', self::TEXT_NO_CASH) + ['cost' => $cost] : self::refused('short', self::TEXT_SHORT));
         }
+        // R63: a note sent keeps its words and the writer the site finds (the sender, unless the named
+        // writer's very words reached them), as a note on the ground (GroundNotes).
+        if (($call['item']['c'] ?? '') === CopyTags::NOTE && isset($call['item']['t'])) {
+            $call['item']['t'] = GroundNotes::settledTag($db, $me, GroundNotes::claim(CopyTags::decode($call['item']['t'])));
+        }
         $quote = '';
         $quoteFrom = null;
         if ($call['reply'] !== null) {
@@ -661,6 +666,9 @@ final readonly class LedgerMail
             if ($r['quote_from'] !== null) {
                 $ids[] = (int) $r['quote_from'];
             }
+            if ((string) $r['class_tsid'] === CopyTags::NOTE && ($a = GroundNotes::authorOf($r['tag'] ?? null)) > 0) {
+                $ids[] = $a;
+            }
         }
         $names = (new Characters($this->minn->db))->namesOf($ids);
         $who = static fn (int $id): array => ['id' => $id, 'name' => $id === 0 ? self::SYSTEM_NAME : ($names[$id] ?? 'Someone')];
@@ -673,7 +681,8 @@ final readonly class LedgerMail
                 $item['r'] = (int) $r['r'];
             }
             if ($item !== null && $item['n'] === 1 && isset($r['tag']) && ($tag = CopyTags::decode($r['tag'])) !== null) {
-                $item['t'] = $tag;
+                // R63: a note's words go out with their writer's name, as on the ground.
+                $item['t'] = $item['c'] === CopyTags::NOTE ? GroundNotes::out($tag, $names) : $tag;
             }
             $letter = [
                 'id' => (string) $r['id'], 'box' => $box, 'from' => $who((int) $r['from_id']), 'to' => $who((int) $r['to_id']),

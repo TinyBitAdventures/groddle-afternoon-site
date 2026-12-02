@@ -36,6 +36,14 @@ namespace Groddle\Minn;
  *   - plop: a Piggy Plop's seeds {seed, n} (plop.js seed_class, seed_count):
  *     seed one of the crop seed classes (seeds), n a whole number from 1 to max
  *     (G605: a shared Plop's seeds, groddle-afternoon-server objects_pigs_plops.go).
+ *   - note: a Note's words as its giver sends them (R63) {title, body, author}:
+ *     title and body as LedgerGift::text cleans a gift note's (at most title
+ *     and body characters, a line break only in the body, the word filter),
+ *     author the writer the giver's game names (a whole number, 0: the giver).
+ *     A blank note is none. Who wrote it the site finds itself (GroundNotes::
+ *     settledTag: the giver, unless the named writer's very words reached
+ *     them), and a letter or an auction hands the words on with the writer's
+ *     name (GroundNotes::outOne), as a note on the ground.
  *
  * Words a class does not keep, words on a stack of more than one, or words
  * that come out empty are none (null): the copy goes without them. Only the
@@ -46,6 +54,12 @@ final class CopyTags
 {
     /** The most bytes one copy's stored words may take. */
     public const MAX = 2048;
+
+    /** A note's words may take more (150 and 1000 characters, escaped). */
+    public const NOTE_MAX = 8192;
+
+    /** The class whose copies carry a note's words. */
+    public const NOTE = 'note';
 
     /**
      * The checked words of one stack as stored JSON, or null for none.
@@ -64,7 +78,7 @@ final class CopyTags
             return null;
         }
         $json = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        return is_string($json) && strlen($json) <= self::MAX ? $json : null;
+        return is_string($json) && strlen($json) <= ($kind === 'note' ? self::NOTE_MAX : self::MAX) ? $json : null;
     }
 
     /** Stored words as they go back out on an item (null: none). */
@@ -152,6 +166,17 @@ final class CopyTags
                     'hubName' => is_string($value['hubName'] ?? null) ? self::phrase($value['hubName'], $len) : '',
                     'imbued' => ($value['imbued'] ?? null) === true,
                 ];
+            case 'note':
+                if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                    return null;
+                }
+                $title = LedgerGift::text($value['title'] ?? '', (int) ($rules['note']['title'] ?? 0), false);
+                $body = LedgerGift::text($value['body'] ?? '', (int) ($rules['note']['body'] ?? 0), true);
+                if ($title === '' && $body === '') {
+                    return null;
+                }
+                $author = $value['author'] ?? 0;
+                return ['title' => $title, 'body' => $body, 'author' => is_int($author) && $author > 0 && $author < 1000000000000000 ? $author : 0];
         }
         return null;
     }
