@@ -95,6 +95,10 @@ final readonly class BoxSellers
     public static function find(Db $db, int $me, string $class, int $page = 1, int $per = self::PER): array
     {
         $page = max(1, min(self::PAGE_MAX, $page));
+        // A class that may not trade is no box's to sell (LedgerBoxes::buy refuses it; G1353): no sellers.
+        if (!Economy::shared()->tradeable($class)) {
+            return ['class' => $class, 'page' => $page, 'per' => $per, 'total' => 0, 'more' => false, 'sellers' => []];
+        }
         $boxes = $db->table(LedgerBoxes::TABLE);
         $players = $db->table(Characters::TABLE);
         $logins = $db->table(Logins::TABLE);

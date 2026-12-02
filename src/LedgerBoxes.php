@@ -542,14 +542,20 @@ final readonly class LedgerBoxes
 
     /**
      * What a visitor sees for sale in the owner's house: each selling box on
-     * the ground floor with something left (getStoreInfo 1043-1061).
+     * the ground floor with something left (getStoreInfo 1043-1061). A box
+     * holding a class that may not trade is left out (G1353): buy refuses it,
+     * and the item stays in the box (Austin 2026-12-01).
      *
      * @return list<array{uid: int, class: string, price: int, stock: int}>
      */
     public static function shown(Db $db, int $owner, ?object $state): array
     {
         $out = [];
+        $economy = Economy::shared();
         foreach ($db->rows('SELECT uid, class_tsid, price FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? AND selling = 1 AND price > 0 ORDER BY uid LIMIT ' . self::BOXES_MAX, [$owner]) as $r) {
+            if (!$economy->tradeable((string) $r['class_tsid'])) {
+                continue;
+            }
             $stock = self::stockOf($db, $owner, $state, (int) $r['uid'], (string) $r['class_tsid']);
             if ($stock > 0) {
                 $out[] = ['uid' => (int) $r['uid'], 'class' => (string) $r['class_tsid'], 'price' => (int) $r['price'], 'stock' => $stock];
