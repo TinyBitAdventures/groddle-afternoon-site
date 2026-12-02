@@ -253,6 +253,43 @@ final readonly class Snaps
         return Response::json(['snap' => $snap]);
     }
 
+    /**
+     * A Snap Frame's picture (#897, Austin's call; the game's js/snap-frame.js, ours: Glitch's frame
+     * only ever showed a test photo, items/furniture_snap_frame.js getExtraConfig 382-407). `owner` is
+     * the house's owner (0: the caller's own house), `id` the Snap its frame keeps. Public Snaps only:
+     * {snap: {id, url, small, caption}} while the Snap is the owner's and public and the caller may see
+     * it (framable), else {snap: null}, so a Snap made private or deleted after it was framed shows an
+     * empty frame, to its owner too.
+     */
+    #[Route(Method::Get, '/groddle/v1/snaps/framed/{owner:\d+}/{id:\d+}', policy: new Policy(Access::SignedIn))]
+    public function framed(Request $request, string $owner, string $id): Response
+    {
+        $me = $this->character()['id'];
+        $who = (int) $owner > 0 ? (int) $owner : $me;
+        $db = $this->minn->db;
+        $row = self::find($db, $who, (int) $id);
+        if ($row === null || !self::framable($db, $me, $row)) {
+            return Response::json(['snap' => null]);
+        }
+        $snap = self::shape($row, Profiles::slugs($db)[$who] ?? null);
+        return Response::json(['snap' => ['id' => $snap['id'], 'url' => $snap['url'], 'small' => $snap['small'], 'caption' => $snap['caption']]]);
+    }
+
+    /**
+     * Whether a Snap may show in a Snap Frame for `reader` (#897): it is public, and the reader is its
+     * owner or may see it as any public Snap (viewable: a listed owner, no block either way). A
+     * private Snap is never framed, for its owner either.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function framable(\Minn\Db $db, int $reader, array $row): bool
+    {
+        if ((int) ($row['public'] ?? 0) !== 1) {
+            return false;
+        }
+        return ($reader > 0 && $reader === (int) $row['user_id']) || self::viewable($db, $reader, $row);
+    }
+
     /** Your album: the Snaps, newest first, the limits, and your profile's address (null without one). */
     private function album(int $me): array
     {
