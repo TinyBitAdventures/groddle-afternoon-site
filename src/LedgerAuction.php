@@ -33,6 +33,11 @@ use Minn\RestError;
  *   POST groddle/v1/auctions/{id}/buy        200 {"status":"bought","auction":Listing,"receipt":Receipt,"delivery":Delivery} | 409 refused
  *   POST groddle/v1/auctions/{id}/cancel     200 {"status":"cancelled","auction":Listing,"delivery":Delivery} | 409 refused
  *   POST groddle/v1/auctions/{id}/collect    200 {"status":"collected"|"done","receipt":Receipt|null,"delivery":Delivery} | 409 refused ("early")
+ *   POST groddle/v1/auctions/{id}/report     {"why":"…"}  201 {"status":"reported","ticket":id} | 200 {"status":"already"} | 404 groddle_auction_no_note
+ *        (notes2, Austin 2026-12-02) a player's report of a written note listed here: anyone browsing
+ *        sees its words and writer (R63), so a note somebody else wrote can go to the administrators,
+ *        as one on the ground does (GroundNotes::report): a ticket with the words, the writer and the
+ *        listing, never an IM; once a login a listing (groddle_board_reports, note id "auction-<id>").
  *
  *   Receipt: {"op":"auc-<id>-l|b|p|d","gave":{"items":[{c,n}],"currants"},"got":{…}}, the move a save applies once
  *   (the trade slice's applied list, features/trade-feature.js ledgerReceipt), as a settled trade with
@@ -390,6 +395,69 @@ final readonly class LedgerAuction
             return ['status' => 'collected', 'receipt' => $this->receipt($op), 'delivery' => $this->deliveryOf($row, $me)];
         });
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** Ours (inventions: auction-note-report): a written note listed here, reported to the administrators. */
+    #[Route(Method::Post, '/groddle/v1/auctions/{id:[0-9a-f]+}/report', policy: new Policy(Access::SignedIn))]
+    public function report(Request $request, string $id): Response
+    {
+        self::mustBeId($id);
+        $user = $this->minn->user();
+        if ($user === null) {
+            throw new RestError('groddle_feedback_signed_out', 'Sign in to send us feedback.', 401);
+        }
+        $db = $this->minn->db;
+        $row = $db->row('SELECT id, seller_id, class_tsid, count, cost, tag, status, expires_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$id]);
+        if ($row === null || $row['class_tsid'] !== CopyTags::NOTE || (int) $row['count'] !== 1 || $row['status'] !== 'active' || strtotime((string) $row['expires_at'] . ' UTC') <= time()
+            || GroundNotes::outOne($db, $row['tag'] ?? null) === null) {
+            throw new RestError('groddle_auction_no_note', 'That note is no longer listed.', 404);
+        }
+        $noteId = self::reportId($id);
+        $reports = $db->table(LedgerBoard::REPORTS);
+        // Once a login a listing (Logins): another character of the same login has already reported it.
+        if ($db->value("SELECT 1 FROM {$reports} WHERE note_id = ? AND reporter_id IN (?) LIMIT 1", [$noteId, (new Logins($db))->siblings($user->id)]) !== null) {
+            return Response::json(['status' => 'already']);
+        }
+        $store = new TicketStore($db);
+        $now = time();
+        if ($store->openedSince($user->id, BugReports::WINDOW, $now) >= BugReports::PER_WINDOW || $store->openedSince($user->id, 86400, $now) >= BugReports::PER_DAY) {
+            throw new RestError('groddle_feedback_slow', 'Thanks! You have sent a few reports just now. Try again in a little while.', 429);
+        }
+        $body = $request->json();
+        $why = BugReports::clean(is_string($body['why'] ?? null) ? $body['why'] : '', GroundNotes::WHY_MAX, true);
+        $seller = (int) $row['seller_id'];
+        $note = GroundNotes::outOne($db, $row['tag']);
+        $names = (new Characters($db))->namesOf([$seller]);
+        $message = self::reportMessage($id, $note, $names[$seller] ?? 'Someone', $seller, (int) $row['cost'], $why);
+        $ticket = $store->open($user->id, $message, BugReports::context(['page' => "auction-note:{$id}"]), $now);
+        if ($ticket <= 0) {
+            throw new RestError('groddle_feedback_failed', 'That didn\'t send. Try again in a moment.', 500);
+        }
+        $db->execute("INSERT IGNORE INTO {$reports} (note_id, reporter_id, ticket_id, created_at) VALUES (?, ?, ?, ?)", [$noteId, $user->id, $ticket, gmdate('Y-m-d H:i:s', $now)]);
+        return Response::json(['status' => 'reported', 'ticket' => $ticket], 201);
+    }
+
+    /** A listing's id among the reported notes (groddle_board_reports note_id). */
+    public static function reportId(string $id): string
+    {
+        return 'auction-' . $id;
+    }
+
+    /**
+     * PURE: a report's first message (its first line is the ticket's subject): the note's words, who wrote
+     * it, who listed it and for how much, and why (the reporter's own, when given). Never an IM.
+     *
+     * @param array{title: string, body: string, author: ?array{id: int, name: string}, remake?: bool} $note
+     */
+    public static function reportMessage(string $id, array $note, string $seller, int $sellerId, int $cost, string $why): string
+    {
+        $by = ($note['remake'] ?? false) === true ? 'the remake' : (($note['author']['name'] ?? '') !== '' ? $note['author']['name'] . ' (#' . $note['author']['id'] . ')' : 'nobody (a blank note)');
+        $lines = ['Reporting a note listed at the Auction House', '', 'Title: ' . ($note['title'] === '' ? '(none)' : $note['title']), "Written by: {$by}", "Listed by: {$seller} (#{$sellerId}) for {$cost} currants", '',
+            $note['body'] === '' ? '(The note is blank.)' : $note['body'], ''];
+        $lines[] = $why === '' ? 'Why: (no reason given)' : "Why: {$why}";
+        $lines[] = "Listing: {$id}";
+        $lines[] = 'The listing ends when it sells, its seller cancels it, or after 72 hours.';
+        return mb_substr(implode("\n", $lines), 0, BugReports::MAX_MESSAGE);
     }
 
     // —— The ledger ——
