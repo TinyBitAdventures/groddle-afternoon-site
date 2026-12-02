@@ -57,6 +57,19 @@ use Minn\RestError;
  * meta groddle_cone_of_silence: "chat", "help" or "chat,help", set by the
  * site's people (wp user meta update <id> groddle_cone_of_silence chat).
  *
+ * The chats a character keeps open (Austin 2026-12-02, #910 and idea I334):
+ * the channels opened, the chats muted and the group chats closed, kept per
+ * character in user meta groddle_chats (CHATS_META) and carried in every
+ * answer about the caller as `chats` (null until the game first stores one),
+ * so a phone and a computer show the same chats. PUT groddle/v1/groups/chats
+ * stores them. A group's chat opens by itself for its members unless they
+ * closed it. Ours: Glitch's client kept its open chat panes itself.
+ *
+ * An invitation is told to the realtime server (RealtimeCall group_invite,
+ * groddle-afternoon-server group_invite.go), which tells the invitee's game
+ * at once, as Glitch told the invitee (group.js:1203-1235 invite,
+ * invitee.groups_invited and its groups_invite callback).
+ *
  * REST rules: signed in, the cookie with its nonce; the user is the caller,
  * never read from the request.
  */
@@ -98,6 +111,15 @@ final readonly class Groups
 
     public const SILENCE_META = 'groddle_cone_of_silence';
 
+    /** The chats a character keeps open (chats()): user meta, JSON. */
+    public const CHATS_META = 'groddle_chats';
+
+    /** The game-wide channels a character may keep open (the game's js/groups.js CHANNELS). */
+    public const CHANNELS = ['global', 'help', 'trade', 'greeters'];
+
+    /** The most chats muted, and group chats closed, kept. */
+    public const CHATS_MAX = 64;
+
     public function __construct(private Seams $minn)
     {
     }
@@ -107,6 +129,25 @@ final readonly class Groups
     public function mine(Request $request): Response
     {
         return Response::json($this->answer());
+    }
+
+    /**
+     * Stores the chats the caller keeps open: {channels: ["global", ...], muted: ["help", "group:12", ...],
+     * closed: [12, ...]} (each list checked: known channels, chat names, group ids; at most CHATS_MAX).
+     * Answers {chats} as stored.
+     */
+    #[Route(Method::Put, '/groddle/v1/groups/chats', policy: new Policy(Access::SignedIn))]
+    public function keepChats(Request $request): Response
+    {
+        $body = $request->json();
+        foreach (['channels', 'muted', 'closed'] as $k) {
+            if (array_key_exists($k, $body) && !is_array($body[$k])) {
+                throw new RestError('groddle_chats_invalid', 'Say which chats as lists.', 400);
+            }
+        }
+        $chats = self::chatsShape($body);
+        (new Users($this->minn->db))->setMeta($this->me(), self::CHATS_META, (string) json_encode($chats));
+        return Response::json(['chats' => $chats])->withHeader('Cache-Control', 'private, no-store');
     }
 
     /** Public groups by name (or the biggest, with no words), for Find a group. */
@@ -322,6 +363,9 @@ final readonly class Groups
         }
         $db = $this->minn->db;
         $db->execute('INSERT IGNORE INTO ' . $db->table(self::INVITES) . ' (group_id, user_id, invited_by, invited_at) VALUES (?, ?, ?, ?)', [$gid, $who, $me, gmdate('Y-m-d H:i:s')]);
+        // The invitee's game hears it now (group_invite.go); the invitation is kept whether or not the server answers.
+        $by = (new Characters($db))->namesOf([$me])[$me] ?? self::UNNAMED_PLAYER;
+        (new RealtimeCall($this->minn))->post('group_invite', ['player' => $who, 'group' => $gid, 'name' => (string) $group['name'], 'by' => $by]);
         return Response::json($this->answer() + ['invited' => $who, 'group' => $gid], 201);
     }
 
@@ -526,6 +570,7 @@ final readonly class Groups
             $out['invites'][] = self::card($r, $halls) + ['invitedBy' => ['id' => $by, 'name' => $names[$by] ?? self::UNNAMED_PLAYER], 'invitedAt' => SaveShape::time((string) $r['invited_at'])];
         }
         $out['count'] = count($out['groups']);
+        $out['chats'] = $this->chats($me);
         $out['channels'] = $this->channels($me);
         $out['watch'] = $this->watch(array_map(static fn (array $g): int => $g['id'], $out['groups']), $out['channels']);
         return $out;
@@ -579,6 +624,47 @@ final readonly class Groups
         $meta = (string) ((new Users($this->minn->db))->meta($me, self::SILENCE_META) ?? '');
         $words = array_map('trim', explode(',', strtolower($meta)));
         return array_values(array_filter(['chat', 'help'], static fn (string $cone): bool => in_array($cone, $words, true)));
+    }
+
+    /**
+     * The chats a character keeps open (keepChats), or null when the game has stored none yet (it then
+     * sends the list this browser kept, once).
+     *
+     * @return array{channels: list<string>, muted: list<string>, closed: list<int>}|null
+     */
+    public function chats(int $me): ?array
+    {
+        $raw = (new Users($this->minn->db))->meta($me, self::CHATS_META);
+        if (!is_string($raw) || $raw === '') {
+            return null;
+        }
+        $data = Json::decode($raw, or: null);
+        return is_array($data) ? self::chatsShape($data) : null;
+    }
+
+    /**
+     * A chats list checked: channels from CHANNELS, muted chat names (a channel or group:<id>), closed group
+     * ids; each once, at most CHATS_MAX.
+     *
+     * @return array{channels: list<string>, muted: list<string>, closed: list<int>}
+     */
+    public static function chatsShape(array $data): array
+    {
+        $list = static fn (string $k): array => is_array($data[$k] ?? null) ? array_values($data[$k]) : [];
+        $channels = array_values(array_intersect(self::CHANNELS, array_filter($list('channels'), 'is_string')));
+        $muted = [];
+        foreach ($list('muted') as $ch) {
+            if (is_string($ch) && (in_array($ch, self::CHANNELS, true) || preg_match('/^group:[1-9]\d{0,18}$/', $ch) === 1) && !in_array($ch, $muted, true)) {
+                $muted[] = $ch;
+            }
+        }
+        $closed = [];
+        foreach ($list('closed') as $id) {
+            if ((is_int($id) || (is_string($id) && preg_match('/^[1-9]\d{0,18}$/', $id) === 1)) && (int) $id > 0 && !in_array((int) $id, $closed, true)) {
+                $closed[] = (int) $id;
+            }
+        }
+        return ['channels' => $channels, 'muted' => array_slice($muted, 0, self::CHATS_MAX), 'closed' => array_slice($closed, 0, self::CHATS_MAX)];
     }
 
     private function watch(array $ids, array $channels): ?array
