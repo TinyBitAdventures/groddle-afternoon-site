@@ -24,7 +24,12 @@ use Minn\RestError;
  *   POST groddle/v1/ledger/trade/void  {"trade":"…","ids":[7,8]}
  *        200 {"status":"void"} | {"status":"settled","ids":[7,8],"gave":[Goods,Goods]}
  *
- * Goods are the realtime server's ({"items":[{"c","n","r"?}],"currants"}).
+ * Goods are the realtime server's ({"items":[{"c","n","r"?,"t"?}],"currants"}).
+ * A note's "t" comes as its giver's claim {title, body, author, remake?}; the
+ * site finds who wrote it from its own records (NoteTrail, notes2: the giver,
+ * unless the named writer's very words reached them) before the trade is
+ * recorded, and a settled answer carries "gave" with each note's words and
+ * its writer's name {title, body, author: {id, name} | null}, for both games.
  * Both are idempotent per trade id: a trade is settled or void exactly once
  * (trade.go settles, and voids when it cannot tell). A missing or bad
  * signature is 401 and says nothing more.
@@ -71,8 +76,21 @@ final readonly class LedgerService
             throw new RestError('groddle_ledger_invalid', 'Not a trade.', 400);
         }
         $ledger = Ledger::fromSeams($this->minn);
-        $out = Ledger::atomically($this->minn->db, fn () => $ledger->settle($trade, [$ids[0], $ids[1]], [$gave[0], $gave[1]], time()));
+        $db = $this->minn->db;
+        $out = Ledger::atomically($db, function () use ($db, $ledger, $trade, $ids, $gave): array {
+            // notes2: each note's writer, found for its giver from the site's records (NoteTrail).
+            $gave = NoteTrail::settleGoods($db, [$ids[0], $ids[1]], [$gave[0], $gave[1]]);
+            $out = $ledger->settle($trade, [$ids[0], $ids[1]], $gave, time());
+            return $out['status'] === 'settled' ? $out + ['gave' => self::settledGoods($db, $trade)] : $out;
+        });
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** A settled trade's goods as recorded, each note's words with its writer's name (NoteTrail::goodsOut). */
+    private static function settledGoods(\Minn\Db $db, string $trade): array
+    {
+        $row = $db->row('SELECT a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . ' WHERE trade_id = ?', [$trade]);
+        return $row === null ? [] : NoteTrail::goodsOut($db, [(string) $row['a_gave'], (string) $row['b_gave']]);
     }
 
     #[Route(Method::Post, self::VOID, policy: new Policy(Access::Public))]
@@ -86,7 +104,11 @@ final readonly class LedgerService
         }
         $ids = is_array($body['ids'] ?? null) ? array_values(array_filter($body['ids'], 'is_int')) : [];
         $ledger = Ledger::fromSeams($this->minn);
-        return Response::json(Ledger::atomically($this->minn->db, fn () => $ledger->void($trade, count($ids) === 2 ? [$ids[0], $ids[1]] : [0, 0], time())));
+        $out = Ledger::atomically($this->minn->db, fn () => $ledger->void($trade, count($ids) === 2 ? [$ids[0], $ids[1]] : [0, 0], time()));
+        if (($out['status'] ?? '') === 'settled' && is_array($out['gave'] ?? null)) {
+            $out['gave'] = NoteTrail::goodsOut($this->minn->db, array_map(static fn (mixed $g): mixed => is_object($g) ? json_decode((string) json_encode($g), true) : $g, $out['gave']));
+        }
+        return Response::json($out);
     }
 
     #[Route(Method::Post, self::PROJECT, policy: new Policy(Access::Public))]

@@ -24,8 +24,15 @@ use Minn\RestError;
  * who is there. Anything of value moves through the ledger (Ledger, G335):
  *
  *   POST groddle/v1/ledger/gift  (the realtime server, signed: ServiceCall)
- *        {"op":"gift-<16 hex>","from":7,"to":9,"gave":Goods,"box":false,"ref":"…","note":{"title","body"}|null}
- *        200 {"status":"settled","level":4} | 409 {"status":"refused","why":"blocked|blocking|type|short|bad","text":"…"}
+ *        {"op":"gift-<16 hex>","from":7,"to":9,"gave":Goods,"box":false,"ref":"…","note":{"title","body","author"?,"remake"?}|null}
+ *        200 {"status":"settled","level":4,"note"?:{"title","body","author":{"id","name"}|null,"remake"?}} | 409 {"status":"refused","why":"blocked|blocking|type|short|bad","text":"…"}
+ *
+ *   A note's "author" is the writer the giver's game names (0 or none: the
+ *   giver); who wrote it the site finds itself (notes2, NoteTrail: the giver,
+ *   unless the named writer's very words reached them), keeps it with the gift
+ *   (note_author) and answers it with the writer's name, so a note Ada wrote
+ *   reads "Ada" in the hands of whoever Bo gives it to, as Glitch's note kept
+ *   its last_editor (items/note.js 228-260).
  *
  *   A give is a settled trade (groddle_trades: a the giver, who gave the
  *   goods; b the receiver, who gave nothing), made by Ledger::settle, so the
@@ -148,7 +155,10 @@ final readonly class LedgerGift
             if ($box || $items[0]['c'] !== self::NOTE || $items[0]['n'] !== 1) {
                 return null;
             }
-            $note = ['title' => self::text($body['note']['title'] ?? '', self::NOTE_TITLE, false), 'body' => self::text($body['note']['body'] ?? '', self::NOTE_BODY, true)];
+            $author = $body['note']['author'] ?? 0;
+            // notes2: the writer the giver's game names (a claim, checked in settle) and the server's word on the remake's own words.
+            $note = ['title' => self::text($body['note']['title'] ?? '', self::NOTE_TITLE, false), 'body' => self::text($body['note']['body'] ?? '', self::NOTE_BODY, true),
+                'author' => is_int($author) && $author > 0 && $author !== $from ? $author : 0, 'remake' => ($body['note']['remake'] ?? false) === true];
         }
         $ref = $body['ref'] ?? '';
         $ref = is_string($ref) && preg_match('/^[A-Za-z0-9_-]{1,40}$/', $ref) === 1 ? $ref : '';
@@ -162,12 +172,13 @@ final readonly class LedgerGift
         $gifts = $db->table(self::TABLE);
         $trades = $db->table(Ledger::TRADES);
         $level = fn (): int => self::level(Neighbours::state($db, $gift['to']));
+        $answer = fn (): array => ['status' => 'settled', 'level' => $level()] + self::noteAnswer($db, $gift['op']);
         if ($db->value("SELECT 1 FROM {$gifts} WHERE id = ?", [$gift['op']]) !== null) {
-            return ['status' => 'settled', 'level' => $level()];
+            return $answer();
         }
         $held = $db->row("SELECT status FROM {$trades} WHERE trade_id = ? FOR UPDATE", [$gift['op']]);
         if ($held !== null) {
-            return $held['status'] === 'settled' ? ['status' => 'settled', 'level' => $level()] : ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT];
+            return $held['status'] === 'settled' ? $answer() : ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT];
         }
         $ledger = Ledger::fromSeams($this->minn);
         $refuse = function (string $why, string $text) use ($ledger, $gift, $now): array {
@@ -186,18 +197,55 @@ final readonly class LedgerGift
                 return $refuse('type', self::TEXT_TYPE);
             }
         }
+        // notes2: who wrote the note, from the site's own records (NoteTrail), before the give is recorded.
+        $author = null;
+        if ($gift['note'] !== null) {
+            $claim = $gift['note'] + ['author' => 0, 'remake' => false];
+            $reached = $claim['author'] > 0 && LedgerBoard::reachedBy($db, $gift['from'], $claim['author'], $claim['title'], $claim['body']);
+            $author = GroundNotes::writer($gift['from'], $claim, $reached);
+        }
         $goods = ['items' => $gift['items'], 'currants' => 0];
         $out = $ledger->settle($gift['op'], [$gift['from'], $gift['to']], [$goods, ['items' => [], 'currants' => 0]], $now, 'give');
         if ($out['status'] !== 'settled') {
             // #691: past today's limit, not yet in the ledger (Ledger::waitingFor).
             return $out['waiting'] ?? ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT];
         }
-        $db->execute("INSERT INTO {$gifts} (id, from_id, to_id, goods, box, ref, note_title, note_body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        $db->execute("INSERT INTO {$gifts} (id, from_id, to_id, goods, box, ref, note_title, note_body, note_author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             $gift['op'], $gift['from'], $gift['to'], (string) json_encode($gift['items'], JSON_UNESCAPED_SLASHES), $gift['box'] ? 1 : 0, $gift['ref'],
-            $gift['note']['title'] ?? null, $gift['note']['body'] ?? null, gmdate('Y-m-d H:i:s', $now),
+            $gift['note']['title'] ?? null, $gift['note']['body'] ?? null, $author, gmdate('Y-m-d H:i:s', $now),
         ]);
-        $ledger->log($gift['from'], 'gift', ['gift' => $gift['op'], 'to' => $gift['to'], 'box' => $gift['box'], 'note' => $gift['note'] !== null], $now);
-        return ['status' => 'settled', 'level' => $level()];
+        $ledger->log($gift['from'], 'gift', ['gift' => $gift['op'], 'to' => $gift['to'], 'box' => $gift['box'], 'note' => $gift['note'] !== null] + ($author === null ? [] : ['author' => $author]), $now);
+        return $answer();
+    }
+
+    /** notes2: a settled give's note as both games get it, its writer named ([] when it gave no note). */
+    private static function noteAnswer(Db $db, string $op): array
+    {
+        $r = $db->row('SELECT from_id, note_title, note_body, note_author FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$op]);
+        if ($r === null || ($r['note_title'] === null && $r['note_body'] === null)) {
+            return [];
+        }
+        $author = self::noteAuthor($r);
+        $names = $author > 0 ? (new Characters($db))->namesOf([$author]) : [];
+        return ['note' => self::noteOut($r, $names)];
+    }
+
+    /** The writer a gift row names: note_author (0: nobody), or the giver on a gift from before it was kept. */
+    public static function noteAuthor(array $r): int
+    {
+        return $r['note_author'] === null ? (int) $r['from_id'] : (int) $r['note_author'];
+    }
+
+    /**
+     * PURE: a gift row's note as it goes out, its writer with their name (GroundNotes::out's shape).
+     *
+     * @param array<int, string> $names
+     * @return array{title: string, body: string, author: ?array{id: int, name: string}}
+     */
+    public static function noteOut(array $r, array $names): array
+    {
+        $author = self::noteAuthor($r);
+        return ['title' => (string) $r['note_title'], 'body' => (string) $r['note_body'], 'author' => $author > 0 ? ['id' => $author, 'name' => $names[$author] ?? 'Someone'] : null];
     }
 
     // —— The player ——
@@ -209,14 +257,15 @@ final readonly class LedgerGift
         $db = $this->minn->db;
         $me = $this->minn->reader->userId;
         $since = gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR);
-        $rows = $db->rows('SELECT g.id, g.from_id, g.to_id, g.goods, g.box, g.ref, g.note_title, g.note_body, g.created_at FROM ' . $db->table(self::TABLE) . ' g JOIN ' . $db->table(Ledger::TRADES) . " t ON t.trade_id = g.id
+        $rows = $db->rows('SELECT g.id, g.from_id, g.to_id, g.goods, g.box, g.ref, g.note_title, g.note_body, g.note_author, g.created_at FROM ' . $db->table(self::TABLE) . ' g JOIN ' . $db->table(Ledger::TRADES) . " t ON t.trade_id = g.id
             WHERE t.status = 'settled' AND g.created_at >= ? AND ((t.a_id = ? AND t.a_applied_at IS NULL) OR (t.b_id = ? AND t.b_applied_at IS NULL))
             ORDER BY g.created_at, g.id LIMIT 40", [$since, $me, $me]);
         $other = array_map(static fn (array $r): int => (int) $r['from_id'] === $me ? (int) $r['to_id'] : (int) $r['from_id'], $rows);
-        $names = (new Characters($db))->namesOf($other);
+        $writers = array_map(static fn (array $r): int => $r['note_title'] === null && $r['note_body'] === null ? 0 : self::noteAuthor($r), $rows);
+        $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter([...$other, ...$writers]))));
         $out = [];
         foreach ($rows as $i => $r) {
-            $g = self::row($r);
+            $g = self::row($r, $names);
             $with = $other[$i];
             $entry = ['op' => $g['op'], 'side' => $g['from'] === $me ? 'gave' : 'got', 'with' => ['id' => $with, 'name' => $names[$with] ?? 'Someone'], 'items' => $g['items'], 'box' => $g['box'], 'note' => $g['note'], 'at' => $g['at']];
             if ($entry['side'] === 'gave' && $g['ref'] !== '') {
@@ -241,12 +290,12 @@ final readonly class LedgerGift
      */
     public static function catchUp(Db $db, array $entries, int $user, array $p): array
     {
-        $r = $db->row('SELECT id, from_id, to_id, goods, box, ref, note_title, note_body, created_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$p['trade']]);
+        $r = $db->row('SELECT id, from_id, to_id, goods, box, ref, note_title, note_body, note_author, created_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$p['trade']]);
         if ($r === null) {
             return LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
         }
-        $g = self::row($r);
-        $names = (new Characters($db))->namesOf([$g['from']]);
+        $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter([(int) $r['from_id'], self::noteAuthor($r)]))));
+        $g = self::row($r, $names);
         $g['fromName'] = $names[$g['from']] ?? 'Someone';
         return self::apply($entries, $g['from'] === $user ? 'gave' : 'got', $g);
     }
@@ -348,7 +397,16 @@ final readonly class LedgerGift
                 }
                 $put(self::NOTE, -1);
             } else {
-                $carried[] = (object) ['id' => 'n' . $next, 'title' => $note['title'], 'body' => $note['body'], 'lastEditor' => 'player:' . $g['from'], 'lastEdited' => intdiv($g['at'], 1000), 'history' => []];
+                // notes2: the writer the site found (the receiver's own note back is theirs; nobody's has none).
+                $author = array_key_exists('author', $note) ? (int) ($note['author']['id'] ?? 0) : $g['from'];
+                $row = ['id' => 'n' . $next, 'title' => $note['title'], 'body' => $note['body']];
+                if ($author > 0) {
+                    $row['lastEditor'] = $author === $g['to'] ? 'player' : 'player:' . $author;
+                    if ($author !== $g['to'] && is_string($note['author']['name'] ?? null)) {
+                        $row['authorName'] = $note['author']['name'];
+                    }
+                }
+                $carried[] = (object) ($row + ['lastEdited' => intdiv($g['at'], 1000), 'history' => []]);
                 $slice->nextNoteId = $next + 1;
                 $put(self::NOTE, 1);
             }
@@ -361,8 +419,12 @@ final readonly class LedgerGift
 
     // —— Helpers ——
 
-    /** A gift row as the apply and the list read it. */
-    private static function row(array $r): array
+    /**
+     * A gift row as the apply and the list read it; a note with its writer named (noteOut).
+     *
+     * @param array<int, string> $names
+     */
+    private static function row(array $r, array $names = []): array
     {
         $items = [];
         foreach (json_decode((string) $r['goods'], true) ?: [] as $it) {
@@ -377,7 +439,7 @@ final readonly class LedgerGift
                 $items[] = $row;
             }
         }
-        $note = $r['note_title'] === null && $r['note_body'] === null ? null : ['title' => (string) $r['note_title'], 'body' => (string) $r['note_body']];
+        $note = $r['note_title'] === null && $r['note_body'] === null ? null : self::noteOut($r + ['note_author' => null], $names);
         return [
             'op' => (string) $r['id'], 'from' => (int) $r['from_id'], 'to' => (int) $r['to_id'], 'items' => $items, 'box' => (int) $r['box'] === 1,
             'ref' => (string) $r['ref'], 'note' => $note, 'at' => (int) (strtotime((string) $r['created_at'] . ' UTC') * 1000),

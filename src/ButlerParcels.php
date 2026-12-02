@@ -71,6 +71,11 @@ use Minn\RestError;
  * on the item, so a named Cubimal arrives named and a worn tool worn (the
  * source's Butler moved the itemstack itself, bag_butler.js leave_package).
  * A parcel without them goes as before.
+ *
+ * A written note (notes2) keeps its words and the writer the site finds from
+ * its own records (GroundNotes::settledTag, NoteTrail: the visitor, unless the
+ * named writer's very words reached them), and goes to the owner with the
+ * writer's name (GroundNotes::outOne), as a note on the ground.
  */
 final readonly class ButlerParcels
 {
@@ -130,7 +135,14 @@ final readonly class ButlerParcels
         if ($gave['items'] === [] && $text === '') {
             throw new RestError('groddle_ledger_invalid', self::TEXT_EMPTY, 400);
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->take($op, $from, $to, $gave, $text, time(), $box, $copy));
+        $db = $this->minn->db;
+        $out = Ledger::atomically($db, function () use ($db, $op, $from, $to, $gave, $text, $box, $copy): array {
+            // notes2: a note's writer, found from the site's records, never the visitor's word.
+            if ($copy['tag'] !== null && array_keys($gave['items']) === [CopyTags::NOTE]) {
+                $copy['tag'] = GroundNotes::settledTag($db, $from, GroundNotes::claim(CopyTags::decode($copy['tag'])));
+            }
+            return $this->take($op, $from, $to, $gave, $text, time(), $box, $copy);
+        });
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -289,7 +301,7 @@ final readonly class ButlerParcels
             $out[] = [
                 'id' => (string) $r['id'],
                 'from' => ['id' => $from, 'name' => $names[$from] ?? 'Someone'],
-                'item' => $class === '' ? null : self::rowItem($r),
+                'item' => $class === '' ? null : self::noteOut($db, self::rowItem($r), $r),
                 'text' => (string) $r['message'],
                 'at' => (int) $r['at_ms'],
             ];
@@ -314,7 +326,7 @@ final readonly class ButlerParcels
                 return null;
             }
             $class = (string) $row['class_tsid'];
-            $item = $class === '' ? null : self::rowItem($row);
+            $item = $class === '' ? null : self::noteOut($db, self::rowItem($row), $row);
             $credit = $class === '' ? null : $id . '-in';
             if ($row['taken_at'] !== null) {
                 return ['status' => 'done', 'id' => $id, 'credit' => $credit, 'item' => $item];
@@ -401,6 +413,20 @@ final readonly class ButlerParcels
             $out['t'] = $t;
         }
         return $out;
+    }
+
+    /** notes2: a note's words with their writer's name (GroundNotes::outOne), as a note on the ground. */
+    private static function noteOut(\Minn\Db $db, array $item, array $row): array
+    {
+        if ($item['c'] === CopyTags::NOTE && isset($item['t'])) {
+            $t = GroundNotes::outOne($db, $row['tag'] ?? null);
+            if ($t === null) {
+                unset($item['t']);
+            } else {
+                $item['t'] = $t;
+            }
+        }
+        return $item;
     }
 
     /** A parcel row's item (itemOf); rows from before G974 have no r or tag. */

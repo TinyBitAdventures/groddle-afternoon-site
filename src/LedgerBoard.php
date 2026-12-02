@@ -254,7 +254,8 @@ final readonly class LedgerBoard
 
     /**
      * Whether $writer's very words reached $poster unchanged: a take of their note off a board, a pickup
-     * of their note off the ground (#891, GroundNotes), or their gift.
+     * of their note off the ground (#891, GroundNotes), or any other hand the site recorded with the
+     * writer it found (notes2, NoteTrail: a gift, a trade, a letter, an auction, a Butler parcel).
      */
     public static function reachedBy(Db $db, int $poster, int $writer, string $title, string $body): bool
     {
@@ -265,7 +266,7 @@ final readonly class LedgerBoard
         if ($took !== null) {
             return true;
         }
-        return $db->value('SELECT 1 FROM ' . $db->table(LedgerGift::TABLE) . ' WHERE to_id = ? AND from_id = ? AND note_title = ? AND note_body = ? LIMIT 1', [$poster, $writer, $title, $body]) !== null;
+        return NoteTrail::handedOn($db, $poster, $writer, $title, $body);
     }
 
     /** @return array{status: string, op?: string, note?: array, why?: string, by?: int} */

@@ -305,6 +305,7 @@
       "ref varchar(40) NOT NULL DEFAULT ''",
       "note_title varchar(200) NULL DEFAULT NULL",
       "note_body text NULL",
+      "note_author bigint(20) unsigned NULL DEFAULT NULL",
       "created_at datetime NOT NULL",
       "PRIMARY KEY  (id)",
       "KEY from_id (from_id)",

@@ -33,7 +33,8 @@ use Minn\RestError;
  *
  * The writer (note.js last_editor): nobody on a blank note (onCreate) or the remake's own words; else
  * the dropper, unless the server says the game names another player and that player's very words reached
- * the dropper unchanged (a pickup off the ground, a take off a board, or a gift: reached), as a board pin
+ * the dropper unchanged (a pickup off the ground, a take off a board, or any hand the site recorded with
+ * the writer it found: a gift, a trade, a letter, an auction, a Butler parcel; NoteTrail), as a board pin
  * finds it (LedgerBoard::writer).
  *
  *   POST groddle/v1/ledger/drop/write   (the realtime server, signed) {"op":"drop-…","id":7,"title":"…","body":"…"}
