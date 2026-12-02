@@ -203,6 +203,16 @@ final class Economy
         return is_string($k) ? $k : '';
     }
 
+    /**
+     * R64: a rare_item (antique_spigot.js 326-334 canPickup): off the shared ground only its owner, the
+     * player who dropped it, takes it (LedgerDrop::give). The game's trade table's rare, carried here as
+     * each class's "rare" by tools/build-economy.mjs.
+     */
+    public function rare(string $class): bool
+    {
+        return !empty($this->items[$class]['rare']);
+    }
+
     /** The rules for a copy's words, by kind (CopyTags::clean). */
     public function tagRules(): array
     {

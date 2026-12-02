@@ -35,6 +35,11 @@ use Minn\RestError;
  *
  *   POST groddle/v1/ledger/drop/take  (signed) {"op":"drop-…","id":9,"why":"pickup"|"return"}
  *        200 {"status":"settled","op":"drop-…-t","item":{…}} | 409 {"status":"refused","why":"gone","by":9}
+ *        | 409 {"status":"refused","why":"rare","text":"This does not belong to you!"}
+ *
+ *   A rare item (Economy::rare, the rare_item classes) is its dropper's alone: anyone else's
+ *   take is refused (R64; rare_item canPickup, antique_spigot.js 326-334, Austin 2026-12-01
+ *   "Owner only, like Glitch"). A rare stack already on the ground keeps its dropper.
  *
  *   The first take has it: the stack goes into the taker's ledger, recorded
  *   as a settled credit with nobody (a: the taker, who got it; the id
@@ -152,6 +157,8 @@ final readonly class LedgerDrop
 
     public const TEXT_SHORT = "You don't have enough of that item.";
     public const TEXT_TYPE = "That can't be dropped for others to find.";
+    /** rare_item canPickup (antique_spigot.js:332). */
+    public const TEXT_RARE = 'This does not belong to you!';
 
     private const NONE = '{"items":[],"currants":0}';
 
@@ -747,6 +754,11 @@ final readonly class LedgerDrop
         // Whoever takes it gets the stack's own words, never a picker's.
         if (isset($row['tag']) && ($t = CopyTags::decode($row['tag'])) !== null && $item['n'] === 1) {
             $item['t'] = $t;
+        }
+        // R64, rare_item canPickup (antique_spigot.js 326-334): a rare item on the ground is its dropper's
+        // alone ("This does not belong to you!"); the realtime server refuses it first (drops.go).
+        if ($row['status'] === 'ground' && (int) $row['dropper_id'] !== $id && Economy::shared()->rare($item['c'])) {
+            return ['status' => 'refused', 'why' => 'rare', 'text' => self::TEXT_RARE];
         }
         if ($n !== null && $from !== null) {
             return self::takePart($db, $ledger, $op, $row, $item, $id, $n, $from, $now);
