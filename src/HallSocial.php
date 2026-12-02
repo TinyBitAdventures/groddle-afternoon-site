@@ -1,0 +1,930 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Db;
+use Minn\Extension\Seams;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+use Minn\RestError;
+
+/**
+ * A group hall's own room, cabinet, shop and open house (lane hallsocial1203,
+ * Austin 2026-12-02; all ours: Glitch never finished its halls, and Tiny
+ * Speck meant them to hold private versions of shared places, blog 2011-06-01).
+ * Only halls whose street is built (STREETS, the game's js/group-hall-lot.js
+ * OPEN_HALL_STREETS) have one. The group (Groups) is the owner; a member's
+ * role and whether they decorate are Groups::memberOf.
+ *
+ * - The room's decor: the same state as a house room (the game's
+ *   js/home-decor.js: placed pieces, swatches), changed by a member who may
+ *   decorate. What the pieces hold leaves the decorator's ledger when they
+ *   put it in the hall and comes back to whoever takes it out: each change is
+ *   the difference between the old and new layout's holdings (holdings()),
+ *   one settled trade the decorator's save applies once.
+ * - The group cabinet (bag_furniture_cabinet's 4 x 8 slots, LedgerBoxes'
+ *   slot rules): any member puts in or takes out, through the realtime
+ *   server, which checks they stand in the hall's room.
+ * - The members' shop: BOXES Storage Display Boxes at the hall's front,
+ *   stocked, priced and emptied by the decorators, bought from by anyone at
+ *   the hall's front (through the realtime server), with bag_furniture_sdb.js
+ *   sellItem's rules and words; the takings wait on the box until a decorator
+ *   collects them.
+ * - Open house: the administrator or an officer opens the hall to everyone
+ *   for OPEN_SECONDS; Global hears it at most once in ANNOUNCE_EVERY.
+ *
+ * Every move settles once per op id (groddle_hall_ops) under the group's
+ * hall row lock, the ledger rows moved as LedgerBoxes::move does, and a
+ * trade row (LedgerBoxes::trade, b_id 0) the actor's save applies once (the
+ * trade slice's applied list, Ledger::catchUp). Activity lines go to the
+ * group's chat through the realtime server (RealtimeCall hall_note, or the
+ * `note` of a service answer).
+ *
+ *   GET    groddle/v1/halls/{gid}
+ *   PUT    groddle/v1/halls/{gid}/decor             {op:"hd-<16 hex>", rev, decor}
+ *   POST   groddle/v1/halls/{gid}/open              DELETE the same: close
+ *   PUT    groddle/v1/halls/{gid}/boxes/{uid}       {price}
+ *   POST   groddle/v1/halls/{gid}/boxes/{uid}/stock {op:"hb-<16 hex>", class, n}
+ *   POST   groddle/v1/halls/{gid}/boxes/{uid}/take  {op:"hb-<16 hex>", n}
+ *   POST   groddle/v1/halls/{gid}/boxes/{uid}/collect {op:"hbc-<16 hex>"}
+ *   POST   groddle/v1/ledger/hall-cabinet           (realtime server, signed)
+ *   POST   groddle/v1/ledger/hall-sdb               (realtime server, signed)
+ *
+ * Tables groddle_hall_social, groddle_hall_boxes, groddle_hall_ops (minn.json).
+ */
+final readonly class HallSocial
+{
+    public const TABLE = 'groddle_hall_social';
+    public const BOXES_TABLE = 'groddle_hall_boxes';
+    public const OPS = 'groddle_hall_ops';
+
+    public const ROUTE_CABINET = '/groddle/v1/ledger/hall-cabinet';
+    public const ROUTE_SDB = '/groddle/v1/ledger/hall-sdb';
+
+    /** The halls with a street (the game's OPEN_HALL_STREETS; tests compare them). */
+    public const STREETS = ['692', '697'];
+
+    /** The shop's boxes, uids 1..BOXES. */
+    public const BOXES = 4;
+
+    /** The group cabinet's class (LedgerBoxes::CABINETS: 4 x 8 slots). */
+    public const CABINET = 'bag_furniture_cabinet';
+
+    public const OPEN_SECONDS = 3600;
+
+    /** One Global announcement a group in this many seconds (ours). */
+    public const ANNOUNCE_EVERY = 10800;
+
+    public const PRICE_MAX = 9999999;
+    public const MOVE_MAX = 9999;
+    public const BUY_MAX = 999;
+
+    /** The most a box holds (ours). */
+    public const BOX_MAX = 9999;
+
+    public const DECOR_MAX_BYTES = 65536;
+    public const DECOR_MAX_PIECES = 200;
+
+    /** quest.js 1849-1854: a private group's hall shows this name to anyone outside it. */
+    public const PRIVATE_NAME = 'A Private Group';
+
+    public const TEXT_NONE = 'That group has no hall yet.';
+    public const TEXT_DECORATE = 'Only members the group lets decorate can change the hall.';
+    public const TEXT_REV = 'Someone else changed the hall. Have another look.';
+    public const TEXT_DECOR_BIG = 'That hall layout is too big.';
+    public const TEXT_DECOR_BAD = 'Not a hall layout.';
+    public const TEXT_HALL_CANT = "That can't go in the hall.";
+    public const TEXT_SHORT = "You don't have that.";
+    public const TEXT_OPEN_ROLE = "Only the group's administrator and officers can open the hall.";
+    public const TEXT_NO_BOX = 'There is no such box.';
+    public const TEXT_OTHER = 'That box holds something else.';
+    public const TEXT_BOX_TOOL = "Tools can't go in the hall's boxes.";
+    public const TEXT_BOX_EMPTY = 'That box is empty.';
+    public const TEXT_BOX_FULL = 'That box is full.';
+    public const TEXT_MEMBER = "Only the group's members can use its cabinet.";
+    public const TEXT_CAB_TOOL = 'Tools stay out of the group cabinet.';
+    public const TEXT_WRONG = 'That did not work. Try again in a moment.';
+
+    public function __construct(private Seams $minn)
+    {
+    }
+
+    // —— Reading ——
+
+    #[Route(Method::Get, '/groddle/v1/halls/{id:\d+}', policy: new Policy(Access::SignedIn))]
+    public function show(Request $request, string $id): Response
+    {
+        return Response::json(self::view($this->minn->db, (int) $id, $this->me(), time()));
+    }
+
+    /**
+     * What a player sees of a group's hall. Everyone: the group (a private one's name is
+     * PRIVATE_NAME to anyone outside it), the job, whether it is open, the shop's boxes. Members:
+     * their role, the cabinet, the next announcement. Members, or anyone while it is open: the
+     * room's decor. Decorators: each box's takings.
+     */
+    public static function view(Db $db, int $gid, int $me, int $now): array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        $row = $db->row('SELECT decor, rev, cabinet, open_until, announced_at FROM ' . $db->table(self::TABLE) . ' WHERE group_id = ?', [$gid]);
+        $open = self::openUntil($row, $now);
+        $member = $place !== null;
+        $decorate = $member && $place['decorate'];
+        $name = $hall['private'] && !$member ? self::PRIVATE_NAME : $hall['name'];
+        $out = [
+            'group' => ['id' => $gid, 'name' => $name],
+            'job' => $hall['job'],
+            'member' => $member,
+            'role' => $place['role'] ?? null,
+            'decorate' => $decorate,
+            'open' => $open !== null ? ['until' => $open * 1000] : null,
+            'nextAnnounce' => $member ? self::nextAnnounce($row, $now) : null,
+            'decor' => $member || $open !== null ? self::decorOf($row) : null,
+            'rev' => (int) ($row['rev'] ?? 0),
+            'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
+            'boxes' => self::boxes($db, $gid, $decorate),
+        ];
+        return $out;
+    }
+
+    // —— The room's decor ——
+
+    #[Route(Method::Put, '/groddle/v1/halls/{id:\d+}/decor', policy: new Policy(Access::SignedIn))]
+    public function decorRoute(Request $request, string $id): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $body = $request->json();
+        $op = $body['op'] ?? null;
+        $rev = $body['rev'] ?? null;
+        if (!is_string($op) || preg_match('/^hd-[0-9a-f]{16}$/', $op) !== 1 || !is_int($rev) || $rev < 0) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
+        $decor = self::cleanDecor($body['decor'] ?? null);
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $gid = (int) $id;
+        $out = Ledger::atomically($db, fn () => self::decorate($db, $ledger, Economy::shared(), $op, $gid, $me, $rev, $decor, time()));
+        if ($out['status'] === 'settled' && empty($out['again'])) {
+            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'decor', 'rev' => $out['rev']]);
+        }
+        unset($out['job']);
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * A decor change in the caller's transaction: the group's hall row locked, the op settled once,
+     * the rev the caller saw still the hall's, then the holdings' difference moved between the
+     * caller's ledger and the hall.
+     */
+    public static function decorate(Db $db, Ledger $ledger, Economy $economy, string $op, int $gid, int $me, int $rev, array $decor, int $now): array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $row = self::lock($db, $gid, $hall['job'], $now);
+        $again = self::again($db, $op, $me, 'decor');
+        if ($again !== null) {
+            return $again + ['job' => $hall['job']];
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null || !$place['decorate']) {
+            throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
+        }
+        $was = self::decorOf($row);
+        if ((int) $row['rev'] !== $rev) {
+            throw new RestError('groddle_hall_rev', self::TEXT_REV, 409, [], ['rev' => (int) $row['rev'], 'decor' => $was]);
+        }
+        $before = self::holdings($was);
+        $after = self::holdings($decor);
+        $gave = [];
+        $got = [];
+        foreach (array_unique(array_merge(array_keys($before), array_keys($after))) as $c) {
+            $d = ($after[$c] ?? 0) - ($before[$c] ?? 0);
+            if ($d > 0) {
+                $gave[$c] = $d;
+            } elseif ($d < 0) {
+                $got[$c] = -$d;
+            }
+        }
+        foreach ($gave as $c => $n) {
+            if (!$economy->tradeable((string) $c)) {
+                $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'cant'], $now);
+                return ['status' => 'refused', 'why' => 'cant', 'text' => self::TEXT_HALL_CANT, 'job' => $hall['job']];
+            }
+        }
+        $state = $ledger->lock($me, $now);
+        $items = $state['items'];
+        foreach ($gave as $c => $n) {
+            if ((int) ($items[$c] ?? 0) < $n) {
+                $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'short'], $now);
+                return ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT, 'job' => $hall['job']];
+            }
+            $items[$c] -= $n;
+        }
+        foreach ($got as $c => $n) {
+            $items[$c] = ($items[$c] ?? 0) + $n;
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        if ($gave !== [] || $got !== []) {
+            LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
+            LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods($gave, 0), LedgerBoxes::goods($got, 0), $stamp);
+            $ledger->log($me, 'hall', ['hall' => $op, 'group' => $gid, 'gave' => (object) $gave, 'got' => (object) $got], $now);
+        }
+        $next = (int) $row['rev'] + 1;
+        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET decor = ?, rev = ?, updated_at = ? WHERE group_id = ?', [self::encode($decor), $next, $stamp, $gid]);
+        $out = ['status' => 'settled', 'op' => $op, 'rev' => $next, 'decor' => $decor, 'gave' => (object) $gave, 'got' => (object) $got];
+        self::record($db, $op, $gid, $me, 'decor', '', 0, 0, $out, $now);
+        return $out + ['job' => $hall['job']];
+    }
+
+    /**
+     * Everything a layout holds, by class (the game's js/home-decor.js rows, as LedgerMath::holdings
+     * counts a house's): each placed piece (1), a display box's display ({classTsid, count}), a
+     * cabinet's slots ({classTsid, count}, and a bag stored whole: its own contents), and a trophy
+     * case's trophies (class names, 1 each; js/old-house-storage.js normalizeCaseTrophies).
+     *
+     * @return array<string, int>
+     */
+    public static function holdings(array $decor): array
+    {
+        $out = [];
+        $add = static function (mixed $c, mixed $n) use (&$out): void {
+            $k = LedgerMath::count($n);
+            if (is_string($c) && preg_match('/^[a-z0-9_]{1,64}$/', $c) === 1 && $k > 0) {
+                $out[$c] = ($out[$c] ?? 0) + $k;
+            }
+        };
+        foreach ((array) ($decor['placed'] ?? []) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $add($row['classTsid'] ?? null, 1);
+            if (is_array($row['display'] ?? null)) {
+                $add($row['display']['classTsid'] ?? null, $row['display']['count'] ?? 0);
+            }
+            foreach (is_array($row['contents'] ?? null) ? $row['contents'] : [] as $slot) {
+                if (is_array($slot)) {
+                    $add($slot['classTsid'] ?? null, $slot['count'] ?? 0);
+                    foreach (is_array($slot['contents'] ?? null) ? $slot['contents'] : [] as $it) {
+                        if (is_array($it)) {
+                            $add($it['classTsid'] ?? null, $it['count'] ?? 0);
+                        }
+                    }
+                }
+            }
+            foreach (is_array($row['trophies'] ?? null) ? $row['trophies'] : [] as $t) {
+                $add($t, 1);
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /** A layout as sent: an object with a list of at most DECOR_MAX_PIECES pieces; its furniture storage left out. */
+    public static function cleanDecor(mixed $raw): array
+    {
+        if (!is_array($raw) || array_is_list($raw) && $raw !== []) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
+        // The hall keeps no furniture bag of its own: what is not placed stays with the decorator.
+        unset($raw['storage']);
+        $placed = $raw['placed'] ?? [];
+        if (!is_array($placed) || !array_is_list($placed)) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
+        if (count($placed) > self::DECOR_MAX_PIECES) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BIG, 400);
+        }
+        foreach ($placed as $row) {
+            if (!is_array($row) || !is_string($row['classTsid'] ?? null) || preg_match('/^[a-z0-9_]{1,64}$/', $row['classTsid']) !== 1) {
+                throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+            }
+        }
+        $raw['placed'] = $placed;
+        if (strlen(self::encode($raw)) > self::DECOR_MAX_BYTES) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BIG, 400);
+        }
+        return $raw;
+    }
+
+    // —— Open house ——
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/open', policy: new Policy(Access::SignedIn))]
+    public function openRoute(Request $request, string $id): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        $gid = (int) $id;
+        $out = Ledger::atomically($db, fn () => self::open($db, $gid, $me, time()));
+        $this->tell('hall_open', ['group' => $gid, 'job' => $out['job'], 'name' => $out['name'], 'until' => $out['open']['until'], 'by' => $this->nameOf($me), 'announce' => $out['announced']]);
+        unset($out['job'], $out['name']);
+        return Response::json($out);
+    }
+
+    #[Route(Method::Delete, '/groddle/v1/halls/{id:\d+}/open', policy: new Policy(Access::SignedIn))]
+    public function closeRoute(Request $request, string $id): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        $gid = (int) $id;
+        $out = Ledger::atomically($db, fn () => self::close($db, $gid, $me, time()));
+        $this->tell('hall_open', ['group' => $gid, 'job' => $out['job'], 'name' => $out['name'], 'until' => 0, 'by' => $this->nameOf($me), 'announce' => false]);
+        return Response::json(['open' => null]);
+    }
+
+    /**
+     * Opens the hall for OPEN_SECONDS (already open: as it is). Announced when Global last heard
+     * this group's hall ANNOUNCE_EVERY ago or never. {open: {until ms}, announced, nextAnnounce ms}.
+     */
+    public static function open(Db $db, int $gid, int $me, int $now): array
+    {
+        [$hall, $row] = self::officer($db, $gid, $me, $now);
+        $until = self::openUntil($row, $now);
+        $announced = false;
+        if ($until === null) {
+            $until = $now + self::OPEN_SECONDS;
+            $last = self::unix($row['announced_at'] ?? null);
+            $announced = $last === null || $last <= $now - self::ANNOUNCE_EVERY;
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET open_until = ?' . ($announced ? ', announced_at = ?' : '') . ', updated_at = ? WHERE group_id = ?', $announced ? [gmdate('Y-m-d H:i:s', $until), $stamp, $stamp, $gid] : [gmdate('Y-m-d H:i:s', $until), $stamp, $gid]);
+            $row['announced_at'] = $announced ? $stamp : ($row['announced_at'] ?? null);
+        }
+        return ['open' => ['until' => $until * 1000], 'announced' => $announced, 'nextAnnounce' => self::nextAnnounce($row, $now), 'job' => $hall['job'], 'name' => $hall['name']];
+    }
+
+    public static function close(Db $db, int $gid, int $me, int $now): array
+    {
+        [$hall] = self::officer($db, $gid, $me, $now);
+        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET open_until = NULL, updated_at = ? WHERE group_id = ?', [gmdate('Y-m-d H:i:s', $now), $gid]);
+        return ['job' => $hall['job'], 'name' => $hall['name']];
+    }
+
+    /** The hall and its locked row, for its administrator or an officer. */
+    private static function officer(Db $db, int $gid, int $me, int $now): array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null || $place['role'] === 'member') {
+            throw new RestError('groddle_hall_open_role', self::TEXT_OPEN_ROLE, 403);
+        }
+        return [$hall, self::lock($db, $gid, $hall['job'], $now)];
+    }
+
+    // —— The shop, for its decorators ——
+
+    #[Route(Method::Put, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}', policy: new Policy(Access::SignedIn))]
+    public function priceRoute(Request $request, string $id, string $uid): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $price = $request->json()['price'] ?? null;
+        if (!is_int($price) || $price < 0 || $price > self::PRICE_MAX) {
+            throw new RestError('groddle_box_invalid', 'Name a price of 0 to 9999999 currants.', 400);
+        }
+        $db = $this->minn->db;
+        $gid = (int) $id;
+        $box = Ledger::atomically($db, fn () => self::price($db, $gid, $me, (int) $uid, $price, time()));
+        if ($box['class'] !== '') {
+            $who = $this->nameOf($me);
+            $name = Economy::shared()->name($box['class'], 2);
+            $this->tell('hall_note', ['group' => $gid, 'job' => $box['job'], 'kind' => 'shop', 'uid' => (int) $uid,
+                'text' => $price > 0 ? "{$who} priced the hall's {$name} at " . number_format($price) . ' currants each.' : "{$who} stopped selling the hall's {$name}."]);
+        }
+        return Response::json(['boxes' => self::boxes($db, $gid, true)]);
+    }
+
+    public static function price(Db $db, int $gid, int $me, int $uid, int $price, int $now): array
+    {
+        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $t = $db->table(self::BOXES_TABLE);
+        $box = $db->row("SELECT class_tsid FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $db->execute("UPDATE {$t} SET price = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$price, gmdate('Y-m-d H:i:s', $now), $gid, $uid]);
+        return ['class' => (string) ($box['class_tsid'] ?? ''), 'job' => $hall['job']];
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/stock', policy: new Policy(Access::SignedIn))]
+    public function stockRoute(Request $request, string $id, string $uid): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $body = $request->json();
+        $op = $body['op'] ?? null;
+        $class = $body['class'] ?? null;
+        $n = $body['n'] ?? null;
+        if (!is_string($op) || preg_match('/^hb-[0-9a-f]{16}$/', $op) !== 1 || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || !is_int($n) || $n <= 0) {
+            throw new RestError('groddle_box_invalid', 'Name the box, the item and how many.', 400);
+        }
+        return $this->boxAnswer((int) $id, fn (Db $db, Ledger $ledger) => self::stock($db, $ledger, Economy::shared(), LedgerStarter::table(), $op, (int) $id, $me, (int) $uid, $class, $n, time()), 'put', 'in');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/take', policy: new Policy(Access::SignedIn))]
+    public function takeRoute(Request $request, string $id, string $uid): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $body = $request->json();
+        $op = $body['op'] ?? null;
+        $n = $body['n'] ?? null;
+        if (!is_string($op) || preg_match('/^hb-[0-9a-f]{16}$/', $op) !== 1 || !is_int($n) || $n <= 0) {
+            throw new RestError('groddle_box_invalid', 'Name the box and how many.', 400);
+        }
+        return $this->boxAnswer((int) $id, fn (Db $db, Ledger $ledger) => self::take($db, $ledger, $op, (int) $id, $me, (int) $uid, $n, time()), 'took', 'from');
+    }
+
+    /** A stock or take route's answer, and its line in the group's chat. */
+    private function boxAnswer(int $gid, callable $work, string $verb, string $prep): Response
+    {
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $out = Ledger::atomically($db, fn () => $work($db, $ledger));
+        if ($out['status'] === 'settled' && empty($out['again'])) {
+            $who = $this->nameOf($this->me());
+            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'shop', 'uid' => $out['uid'],
+                'text' => "{$who} {$verb} " . Economy::shared()->label($out['class'], $out['n']) . " {$prep} the hall's shop."]);
+        }
+        unset($out['job']);
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** A decorator's things into a box: the box empty (any class it may hold) or holding that class. */
+    public static function stock(Db $db, Ledger $ledger, Economy $economy, array $pack, string $op, int $gid, int $me, int $uid, string $class, int $n, int $now): array
+    {
+        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $again = self::again($db, $op, $me, 'stock');
+        if ($again !== null) {
+            return $again + ['job' => $hall['job']];
+        }
+        $refuse = static fn (string $why, string $text): array => ['status' => 'refused', 'why' => $why, 'text' => $text, 'job' => $hall['job']];
+        $flags = (string) ($pack['classes'][$class][1] ?? '');
+        if (str_contains($flags, 't')) {
+            return $refuse('tool', self::TEXT_BOX_TOOL);
+        }
+        if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false) {
+            return $refuse('cant', LedgerBoxes::TEXT_CANT);
+        }
+        $t = $db->table(self::BOXES_TABLE);
+        $box = $db->row("SELECT class_tsid, stock FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $stock = (int) ($box['stock'] ?? 0);
+        if ($stock > 0 && (string) $box['class_tsid'] !== $class) {
+            return $refuse('other', self::TEXT_OTHER);
+        }
+        $n = min($n, self::MOVE_MAX, self::BOX_MAX - $stock);
+        if ($n <= 0) {
+            return $refuse('full', self::TEXT_BOX_FULL);
+        }
+        $state = $ledger->lock($me, $now);
+        if ((int) ($state['items'][$class] ?? 0) < $n) {
+            return $refuse('short', self::TEXT_SHORT);
+        }
+        $items = $state['items'];
+        $items[$class] -= $n;
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
+        LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([$class => $n], 0), LedgerBoxes::goods([], 0), $stamp);
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$class, $stock + $n, $stamp, $gid, $uid]);
+        $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'gave' => [$class => $n]], $now);
+        $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $stock + $n];
+        self::record($db, $op, $gid, $me, 'stock', $class, $n, 0, $out, $now);
+        return $out + ['job' => $hall['job']];
+    }
+
+    /** A decorator takes things back out of a box; an emptied box forgets its class. */
+    public static function take(Db $db, Ledger $ledger, string $op, int $gid, int $me, int $uid, int $n, int $now): array
+    {
+        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $again = self::again($db, $op, $me, 'take');
+        if ($again !== null) {
+            return $again + ['job' => $hall['job']];
+        }
+        $t = $db->table(self::BOXES_TABLE);
+        $box = $db->row("SELECT class_tsid, stock FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $stock = (int) ($box['stock'] ?? 0);
+        $class = (string) ($box['class_tsid'] ?? '');
+        $n = min($n, $stock);
+        if ($n <= 0 || $class === '') {
+            return ['status' => 'refused', 'why' => 'gone', 'text' => self::TEXT_BOX_EMPTY, 'job' => $hall['job']];
+        }
+        $state = $ledger->lock($me, $now);
+        $items = $state['items'];
+        $items[$class] = ($items[$class] ?? 0) + $n;
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
+        LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), LedgerBoxes::goods([$class => $n], 0), $stamp);
+        $left = $stock - $n;
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $stamp, $gid, $uid]);
+        $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'got' => [$class => $n]], $now);
+        $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $left];
+        self::record($db, $op, $gid, $me, 'take', $class, $n, 0, $out, $now);
+        return $out + ['job' => $hall['job']];
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/collect', policy: new Policy(Access::SignedIn))]
+    public function collectRoute(Request $request, string $id, string $uid): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $op = $request->json()['op'] ?? null;
+        if (!is_string($op) || preg_match('/^hbc-[0-9a-f]{16}$/', $op) !== 1) {
+            throw new RestError('groddle_box_invalid', 'Name the collection.', 400);
+        }
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $gid = (int) $id;
+        $out = Ledger::atomically($db, fn () => self::collect($db, $ledger, $op, $gid, $me, (int) $uid, time()));
+        if ($out === null) {
+            throw new RestError('groddle_box_nothing', LedgerBoxes::TEXT_NOTHING, 404);
+        }
+        if (empty($out['again'])) {
+            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'shop', 'uid' => (int) $uid,
+                'text' => $this->nameOf($me) . ' collected ' . number_format($out['currants']) . " currants from the hall's shop."]);
+        }
+        unset($out['job']);
+        return Response::json($out);
+    }
+
+    /** A box's takings into the collecting decorator's purse, once per op. Null: nothing to collect. */
+    public static function collect(Db $db, Ledger $ledger, string $op, int $gid, int $me, int $uid, int $now): ?array
+    {
+        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $again = self::again($db, $op, $me, 'collect');
+        if ($again !== null) {
+            return $again['status'] === 'collected' ? $again + ['job' => $hall['job']] : null;
+        }
+        $t = $db->table(self::BOXES_TABLE);
+        $income = (int) ($db->value("SELECT income FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]) ?? 0);
+        if ($income <= 0) {
+            return null;
+        }
+        $state = $ledger->lock($me, $now);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        LedgerBoxes::move($db, $me, $state['currants'] + $income, $state['items'], $state['items'], $now);
+        LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), LedgerBoxes::goods([], $income), $stamp);
+        $db->execute("UPDATE {$t} SET income = 0, updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
+        $ledger->log($me, 'hall', ['collected' => $income, 'group' => $gid, 'box' => $uid, 'op' => $op], $now);
+        $out = ['status' => 'collected', 'op' => $op, 'currants' => $income];
+        self::record($db, $op, $gid, $me, 'collect', '', 0, $income, $out, $now);
+        return $out + ['job' => $hall['job']];
+    }
+
+    /** The hall and its locked row, for a member who may decorate, and a box that exists. */
+    private static function decorator(Db $db, int $gid, int $me, int $uid, int $now): array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null || !$place['decorate']) {
+            throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
+        }
+        if ($uid < 1 || $uid > self::BOXES) {
+            throw new RestError('groddle_hall_box', self::TEXT_NO_BOX, 404);
+        }
+        return [$hall, self::lock($db, $gid, $hall['job'], $now)];
+    }
+
+    // —— The realtime server ——
+
+    #[Route(Method::Post, self::ROUTE_CABINET, policy: new Policy(Access::Public))]
+    public function cabinetRoute(Request $request): Response
+    {
+        $body = $this->signed($request, self::ROUTE_CABINET);
+        $op = $body['op'] ?? null;
+        $kind = $body['kind'] ?? null;
+        $class = $body['class'] ?? null;
+        $slot = $body['slot'] ?? null;
+        $ints = [];
+        foreach (['actor', 'group', 'n'] as $k) {
+            $ints[$k] = $body[$k] ?? null;
+            if (!is_int($ints[$k]) || $ints[$k] <= 0) {
+                throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
+            }
+        }
+        if (!is_string($op) || preg_match('/^hcab-[0-9a-f]{16}$/', $op) !== 1 || !in_array($kind, ['take', 'put'], true) || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || ($slot !== null && (!is_int($slot) || $slot < 0 || $slot > 255))) {
+            throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
+        }
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $out = Ledger::atomically($db, fn () => self::cabinetMove($db, $ledger, Economy::shared(), LedgerStarter::table(), $op, $ints['actor'], $ints['group'], $kind, $slot, $class, $ints['n'], time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * A member's move to or from the group cabinet (CabinetDialog.as), with LedgerBoxes::cabinetMove's
+     * rules for what a cabinet takes. The answer's `note` is the group chat's activity line.
+     */
+    public static function cabinetMove(Db $db, Ledger $ledger, Economy $economy, array $pack, string $op, int $actor, int $gid, string $kind, ?int $slot, string $class, int $n, int $now): array
+    {
+        $refuse = static function (string $why, string $text) use ($ledger, $actor, $op, $now): array {
+            $ledger->log($actor, 'refuse', ['hall_cabinet' => $op, 'why' => $why], $now);
+            return ['status' => 'refused', 'why' => $why, 'text' => $text];
+        };
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            return $refuse('gone', self::TEXT_NONE);
+        }
+        $row = self::lock($db, $gid, $hall['job'], $now);
+        $again = self::again($db, $op, $actor, 'cab_' . $kind);
+        if ($again !== null) {
+            return $again['status'] === 'settled' ? $again + ['contents' => LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null))] : $refuse('gone', self::TEXT_WRONG);
+        }
+        if (Groups::memberOf($db, $gid, $actor) === null) {
+            return $refuse('member', self::TEXT_MEMBER);
+        }
+        $flags = (string) ($pack['classes'][$class][1] ?? '');
+        if (str_contains($flags, 't')) {
+            return $refuse('tool', self::TEXT_CAB_TOOL);
+        }
+        if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false) {
+            return $refuse('cant', LedgerBoxes::TEXT_CANT);
+        }
+        $max = (int) ($pack['classes'][$class][0] ?? 0);
+        $contents = LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null));
+        $n = min($n, self::MOVE_MAX);
+        if ($kind === 'take') {
+            $have = 0;
+            foreach ($contents as $i => $s) {
+                if (is_array($s) && $s['classTsid'] === $class && ($slot === null || $slot === $i)) {
+                    $have += $s['count'];
+                }
+            }
+            $n = min($n, $have);
+            if ($n <= 0) {
+                return $refuse('gone', LedgerBoxes::TEXT_SHORT);
+            }
+        } else {
+            $n = min($n, LedgerBoxes::room($contents, $class, $max, $slot));
+            if ($n <= 0) {
+                return $refuse('full', LedgerBoxes::TEXT_FULL);
+            }
+        }
+        $state = $ledger->lock($actor, $now);
+        $items = $state['items'];
+        if ($kind === 'put') {
+            if ((int) ($items[$class] ?? 0) < $n) {
+                return $refuse('short', LedgerBoxes::TEXT_SHORT);
+            }
+            $items[$class] -= $n;
+        } else {
+            $items[$class] = ($items[$class] ?? 0) + $n;
+        }
+        LedgerBoxes::applyOne($contents, $kind, $class, $n, $slot, $max);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        LedgerBoxes::move($db, $actor, $state['currants'], $items, $state['items'], $now);
+        $moved = LedgerBoxes::goods([$class => $n], 0);
+        $none = LedgerBoxes::goods([], 0);
+        LedgerBoxes::trade($db, $op, $actor, $kind === 'put' ? $moved : $none, $kind === 'take' ? $moved : $none, $stamp);
+        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET cabinet = ?, updated_at = ? WHERE group_id = ?', [self::encode($contents), $stamp, $gid]);
+        $ledger->log($actor, 'hall', ['hall_cabinet' => $op, 'group' => $gid, 'kind' => $kind, 'items' => [$class => $n]], $now);
+        $who = (new Characters($db))->namesOf([$actor])[$actor] ?? Groups::UNNAMED_PLAYER;
+        $what = $economy->label($class, $n);
+        $out = ['status' => 'settled', 'kind' => $kind, 'class' => $class, 'slot' => $slot, 'n' => $n,
+            'note' => $kind === 'put' ? "{$who} put {$what} in the group cabinet." : "{$who} took {$what} from the group cabinet."];
+        self::record($db, $op, $gid, $actor, 'cab_' . $kind, $class, $n, 0, $out, $now);
+        return $out + ['contents' => $contents];
+    }
+
+    #[Route(Method::Post, self::ROUTE_SDB, policy: new Policy(Access::Public))]
+    public function buyRoute(Request $request): Response
+    {
+        $body = $this->signed($request, self::ROUTE_SDB);
+        $op = $body['op'] ?? null;
+        $ints = [];
+        foreach (['buyer', 'group', 'uid', 'count', 'price'] as $k) {
+            $ints[$k] = $body[$k] ?? null;
+            if (!is_int($ints[$k])) {
+                throw new RestError('groddle_ledger_invalid', 'Not a purchase.', 400);
+            }
+        }
+        if (!is_string($op) || preg_match('/^hsdb-[0-9a-f]{16}$/', $op) !== 1 || $ints['buyer'] <= 0 || $ints['group'] <= 0 || $ints['uid'] <= 0 || $ints['price'] < 0 || $ints['price'] > self::PRICE_MAX) {
+            throw new RestError('groddle_ledger_invalid', 'Not a purchase.', 400);
+        }
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $out = Ledger::atomically($db, fn () => self::buy($db, $ledger, Economy::shared(), $op, $ints['buyer'], $ints['group'], $ints['uid'], $ints['count'], $ints['price'], time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** sellItem (bag_furniture_sdb.js 1139-1278) from a hall's box: the takings stay on the box. */
+    public static function buy(Db $db, Ledger $ledger, Economy $economy, string $op, int $buyer, int $gid, int $uid, int $count, int $price, int $now): array
+    {
+        $refuse = static function (string $why, string $text) use ($ledger, $buyer, $op, $now): array {
+            $ledger->log($buyer, 'refuse', ['hall_sdb' => $op, 'why' => $why], $now);
+            return ['status' => 'refused', 'why' => $why, 'text' => $text];
+        };
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null || $uid < 1 || $uid > self::BOXES) {
+            return $refuse('gone', LedgerBoxes::TEXT_NOT_SELLING);
+        }
+        self::lock($db, $gid, $hall['job'], $now);
+        $t = $db->table(self::BOXES_TABLE);
+        $again = self::again($db, $op, $buyer, 'buy');
+        if ($again !== null) {
+            if ($again['status'] !== 'settled') {
+                return $refuse('gone', LedgerBoxes::TEXT_NOT_SELLING);
+            }
+            $again['stock'] = (int) ($db->value("SELECT stock FROM {$t} WHERE group_id = ? AND uid = ?", [$gid, $uid]) ?? 0);
+            return $again;
+        }
+        if ($count <= 0) {
+            return $refuse('zero', LedgerBoxes::TEXT_ZERO);
+        }
+        $box = $db->row("SELECT class_tsid, stock, price FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $stock = (int) ($box['stock'] ?? 0);
+        $class = (string) ($box['class_tsid'] ?? '');
+        if ($box === null || $stock <= 0 || $class === '' || (int) $box['price'] <= 0 || !$economy->tradeable($class)) {
+            return $refuse('gone', LedgerBoxes::TEXT_NOT_SELLING);
+        }
+        if ((int) $box['price'] !== $price) {
+            return $refuse('price', LedgerBoxes::TEXT_PRICE);
+        }
+        $n = min($count, $stock, self::BUY_MAX);
+        $total = $n * $price;
+        $state = $ledger->lock($buyer, $now);
+        if ($state['currants'] < $total) {
+            return $refuse('short', LedgerBoxes::TEXT_AFFORD);
+        }
+        $items = $state['items'];
+        $items[$class] = ($items[$class] ?? 0) + $n;
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        LedgerBoxes::move($db, $buyer, $state['currants'] - $total, $items, $state['items'], $now);
+        LedgerBoxes::trade($db, $op, $buyer, LedgerBoxes::goods([], $total), LedgerBoxes::goods([$class => $n], 0), $stamp);
+        $left = $stock - $n;
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $total, $stamp, $gid, $uid]);
+        $ledger->log($buyer, 'hall', ['hall_sdb' => $op, 'group' => $gid, 'gave' => ['currants' => $total], 'got' => [$class => $n]], $now);
+        $who = (new Characters($db))->namesOf([$buyer])[$buyer] ?? Groups::UNNAMED_PLAYER;
+        $out = ['status' => 'settled', 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => $price, 'total' => $total,
+            'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants.'];
+        self::record($db, $op, $gid, $buyer, 'buy', $class, $n, $total, $out, $now);
+        return $out + ['stock' => $left];
+    }
+
+    // —— Helpers ——
+
+    /**
+     * The group's hall with a street: {job, name, private}, or null (no group, no built hall, or a
+     * hall whose street is not open yet). One a group, the first built (Groups::halls).
+     */
+    public static function hallOf(Db $db, int $gid): ?array
+    {
+        if ($gid <= 0) {
+            return null;
+        }
+        $group = $db->row('SELECT name, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]);
+        if ($group === null) {
+            return null;
+        }
+        $job = $db->value('SELECT job_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE group_id = ? AND status = 'built' ORDER BY built_at ASC, claim_id ASC LIMIT 1", [$gid]);
+        if (!is_string($job) || !in_array($job, self::STREETS, true)) {
+            return null;
+        }
+        return ['job' => $job, 'name' => (string) $group['name'], 'private' => $group['mode'] === 'private'];
+    }
+
+    /** The group's hall row, made with its boxes the first time, locked. */
+    private static function lock(Db $db, int $gid, string $job, int $now): array
+    {
+        $t = $db->table(self::TABLE);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $db->execute("INSERT IGNORE INTO {$t} (group_id, job_id, rev, updated_at) VALUES (?, ?, 0, ?)", [$gid, $job, $stamp]);
+        for ($uid = 1; $uid <= self::BOXES; $uid++) {
+            $db->execute('INSERT IGNORE INTO ' . $db->table(self::BOXES_TABLE) . " (group_id, uid, class_tsid, stock, price, income, updated_at) VALUES (?, ?, '', 0, 0, 0, ?)", [$gid, $uid, $stamp]);
+        }
+        return $db->row("SELECT decor, rev, cabinet, open_until, announced_at FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]) ?? ['decor' => null, 'rev' => 0, 'cabinet' => null, 'open_until' => null, 'announced_at' => null];
+    }
+
+    /**
+     * An op asked again: its stored answer with again: true; a refusal when it is another
+     * player's or another kind; null when it is new.
+     */
+    private static function again(Db $db, string $op, int $actor, string $kind): ?array
+    {
+        $had = $db->row('SELECT actor_id, kind, answer FROM ' . $db->table(self::OPS) . ' WHERE op = ? FOR UPDATE', [$op]);
+        if ($had === null) {
+            return null;
+        }
+        if ((int) $had['actor_id'] !== $actor || $had['kind'] !== $kind) {
+            return ['status' => 'refused', 'why' => 'gone', 'text' => self::TEXT_WRONG];
+        }
+        $answer = json_decode((string) $had['answer'], true);
+        $answer = is_array($answer) ? $answer : ['status' => 'settled'];
+        // The group chat heard it the first time.
+        unset($answer['note']);
+        foreach (['gave', 'got'] as $k) {
+            if (array_key_exists($k, $answer)) {
+                $answer[$k] = (object) $answer[$k];
+            }
+        }
+        return $answer + ['again' => true];
+    }
+
+    private static function record(Db $db, string $op, int $gid, int $actor, string $kind, string $class, int $n, int $total, array $answer, int $now): void
+    {
+        $db->execute('INSERT INTO ' . $db->table(self::OPS) . ' (op, group_id, actor_id, kind, class_tsid, n, total, answer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [$op, $gid, $actor, $kind, $class, $n, $total, self::encode($answer), gmdate('Y-m-d H:i:s', $now)]);
+    }
+
+    /** The shop's boxes: [{uid, class, stock, price, selling, income (decorators)}]. */
+    public static function boxes(Db $db, int $gid, bool $decorate): array
+    {
+        $rows = $db->rows('SELECT uid, class_tsid, stock, price, income FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
+        $by = [];
+        foreach ($rows as $r) {
+            $by[(int) $r['uid']] = $r;
+        }
+        $out = [];
+        for ($uid = 1; $uid <= self::BOXES; $uid++) {
+            $r = $by[$uid] ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'income' => 0];
+            $box = ['uid' => $uid, 'class' => (string) $r['class_tsid'], 'stock' => (int) $r['stock'], 'price' => (int) $r['price'], 'selling' => (int) $r['price'] > 0 && (int) $r['stock'] > 0];
+            if ($decorate) {
+                $box['income'] = (int) $r['income'];
+            }
+            $out[] = $box;
+        }
+        return $out;
+    }
+
+    /** The decor stored, or a room nobody has decorated yet ({placed: []}). */
+    private static function decorOf(?array $row): array
+    {
+        $d = self::json($row['decor'] ?? null);
+        return is_array($d) && !array_is_list($d) ? $d : ['placed' => []];
+    }
+
+    /** Unix seconds the hall is open until, or null when it is shut. */
+    private static function openUntil(?array $row, int $now): ?int
+    {
+        $u = self::unix($row['open_until'] ?? null);
+        return $u !== null && $u > $now ? $u : null;
+    }
+
+    private static function nextAnnounce(?array $row, int $now): ?int
+    {
+        $last = self::unix($row['announced_at'] ?? null);
+        return $last === null || $last + self::ANNOUNCE_EVERY <= $now ? $now * 1000 : ($last + self::ANNOUNCE_EVERY) * 1000;
+    }
+
+    private static function unix(mixed $at): ?int
+    {
+        if (!is_string($at) || $at === '') {
+            return null;
+        }
+        $t = strtotime($at . ' UTC');
+        return $t === false ? null : $t;
+    }
+
+    private static function json(mixed $text): mixed
+    {
+        return is_string($text) && $text !== '' ? json_decode($text, true) : null;
+    }
+
+    private static function encode(mixed $value): string
+    {
+        return (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    private function signed(Request $request, string $route): array
+    {
+        $secret = (new RealtimeTicket($this->minn))->secret();
+        if ($secret === null || !ServiceCall::verify($request->header(ServiceCall::HEADER), 'POST', $route, $request->body, $secret, time())) {
+            throw new RestError('groddle_service_unsigned', 'Not signed.', 401);
+        }
+        $body = json_decode($request->body, true);
+        return is_array($body) ? $body : [];
+    }
+
+    /** Tells the realtime server; nothing is lost when it does not answer (the next read shows it). */
+    private function tell(string $call, array $body): void
+    {
+        try {
+            (new RealtimeCall($this->minn))->post($call, $body);
+        } catch (\Throwable) {
+        }
+    }
+
+    private function nameOf(int $id): string
+    {
+        return (new Characters($this->minn->db))->namesOf([$id])[$id] ?? Groups::UNNAMED_PLAYER;
+    }
+
+    private function me(): int
+    {
+        return $this->minn->reader->userId;
+    }
+}

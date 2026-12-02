@@ -40,8 +40,15 @@ use Minn\RestError;
  * admin_edit set label and desc); a new name is told to the realtime
  * server (RealtimeCall group_rename, groddle-afternoon-server
  * group_rename.go), which puts one line in the group's chat (ours, Austin's
- * ruling, register G1300). Roles beyond the two, kicks, bans, applications
- * and forums are not here. A group hall is made on a street (LedgerHall);
+ * ruling, register G1300). Kicks, bans, applications and forums are not
+ * here. Roles (hallsocial1203, Austin 2026-12-02): Glitch's two default levels
+ * kept their names, 1 "Administrator" (role 'admin', the group's creator,
+ * every permission) and 2 "Member" (group.js:46-50); Glitch let an
+ * administrator add roles of their own between them (admin_add_role
+ * 586-679), and the one the remake adds is 'officer', "Officer" (ours). The
+ * administrator names officers; the administrator and officers choose which
+ * members may decorate the group's hall (the column `decorate`; an
+ * administrator or officer always may): PUT groddle/v1/groups/{id}/members/{uid}. A group hall is made on a street (LedgerHall);
  * each card here says which one the group owns (G1301, #696: `hall`, the
  * hall's job id, which the game names by its street), as Glitch made the
  * group the hall's owner (quest.js 1846-1859).
@@ -119,6 +126,9 @@ final readonly class Groups
 
     /** The most chats muted, and group chats closed, kept. */
     public const CHATS_MAX = 64;
+
+    /** Roles, highest first: Glitch's level 1 and 2 (group.js:46-50), and the officer between them (ours). */
+    public const ROLES = ['admin', 'officer', 'member'];
 
     public function __construct(private Seams $minn)
     {
@@ -380,6 +390,57 @@ final readonly class Groups
         return Response::json($this->answer() + ['declined' => (int) $id]);
     }
 
+    /**
+     * A member's role and whether they may decorate the hall (hallsocial1203): the administrator
+     * names officers (or makes one a member again), as group.js admin_set_member_role let level 1
+     * move a member between roles; the administrator and officers choose which members decorate.
+     * An administrator stays one (the source moved the role when they left, group.js:886-939).
+     * Body {role?: "officer"|"member", decorate?: bool}; answers as show() does.
+     */
+    #[Route(Method::Put, '/groddle/v1/groups/{id:\d+}/members/{uid:\d+}', policy: new Policy(Access::SignedIn))]
+    public function setMember(Request $request, string $id, string $uid): Response
+    {
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $group = $this->group((int) $id);
+        $gid = (int) $group['id'];
+        $db = $this->minn->db;
+        $mine = self::memberOf($db, $gid, $me);
+        if ($mine === null) {
+            throw new RestError('groddle_group_not_member', 'You are not in that group.', 403);
+        }
+        $who = (int) $uid;
+        $theirs = self::memberOf($db, $gid, $who);
+        if ($theirs === null) {
+            throw new RestError('groddle_group_not_member', 'They are not in the group.', 404);
+        }
+        $body = $request->json();
+        $role = $body['role'] ?? null;
+        $decorate = $body['decorate'] ?? null;
+        if (($role !== null && !in_array($role, ['officer', 'member'], true)) || ($decorate !== null && !is_bool($decorate)) || ($role === null && $decorate === null)) {
+            throw new RestError('groddle_group_invalid', 'Name a role (officer or member) or whether they decorate.', 400);
+        }
+        $members = $db->table(self::MEMBERS);
+        if ($role !== null) {
+            if ($mine['role'] !== 'admin') {
+                throw new RestError('groddle_group_not_admin', "Only the group's administrator can name officers.", 403);
+            }
+            if ($who === $me || $theirs['role'] === 'admin') {
+                throw new RestError('groddle_group_role', 'An administrator stays an administrator.', 400);
+            }
+        }
+        if ($decorate !== null && $mine['role'] === 'member') {
+            throw new RestError('groddle_group_not_officer', "Only the group's administrator and officers can choose who decorates.", 403);
+        }
+        if ($role !== null) {
+            $db->execute("UPDATE {$members} SET role = ? WHERE group_id = ? AND user_id = ?", [$role, $gid, $who]);
+        }
+        if ($decorate !== null) {
+            $db->execute("UPDATE {$members} SET decorate = ? WHERE group_id = ? AND user_id = ?", [$decorate ? 1 : 0, $gid, $who]);
+        }
+        return Response::json($this->shown($this->group($gid)));
+    }
+
     private function me(): int
     {
         return $this->minn->reader->userId;
@@ -421,7 +482,7 @@ final readonly class Groups
         $list = [];
         foreach ($people as $m) {
             if (isset($names[$m['id']])) {
-                $list[] = ['id' => $m['id'], 'name' => $names[$m['id']], 'role' => $m['role'], 'joinedAt' => SaveShape::time($m['joined_at'])];
+                $list[] = ['id' => $m['id'], 'name' => $names[$m['id']], 'role' => $m['role'], 'decorate' => $m['decorate'], 'joinedAt' => SaveShape::time($m['joined_at'])];
             }
         }
         return self::card($group + ['members' => count($people)], $this->halls([(int) $group['id']])) + ['member' => $member, 'invited' => $invite !== null, 'people' => $list];
@@ -485,13 +546,43 @@ final readonly class Groups
      */
     private function members(int $gid): array
     {
-        $rows = $this->minn->db->rows('SELECT user_id, role, joined_at FROM ' . $this->minn->db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
-        $out = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => $r['role'] === 'admin' ? 'admin' : 'member', 'joined_at' => (string) $r['joined_at']], $rows);
+        return self::membersOf($this->minn->db, $gid);
+    }
+
+    /**
+     * members() for any caller (HallSocial): each member's role (admin, officer or member) and
+     * whether they may decorate the group's hall (an administrator or officer always may; a member
+     * when the column says so).
+     *
+     * @return list<array{id: int, role: string, decorate: bool, joined_at: string}>
+     */
+    public static function membersOf(Db $db, int $gid): array
+    {
+        $rows = $db->rows('SELECT user_id, role, decorate, joined_at FROM ' . $db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
+        $out = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => in_array($r['role'], self::ROLES, true) ? (string) $r['role'] : 'member', 'decorate' => (int) $r['decorate'] === 1, 'joined_at' => (string) $r['joined_at']], $rows);
         if ($out !== [] && !in_array('admin', array_column($out, 'role'), true)) {
             $out[0]['role'] = 'admin';
         }
-        usort($out, static fn (array $a, array $b): int => [$a['role'] !== 'admin', $a['joined_at'], $a['id']] <=> [$b['role'] !== 'admin', $b['joined_at'], $b['id']]);
+        foreach ($out as &$m) {
+            if ($m['role'] !== 'member') {
+                $m['decorate'] = true;
+            }
+        }
+        unset($m);
+        $rank = static fn (string $role): int => (int) array_search($role, self::ROLES, true);
+        usort($out, static fn (array $a, array $b): int => [$rank($a['role']), $a['joined_at'], $a['id']] <=> [$rank($b['role']), $b['joined_at'], $b['id']]);
         return $out;
+    }
+
+    /** One player's place in a group ({role, decorate}), or null when they are not in it. */
+    public static function memberOf(Db $db, int $gid, int $userId): ?array
+    {
+        foreach (self::membersOf($db, $gid) as $m) {
+            if ($m['id'] === $userId) {
+                return ['role' => $m['role'], 'decorate' => $m['decorate']];
+            }
+        }
+        return null;
     }
 
     private function memberRole(array $group, int $userId): ?string
@@ -555,7 +646,7 @@ final readonly class Groups
         $members = $db->table(self::MEMBERS);
         $invites = $db->table(self::INVITES);
         $count = static fn (string $alias): string => "(SELECT COUNT(*) FROM {$members} c WHERE c.group_id = {$alias}.id)";
-        $mine = $db->rows("SELECT g.id, g.name, g.description, g.mode, m.joined_at, {$count('g')} AS members FROM {$members} m JOIN {$groups} g ON g.id = m.group_id
+        $mine = $db->rows("SELECT g.id, g.name, g.description, g.mode, g.created_by, m.joined_at, {$count('g')} AS members FROM {$members} m JOIN {$groups} g ON g.id = m.group_id
             WHERE m.user_id = ? ORDER BY g.name_key ASC", [$me]);
         $asked = $db->rows("SELECT g.id, g.name, g.description, g.mode, i.invited_by, i.invited_at, {$count('g')} AS members FROM {$invites} i JOIN {$groups} g ON g.id = i.group_id
             WHERE i.user_id = ? AND NOT EXISTS (SELECT 1 FROM {$members} x WHERE x.group_id = i.group_id AND x.user_id = i.user_id) ORDER BY i.invited_at DESC", [$me]);
@@ -563,7 +654,9 @@ final readonly class Groups
         $out = ['max' => self::maxGroups($db, $me), 'groups' => [], 'invites' => []];
         $halls = $this->halls(array_map(static fn (array $r): int => (int) $r['id'], [...$mine, ...$asked]));
         foreach ($mine as $r) {
-            $out['groups'][] = self::card($r, $halls) + ['role' => $this->memberRole($r, $me) ?? 'member', 'joinedAt' => SaveShape::time((string) $r['joined_at'])];
+            $place = self::memberOf($db, (int) $r['id'], $me) ?? ['role' => 'member', 'decorate' => false];
+            // founder: the player who made the group (doCreate's creator), whatever their role now.
+            $out['groups'][] = self::card($r, $halls) + ['role' => $place['role'], 'decorate' => $place['decorate'], 'founder' => (int) $r['created_by'] === $me, 'joinedAt' => SaveShape::time((string) $r['joined_at'])];
         }
         foreach ($asked as $r) {
             $by = (int) $r['invited_by'];

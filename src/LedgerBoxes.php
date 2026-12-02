@@ -1046,13 +1046,14 @@ final readonly class LedgerBoxes
 
     // —— Helpers ——
 
-    private static function trade(Db $db, string $id, int $user, string $gave, string $got, string $stamp): void
+    /** Public for HallSocial (a group hall's cabinet and shop settle the same way). */
+    public static function trade(Db $db, string $id, int $user, string $gave, string $got, string $stamp): void
     {
         $db->execute('INSERT INTO ' . $db->table(Ledger::TRADES) . " (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'settled', ?, 0, ?, ?, ?, ?)", [$id, $user, $gave, $got, $stamp, $stamp]);
     }
 
     /** Sets a ledger row's currants and the items that changed (LedgerFurniture::move). */
-    private static function move(Db $db, int $user, int $currants, array $after, array $before, int $now): void
+    public static function move(Db $db, int $user, int $currants, array $after, array $before, int $now): void
     {
         $db->execute('UPDATE ' . $db->table(Ledger::TABLE) . ' SET currants = ?, updated_at = ? WHERE user_id = ?', [max(0, $currants), gmdate('Y-m-d H:i:s', $now), $user]);
         $items = $db->table(Ledger::ITEMS);
@@ -1070,7 +1071,7 @@ final readonly class LedgerBoxes
     }
 
     /** @param array<string,int> $items */
-    private static function goods(array $items, int $currants): string
+    public static function goods(array $items, int $currants): string
     {
         $list = [];
         foreach ($items as $c => $n) {
