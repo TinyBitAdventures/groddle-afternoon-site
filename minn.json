@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.78",
+  "version": "0.5.79",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -750,9 +750,23 @@
       "created_at datetime NOT NULL",
       "public tinyint(1) unsigned NOT NULL DEFAULT 0",
       "meteor tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "hidden tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "hidden_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "hidden_at datetime DEFAULT NULL",
       "PRIMARY KEY  (id)",
       "KEY user_id (user_id,created_at)",
       "KEY street (street)"
+    ],
+    "groddle_snap_reports": [
+      "snap_id bigint(20) unsigned NOT NULL",
+      "reporter_login bigint(20) unsigned NOT NULL",
+      "reporter_id bigint(20) unsigned NOT NULL",
+      "owner_id bigint(20) unsigned NOT NULL",
+      "ticket_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (snap_id,reporter_login)",
+      "KEY ticket_id (ticket_id)",
+      "KEY reporter_login (reporter_login,created_at)"
     ],
     "groddle_solo_backups": [
       "user_id bigint(20) unsigned NOT NULL",

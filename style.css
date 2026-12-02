@@ -380,6 +380,22 @@ svg.profile-mini-art { width: 82px; height: 118px; }
 .snap-tag-meteor::before { content: ''; width: 14px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent)); transform: rotate(-24deg); }
 .snap-page-links { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; font-weight: 700; }
 .snap-page-links a { color: var(--fg); }
+/* Report on a public Snap's page (players/snap-report.js, src/SnapModeration.php). */
+.snap-report { margin: 14px 0 0; max-width: 34em; }
+.snap-report[hidden], .snap-report [hidden] { display: none; }
+.snap-report-open { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 15px; text-decoration: underline; cursor: pointer; }
+.snap-report-open:hover { color: var(--fg); }
+.snap-report-form { display: grid; gap: 8px; }
+.snap-report-form label { font-weight: 700; }
+.snap-report-form textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--fg); font: inherit; }
+.snap-report-hint { margin: 0; color: var(--muted); font-size: 14px; }
+.snap-report-buttons { display: flex; gap: 10px; justify-content: flex-end; }
+.snap-report-buttons button { min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-weight: 700; cursor: pointer; }
+.snap-report-buttons .snap-report-send { border-color: var(--play-bg); background: var(--play-bg); color: var(--play-fg); }
+.snap-report-buttons button:disabled { opacity: 0.6; cursor: default; }
+.snap-report-note { display: block; margin-top: 6px; color: var(--muted); font-size: 15px; }
+.snap-report-note:empty { display: none; }
+.snap-report-note[data-tone="bad"] { color: var(--fg); font-weight: 700; }
 /* The site's picture pop-up (community/picture-dialog.js; ours), first the Snap's larger view (PlayerPages::snapModal), a Support report's pictures (SupportPages::pictureDialog, with Previous and Next) and a profile's snaps grids (PlayerPages::snapsDialog): the picture fitted to the window, never past its own size, the words and buttons under it. The box has no padding, so a click on it is a click on the backdrop. */
 html.snap-modal-open { overflow: hidden; }
 .snap-page-picture[data-snap-open] { cursor: zoom-in; }

@@ -205,11 +205,13 @@ final readonly class PlayerReports
             $id = (int) $r['reported_id'];
             $out[(int) $r['ticket_id']] = ['id' => $id, 'name' => (string) ($names[$id] ?? "#{$id}")];
         }
-        return $out;
+        // A report of a Snap (SnapModeration) is of this kind too: it reports the Snap's owner.
+        return $out + SnapModeration::reportedOf($db, $tickets);
     }
 
     /**
-     * A ticket's player report for the console's thread, or null when it is not one: who was reported
+     * A ticket's player report for the console's thread, or null when it is not one (a Snap report,
+     * SnapModeration::forTicket, is one too: linesStatus "snap", no lines, and "snap"): who was reported
      * (as the game names them now), whether the lines came (linesStatus ok, off, down) and the lines,
      * oldest first, each with where it was said in words ($streets: the game's street index).
      *
@@ -220,7 +222,8 @@ final readonly class PlayerReports
     {
         $row = $db->row('SELECT * FROM ' . $db->table(self::TABLE) . ' WHERE ticket_id = ?', [$ticket]);
         if ($row === null) {
-            return null;
+            // A report of a Snap (SnapModeration): its owner, no chat lines, and the Snap.
+            return SnapModeration::forTicket($db, $ticket, $streets);
         }
         $reported = (int) $row['reported_id'];
         $names = (new Characters($db))->namesOf([$reported]);

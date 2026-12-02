@@ -136,6 +136,9 @@ final readonly class PlayerPages
     /** The site's picture pop-up (a Snap's page, a profile's snaps grids and a Support report share it; keyed by its content, AssetKeys). */
     public const PICTURE_DIALOG_JS = '/wp-content/themes/groddle/community/picture-dialog.js';
 
+    /** Report on a Snap's page (SnapModeration; content-keyed by AssetKeys). */
+    public const SNAP_REPORT_JS = '/wp-content/themes/groddle/players/snap-report.js';
+
     /** The buddy button's labels, glitch.com's (the archived profile's buddyadd and buddyremove). */
     public const BUDDY_LABELS = ['add' => 'Add to buddy list', 'remove' => 'Remove from buddy list'];
 
@@ -210,7 +213,7 @@ final readonly class PlayerPages
         $hidden = "EXISTS (SELECT 1 FROM {$meta} ho WHERE ho.user_id = c.user_id AND ho.meta_key = '" . PresenceSetting::META . "' AND ho.meta_value = '1')";
         $played = $player ? "CASE WHEN {$hidden} THEN NULL ELSE (SELECT MAX(CAST(pl.meta_value AS UNSIGNED)) FROM {$meta} pl WHERE pl.user_id = c.user_id AND pl.meta_key = '" . PlayTime::LAST . "') END" : 'NULL';
         // Public Snaps (G1240), none for a reader either of them blocks, as the profile (Snaps::publicOf).
-        $snaps = '(SELECT COUNT(*) FROM ' . $db->table(Snaps::TABLE) . ' sn WHERE sn.user_id = c.user_id AND sn.public = 1)';
+        $snaps = '(SELECT COUNT(*) FROM ' . $db->table(Snaps::TABLE) . ' sn WHERE sn.user_id = c.user_id AND sn.public = 1 AND sn.hidden = 0)';
         if ($reader > 0) {
             $snaps = 'CASE WHEN EXISTS (SELECT 1 FROM ' . $db->table(Buddies::IGNORES) . " ig WHERE (ig.user_id = {$reader} AND ig.ignored_id = c.user_id) OR (ig.user_id = c.user_id AND ig.ignored_id = {$reader})) THEN 0 ELSE {$snaps} END";
         }
@@ -1044,13 +1047,19 @@ final readonly class PlayerPages
         $place = BuddiesOnline::where((string) $row['street'], $who['streets']);
         $where = implode(', ', array_filter([$place['street'], $place['hub']]));
         $at = strtotime(((string) $row['created_at']) . ' UTC');
-        $public = (int) $row['public'] === 1;
+        $hidden = Snaps::isHidden($row);
+        // Hidden by moderators (SnapModeration): only its owner gets here, and is told; never shared.
+        $public = (int) $row['public'] === 1 && !$hidden;
         $picture = Snaps::url($id, $sid);
         $size = $w > 0 && $h > 0 ? " width=\"{$w}\" height=\"{$h}\"" : '';
         $alt = $caption !== '' ? $caption : "A snap by {$name}";
         $meta = self::snapLine($who, $row);
         $download = Snaps::url($id, $sid, 'download');
-        $main = ($public ? '' : "    <p class=\"profile-private\">Only you can see this snap. Make it public in the game's Snaps to share this page.</p>\n")
+        $reader = $this->minn->reader;
+        $report = $public && $reader->userId > 0 && $reader->userId !== $id && $this->isPlayer($reader->userId) && $reader->sessionToken !== ''
+            ? self::snapReportControl($id, $sid, Nonce::create($reader->userId, $reader->sessionToken))
+            : '';
+        $main = ($hidden ? '    <p class="profile-private" data-snap-hidden="">' . Html::esc(self::SNAP_HIDDEN_NOTE) . "</p>\n" : ($public ? '' : "    <p class=\"profile-private\">Only you can see this snap. Make it public in the game's Snaps to share this page.</p>\n"))
             . "    <figure class=\"snap-page\">\n"
             . '      <a class="snap-page-picture" href="' . Html::attr($picture) . '" data-snap-open=""><img src="' . Html::attr($picture) . '"' . $size . ' alt="' . Html::attr($alt) . "\" decoding=\"async\" /></a>\n"
             . "      <figcaption>\n"
@@ -1058,6 +1067,7 @@ final readonly class PlayerPages
             . '        <p class="snap-page-meta">' . Html::esc($meta) . "</p>\n"
             . self::meteorTag($row)
             . '        <p class="snap-page-links"><a href="' . Html::attr($download) . '" download="">Download</a> <a href="' . Html::attr($who['base'] . 'snaps/') . '">All of ' . Html::esc($name) . "'s snaps</a></p>\n"
+            . $report
             . "      </figcaption>\n    </figure>\n"
             . self::snapModal($picture, $size, $alt, $caption, $meta, $download);
         $body = self::masthead($who, 'snaps')
@@ -1081,7 +1091,33 @@ final readonly class PlayerPages
             $head = "<meta name=\"robots\" content=\"noindex\" />\n";
         }
         $script = '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
+        if ($report !== '') {
+            $script .= '<script src="' . Html::attr(AssetKeys::url(self::SNAP_REPORT_JS, dirname(__DIR__), 'players/snap-report.js')) . "\" defer></script>\n";
+        }
         return $this->page($title, $description, $body, $script, $head);
+    }
+
+    /** What a Snap's owner reads on its page once moderators hid it (SnapModeration). */
+    public const SNAP_HIDDEN_NOTE = 'Moderators hid this snap. Only you can see it: it no longer shows on your profile, in Snap Frames or on anyone\'s Camera.';
+
+    /**
+     * Report on a public Snap's page (SnapModeration report, ours): for a signed-in player who is not
+     * its owner. players/snap-report.js opens a box for why and sends it; without the script the
+     * button does nothing (a report needs it, as in the game).
+     */
+    public static function snapReportControl(int $owner, int $snap, string $nonce): string
+    {
+        if ($nonce === '') {
+            return '';
+        }
+        return '        <div class="snap-report" data-snap-report="" data-snap-owner="' . $owner . '" data-snap-id="' . $snap . '" data-nonce="' . Html::attr($nonce) . '" hidden="">'
+            . '<button type="button" class="snap-report-open" data-snap-report-open="">Report this snap</button>'
+            . '<form class="snap-report-form" data-snap-report-form="" hidden=""><label for="snap-report-why">Why are you reporting it? (You can leave this empty.)</label>'
+            . '<textarea id="snap-report-why" name="why" maxlength="' . SnapModeration::WHY_MAX . '" rows="3"></textarea>'
+            . '<p class="snap-report-hint">It goes to the administrators with the snap\'s picture and caption, and shows in your Reports in the game.</p>'
+            . '<span class="snap-report-buttons"><button type="button" data-snap-report-cancel="">Cancel</button><button type="submit" class="snap-report-send">Send report</button></span></form>'
+            . '<span class="snap-report-note" role="status" aria-live="polite"></span>'
+            . "</div>\n";
     }
 
     /**
@@ -1130,14 +1166,16 @@ final readonly class PlayerPages
     {
         $db = $this->minn->db;
         $row = Snaps::find($db, (int) $id, (int) $snap);
-        if ($row === null || !Snaps::viewable($db, $this->minn->reader->userId, $row)) {
+        // An administrator also opens the Snaps they moderate, a hidden one too (SnapModeration::adminMay).
+        if ($row === null || (!Snaps::viewable($db, $this->minn->reader->userId, $row) && !SnapModeration::adminMay($db, $this->minn->reader->userId, $row))) {
             return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'], 'Not found');
         }
         $bytes = Snaps::bytes($row, $kind);
         if ($bytes === null) {
             return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'], 'Not found');
         }
-        $public = (int) $row['public'] === 1;
+        // A hidden Snap is never kept by anyone between (its owner and administrators only).
+        $public = (int) $row['public'] === 1 && !Snaps::isHidden($row);
         $etag = '"snap-' . substr(hash('sha256', $kind . $row['file'] . ($public ? '1' : '0')), 0, 20) . '"';
         $headers = [
             'Content-Type' => 'image/jpeg',

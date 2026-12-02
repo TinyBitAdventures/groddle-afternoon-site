@@ -81,7 +81,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-18';
+    public const ASSET_KEY = 'skin-19';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -366,6 +366,7 @@ HTML
           <h3 id="console-player-report-title" data-console-player-report-title></h3>
           <p class="console-sub" data-console-player-report-note></p>
           <ol class="console-report-lines" data-console-player-report-lines aria-label="Public chat the reporter could see"></ol>
+          <p class="console-report-snap" data-console-player-report-snap hidden></p>
         </section>
         <figure class="console-picture" data-console-picture hidden>
           <a data-console-picture-link target="_blank" rel="noopener" aria-label="Open the picture of the game full size"><img data-console-picture-img alt="The game when the player reported it" /></a>
@@ -463,6 +464,19 @@ HTML
         <tbody></tbody>
       </table>
       <p class="console-empty" data-console-boards-empty hidden>No notes are pinned on the boards.</p>
+    </section>
+    <section class="console-panel console-snaps" aria-labelledby="console-snaps-title">
+      <div class="console-panel-head">
+        <h2 id="console-snaps-title">Snaps <span class="console-count" data-console-snaps-count></span></h2>
+        <div class="console-filter" role="group" aria-label="Show" data-console-snap-filter>
+          <button type="button" aria-pressed="true" data-show="reported">Reported</button>
+          <button type="button" aria-pressed="false" data-show="public">Public</button>
+          <button type="button" aria-pressed="false" data-show="hidden">Hidden</button>
+        </div>
+      </div>
+      <p class="console-hint">Players' Snaps: the reported ones (each report is also in Reports, with the picture), every public one, and the ones you hid. Hide takes a Snap off profiles, Snap Frames and Cameras for everyone; its owner sees it marked hidden by moderators. Show again puts it back.</p>
+      <ul class="console-snaplist" data-console-snaps hidden></ul>
+      <p class="console-empty" data-console-snaps-empty hidden>No snap has been reported.</p>
     </section>
   </div>
   <div class="console-community" id="console-community" role="tabpanel" aria-labelledby="console-tab-community" data-console-tabpanel="community" hidden>

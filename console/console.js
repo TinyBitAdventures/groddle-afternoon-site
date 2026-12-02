@@ -76,6 +76,10 @@
  *   how many reported it (a player's Report makes a ticket in Reports too). Show On the boards,
  *   Reported or All. Remove (a confirm step first; admin/board_remove) takes it off the board for
  *   everyone there; nothing goes back to anyone. #boards opens the tab.
+ *   Under it, Snaps (src/SnapModeration.php, Austin 2026-12-02): Reported, Public or Hidden, each
+ *   with its picture, owner, place and reports; Hide (a confirm step first; admin/snap_hide) takes a
+ *   Snap off profiles, Snap Frames and Cameras for everyone, its owner sees it marked hidden; Show
+ *   again puts it back. A Snap report's thread in Reports has the same Hide under its note.
  * - Community (src/AdminCommunity.php, Austin 2026-11-04): posts on the Community boards (/chat/,
  *   src/Community.php), Reported, Newest or Removed: the thread (a link to the post), the words, the
  *   writer, how many reported it. Remove and Restore (a confirm step first; removing a thread's first
@@ -339,8 +343,10 @@ export function messageWhen(m, when) {
 export const PICTURE_HINT = Object.freeze({
   game: 'The game when they reported it. Click it to see it full size.',
   web: 'The picture they added on the website. Click it to see it full size.',
+  snap: 'The snap they reported, as it was when they reported it. Click it to see it full size.',
   gameAlt: 'The game when the player reported it',
   webAlt: 'The picture the player added',
+  snapAlt: 'The snap the player reported',
 });
 export const CONTEXT_LABELS = Object.freeze([['from', 'Sent from'], ['streetName', 'Street'], ['street', 'Street id'], ['x', 'x'], ['y', 'y'], ['build', 'Build'], ['page', 'Page'], ['agent', 'Browser'], ['screen', 'Screen'], ['panels', 'Open windows'], ['adblock', 'Ad blocker'], ['marks', 'Extension marks'], ['extensions', 'Extensions (player)']]);
 
@@ -361,6 +367,8 @@ export function playerReportNote(rep) {
   const name = r.reported?.name || 'the player';
   const mins = Number(r.windowMinutes) || 30;
   const n = Array.isArray(r.lines) ? r.lines.length : 0;
+  // A report of a Snap (src/SnapModeration.php): no chat goes with it; the Snap's picture is the report's.
+  if (r.linesStatus === 'snap') return `A report of one of ${name}'s snaps. No chat goes with it; the snap's picture is the report's picture.`;
   if (r.linesStatus === 'off') return 'The realtime server keeps no chat log, so no chat came with it.';
   if (r.linesStatus === 'down') return 'The realtime server did not answer, so no chat came with it.';
   if (n === 0) return `No public chat the reporter could see in the ${mins} minutes before.`;
@@ -390,6 +398,11 @@ export const COPY = Object.freeze({
   communityStopNote: 'They can still read the boards and play. A suspended account can\'t post either.',
   adminReport: 'An administrator\'s report: it can be scored, and never counts on the testers boards.',
   boardNone: { pinned: 'No notes are pinned on the boards.', reported: 'No note on a board has been reported.', all: 'No player has pinned a note yet.' },
+  snapNone: { reported: 'No snap has been reported.', public: 'No public snaps.', hidden: 'No snap is hidden.' },
+  snapHideConfirm: (name) => `Hide this snap of ${name}'s?`,
+  snapHideNote: (name) => `It comes off ${name}'s profile, every Snap Frame and other players' Cameras at once. ${name} still sees it, marked hidden by moderators. You can show it again later.`,
+  snapShowConfirm: (name) => `Show this snap of ${name}'s again?`,
+  snapShowNote: 'It shows again wherever public snaps show, if its owner keeps it public.',
 });
 
 /** A board note's status in words (src/LedgerBoard.php). */
@@ -628,6 +641,19 @@ export function boardRemovable(n) {
   return n?.status === 'pinned';
 }
 
+/** A Snap's state in words (src/SnapModeration.php rows; gone: its owner deleted it). */
+export function snapStatus(s) {
+  if (s?.gone) return 'Deleted by its owner';
+  if (s?.hidden) return 'Hidden by moderators';
+  return s?.public ? 'Public' : 'Private';
+}
+
+/** The Hide button's verb for a Snap: hide one still shown, show again one hidden; none once deleted. */
+export function snapAction(s) {
+  if (!s || s.gone) return null;
+  return s.hidden ? { hidden: false, label: 'Show again' } : { hidden: true, label: 'Hide' };
+}
+
 /** A Community post's status in words (src/Community.php). */
 export const COMMUNITY_STATUS = Object.freeze({ shown: 'Showing', deleted: 'Deleted by its writer', removed: 'Removed' });
 
@@ -813,6 +839,9 @@ export function logWords(line) {
       const title = d.title ? `“${d.title}”` : 'a note';
       return `removed ${title}${d.by ? ` by ${d.by}` : ''} from the board in ${street}${line.delivery === 'down' ? ' (realtime server down: players there see it until it is taken or the server restarts)' : ''}`;
     }
+    // Snaps (src/SnapModeration.php): Hide and Show again.
+    case 'snap_hide': return `hid ${d.by || who}'s snap${d.caption ? ` “${d.caption}”` : ''}${d.street?.label ? ` taken on ${d.street.label}` : ''}`;
+    case 'snap_unhide': return `showed ${d.by || who}'s snap${d.caption ? ` “${d.caption}”` : ''} again`;
     // G568: 30 days after a deletion the words are cleared (ChatHistory::clearDeletedText, cleared true).
     case 'chat_delete': return `deleted ${who}'s ${d.reply ? 'thread reply' : 'line'} in ${d.where || 'a channel'}${d.cleared ? ' (its words were cleared after 30 days)' : `: “${d.text || ''}”`}${line.delivery === 'down' ? ' (realtime server not answering: the game may show it until the server restarts)' : ''}`;
     case 'comm_remove': return `removed ${who}'s ${d.first ? 'thread' : 'post in'} “${d.title || ''}” on the Community boards`;
@@ -1492,6 +1521,55 @@ function boot() {
     loadBoards();
   });
 
+  // == Snaps (src/SnapModeration.php) ==
+  const snaps = { show: 'reported', list: [] };
+  function renderSnaps() {
+    const list = $('[data-console-snaps]');
+    if (!list) return;
+    list.hidden = snaps.list.length === 0;
+    list.replaceChildren(...snaps.list.map((s) => {
+      const act = snapAction(s);
+      return el('li', { class: 'console-snap', 'data-console-snap': String(s.id), 'data-snap-hidden': s.hidden ? '1' : null, ...(s.reports > 0 ? { 'data-snap-reported': '' } : {}) },
+        el('a', { class: 'console-snap-picture', href: s.picture, target: '_blank', rel: 'noopener', 'aria-label': `Open ${s.owner.name}'s snap full size` },
+          el('img', { src: s.small, alt: s.caption || `A snap by ${s.owner.name}`, loading: 'lazy', width: s.width || null, height: s.height || null })),
+        el('div', { class: 'console-snap-words' },
+          el('b', { text: s.caption || '(no caption)' }),
+          el('span', { class: 'console-sub', text: [s.owner.name, s.street?.label, s.at ? new Date(s.at).toLocaleString() : ''].filter(Boolean).join(' · ') }),
+          el('span', {}, el('span', { text: snapStatus(s) }), boardReports(s) ? el('span', { class: 'console-tag console-tag-bad', text: boardReports(s) }) : null),
+          s.page ? el('a', { class: 'console-sub', href: s.page, target: '_blank', rel: 'noopener', text: 'Its page' }) : null),
+        act ? el('button', { type: 'button', class: act.hidden ? 'console-small console-danger' : 'console-small', text: act.label, 'aria-label': `${act.label}: ${s.owner.name}'s snap “${s.caption || 'no caption'}”`, onclick: () => setSnapHidden(s, act.hidden, loadSnaps) }) : null);
+    }));
+    const empty = $('[data-console-snaps-empty]');
+    empty.hidden = snaps.list.length > 0;
+    empty.textContent = COPY.snapNone[snaps.show] || COPY.snapNone.reported;
+  }
+  async function loadSnaps() {
+    let r;
+    try { r = await api.call(`admin/snaps?show=${snaps.show}`); } catch (err) { return failed(err); }
+    snaps.list = r.snaps || [];
+    $('[data-console-snaps-count]').textContent = r.counts?.reported ? String(r.counts.reported) : '';
+    renderSnaps();
+  }
+  /** Hide a Snap (or show it again): outward-facing, so a confirm step first. */
+  function setSnapHidden(s, hidden, after) {
+    const name = s.owner?.name || 'the player';
+    const quote = el('p', { class: 'console-quote', text: s.caption || '(no caption)' });
+    const pic = s.small ? el('img', { class: 'console-snap-confirm', src: s.small, alt: '' }) : null;
+    dialog(hidden ? COPY.snapHideConfirm(name) : COPY.snapShowConfirm(name), [pic, quote, el('p', { class: 'console-sub', text: hidden ? COPY.snapHideNote(name) : COPY.snapShowNote })].filter(Boolean), hidden ? 'Hide' : 'Show again', async () => {
+      const r = await api.call('admin/snap_hide', { method: 'POST', body: { id: s.id, hidden } });
+      say(r.text || 'Done.', 'ok');
+      after?.();
+      loadLog();
+    }, { danger: hidden });
+  }
+  $('[data-console-snap-filter]')?.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-show]');
+    if (!b) return;
+    snaps.show = b.dataset.show;
+    for (const o of e.currentTarget.querySelectorAll('button[data-show]')) o.setAttribute('aria-pressed', String(o === b));
+    loadSnaps();
+  });
+
   // == Community ==
   const community = { show: 'reported', list: [] };
   function renderCommunity() {
@@ -1592,7 +1670,7 @@ function boot() {
     if (id === 'builder') loadDrafts();
     if (id === 'credits') loadCredits();
     if (id === 'community') loadCommunity();
-    if (id === 'boards') loadBoards();
+    if (id === 'boards') { loadBoards(); loadSnaps(); }
     if (id === 'chat' && !chat.loaded) loadChat();
     // Every tab has its address (the Moderation, Server, Analytics and Ledger modules load from their panel showing).
     go(id === 'reports' ? { tab: id, id: tickets.open || 0, q: tickets.q } : { tab: id });
@@ -1814,8 +1892,10 @@ function boot() {
     } else img.removeAttribute('src');
     // A report sent from the website (Support) carries the player's own picture, not the game at that moment.
     const fromWeb = r.context?.from === 'website';
-    $('.console-picture-hint').textContent = fromWeb ? PICTURE_HINT.web : PICTURE_HINT.game;
-    img.alt = fromWeb ? PICTURE_HINT.webAlt : PICTURE_HINT.gameAlt;
+    // A Snap report (src/SnapModeration.php) carries the Snap itself.
+    const ofSnap = Boolean(r.playerReport?.snap);
+    $('.console-picture-hint').textContent = ofSnap ? PICTURE_HINT.snap : fromWeb ? PICTURE_HINT.web : PICTURE_HINT.game;
+    img.alt = ofSnap ? PICTURE_HINT.snapAlt : fromWeb ? PICTURE_HINT.webAlt : PICTURE_HINT.gameAlt;
     $('[data-console-messages]').replaceChildren(...(r.messages || []).map((m) => el('li', { class: `console-msg console-msg-${m.author}` },
       el('p', { class: 'console-msg-who' }, el('b', { text: m.author === 'admin' ? 'Administrator' : t.player.name }), el('time', { datetime: m.at, text: ` ${messageWhen(m, when)}`, title: m.edited ? `Edited ${when(m.edited)}` : null })),
       linkedBody(m.body),
@@ -1837,8 +1917,9 @@ function boot() {
     const box = $('[data-console-player-report]');
     box.hidden = !rep;
     if (!rep) return;
-    $('[data-console-player-report-title]').textContent = `Player report: ${rep.reported?.name || ''}`;
+    $('[data-console-player-report-title]').textContent = `${rep.snap ? 'Snap report' : 'Player report'}: ${rep.reported?.name || ''}`;
     $('[data-console-player-report-note]').textContent = playerReportNote(rep);
+    renderReportSnap(rep);
     const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
     $('[data-console-player-report-lines]').replaceChildren(...(rep.lines || []).map((l) => el('li', { class: 'console-report-line', 'data-theirs': l.reported ? '1' : null, 'data-deleted': l.deleted ? '1' : null },
       el('time', { datetime: l.at, text: clock(l.at) }),
@@ -1847,6 +1928,20 @@ function boot() {
       el('span', { class: 'console-report-text', text: l.text }),
       l.shown ? el('span', { class: 'console-sub', text: ` (shown as “${l.shown}”)` }) : null,
       l.deleted ? el('span', { class: 'console-sub', text: ' (deleted since)' }) : null)));
+  }
+  /** A Snap report's Snap as it is now, with Hide (or Show again) right there (src/SnapModeration.php). */
+  function renderReportSnap(rep) {
+    const box = $('[data-console-player-report-snap]');
+    if (!box) return;
+    const snap = rep?.snap;
+    box.hidden = !snap;
+    if (!snap) return box.replaceChildren();
+    const act = snapAction(snap);
+    const owner = rep.reported?.name || 'the player';
+    box.replaceChildren(
+      el('span', { text: `Snap ${snap.id}: ${snapStatus(snap)}. ` }),
+      snap.page ? el('a', { href: snap.page, target: '_blank', rel: 'noopener', text: 'Its page' }) : null,
+      act ? el('button', { type: 'button', class: act.hidden ? 'console-small console-danger' : 'console-small', 'data-console-snap-act': String(snap.id), text: act.label, onclick: () => setSnapHidden({ ...snap, owner: { id: rep.reported?.id, name: owner } }, act.hidden, () => openTicket(tickets.open, false)) }) : null);
   }
   /** The pictures a player's message carries (G791; up to four), under its words; a click opens one in the popup, Cmd-click in a tab. */
   function replyPictures(m) {

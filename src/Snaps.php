@@ -54,6 +54,12 @@ use Minn\RestError;
  * 2148-2173 getCameraAbilities), which needs level 5
  * (inc_data_imagination.js 6990-7010), both read from the character's save.
  * Ours: one Snap every SNAP_GAP seconds, DAY_MAX a day, KEEP_MAX kept.
+ *
+ * Hidden by moderators (ours, Austin 2026-12-02, before the Snap Frame ships): an administrator can
+ * hide a Snap from the console (SnapModeration, the `hidden` column). A hidden Snap shows nowhere
+ * but to its owner, who sees it marked hidden: never on a profile, its page, another player's
+ * Camera or a Snap Frame (the frame stays empty; its owner is told why). Players report one with
+ * SnapModeration's report route.
  */
 final readonly class Snaps
 {
@@ -231,7 +237,7 @@ final readonly class Snaps
         $snaps = $db->table(self::TABLE);
         $players = $db->table(Characters::TABLE);
         $ignores = $db->table(Buddies::IGNORES);
-        $where = "s.public = 1 AND s.user_id <> ? AND s.street <> '' AND s.street <> ?"
+        $where = "s.public = 1 AND s.hidden = 0 AND s.user_id <> ? AND s.street <> '' AND s.street <> ?"
             . " AND NOT EXISTS (SELECT 1 FROM {$ignores} i WHERE (i.user_id = ? AND i.ignored_id = s.user_id) OR (i.user_id = s.user_id AND i.ignored_id = ?))"
             // Never a suspended player's Snap (a ban on any character of the login).
             . ' AND NOT ' . AdminConsole::bannedSql($db, 's.user_id');
@@ -259,7 +265,8 @@ final readonly class Snaps
      * the house's owner (0: the caller's own house), `id` the Snap its frame keeps. Public Snaps only:
      * {snap: {id, url, small, caption}} while the Snap is the owner's and public and the caller may see
      * it (framable), else {snap: null}, so a Snap made private or deleted after it was framed shows an
-     * empty frame, to its owner too.
+     * empty frame, to its owner too. A Snap hidden by moderators is null too, and its owner gets
+     * {snap: null, hidden: true} (the frame says why).
      */
     #[Route(Method::Get, '/groddle/v1/snaps/framed/{owner:\d+}/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function framed(Request $request, string $owner, string $id): Response
@@ -268,6 +275,10 @@ final readonly class Snaps
         $who = (int) $owner > 0 ? (int) $owner : $me;
         $db = $this->minn->db;
         $row = self::find($db, $who, (int) $id);
+        if ($row !== null && $me === (int) $row['user_id'] && self::isHidden($row)) {
+            // Hidden by moderators: an empty frame for everyone; its owner is told why.
+            return Response::json(['snap' => null, 'hidden' => true]);
+        }
         if ($row === null || !self::framable($db, $me, $row)) {
             return Response::json(['snap' => null]);
         }
@@ -284,7 +295,7 @@ final readonly class Snaps
      */
     public static function framable(\Minn\Db $db, int $reader, array $row): bool
     {
-        if ((int) ($row['public'] ?? 0) !== 1) {
+        if ((int) ($row['public'] ?? 0) !== 1 || self::isHidden($row)) {
             return false;
         }
         return ($reader > 0 && $reader === (int) $row['user_id']) || self::viewable($db, $reader, $row);
@@ -294,7 +305,7 @@ final readonly class Snaps
     private function album(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
+        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
         $slug = Profiles::slugs($db)[$me] ?? null;
         return [
             'snaps' => array_map(static fn (array $row): array => self::shape($row, $slug), $rows),
@@ -327,8 +338,10 @@ final readonly class Snaps
             'height' => (int) $row['height'],
             'at' => SaveShape::time((string) $row['created_at']),
             'public' => $public,
-            'page' => $public && $slug !== null ? self::page($slug, $id) : null,
+            'page' => $public && !self::isHidden($row) && $slug !== null ? self::page($slug, $id) : null,
             'meteor' => (int) ($row['meteor'] ?? 0) === 1,
+            // Hidden by moderators (SnapModeration): only its owner reads this album.
+            'hidden' => self::isHidden($row),
         ];
     }
 
@@ -437,14 +450,14 @@ final readonly class Snaps
      */
     public static function find(\Minn\Db $db, int $owner, int $id): ?array
     {
-        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
+        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, hidden, hidden_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
     }
 
     /**
      * Whether `reader` may see a Snap: its owner always; anyone else only a
      * public one whose owner has a public profile (a character at
      * Profiles::LISTED_LEVEL, not retired, not suspended), with no block
-     * between them either way (the Camera's rule). Everything else answers
+     * between them either way (the Camera's rule), and never one moderators hid. Everything else answers
      * as if there were no such Snap.
      *
      * @param array<string, mixed> $row
@@ -455,7 +468,13 @@ final readonly class Snaps
         if ($reader > 0 && $reader === $owner) {
             return true;
         }
-        return (int) ($row['public'] ?? 0) === 1 && self::shown($db, $owner) && !self::blocked($db, $reader, $owner);
+        return (int) ($row['public'] ?? 0) === 1 && !self::isHidden($row) && self::shown($db, $owner) && !self::blocked($db, $reader, $owner);
+    }
+
+    /** Whether moderators hid a Snap (its row's `hidden`): it then shows to its owner alone. */
+    public static function isHidden(array $row): bool
+    {
+        return (int) ($row['hidden'] ?? 0) === 1;
     }
 
     /** Whether a character's public Snaps may show: a listed profile, not retired, not suspended. */
@@ -486,7 +505,7 @@ final readonly class Snaps
         if (self::blocked($db, $reader, $owner)) {
             return [];
         }
-        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 ORDER BY id DESC', [$owner]);
+        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
     }
 
     /**

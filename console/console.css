@@ -337,6 +337,19 @@ a.console-hint { color: var(--fg); }
 .console-boardtable td { vertical-align: top; }
 .console-boardtable tr[data-board-reported] { background: color-mix(in srgb, #c8553d 9%, transparent); }
 .console-board-body { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+/* Snaps (src/SnapModeration.php): reported, public and hidden ones, each with its picture and Hide. */
+.console-snaps { margin-top: 18px; }
+.console-snaplist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.console-snaplist[hidden] { display: none; }
+.console-snap { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.console-snap[data-snap-reported] { background: color-mix(in srgb, #c8553d 9%, transparent); }
+.console-snap[data-snap-hidden] .console-snap-picture img { opacity: 0.55; }
+.console-snap-picture img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--cx-soft); }
+.console-snap-words { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.console-snap > button { align-self: flex-start; }
+.console-snap-confirm { display: block; max-width: 100%; max-height: 200px; margin: 0 0 8px; border-radius: 6px; }
+.console-report-snap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0 0; }
+.console-report-snap[hidden] { display: none; }
 .console-chattable tbody tr { cursor: default; }
 .console-chattable td { vertical-align: top; }
 .console-chattable td:first-child { width: 1%; color: var(--muted); font-size: 12px; }
