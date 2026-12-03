@@ -23,8 +23,11 @@ use Minn\Html;
  * site's time zone (totals), so it stays current without a build: a monthly
  * cost is charged on the start date's day of every month, a yearly one on the
  * start date and each anniversary (a day past a short month's end is its last
- * day). The game's build-data.mjs ledgerTotals is the same arithmetic, and the
- * game's tests hold the two to each other.
+ * day), each charge at the price in effect that day (a cost's `amounts`, its
+ * price history; data.json from before price histories has one `cents`). The
+ * game's build-data.mjs ledgerTotals is the same arithmetic, and the game's
+ * tests hold the two to each other. Each cost's row opens (a details element,
+ * no script) on its charges, one line a charge, and their total.
  */
 final class Contribute
 {
@@ -113,9 +116,44 @@ final class Contribute
         return ($y - $y0) + ($m > $m0 || ($m === $m0 && $d >= $day) ? 1 : 0);
     }
 
+    /** The day of a cost's charge number $k (0 the first, on the start date), as [year, month, day]. */
+    public static function chargeDay(array $start, string $every, int $k): array
+    {
+        [$y0, $m0, $d0] = $start;
+        if ($every === 'month') {
+            $n = $m0 - 1 + $k;
+            $y = $y0 + intdiv($n, 12);
+            $m = $n % 12 + 1;
+            return [$y, $m, min($d0, self::daysIn($y, $m))];
+        }
+        return [$y0 + $k, $m0, min($d0, self::daysIn($y0 + $k, $m0))];
+    }
+
+    /** A cost's price history in cents, [[from, cents], ...] in date order: its `amounts`, or its one `cents` from the start. */
+    private static function prices(array $c, string $start): array
+    {
+        if (is_array($c['amounts'] ?? null) && $c['amounts'] !== []) {
+            return array_map(static fn (array $p): array => [(string) $p['from'], (int) $p['cents']], $c['amounts']);
+        }
+        return [[$start, (int) ($c['cents'] ?? 0)]];
+    }
+
+    /** The price in effect on a day (YYYY-MM-DD): the last one from on or before it (the first before them all). */
+    private static function priceOn(array $prices, string $iso): int
+    {
+        $cents = $prices[0][1];
+        foreach ($prices as [$from, $p]) {
+            if ($from <= $iso) {
+                $cents = $p;
+            }
+        }
+        return $cents;
+    }
+
     /**
-     * The ledger on a day (YYYY-MM-DD): each cost's times charged and total,
-     * money out and in (cents), the gifts counted, the difference and the months.
+     * The ledger on a day (YYYY-MM-DD): each cost's times charged, its charges
+     * (day and price), total and price now, money out and in (cents), the gifts
+     * counted, the difference and the months.
      */
     public static function totals(array $d, string $iso): array
     {
@@ -127,9 +165,19 @@ final class Contribute
         $costs = [];
         $out = 0;
         foreach ($d['costs'] ?? [] as $c) {
-            $times = self::charges($start, (string) $c['every'], $today);
-            $costs[] = ['id' => (string) $c['id'], 'times' => $times, 'cents' => $times * (int) $c['cents']];
-            $out += $times * (int) $c['cents'];
+            $every = (string) $c['every'];
+            $times = self::charges($start, $every, $today);
+            $prices = self::prices($c, (string) $d['start']);
+            $list = [];
+            $sum = 0;
+            for ($k = 0; $k < $times; $k++) {
+                $on = vsprintf('%04d-%02d-%02d', self::chargeDay($start, $every, $k));
+                $cents = self::priceOn($prices, $on);
+                $list[] = ['date' => $on, 'cents' => $cents];
+                $sum += $cents;
+            }
+            $costs[] = ['id' => (string) $c['id'], 'times' => $times, 'cents' => $sum, 'now' => self::priceOn($prices, $iso), 'charges' => $list];
+            $out += $sum;
         }
         $in = 0;
         $gifts = 0;
@@ -154,6 +202,13 @@ final class Contribute
     {
         $at = \DateTimeImmutable::createFromFormat('!Y-m-d', $iso);
         return $at === false ? $iso : $at->format('j F Y');
+    }
+
+    /** A ledger date (YYYY-MM-DD) as its month: Nov 2026. */
+    private static function month(string $iso): string
+    {
+        $at = \DateTimeImmutable::createFromFormat('!Y-m-d', $iso);
+        return $at === false ? $iso : $at->format('M Y');
     }
 
     private static function ordinal(int $n): string
@@ -228,16 +283,32 @@ final class Contribute
         $yearly = 0;
         foreach ($d['costs'] as $i => $c) {
             $every = (string) $c['every'];
-            $cents = (int) $c['cents'];
+            $cost = $t['costs'][$i];
+            $now = $cost['now'];
             if ($every === 'month') {
-                $monthly += $cents;
+                $monthly += $now;
                 $when = 'Every month, on the ' . self::ordinal($start[2]);
             } else {
-                $yearly += $cents;
+                $yearly += $now;
                 $when = 'Every year, on ' . (\DateTimeImmutable::createFromFormat('!Y-m-d', (string) $d['start']) ?: new \DateTimeImmutable())->format('j F');
             }
-            $times = $t['costs'][$i]['times'];
-            $rows .= '<tr><th scope="row">' . Html::esc((string) $c['name']) . '<span class="ct-every">' . Html::esc($when) . '</span></th><td class="ct-when">' . Html::esc($when) . '</td><td class="ct-num">' . self::money($cents) . '</td><td class="ct-num ct-times">' . Html::esc((string) $times) . '</td><td class="ct-num">' . self::money($t['costs'][$i]['cents']) . '</td></tr>';
+            $name = Html::esc((string) $c['name']);
+            $was = '';
+            foreach (array_reverse($cost['charges']) as $x) {
+                if ($x['cents'] !== $now) {
+                    $was = '<span class="ct-was">was ' . self::money($x['cents']) . ' until ' . Html::esc(self::month($x['date'])) . '</span>';
+                    break;
+                }
+            }
+            $lines = '';
+            foreach ($cost['charges'] as $x) {
+                $lines .= '<li><time datetime="' . Html::attr($x['date']) . '">' . Html::esc(self::month($x['date'])) . '</time> <span class="ct-num">' . self::money($x['cents']) . '</span></li>';
+            }
+            $history = $lines === ''
+                ? '<p class="ct-hist-none">Not charged yet.</p>'
+                : '<ul class="ct-charges" aria-label="' . Html::attr('Charges for ' . (string) $c['name']) . '">' . $lines . '</ul><p class="ct-hist-total">Total so far <span class="ct-num">' . self::money($cost['cents']) . '</span></p>';
+            $rows .= '<tr><th scope="row"><details class="ct-hist"><summary><span class="ct-name">' . $name . '</span><span class="ct-every">' . Html::esc($when) . '</span></summary><div class="ct-hist-body">' . $history . '</div></details></th>'
+                . '<td class="ct-when">' . Html::esc($when) . '</td><td class="ct-num ct-each">' . self::money($now) . $was . '</td><td class="ct-num ct-times">' . Html::esc((string) $cost['times']) . '</td><td class="ct-num">' . self::money($cost['cents']) . '</td></tr>';
         }
         $each = implode(' and ', array_filter([$monthly > 0 ? self::money($monthly) . ' a month' : '', $yearly > 0 ? self::money($yearly) . ' a year' : '']));
         $costs = '<h3 class="ct-sub-h" id="ct-costs-h">Recurring costs</h3><div class="ct-table-wrap"><table class="ct-table" aria-labelledby="ct-costs-h">'

@@ -853,6 +853,26 @@ a.cb-bar-label { color: var(--fg); }
 .ct-ledger .ct-none { margin: 0; color: var(--muted); }
 .ct-ledger .ct-ledger-note { margin: 18px 0 0; font-size: 14px; color: var(--muted); }
 .ct-table .ct-every { display: none; }
+/* A cost opens on its charges (a details element, no script): one line a charge, then their total; a price that
+   changed says what it was under the current one. */
+.ct-hist summary { display: block; cursor: pointer; list-style: none; border-radius: 6px; }
+.ct-hist summary::-webkit-details-marker { display: none; }
+.ct-hist summary::before { content: ""; display: inline-block; width: 0.42em; height: 0.42em; margin: 0 0.6em 0.18em 0.05em; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s ease; }
+.ct-hist[open] summary::before { transform: rotate(45deg); }
+.ct-hist .ct-name { text-decoration: underline dotted var(--muted); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.ct-hist summary:hover .ct-name { text-decoration-style: solid; }
+.ct-hist summary:focus { outline: none; }
+.ct-hist summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ct-hist .ct-every { padding-left: 1.1em; }
+.ct-hist-body { margin: 8px 0 2px 1.1em; font-size: 14px; font-weight: 400; }
+.ct-charges { list-style: none; margin: 0; padding: 0; max-width: 220px; }
+.ct-charges li, .ct-hist-total { display: flex; justify-content: space-between; gap: 16px; }
+.ct-charges li { padding: 4px 0; border-bottom: 1px dashed var(--row-line); }
+.ct-hist-total { max-width: 220px; margin: 6px 0 0; font-weight: 700; }
+.ct-hist-body .ct-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-hist-none { margin: 0; color: var(--muted); }
+.ct-table .ct-was { display: block; margin-top: 3px; font-family: var(--font-body); font-size: 12px; color: var(--muted); white-space: normal; }
+@media (prefers-reduced-motion: reduce) { .ct-hist summary::before { transition: none; } }
 /* On a phone the times and charged columns give way (when it is charged moves under the name), so the all-time figure stays in view. */
 @media (max-width: 560px) {
   .ct-table th, .ct-table td { padding: 8px 10px; }
