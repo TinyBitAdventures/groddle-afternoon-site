@@ -45,6 +45,7 @@
     "groddle/contribute-shrine",
     "groddle/contribute-ledger",
     "groddle/contribute-credits",
+    "groddle/lost-street",
     "groddle/site-nav"
   ],
   "types": [

@@ -1,0 +1,41 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "groddle/lost-street",
+	"title": "Lost street",
+	"category": "theme",
+	"description": "The page-not-found street: a Glitch lost on a dead end at night, the game's location, map and route cards around it, and a signpost whose arms are the site's links.",
+	"attributes": {
+		"kicker": {
+			"type": "string",
+			"default": "404"
+		},
+		"heading": {
+			"type": "string",
+			"default": "Page not found"
+		},
+		"lead": {
+			"type": "string",
+			"default": "This page isn't part of Ur."
+		},
+		"button": {
+			"type": "string",
+			"default": "Return to Ur"
+		},
+		"hint": {
+			"type": "string",
+			"default": "Or pick a way on the signpost."
+		}
+	},
+	"supports": {
+		"html": false,
+		"className": false,
+		"customClassName": false
+	},
+	"textdomain": "groddle",
+	"keywords": [
+		"404",
+		"not found",
+		"lost"
+	]
+}

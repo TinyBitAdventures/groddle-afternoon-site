@@ -15,7 +15,7 @@ use Minn\Extension\Seams;
  * the note blocks (Blocks), the restoration report's data sections
  * (Restoration) and its section menu (ReportMenu), the Known gaps list (RestorationGaps), the report's Made for Groddle art (RestorationMade), the Maps page (RestorationMaps), the Musicblocks and Street music pages' players
  * (Musicblocks, StreetMusic), the Contribute page's shrine and open ledger
- * (Contribute) and its board of testers whose reports led to a change (ContributeCredits), the header's menu (SiteNav), and the built game
+ * (Contribute) and its board of testers whose reports led to a change (ContributeCredits), the page-not-found street (Lost), the header's menu (SiteNav), and the built game
  * and generated pages served beside the content, with the old addresses of the
  * ones that moved (MovedPages). For players: the
  * groddle/v1 REST routes: the game's own sign-up and sign-in by email
@@ -123,6 +123,8 @@ final class Extension implements MinnExtension
         Codebase::register($minn, $root);
         Contribute::register($minn, $root);
         ContributeCredits::register($minn);
+        // The page-not-found street (templates/404.html).
+        Lost::register($minn);
         SiteNav::register($minn);
     }
 
