@@ -70,7 +70,9 @@ use Minn\RestError;
  * answer about the caller as `chats` (null until the game first stores one),
  * so a phone and a computer show the same chats. PUT groddle/v1/groups/chats
  * stores them. A group's chat opens by itself for its members unless they
- * closed it. Ours: Glitch's client kept its open chat panes itself.
+ * closed it. A character's first list keeps its groups quiet (calls1203,
+ * Austin 2026-12-02): joined, out of sight until a line comes, then shown
+ * with its count. Ours: Glitch's client kept its open chat panes itself.
  *
  * An invitation is told to the realtime server (RealtimeCall group_invite,
  * groddle-afternoon-server group_invite.go), which tells the invitee's game
@@ -143,14 +145,14 @@ final readonly class Groups
 
     /**
      * Stores the chats the caller keeps open: {channels: ["global", ...], muted: ["help", "group:12", ...],
-     * closed: [12, ...]} (each list checked: known channels, chat names, group ids; at most CHATS_MAX).
+     * closed: [12, ...], quiet: [14, ...]} (each list checked: known channels, chat names, group ids; at most CHATS_MAX).
      * Answers {chats} as stored.
      */
     #[Route(Method::Put, '/groddle/v1/groups/chats', policy: new Policy(Access::SignedIn))]
     public function keepChats(Request $request): Response
     {
         $body = $request->json();
-        foreach (['channels', 'muted', 'closed'] as $k) {
+        foreach (['channels', 'muted', 'closed', 'quiet'] as $k) {
             if (array_key_exists($k, $body) && !is_array($body[$k])) {
                 throw new RestError('groddle_chats_invalid', 'Say which chats as lists.', 400);
             }
@@ -724,7 +726,7 @@ final readonly class Groups
      * The chats a character keeps open (keepChats), or null when the game has stored none yet (it then
      * sends the list this browser kept, once).
      *
-     * @return array{channels: list<string>, muted: list<string>, closed: list<int>}|null
+     * @return array{channels: list<string>, muted: list<string>, closed: list<int>, quiet: list<int>}|null
      */
     public function chats(int $me): ?array
     {
@@ -738,9 +740,10 @@ final readonly class Groups
 
     /**
      * A chats list checked: channels from CHANNELS, muted chat names (a channel or group:<id>), closed group
-     * ids; each once, at most CHATS_MAX.
+     * ids, quiet group ids (calls1203: joined, shown once a line comes; none also closed); each once, at most
+     * CHATS_MAX.
      *
-     * @return array{channels: list<string>, muted: list<string>, closed: list<int>}
+     * @return array{channels: list<string>, muted: list<string>, closed: list<int>, quiet: list<int>}
      */
     public static function chatsShape(array $data): array
     {
@@ -752,13 +755,19 @@ final readonly class Groups
                 $muted[] = $ch;
             }
         }
-        $closed = [];
-        foreach ($list('closed') as $id) {
-            if ((is_int($id) || (is_string($id) && preg_match('/^[1-9]\d{0,18}$/', $id) === 1)) && (int) $id > 0 && !in_array((int) $id, $closed, true)) {
-                $closed[] = (int) $id;
+        $ids = static function (array $raw, array $not = []): array {
+            $out = [];
+            foreach ($raw as $id) {
+                if ((is_int($id) || (is_string($id) && preg_match('/^[1-9]\d{0,18}$/', $id) === 1)) && (int) $id > 0 && !in_array((int) $id, $out, true) && !in_array((int) $id, $not, true)) {
+                    $out[] = (int) $id;
+                }
             }
-        }
-        return ['channels' => $channels, 'muted' => array_slice($muted, 0, self::CHATS_MAX), 'closed' => array_slice($closed, 0, self::CHATS_MAX)];
+            return array_slice($out, 0, self::CHATS_MAX);
+        };
+        $closed = $ids($list('closed'));
+        // calls1203: group chats kept joined but out of sight until a line comes (a first list's groups); never also closed.
+        $quiet = $ids($list('quiet'), $closed);
+        return ['channels' => $channels, 'muted' => array_slice($muted, 0, self::CHATS_MAX), 'closed' => $closed, 'quiet' => $quiet];
     }
 
     private function watch(array $ids, array $channels): ?array
