@@ -400,6 +400,7 @@ final readonly class Groups
     #[Route(Method::Put, '/groddle/v1/groups/{id:\d+}/members/{uid:\d+}', policy: new Policy(Access::SignedIn))]
     public function setMember(Request $request, string $id, string $uid): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $group = $this->group((int) $id);

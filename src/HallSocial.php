@@ -121,6 +121,7 @@ final readonly class HallSocial
     #[Route(Method::Get, '/groddle/v1/halls/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function show(Request $request, string $id): Response
     {
+        HallFeatures::guard();
         return Response::json(self::view($this->minn->db, (int) $id, $this->me(), time()));
     }
 
@@ -163,6 +164,7 @@ final readonly class HallSocial
     #[Route(Method::Put, '/groddle/v1/halls/{id:\d+}/decor', policy: new Policy(Access::SignedIn))]
     public function decorRoute(Request $request, string $id): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $body = $request->json();
@@ -333,6 +335,7 @@ final readonly class HallSocial
     #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/open', policy: new Policy(Access::SignedIn))]
     public function openRoute(Request $request, string $id): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $db = $this->minn->db;
@@ -346,6 +349,7 @@ final readonly class HallSocial
     #[Route(Method::Delete, '/groddle/v1/halls/{id:\d+}/open', policy: new Policy(Access::SignedIn))]
     public function closeRoute(Request $request, string $id): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $db = $this->minn->db;
@@ -401,6 +405,7 @@ final readonly class HallSocial
     #[Route(Method::Put, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}', policy: new Policy(Access::SignedIn))]
     public function priceRoute(Request $request, string $id, string $uid): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $price = $request->json()['price'] ?? null;
@@ -431,6 +436,7 @@ final readonly class HallSocial
     #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/stock', policy: new Policy(Access::SignedIn))]
     public function stockRoute(Request $request, string $id, string $uid): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $body = $request->json();
@@ -446,6 +452,7 @@ final readonly class HallSocial
     #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/take', policy: new Policy(Access::SignedIn))]
     public function takeRoute(Request $request, string $id, string $uid): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $body = $request->json();
@@ -547,6 +554,7 @@ final readonly class HallSocial
     #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/collect', policy: new Policy(Access::SignedIn))]
     public function collectRoute(Request $request, string $id, string $uid): Response
     {
+        HallFeatures::guard();
         $me = $this->me();
         Logins::guard($request, $me);
         $op = $request->json()['op'] ?? null;
@@ -614,6 +622,7 @@ final readonly class HallSocial
     #[Route(Method::Post, self::ROUTE_CABINET, policy: new Policy(Access::Public))]
     public function cabinetRoute(Request $request): Response
     {
+        HallFeatures::guard();
         $body = $this->signed($request, self::ROUTE_CABINET);
         $op = $body['op'] ?? null;
         $kind = $body['kind'] ?? null;
@@ -713,6 +722,7 @@ final readonly class HallSocial
     #[Route(Method::Post, self::ROUTE_SDB, policy: new Policy(Access::Public))]
     public function buyRoute(Request $request): Response
     {
+        HallFeatures::guard();
         $body = $this->signed($request, self::ROUTE_SDB);
         $op = $body['op'] ?? null;
         $ints = [];

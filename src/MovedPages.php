@@ -64,6 +64,11 @@ final readonly class MovedPages
     public static function target(string $from, string $rest, array $query = []): string
     {
         $to = self::MOVED[$from] ?? null;
+        // While the hall work is held back (HallFeatures off) Doon Way's street has no page, so
+        // Archimedes Acres's is at the old address again (the game's encyclopedia writes it there).
+        if ($from === 'encyclopedia/streets/a-group-hall' && !HallFeatures::on()) {
+            throw new RouteMiss();
+        }
         if ($to === null || str_contains($rest, '..') || str_contains($rest, '//')) {
             throw new RouteMiss();
         }

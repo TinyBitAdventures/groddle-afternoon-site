@@ -99,6 +99,7 @@ final readonly class HallLibrary
     #[Route(Method::Get, '/groddle/v1/hall-library/{job:\d{1,6}}', policy: new Policy(Access::SignedIn))]
     public function library(Request $request, string $job): Response
     {
+        HallFeatures::guard();
         $hall = $this->memberHall($job);
         $db = $this->minn->db;
         $rows = $db->rows('SELECT book_key, title, authors, page_count, poster_id, shelved_at FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . self::CAPACITY, [$hall['group'], $job]);
@@ -130,6 +131,7 @@ final readonly class HallLibrary
     #[Route(Method::Get, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}', policy: new Policy(Access::SignedIn))]
     public function book(Request $request, string $key): Response
     {
+        HallFeatures::guard();
         $row = $this->bookRow($key);
         if ($row === null || $row['status'] === 'removed') {
             throw new RestError('groddle_hall_book_missing', 'That book is not in any bookcase.', 404);
@@ -145,6 +147,7 @@ final readonly class HallLibrary
     #[Route(Method::Post, '/groddle/v1/hall-library/{job:\d{1,6}}/shelve', policy: new Policy(Access::SignedIn))]
     public function shelveRoute(Request $request, string $job): Response
     {
+        HallFeatures::guard();
         $hall = $this->memberHall($job);
         $body = $request->json();
         $op = $body['op'] ?? null;
@@ -158,6 +161,7 @@ final readonly class HallLibrary
     #[Route(Method::Post, '/groddle/v1/hall-library/{job:\d{1,6}}/take', policy: new Policy(Access::SignedIn))]
     public function takeRoute(Request $request, string $job): Response
     {
+        HallFeatures::guard();
         $hall = $this->memberHall($job);
         $key = $request->json()['key'] ?? null;
         if (!self::isKey($key)) {
@@ -170,6 +174,7 @@ final readonly class HallLibrary
     #[Route(Method::Post, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}/report', policy: new Policy(Access::SignedIn))]
     public function report(Request $request, string $key): Response
     {
+        HallFeatures::guard();
         $user = $this->minn->user();
         if ($user === null) {
             throw new RestError('groddle_feedback_signed_out', 'Sign in to send us feedback.', 401);
@@ -338,6 +343,7 @@ final readonly class HallLibrary
     #[Route(Method::Get, '/groddle/v1/hall-charter/{job:\d{1,6}}', policy: new Policy(Access::SignedIn))]
     public function charter(Request $request, string $job): Response
     {
+        HallFeatures::guard();
         $hall = $this->memberHall($job);
         return Response::json($this->charterOf($hall, $job));
     }
@@ -345,6 +351,7 @@ final readonly class HallLibrary
     #[Route(Method::Put, '/groddle/v1/hall-charter/{job:\d{1,6}}/titles/{user:\d+}', policy: new Policy(Access::SignedIn))]
     public function setTitle(Request $request, string $job, string $user): Response
     {
+        HallFeatures::guard();
         $hall = $this->memberHall($job);
         if (!$hall['admin']) {
             throw new RestError('groddle_hall_not_admin', self::TEXT_NOT_ADMIN, 403);
