@@ -39,7 +39,8 @@ use Minn\RestError;
  *        as one on the ground does (GroundNotes::report): a ticket with the words, the writer and the
  *        listing, never an IM; once a login a listing (groddle_board_reports, note id "auction-<id>").
  *        An administrator takes a reported listing down from the console (AdminAuctions, takeDown):
- *        it ends as a cancel does, the stack back to its seller by mail, removed_by and removed_at kept.
+ *        it ends as a cancel does, the stack back to its seller by mail, removed_by and removed_at kept;
+ *        its Delivery says "why":"reported", so the seller's letter says it was taken down after a report.
  *
  *   Receipt: {"op":"auc-<id>-l|b|p|d","gave":{"items":[{c,n}],"currants"},"got":{…}}, the move a save applies once
  *   (the trade slice's applied list, features/trade-feature.js ledgerReceipt), as a settled trade with
@@ -673,6 +674,11 @@ final readonly class LedgerAuction
             default => 'expired',
         };
         $out = ['id' => (string) $r['id'], 'op' => self::op((string) $r['id'], 'd'), 'kind' => $kind, 'item' => ['c' => (string) $r['class_tsid'], 'n' => (int) $r['count']], 'at' => self::ms($r['deliver_at']), 'collected' => $r['collected_at'] !== null];
+        // calls1203: taken down after a report (AdminAuctions): its seller's letter says so (kind stays cancelled
+        // for a game from before). Never who reported it.
+        if ((int) ($r['removed_by'] ?? 0) > 0 && (int) $r['deliver_to'] === (int) $r['seller_id']) {
+            $out['why'] = 'reported';
+        }
         if ($r['r'] !== null) {
             $out['item']['r'] = (int) $r['r'];
         }

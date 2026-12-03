@@ -396,7 +396,7 @@ export const COPY = Object.freeze({
   groundRemoveNote: 'It comes off the ground for everyone there. Nobody gets the note back, and the player who dropped it is not told.',
   boardRemoveNote: 'It comes off the board for everyone there. Nobody gets the note back, and the player who pinned it is not told.',
   auctionTakeDownConfirm: (seller) => `Take down ${seller}'s listing?`,
-  auctionTakeDownNote: (seller) => `The listing ends now and nobody can buy it. The note goes back to ${seller} by mail with its words and writer, as a cancelled auction does, and its reports are closed. ${seller} sees it as a cancelled auction.`,
+  auctionTakeDownNote: (seller) => `The listing ends now and nobody can buy it. The note goes back to ${seller} by mail with its words and writer, as a cancelled auction does, and its reports are closed. ${seller}'s letter says it was taken down after a report, never who reported it.`,
   communityNone: { reported: 'No post has been reported.', recent: 'Nobody has posted on the boards yet.', removed: 'No post has been removed.' },
   communityRemoveConfirm: (first) => (first ? 'Remove this thread from its board?' : 'Remove this post?'),
   communityRemoveNote: (first) => (first ? 'Its first post is removed and the whole thread leaves its board for everyone. Restore brings it back.' : 'Its words are hidden for everyone; the thread says a moderator removed it. Restore brings it back.'),
