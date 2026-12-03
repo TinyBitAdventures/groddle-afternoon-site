@@ -1146,6 +1146,7 @@
 {"s":"necklace:artifact_necklace_onyx","i":{"artifact_necklace_onyx_piece":19},"o":{"artifact_necklace_onyx":1}},
 {"s":"necklace:artifact_necklace_redtigereye","i":{"artifact_necklace_redtigereye_piece":19},"o":{"artifact_necklace_redtigereye":1}},
 {"s":"necklace:artifact_necklace_imperial","i":{"artifact_necklace_imperial_piece":23},"o":{"artifact_necklace_imperial":1}},
+{"s":"street:GIFUNGIBHQ1243A:check_apples","i":{"broccoli":80},"o":{"gem_ruby":1},"w":1},
 {"s":"garden:herb_seed_gandlevery","i":{"herb_seed_gandlevery":1},"o":{"gandlevery":3},"w":1},
 {"s":"garden:herb_seed_hairball_flower","i":{"herb_seed_hairball_flower":1},"o":{"hairball_flower":3},"w":1},
 {"s":"garden:herb_seed_purple_flower","i":{"herb_seed_purple_flower":1},"o":{"purple_flower":9},"w":1},
