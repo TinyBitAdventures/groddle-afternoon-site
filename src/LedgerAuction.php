@@ -38,6 +38,8 @@ use Minn\RestError;
  *        sees its words and writer (R63), so a note somebody else wrote can go to the administrators,
  *        as one on the ground does (GroundNotes::report): a ticket with the words, the writer and the
  *        listing, never an IM; once a login a listing (groddle_board_reports, note id "auction-<id>").
+ *        An administrator takes a reported listing down from the console (AdminAuctions, takeDown):
+ *        it ends as a cancel does, the stack back to its seller by mail, removed_by and removed_at kept.
  *
  *   Receipt: {"op":"auc-<id>-l|b|p|d","gave":{"items":[{c,n}],"currants"},"got":{…}}, the move a save applies once
  *   (the trade slice's applied list, features/trade-feature.js ledgerReceipt), as a settled trade with
@@ -435,6 +437,37 @@ final readonly class LedgerAuction
         }
         $db->execute("INSERT IGNORE INTO {$reports} (note_id, reporter_id, ticket_id, created_at) VALUES (?, ?, ?, ?)", [$noteId, $user->id, $ticket, gmdate('Y-m-d H:i:s', $now)]);
         return Response::json(['status' => 'reported', 'ticket' => $ticket], 201);
+    }
+
+    /**
+     * calls1203 (Austin 2026-12-02, card takedown): an administrator takes a listing down from the
+     * console (AdminAuctions). It ends as a cancel does (auctions_cancel 239-286): the stack goes back to
+     * its seller by mail after DELIVERY, its tag (a note's words and writer) with it, through the same
+     * delivery and collect; the row keeps who took it down and when (removed_by, removed_at). Only an
+     * active listing: returns ['status' => 'taken_down', 'row' => the row after], ['status' => 'ended',
+     * 'was' => sold|cancelled|expired] or ['status' => 'gone'].
+     *
+     * @return array{status: string, row?: array<string, mixed>, was?: string}
+     */
+    public function takeDown(string $id, int $admin, int $now): array
+    {
+        self::mustBeId($id);
+        return Ledger::atomically($this->minn->db, function () use ($id, $admin, $now): array {
+            $db = $this->minn->db;
+            $t = $db->table(self::TABLE);
+            $this->sweep($now);
+            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            if ($row === null) {
+                return ['status' => 'gone'];
+            }
+            if ($row['status'] !== 'active') {
+                return ['status' => 'ended', 'was' => $row['status'] === 'bought' ? 'sold' : (string) $row['status']];
+            }
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $db->execute("UPDATE {$t} SET status = 'cancelled', ended_at = ?, deliver_to = seller_id, deliver_at = ?, removed_by = ?, removed_at = ? WHERE id = ?", [$stamp, gmdate('Y-m-d H:i:s', $now + self::DELIVERY), $admin, $stamp, $id]);
+            (Ledger::fromSeams($this->minn))->log((int) $row['seller_id'], 'auction', ['auction' => $id, 'did' => 'takedown', 'by' => $admin], $now);
+            return ['status' => 'taken_down', 'row' => $db->row("SELECT * FROM {$t} WHERE id = ?", [$id])];
+        });
     }
 
     /** A listing's id among the reported notes (groddle_board_reports note_id). */

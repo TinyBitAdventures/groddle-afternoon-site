@@ -76,6 +76,10 @@
  *   how many reported it (a player's Report makes a ticket in Reports too). Show On the boards,
  *   Reported or All. Remove (a confirm step first; admin/board_remove) takes it off the board for
  *   everyone there; nothing goes back to anyone. #boards opens the tab.
+ *   A report of a note listed at the Auction House (src/LedgerAuction.php report) has its listing under
+ *   the report in Reports (auctionReport, src/AdminAuctions.php): the words, writer, seller and price,
+ *   how it stands, and Take down (a confirm step first; admin/auction_takedown, calls1203): the listing
+ *   ends, the note goes back to its seller by mail as a cancelled auction does, its reports are closed.
  *   Under it, Snaps (src/SnapModeration.php, Austin 2026-12-02): Reported, Public or Hidden, each
  *   with its picture, owner, place and reports; Hide (a confirm step first; admin/snap_hide) takes a
  *   Snap off profiles, Snap Frames and Cameras for everyone, its owner sees it marked hidden; Show
@@ -391,6 +395,8 @@ export const COPY = Object.freeze({
   boardRemoveConfirm: (label, ground = false) => (ground ? `Remove this note from ${label}?` : `Remove this note from the board in ${label}?`),
   groundRemoveNote: 'It comes off the ground for everyone there. Nobody gets the note back, and the player who dropped it is not told.',
   boardRemoveNote: 'It comes off the board for everyone there. Nobody gets the note back, and the player who pinned it is not told.',
+  auctionTakeDownConfirm: (seller) => `Take down ${seller}'s listing?`,
+  auctionTakeDownNote: (seller) => `The listing ends now and nobody can buy it. The note goes back to ${seller} by mail with its words and writer, as a cancelled auction does, and its reports are closed. ${seller} sees it as a cancelled auction.`,
   communityNone: { reported: 'No post has been reported.', recent: 'Nobody has posted on the boards yet.', removed: 'No post has been removed.' },
   communityRemoveConfirm: (first) => (first ? 'Remove this thread from its board?' : 'Remove this post?'),
   communityRemoveNote: (first) => (first ? 'Its first post is removed and the whole thread leaves its board for everyone. Restore brings it back.' : 'Its words are hidden for everyone; the thread says a moderator removed it. Restore brings it back.'),
@@ -421,6 +427,24 @@ export function boardStatus(n) {
   if (n?.ground && n?.status === 'pinned') return 'On the ground';
   if (n?.ground && n?.status === 'taken') return 'Picked up';
   return BOARD_STATUS[n?.status] || n?.status || '';
+}
+
+/**
+ * calls1203 (Austin 2026-12-02, card takedown): a reported Auction House listing (the thread's
+ * auctionReport, src/AdminAuctions.php) as it stands, in words.
+ */
+export function auctionReportStatus(a) {
+  if (!a) return '';
+  if (a.status === 'removed') {
+    const at = a.removed?.at ? ` on ${new Date(a.removed.at).toLocaleString()}` : '';
+    return `Taken down by ${a.removed?.by?.name || 'an administrator'}${at}. The note went back to ${a.seller?.name || 'its seller'} by mail.`;
+  }
+  return ({ active: 'Still listed', sold: 'Sold', cancelled: 'Cancelled by its seller', expired: 'Ended without a buyer' })[a.status] || a.status || '';
+}
+
+/** Whether Take down is offered: only on a listing still up. */
+export function auctionTakeDownable(a) {
+  return a?.status === 'active';
 }
 
 /**
@@ -834,6 +858,8 @@ export function logWords(line) {
     case 'meteor': return meteorLogWords(d, line.delivery);
     // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
     case 'greeter': return greeterLogWords(who, d, line.delivery);
+    // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
+    case 'auction_down': return `took down ${d.seller || who}'s Auction House listing of ${d.title ? `the note “${d.title}”` : 'a note'}${d.by ? ` by ${d.by}` : ''}${typeof d.cost === 'number' ? ` (${d.cost} currants)` : ''}`;
     case 'board_remove': {
       const street = d.street?.label || d.street?.tsid || 'a board';
       const title = d.title ? `“${d.title}”` : 'a note';
@@ -1879,6 +1905,7 @@ function boot() {
     $('[data-console-context]').hidden = rows.length === 0;
     $('[data-console-context-list]').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
     renderPlayerReport(r.playerReport);
+    renderAuctionReport(r.auctionReport);
     const src = pictureSrc(r.picture);
     const fig = $('[data-console-picture]');
     const img = $('[data-console-picture-img]');
@@ -1928,6 +1955,28 @@ function boot() {
       el('span', { class: 'console-report-text', text: l.text }),
       l.shown ? el('span', { class: 'console-sub', text: ` (shown as “${l.shown}”)` }) : null,
       l.deleted ? el('span', { class: 'console-sub', text: ' (deleted since)' }) : null)));
+  }
+  /** calls1203: a reported Auction House listing as it is now, with Take down right there (src/AdminAuctions.php). */
+  function renderAuctionReport(a) {
+    const box = $('[data-console-auction-report]');
+    if (!box) return;
+    box.hidden = !a;
+    if (!a) return box.replaceChildren();
+    box.replaceChildren(
+      el('h3', { text: `Auction House listing: ${a.seller?.name || ''}, ${a.cost} currants` }),
+      el('p', { class: 'console-quote', text: `${a.title || '(no title)'}\n\n${a.body || '(blank)'}` }),
+      el('p', { class: 'console-sub', text: `Written by ${a.remake ? 'the remake' : a.author?.name || 'nobody (blank)'}. ${auctionReportStatus(a)}` }),
+      auctionTakeDownable(a) ? el('button', { type: 'button', class: 'console-small console-danger', 'data-console-auction-takedown': a.id, text: 'Take down', 'aria-label': `Take down ${a.seller?.name || 'the seller'}'s listing of “${a.title || 'untitled'}”`, onclick: () => takeDownAuction(a) }) : null);
+  }
+  /** Take down a reported listing: outward-facing, so a confirm step first. */
+  function takeDownAuction(a) {
+    const seller = a.seller?.name || 'the seller';
+    dialog(COPY.auctionTakeDownConfirm(seller), [el('p', { class: 'console-quote', text: `${a.title || '(no title)'}\n\n${a.body || '(blank)'}` }), el('p', { class: 'console-sub', text: COPY.auctionTakeDownNote(seller) })], 'Take down', async () => {
+      const r = await api.call('admin/auction_takedown', { method: 'POST', body: { id: a.id } });
+      say(r.text || 'Taken down.', 'ok');
+      openTicket(tickets.open, false);
+      loadLog();
+    }, { danger: true });
   }
   /** A Snap report's Snap as it is now, with Hide (or Show again) right there (src/SnapModeration.php). */
   function renderReportSnap(rep) {

@@ -57,6 +57,8 @@ use Minn\RestError;
  *                                  {"reported":{"id","name"},"linesStatus":"ok"|"off"|"down","windowMinutes":30,
  *                                  "lines":[{"at","kind":"local"|"channel"|"party","place","id","name","text","shown","deleted","reported"}]}
  *                                  the public chat the reporter could see, oldest first (never an IM); null on any other report
+ *   A report of a note listed at the Auction House also has "auctionReport" (AdminAuctions::forContext): the listing
+ *                                  as it is now, for Take down (admin/auction_takedown); null on any other report
  *
  * A reply emails the player (PlayerMail::ticketReply, in the site's look,
  * by their character name, never the username), unless the administrator
@@ -256,6 +258,8 @@ final readonly class AdminTickets
             'context' => (object) TicketStore::contextOf($row),
             'picture' => $store->pictureOut($id),
             'playerReport' => $report,
+            // calls1203: a report of a note listed at the Auction House, with its listing as it is now (AdminAuctions).
+            'auctionReport' => AdminAuctions::forContext($this->minn->db, TicketStore::contextOf($row)),
         ])->withHeader('Cache-Control', 'no-store');
     }
 

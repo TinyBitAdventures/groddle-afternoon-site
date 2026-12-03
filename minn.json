@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.83",
+  "version": "0.5.84",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -291,6 +291,8 @@
       "deliver_to bigint(20) unsigned NULL DEFAULT NULL",
       "deliver_at datetime NULL DEFAULT NULL",
       "collected_at datetime NULL DEFAULT NULL",
+      "removed_by bigint(20) unsigned NULL DEFAULT NULL",
+      "removed_at datetime NULL DEFAULT NULL",
       "PRIMARY KEY  (id)",
       "KEY browse (status,class_tsid)",
       "KEY seller_id (seller_id,status)",

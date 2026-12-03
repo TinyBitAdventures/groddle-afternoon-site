@@ -368,6 +368,7 @@ HTML
           <ol class="console-report-lines" data-console-player-report-lines aria-label="Public chat the reporter could see"></ol>
           <p class="console-report-snap" data-console-player-report-snap hidden></p>
         </section>
+        <section class="console-player-report console-auction-report" aria-label="The reported Auction House listing" data-console-auction-report hidden></section>
         <figure class="console-picture" data-console-picture hidden>
           <a data-console-picture-link target="_blank" rel="noopener" aria-label="Open the picture of the game full size"><img data-console-picture-img alt="The game when the player reported it" /></a>
           <p class="console-sub console-picture-failed">The picture could not be loaded.</p>
