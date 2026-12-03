@@ -71,7 +71,7 @@ use Minn\RestError;
  * sale_price was per unit of its class whatever a tool's wear.
  *   POST groddle/v1/ledger/cabinet  {"op":"cab-<16 hex>","actor":9,"owner":7,"uid":5,"kind":"take|put","slot":2,"class":"apple","n":3}
  *        200 {"status":"settled","kind","class","uid","slot","n","contents"} | 409 {"status":"refused","why","text"}
- *   GET    groddle/v1/homes/boxes                     mine: {"boxes":[{uid,class,price,selling,income,stock}],"ops":[the owner's side not applied]}
+ *   GET    groddle/v1/homes/boxes                     mine: {"boxes":[{uid,class,price,selling,income,stock,untradeable?}],"ops":[the owner's side not applied]}
  *   PUT    groddle/v1/homes/boxes                     {"uid":4,"price":12}  (0 stops selling)
  *   DELETE groddle/v1/homes/boxes/{uid}               stop selling
  *   POST   groddle/v1/homes/boxes/{uid}/collect       {"op":"sdbc-<16 hex>"} 200 {"status":"collected|done","credit","currants","class"}
@@ -559,12 +559,17 @@ final readonly class LedgerBoxes
     public static function mine(Db $db, int $owner): array
     {
         $state = Neighbours::state($db, $owner);
+        $economy = Economy::shared();
         $boxes = [];
         foreach ($db->rows('SELECT uid, class_tsid, price, selling, income FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY uid LIMIT ' . self::BOXES_MAX, [$owner]) as $r) {
             $uid = (int) $r['uid'];
             $class = (string) $r['class_tsid'];
             $stock = self::stockOf($db, $owner, $state, $uid, $class);
-            $boxes[] = ['uid' => $uid, 'class' => $class, 'price' => (int) $r['price'], 'selling' => (int) $r['selling'] === 1 && $stock > 0, 'income' => (int) $r['income'], 'stock' => $stock];
+            // A class that may not trade is not for sale (G1353, as shown() leaves it out for visitors): its
+            // owner's list says so (Austin 2026-12-02, card sdbuntrade), the price kept for the record.
+            $tradeable = $class === '' || $economy->tradeable($class);
+            $boxes[] = ['uid' => $uid, 'class' => $class, 'price' => (int) $r['price'], 'selling' => (int) $r['selling'] === 1 && $stock > 0 && $tradeable, 'income' => (int) $r['income'], 'stock' => $stock]
+                + ($tradeable ? [] : ['untradeable' => true]);
         }
         return ['boxes' => $boxes, 'ops' => array_map(static fn (array $o): array => ['op' => $o['op'] . '-o', 'uid' => $o['uid'], 'kind' => $o['kind'], 'class' => $o['class'], 'n' => $o['n'], 'slot' => $o['slot']], self::pending($db, $owner))];
     }
