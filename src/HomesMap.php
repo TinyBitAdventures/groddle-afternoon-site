@@ -23,14 +23,20 @@ use Minn\Extension\Seams;
  * The claims are Quarter's table (groddle_quarter_lots: one home per player across lots and
  * apartments), read in one query (claims()) and folded here (build(), pure). Nothing new is stored
  * about anyone: the answer is kept for KEEP seconds in the option groddle_homes_map, holding only
- * what the public page shows (counts, each lot's look, and a name only where its owner shows it)
- * and the claims per day.
+ * what the public page shows (counts, each lot's look, and a name and house only where its owner
+ * shows the name) and the claims per day.
  *
  * Privacy (Quarter #807's own opt-ins, nothing else):
  * - a Quarter lot shows its owner's name only when they leave "show my name" on (show_name, on by
  *   default in the game, as the lot's sign) and their character is public (a Players page: level
  *   Profiles::LISTED_LEVEL up, not retired, not suspended; the name links there), and its lot name
  *   (lot_name, word-filtered when set) unless the owner is suspended; otherwise "Claimed";
+ * - a Quarter lot shows its owner's own house (Austin 2026-12-03: "match their real thumbnails, like
+ *   shown in my places popup. The generic house icon should only be used for folks that want to hide
+ *   their name"), the house the game draws on their lot (Quarter::block: Neighbours::homeHouse and
+ *   homeStyle of their save, HouseArt), only where the lot shows their name: a hidden or unshown
+ *   name, or the plain look the owner chose (#807), draws the lot's own house, so a house never
+ *   points to someone the page doesn't name;
  * - an apartment (Austin 2026-12-01: "show player names on the apartments and make them clickable
  *   for ones that allow it. If a player hides their name, it should be unlisted on the website")
  *   shows its owner's name by the same rule as a lot, from the apartment's own show_name (the name
@@ -67,8 +73,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name). */
-    public const FORMAT = 3;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house). */
+    public const FORMAT = 4;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -95,7 +101,9 @@ final readonly class HomesMap
     }
 
     /**
-     * Every claimed home, one row each, with what the page may show of its owner: the one query.
+     * Every claimed home, one row each, with what the page may show of its owner: the one query, and
+     * for a Quarter lot that shows its owner's name and house (shown()) the house from their save
+     * (Quarter::block's reading: Neighbours::homeHouse and homeStyle).
      *
      * @return list<array<string, mixed>>
      */
@@ -110,7 +118,7 @@ final readonly class HomesMap
         $l = $db->table(Logins::TABLE);
         $barred = AdminConsole::bannedSql($db, 'q.user_id');
         $rows = $db->rows(
-            "SELECT q.street, q.lot, q.user_id, q.claimed_at, q.look, q.show_name, q.lot_name, c.name, {$barred} AS barred,"
+            "SELECT q.street, q.lot, q.kind, q.user_id, q.claimed_at, q.look, q.show_name, q.lot_name, c.name, {$barred} AS barred,"
             . ' (s.level >= ' . Profiles::LISTED_LEVEL . " AND l.retired_at IS NULL AND NOT {$barred}) AS listed"
             . " FROM {$q} q LEFT JOIN {$c} c ON c.user_id = q.user_id LEFT JOIN {$s} s ON s.user_id = q.user_id LEFT JOIN {$l} l ON l.user_id = q.user_id"
             . ' ORDER BY q.street, q.lot LIMIT ' . Quarter::ROWS_MAX
@@ -125,6 +133,13 @@ final readonly class HomesMap
         }
         $out = [];
         foreach ($rows as $r) {
+            $house = null;
+            $style = 'meadow';
+            if ((int) ($r['listed'] ?? 0) === 1 && (int) ($r['show_name'] ?? 0) === 1 && (string) ($r['look'] ?? '') !== 'plain' && (string) ($r['name'] ?? '') !== '' && (string) ($r['kind'] ?? Quarter::KIND_LOT) !== Quarter::KIND_APARTMENT) {
+                $state = Neighbours::storedState($db, (int) $r['user_id']);
+                $house = Neighbours::homeHouse($state);
+                $style = Neighbours::homeStyle($state);
+            }
             $out[] = [
                 'street' => (string) $r['street'],
                 'lot' => (int) $r['lot'],
@@ -136,6 +151,8 @@ final readonly class HomesMap
                 'listed' => (int) ($r['listed'] ?? 0),
                 'barred' => (int) ($r['barred'] ?? 0),
                 'slug' => $slugs[(int) $r['user_id']] ?? '',
+                'house' => $house,
+                'style' => $style,
             ];
         }
         return $out;
@@ -295,17 +312,20 @@ final readonly class HomesMap
     }
 
     /**
-     * What a Quarter lot shows of its claim: its look, and a name and lot name only as its owner
-     * chose (see the class note).
+     * What a Quarter lot shows of its claim: its look, and a name, house and lot name only as its
+     * owner chose (see the class note). `house` is their own house (HouseArt::normalize) only with
+     * the name shown and the default look; null draws the lot's own house.
      *
      * @param array<string, mixed> $r a claims() row
-     * @return array{look: string, name: string, slug: string, lotName: string}
+     * @return array{look: string, name: string, slug: string, lotName: string, house: array<string, mixed>|null}
      */
     public static function shown(array $r): array
     {
         $public = (int) ($r['show_name'] ?? 0) === 1 && (int) ($r['listed'] ?? 0) === 1 && (int) ($r['barred'] ?? 0) === 0 && ($r['name'] ?? '') !== '';
+        $look = ($r['look'] ?? '') === 'plain' ? 'plain' : 'own';
         return [
-            'look' => ($r['look'] ?? '') === 'plain' ? 'plain' : 'own',
+            'look' => $look,
+            'house' => $public && $look === 'own' ? HouseArt::normalize($r['house'] ?? null, is_string($r['style'] ?? null) ? $r['style'] : 'meadow') : null,
             'name' => $public ? (string) $r['name'] : '',
             'slug' => $public ? (string) ($r['slug'] ?? '') : '',
             'lotName' => (int) ($r['barred'] ?? 0) === 0 ? Quarter::cleanLotName((string) ($r['lot_name'] ?? '')) : '',
@@ -322,7 +342,7 @@ final readonly class HomesMap
     public static function door(array $r): array
     {
         $shown = self::shown($r);
-        return ['look' => '', 'name' => $shown['name'], 'slug' => $shown['slug'], 'lotName' => ''];
+        return ['look' => '', 'name' => $shown['name'], 'slug' => $shown['slug'], 'lotName' => '', 'house' => null];
     }
 
     /** A whole share in percent (0 for an empty area). */

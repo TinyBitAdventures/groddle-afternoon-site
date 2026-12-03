@@ -709,6 +709,18 @@ final readonly class Neighbours
      */
     public static function state(Db $db, int $id): ?object
     {
+        $state = self::storedState($db, $id);
+        // #883: with what the realtime server finished at this home and the save has not taken yet.
+        return is_object($state) ? HomeRestored::apply($db, $id, $state) : null;
+    }
+
+    /**
+     * The stored save's playerState as objects, as it is, or null: state() without #883's finished
+     * restorations and Tower floors (HomeRestored, which also clears the rows the save has taken). For a
+     * reader that needs neither and must not write, such as the Homes page's houses (HomesMap::claims).
+     */
+    public static function storedState(Db $db, int $id): ?object
+    {
         $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$id]);
         if (!is_string($stored) || $stored === '') {
             return null;
@@ -719,8 +731,7 @@ final readonly class Neighbours
             return null;
         }
         $state = json_decode($raw, false, 128);
-        // #883: with what the realtime server finished at this home and the save has not taken yet.
-        return is_object($state) ? HomeRestored::apply($db, $id, $state) : null;
+        return is_object($state) ? $state : null;
     }
 
     /** One entry of a character's stored multiplayer save (each is JSON text), as objects, or null. */

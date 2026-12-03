@@ -57,8 +57,11 @@
 .homes-lot[data-state="free"] { border: 1.5px dashed var(--muted); background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--muted); }
 .homes-lot[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); color: var(--fg); box-shadow: inset 0 -4px 0 var(--moss); }
 .homes-lot-no { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
-.homes-house { display: block; width: 100%; max-width: 64px; height: 42px; object-fit: contain; object-position: center bottom; }
-.homes-house-own { max-width: 42px; }
+.homes-house { --hh: 42px; display: block; width: 100%; max-width: 64px; height: var(--hh); object-fit: contain; object-position: center bottom; }
+/* The owner's own house (HomesPages::house): its pieces in a box of its shape (--ar), fitted to the lot's bottom middle as the game's places window fits it. */
+.homes-house-own { position: relative; }
+.homes-house-own i { position: absolute; bottom: 0; left: 50%; width: min(100%, calc(var(--hh) * var(--ar))); aspect-ratio: var(--ar); transform: translateX(-50%); }
+.homes-house-own img { position: absolute; display: block; max-width: none; }
 .homes-lot[data-state="free"] .homes-house { opacity: 0.32; filter: grayscale(1); }
 .homes-lot-who, .homes-lot-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .homes-lot-who { font-weight: 700; }
@@ -149,5 +152,5 @@
 
 @media (min-width: 900px) {
   .homes-strip { grid-template-columns: repeat(var(--lots, 10), minmax(0, 1fr)); }
-  .homes-house { height: 52px; }
+  .homes-house { --hh: 52px; }
 }

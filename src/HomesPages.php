@@ -17,7 +17,8 @@ use Minn\Http\Route;
  * The Homes page (/homes/; Austin 2026-11-29): every home in multiplayer drawn as a map, so visitors
  * see how full the game is. Each Quarter is its blocks as strips of lots along the road, each lot's
  * boundary drawn as on a plot map, claimed or for sale, with the lot's house where it is claimed
- * (the lot's own house for a plain look, the owner's own house mark for the default); each reopened
+ * (the owner's own house as the game draws it where the lot shows their name, HouseArt; the lot's own
+ * house for a plain look or a hidden name, Austin 2026-12-03); each reopened
  * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8", and a
  * taken door its owner's name where they show it (2026-12-01). At the top: lots and apartments
  * claimed of all, per quarter and tower, as figures and bars. HomesMap holds the data and the
@@ -43,9 +44,6 @@ final readonly class HomesPages
     public const TITLE = 'Homes';
     public const DESCRIPTION = 'Every Quarter lot and tower apartment in Groddle Afternoon multiplayer, claimed or still for sale.';
     public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot and one apartment: buy them in the game.";
-
-    /** The owner's own house mark (the Groddle Cottage's icon) for a lot left on its default look. */
-    public const OWN_HOUSE = 'assets/sprites/icons/furniture_chassis.webp';
 
     /** The apartment door (door_asset_apartment_pol, Tiny Speck CC0), as the floors draw it. */
     public const DOOR = 'assets/decos/groddle/door_asset_apartment_pol.webp';
@@ -196,7 +194,11 @@ final readonly class HomesPages
         return $out . "      </div>\n    </section>\n";
     }
 
-    /** One lot of a strip. @param array<string, mixed> $lot */
+    /**
+     * One lot of a strip. A claimed lot whose owner shows their name draws their own house (the
+     * claim's `house`, HomesMap::shown), the picture the game's places window shows; a plain look or
+     * a hidden name draws the lot's own house. @param array<string, mixed> $lot
+     */
     public static function lot(array $lot, string $assets): string
     {
         $c = $lot['claim'];
@@ -208,15 +210,37 @@ final readonly class HomesPages
             $cost = $price === '' ? '' : "<span class=\"homes-lot-price\">{$price}</span>";
             return "            <li class=\"homes-lot\" data-state=\"free\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">For sale</span>{$cost}</li>\n";
         }
-        $own = $c['look'] !== 'plain';
-        $src = $own ? $assets . self::OWN_HOUSE : $sprite;
-        $img = $src === '' ? '' : '<img class="homes-house' . ($own ? ' homes-house-own' : '') . '" src="' . self::esc($src) . '" alt="" loading="lazy" />';
+        $pic = is_array($c['house'] ?? null) && $c['look'] !== 'plain' && $c['name'] !== '' ? HouseArt::picture($c['house']) : null;
+        $img = $pic !== null ? self::house($pic, $assets) : ($sprite === '' ? '' : '<img class="homes-house" src="' . self::esc($sprite) . '" alt="" loading="lazy" />');
         $who = $c['name'] !== ''
             ? ($c['slug'] !== '' ? '<a href="/players/' . self::esc(rawurlencode($c['slug'])) . '/">' . self::esc($c['name']) . '</a>' : self::esc($c['name']))
             : 'Claimed';
         $name = $c['lotName'] !== '' ? '<span class="homes-lot-name">' . self::esc($c['lotName']) . '</span>' : '';
-        $look = $own ? 'their own house' : "the lot's house";
+        $look = $pic !== null ? 'their ' . self::esc($pic['name']) : "the lot's house";
         return "            <li class=\"homes-lot\" data-state=\"claimed\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">{$who}</span>{$name}<span class=\"visually-hidden\">, {$look}</span></li>\n";
+    }
+
+    /**
+     * A house picture (HouseArt::picture) as the game's places window lays it out (houseThumb): its
+     * pieces as images in a box of the house's shape (--ar), standing on the lot's bottom middle and
+     * fitted to it (homes.css), each placed in percent of the box, with its 3x twin for sharp screens.
+     *
+     * @param array{name: string, w: float, h: float, pieces: list<array<string, mixed>>} $pic
+     */
+    public static function house(array $pic, string $assets): string
+    {
+        $w = max(1.0, (float) $pic['w']);
+        $h = max(1.0, (float) $pic['h']);
+        $pct = static fn (float $v, float $of): string => rtrim(rtrim(number_format(100 * $v / $of, 3, '.', ''), '0'), '.') . '%';
+        $dir = $assets . HouseArt::dir();
+        $out = '<span class="homes-house homes-house-own" aria-hidden="true"><i style="--ar: ' . round($w / $h, 4) . '">';
+        foreach ($pic['pieces'] as $p) {
+            $src = $dir . $p['file'];
+            $set = $p['x3'] ? ' srcset="' . self::esc((string) preg_replace('/\.webp$/', '@3x.webp', $src)) . ' 3x"' : '';
+            $out .= '<img src="' . self::esc($src) . '"' . $set . ' alt="" loading="lazy" style="left: ' . $pct((float) $p['left'], $w) . '; top: ' . $pct((float) $p['top'], $h)
+                . '; width: ' . $pct((float) $p['width'], $w) . '; height: ' . $pct((float) $p['height'], $h) . ($p['flip'] ? '; transform: scaleX(-1)' : '') . '" />';
+        }
+        return $out . '</i></span>';
     }
 
     /** A tower: the building, top floor first, each floor's doors taken or free and "5 of 8". @param array<string, mixed> $area */
