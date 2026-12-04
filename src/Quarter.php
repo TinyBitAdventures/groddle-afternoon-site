@@ -283,8 +283,48 @@ final readonly class Quarter
         if ($id <= 0) {
             return null;
         }
-        $row = $db->row('SELECT street, lot, paid FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
-        return $row === null ? null : ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'paid' => (int) $row['paid']];
+        $row = $db->row('SELECT street, lot, paid, look FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
+        // `look` (Austin 2026-12-04): the owner's game shows their lot's house on their home street while it is plain.
+        if ($row === null) {
+            return null;
+        }
+        $out = ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'paid' => (int) $row['paid']];
+        // A Quarter lot's `look` (an apartment is a door: none).
+        return $kind === self::KIND_LOT ? $out + ['look' => ((string) ($row['look'] ?? '')) === 'plain' ? 'plain' : 'own'] : $out;
+    }
+
+    /**
+     * Austin 2026-12-04 ("They can only have it look like this style of house if they select the quarter
+     * style"): the owner's Quarter lot's own house, which their home street shows while the lot has the
+     * plain look: {street, lot, sprite}, the sprite the block's street JSON stands that lot as; null with
+     * no lot, the owner's own look, or no such lot on the block. Read from the claims and the game's street
+     * JSON alone, never from a save, so nobody shows a block's house they don't hold. The game draws it
+     * (js/home-house.js the `lot` house) where it would draw the owner's house.
+     *
+     * @return array{street: string, lot: int, sprite: string}|null
+     */
+    public static function lotHouse(Seams $minn, int $owner): ?array
+    {
+        if ($owner <= 0) {
+            return null;
+        }
+        $db = $minn->db;
+        $row = $db->row('SELECT street, lot, look FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]);
+        if ($row === null || (string) $row['look'] !== 'plain') {
+            return null;
+        }
+        $street = (string) $row['street'];
+        $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $street . '.json';
+        if (preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_file($file)) {
+            return null;
+        }
+        $json = json_decode((string) file_get_contents($file), true);
+        foreach (is_array($json['quarter']['lots'] ?? null) ? $json['quarter']['lots'] : [] as $spot) {
+            if (is_array($spot) && ($spot['lot'] ?? null) === (int) $row['lot'] && is_string($spot['sprite'] ?? null) && preg_match('/^[a-z0-9_]{1,64}$/', $spot['sprite']) === 1) {
+                return ['street' => $street, 'lot' => (int) $row['lot'], 'sprite' => $spot['sprite']];
+            }
+        }
+        return null;
     }
 
     // —— Rules (pure: tests run them through php -r) ——

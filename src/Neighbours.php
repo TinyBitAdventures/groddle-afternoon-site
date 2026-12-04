@@ -439,7 +439,8 @@ final readonly class Neighbours
         }
         return self::forVisitor([
             'owner' => $hideName ? ['id' => $owner, 'name' => null, 'hidden' => true] : ['id' => $owner, 'name' => $name],
-            'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs)],
+            // Austin 2026-12-04: the owner's Quarter lot's house, shown on their home street while the lot is plain (Quarter::lotHouse).
+            'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs), 'lotHouse' => Quarter::lotHouse($this->minn, $owner)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
             'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner)),
             'butler' => self::butlerView($theirs),
