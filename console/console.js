@@ -493,7 +493,7 @@ export function reportsHashQuery(hash) {
  * tab's word in it (src/AdminConsolePage.php TABS, which serves them). Players is /console/ itself; Builder is
  * /console/drafts/, since the level builder's page owns /console/builder/.
  */
-export const TAB_PATHS = Object.freeze({ reports: 'reports', chat: 'chat', credits: 'credits', boards: 'boards', community: 'community', moderation: 'moderation', server: 'server', analytics: 'analytics', ledger: 'ledger', builder: 'drafts' });
+export const TAB_PATHS = Object.freeze({ reports: 'reports', chat: 'chat', credits: 'credits', boards: 'boards', community: 'community', moderation: 'moderation', server: 'server', analytics: 'analytics', ledger: 'ledger', contribute: 'contribute', builder: 'drafts' });
 
 /**
  * PURE: a route's address: /console/, /console/<tab>/, /console/reports/<id>/ (one report), /console/chat/<player>/
@@ -880,7 +880,28 @@ export function logWords(line) {
     case 'comm_unstop': return `let ${who} post on the Community boards again`;
     case 'credit': return `scored ${who}'s report “${d.subject || ''}”: ${creditWords({ points: d.points, kind: d.kind, by: d.by })}`;
     case 'migrate': return `brought in ${d.made ?? 0} old bug ${d.made === 1 ? 'report' : 'reports'} as tickets`;
+    // The Contribute tab (console/contribute.js, src/AdminContribute.php): the Contribute page's money ledger.
+    case 'contribute': return contributeLogWords(d);
     default: return `${line.kind} ${who}${how}`;
+  }
+}
+
+/** PURE: a Contribute tab change in the activity log (kind contribute; detail op and what it wrote, amounts in cents). */
+export function contributeLogWords(d = {}) {
+  const usd = (c) => {
+    const n = Number(c) || 0;
+    return `$${n % 100 ? (n / 100).toFixed(2) : n / 100}`;
+  };
+  const from = d.source || 'somewhere';
+  switch (d.op) {
+    case 'import': return `imported the Contribute ledger into the database (${d.costs ?? 0} costs, ${d.gifts ?? 0} gifts)`;
+    case 'gift_add': return `added a gift of ${usd(d.cents)} from ${from} on ${d.date || '?'} to the Contribute ledger`;
+    case 'gift_edit': return `changed the Contribute ledger's gift of ${d.was?.date || '?'} to ${usd(d.cents)} from ${from} on ${d.date || '?'}`;
+    case 'gift_delete': return `deleted the gift of ${usd(d.cents)} from ${from} on ${d.date || '?'} from the Contribute ledger`;
+    case 'cost_add': return `added the cost ${d.name || '?'} to the Contribute ledger: ${usd(d.cents)} every ${d.every || 'month'} from ${d.from || '?'}`;
+    case 'cost_price': return `set ${d.name || 'a cost'} to ${usd(d.cents)} from ${d.from || '?'} in the Contribute ledger`;
+    case 'cost_end': return `ended ${d.name || 'a cost'} on ${d.on || '?'} in the Contribute ledger`;
+    default: return 'changed the Contribute ledger';
   }
 }
 

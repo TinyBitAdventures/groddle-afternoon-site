@@ -44,7 +44,10 @@ use Minn\Http\Route;
  * with the sections read most, and the world's tallies (Piggies nibbled, Rocks mined …) with their best days, all
  * counts on UTC days; #analytics opens it. Ledger (2026-11-13, G335 E0, console/ledger.js over LedgerWatch): per character
  * per UTC day what the ledger credited by kind, the budget's refill, clamps and the value sent to other characters,
- * flagged past the honest maxima, read only; #ledger opens it. Builder (only when AdminBuilder::enabled, the
+ * flagged past the honest maxima, read only; #ledger opens it. Contribute (2026-12-03, console/contribute.js over
+ * AdminContribute): the Contribute page's money ledger, kept in the database (ContributeLedger): the one-time import
+ * from data.json, then gifts (add, edit, delete) and recurring costs (add, a new price from a day, end); its address
+ * is /console/contribute/. Builder (only when AdminBuilder::enabled, the
  * option groddle_builder_enabled): the level builder's drafts, a new draft, and links into the
  * builder page (AdminBuilderPage, /console/builder/); #builder opens it. The page is served only to a signed-in
  * administrator (manage_options): signed out it sends you to the Minn
@@ -81,7 +84,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-19';
+    public const ASSET_KEY = 'skin-20';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -91,6 +94,9 @@ final readonly class AdminConsolePage
 
     /** Bumped when console/ledger.js or console/ledger.css changes. */
     public const LEDGER_ASSET_KEY = 'ledger-3';
+
+    /** Bumped when console/contribute.js or console/contribute.css changes (the Contribute tab, AdminContribute). */
+    public const CONTRIBUTE_ASSET_KEY = 'contribute-1';
 
     /** Bumped when console/sky.js changes (the Players tab's Night sky panel, AdminSky). */
     public const SKY_ASSET_KEY = 'sky-3';
@@ -136,7 +142,7 @@ final readonly class AdminConsolePage
      * (AdminBuilderPage owns /console/builder/). All of them serve the one page; console/console.js reads the
      * address (consoleRoute) and writes it as tabs change (consolePath), and turns the old #hash links into these.
      */
-    public const TABS = 'reports|chat|credits|boards|community|moderation|server|analytics|ledger|drafts';
+    public const TABS = 'reports|chat|credits|boards|community|moderation|server|analytics|ledger|contribute|drafts';
 
     #[Route(Method::Get, self::PATH . '{tab:' . self::TABS . '}', policy: new Policy(Access::Public))]
     public function bareTab(Request $request): Response
@@ -219,6 +225,9 @@ final readonly class AdminConsolePage
             // The Ledger tab (console/ledger.js, LedgerWatch): server.css's range buttons, its own files and key.
             . "<link rel=\"stylesheet\" href=\"{$a}ledger.css?v=" . self::LEDGER_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}ledger.js?v=" . self::LEDGER_ASSET_KEY . "\"></script>\n"
+            // The Contribute tab (console/contribute.js, AdminContribute): the Contribute page's gifts and costs.
+            . "<link rel=\"stylesheet\" href=\"{$a}contribute.css?v=" . self::CONTRIBUTE_ASSET_KEY . "\" />\n"
+            . "<script type=\"module\" src=\"{$a}contribute.js?v=" . self::CONTRIBUTE_ASSET_KEY . "\"></script>\n"
             . ($builder ? "<script type=\"module\" src=\"{$a}builder-keys.js?v={$v}\"></script>\n" : '')
             . "</head>\n<body class=\"notes console-page\">\n"
             // The chat app's header (as /chat/ draws it): full width, the bell, and the Console link marked as the page being read.
@@ -240,6 +249,7 @@ final readonly class AdminConsolePage
     <button type="button" role="tab" id="console-tab-server" aria-controls="console-server" aria-selected="false" tabindex="-1" data-console-tab="server">Server</button>
     <button type="button" role="tab" id="console-tab-analytics" aria-controls="console-analytics" aria-selected="false" tabindex="-1" data-console-tab="analytics">Analytics</button>
     <button type="button" role="tab" id="console-tab-ledger" aria-controls="console-ledger" aria-selected="false" tabindex="-1" data-console-tab="ledger">Ledger</button>
+    <button type="button" role="tab" id="console-tab-contribute" aria-controls="console-contribute" aria-selected="false" tabindex="-1" data-console-tab="contribute">Contribute</button>
 HTML
             . ($builder ? "\n    <button type=\"button\" role=\"tab\" id=\"console-tab-builder\" aria-controls=\"console-builder\" aria-selected=\"false\" tabindex=\"-1\" data-console-tab=\"builder\">Builder</button>" : '')
             . <<<'HTML'
@@ -508,6 +518,7 @@ HTML
   <div class="console-health" id="console-server" role="tabpanel" aria-labelledby="console-tab-server" data-console-tabpanel="server" hidden></div>
   <div class="console-health console-analytics" id="console-analytics" role="tabpanel" aria-labelledby="console-tab-analytics" data-console-tabpanel="analytics" hidden></div>
   <div class="console-health console-ledger" id="console-ledger" role="tabpanel" aria-labelledby="console-tab-ledger" data-console-tabpanel="ledger" hidden></div>
+  <div class="console-health console-contribute" id="console-contribute" role="tabpanel" aria-labelledby="console-tab-contribute" data-console-tabpanel="contribute" hidden></div>
 HTML
             . ($builder ? self::builderPanel() : '')
             . "\n  </div>\n </div>\n</main>\n</body>\n</html>\n";

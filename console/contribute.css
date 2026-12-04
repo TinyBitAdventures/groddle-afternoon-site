@@ -1,0 +1,46 @@
+/* The console's Contribute tab (console/contribute.js, src/AdminContribute.php): the Contribute page's money ledger.
+   The tab's glyph (a coin), the totals as small tiles, the plain forms in a wrapping row, light and dark from
+   community.css's tokens. Its own key (AdminConsolePage::CONTRIBUTE_ASSET_KEY). */
+
+.console-tabs [data-console-tab="contribute"] { --tab-hue: var(--cx-hue-7); --tab-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fffdf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M14.6 9.2c-.5-.9-1.5-1.4-2.6-1.4-1.5 0-2.6.8-2.6 2s1.1 1.7 2.6 2.1 2.7.9 2.7 2.1-1.2 2.1-2.7 2.1c-1.2 0-2.3-.6-2.7-1.5M12 6.3v1.5M12 16.2v1.5'/%3E%3C/svg%3E"); }
+
+[role="tabpanel"] > .ctb + .ctb { margin-top: 14px; }
+.ctb .console-panel-head h2 { margin: 0; }
+.ctb .ctb-bad { color: var(--cx-danger, #c8553d); font-weight: 700; }
+
+.ctb-totals { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+.ctb-tile { display: grid; gap: 2px; min-width: 7.5em; padding: 7px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.ctb-tile span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.ctb-tile b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ctb-tile.ctb-neg b { color: var(--cx-danger, #c8553d); }
+
+.ctb-import { margin: 10px 0 4px; padding: 10px 12px; border: 1px dashed var(--cx-strong); border-radius: 12px; background: var(--cx-soft); }
+.ctb-import p { margin: 0 0 8px; }
+
+.ctb-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin: 10px 0; }
+.ctb-field { display: grid; gap: 3px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.ctb-field input, .ctb-field select { min-width: 0; }
+.ctb-wide { flex: 1 1 16em; }
+.ctb-wide input { width: 100%; box-sizing: border-box; }
+.ctb-buttons { display: flex; gap: 6px; }
+.ctb-form .console-hint { flex-basis: 100%; }
+.console .ctb-form .console-danger { background: #b2452f; border-color: #b2452f; color: #fff; }
+.ctb-warn { color: var(--fg); font-weight: 700; }
+
+.ctb-table-wrap { overflow-x: auto; }
+.ctb-table tbody tr { cursor: default; }
+.ctb-table tbody tr:hover { background: none; }
+.ctb-table th.console-num, .ctb-table td.console-num { text-align: right; }
+.ctb-table tr.ctb-ended td { color: var(--muted); }
+/* The costs read across: on a phone the table scrolls sideways rather than breaking names a letter at a time. */
+[data-ctb-costs] .ctb-table { min-width: 40em; }
+[data-ctb-costs] .ctb-table td { overflow-wrap: normal; }
+.ctb-table tr.ctb-formrow td { padding-top: 0; }
+.ctb-add { margin: 10px 0 2px; }
+.ctb-add summary { cursor: pointer; font-weight: 700; }
+
+@media (max-width: 720px) {
+  .ctb-form { align-items: stretch; flex-direction: column; }
+  .ctb-wide { flex: none; }
+  .ctb-field input, .ctb-field select { width: 100%; box-sizing: border-box; }
+}
