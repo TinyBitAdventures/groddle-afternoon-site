@@ -55,6 +55,8 @@ final readonly class Player
             'suspended' => AdminConsole::banned($this->minn->db, $user->id) !== null,
             // An administrator: the game shows Delete line on channel lines (the route checks again).
             'admin' => self::isAdmin($this->minn->db, $user->id),
+            // The Staff plaque (StaffPlaque): this character's own houses say Staff (an administrator's, not turned off).
+            'staffPlaque' => StaffPlaque::shows($this->minn->db, $user->id),
         ]);
     }
 

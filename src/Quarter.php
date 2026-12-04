@@ -67,7 +67,8 @@ use Minn\RestError;
  *        the look and name sign its owner chose (#807), and the lot the caller holds on any block
  *        (null for none) with what they paid for it, so the game can say "one lot each" before it
  *        asks and what selling it back brings:
- *        {"street","lots":[{"lot","owner":{"id","name"},"house","style","look","showName","name"}],"mine":{"street","lot","paid"}|null,"signKinds":["lot","apartment"]}
+ *        {"street","lots":[{"lot","owner":{"id","name","staff"?},"house","style","look","showName","name"}],"mine":{"street","lot","paid"}|null,"signKinds":["lot","apartment"]}
+ *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
  *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque)
  *
  *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Default to show the
@@ -238,6 +239,8 @@ final readonly class Quarter
         $db = $this->minn->db;
         $rows = $db->rows('SELECT lot, user_id, look, show_name, lot_name FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
+        // The Staff plaque (StaffPlaque): the owners whose houses say Staff, told to everyone here.
+        $staff = StaffPlaque::of($db, array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         $lots = [];
         $me = (int) $this->minn->reader->userId;
         $kind = self::kindOf($json);
@@ -249,7 +252,9 @@ final readonly class Quarter
             $state = Neighbours::state($db, $id);
             $showName = (int) ($r['show_name'] ?? 1) !== 0;
             $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (string) ($r['look'] ?? ''), $showName, (string) ($r['lot_name'] ?? ''));
-            $lots[] = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
+            $front = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
+            $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
+            $lots[] = $front;
         }
         // `mine`: the caller's home of this block's kind (one of each); `held`: both kinds.
         $held = [self::KIND_LOT => self::heldRow($db, $me, self::KIND_LOT), self::KIND_APARTMENT => self::heldRow($db, $me, self::KIND_APARTMENT)];

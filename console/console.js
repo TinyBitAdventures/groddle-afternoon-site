@@ -756,9 +756,20 @@ export function menuFor(player, { me = 0, online = false } = {}) {
   // The Interrogation room (G352, Austin 2026-11-08: a moderators' room opened from the console):
   // only an administrator's row offers it, yourself included, and only while their game is connected.
   if (player.admin) items.push({ id: 'interrogation', label: 'Go to the Interrogation room', enabled: online, reason: online ? '' : 'Only for a connected game.' });
+  // The Staff plaque (the site's StaffPlaque): only an administrator's row (staffPlaque true or false; null for a player).
+  if (typeof player.staffPlaque === 'boolean') items.push({ id: 'staff', label: staffPlaqueLabel(player, self), enabled: true });
   if (player.banned) items.push({ id: 'unban', label: 'Unban', enabled: true });
   else items.push({ id: 'ban', label: 'Ban…', enabled: !self && !player.admin, reason: self ? 'Not yourself.' : player.admin ? 'Administrators cannot be banned.' : '' });
   return items.map((i) => ({ reason: '', ...i }));
+}
+
+/**
+ * The Staff plaque's menu words (Austin 2026-12-04: an administrator's house says Staff on the plaque beside its
+ * door, his choice; on until turned off): what pressing it does, for your own row or another administrator's.
+ */
+export function staffPlaqueLabel(player, self = false) {
+  const whose = self ? 'my house' : `${player.name}'s house`;
+  return player.staffPlaque ? `Take Staff off ${whose}` : `Show Staff on ${whose}`;
 }
 
 /**
@@ -824,6 +835,7 @@ export function logWords(line) {
     case 'ban': return `banned ${who}${d.reason ? `: ${d.reason}` : ''}${how}`;
     case 'unban': return `unbanned ${who}`;
     case 'rename': return `renamed ${d.from || who} to ${d.to || who}`;
+    case 'staff': return d.show === false ? `took Staff off ${who}'s house` : `put Staff on ${who}'s house`;
     case 'give': return `gave ${who} ${d.text || 'something'}${how}`;
     case 'refill': return `refilled ${who}'s mood and energy${how}`;
     // An administrator who sent themselves went there (the room only takes administrators, so this is the usual line).
@@ -1457,6 +1469,15 @@ function boot() {
       act('unban', p, {}).catch(failed);
     } else if (kind === 'chatlog') {
       openChat(p);
+    } else if (kind === 'staff') {
+      api.call(`admin/players/${p.id}/staff-plaque`, { method: 'POST', body: { show: !p.staffPlaque } }).then((r) => {
+        say(r.text || 'Done.');
+        for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) o.staffPlaque = r.staffPlaque;
+        p.staffPlaque = r.staffPlaque;
+        renderOnline();
+        renderFound();
+        loadLog();
+      }).catch(failed);
     } else if (kind === 'characters') {
       showLogin(p).catch(failed);
     } else if (kind === 'rename') {

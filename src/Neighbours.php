@@ -438,7 +438,8 @@ final readonly class Neighbours
             $name = '';
         }
         return self::forVisitor([
-            'owner' => $hideName ? ['id' => $owner, 'name' => null, 'hidden' => true] : ['id' => $owner, 'name' => $name],
+            // The Staff plaque (StaffPlaque): an administrator's house says Staff, the name hidden or not.
+            'owner' => StaffPlaque::mark($hideName ? ['id' => $owner, 'name' => null, 'hidden' => true] : ['id' => $owner, 'name' => $name], StaffPlaque::shows($db, $owner)),
             // Austin 2026-12-04: the owner's Quarter lot's house, shown on their home street while the lot is plain (Quarter::lotHouse).
             'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs), 'lotHouse' => Quarter::lotHouse($this->minn, $owner)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
