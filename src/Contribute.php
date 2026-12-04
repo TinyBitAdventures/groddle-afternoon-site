@@ -9,9 +9,14 @@ use Minn\Html;
 
 /**
  * The Contribute page's data blocks (blocks/contribute-shrine,
- * blocks/contribute-ledger), drawn in full from public/contribute/data.json,
+ * blocks/contribute-ledger). The shrine is drawn from public/contribute/data.json,
  * which groddle-afternoon tools/contribute/build-data.mjs writes from its
- * hand-kept ledger.json.
+ * ledger.json. The ledger's source of truth is the site's database since
+ * 2026-12-03 (ContributeLedger: the costs with their price histories and the
+ * gifts, managed in the console's Contribute tab, AdminContribute), so a gift
+ * shows without a deployment; until the console's one-time import has run, or
+ * if the tables cannot be read, the ledger is drawn from data.json as before
+ * (the game's ledger.json and build-data.mjs stay as that fallback and seed).
  *
  * The shrine is a small street of Tiny Speck's own art (CC0) with a Giant's
  * shrine on it. Drawn here it is a plain link to GitHub Sponsors, so it works
@@ -24,15 +29,22 @@ use Minn\Html;
  * cost is charged on the start date's day of every month, a yearly one on the
  * start date and each anniversary (a day past a short month's end is its last
  * day), each charge at the price in effect that day (a cost's `amounts`, its
- * price history; data.json from before price histories has one `cents`). The
- * game's build-data.mjs ledgerTotals is the same arithmetic, and the game's
- * tests hold the two to each other. Each cost's row opens (a details element,
- * no script) on its charges, one line a charge, and their total.
+ * price history; data.json from before price histories has one `cents`). A
+ * cost is charged from its first price's day (a cost added later starts then;
+ * every cost in the seed starts on or before the ledger's start) and, once
+ * ended (`ends`), not on that day or after. The game's build-data.mjs
+ * ledgerTotals is the same arithmetic, and the game's tests hold the two to
+ * each other, from data.json and from the database. Each cost's row opens (a
+ * details element, no script) on its charges, one line a charge, and their total.
+ *
+ * Kinsta's page cache keeps /contribute/ for visitors whatever the page's
+ * Cache-Control says, so every change in the console purges it (PageCache).
  */
 final class Contribute
 {
     private static bool $used = false;
     private static ?array $data = null;
+    private static ?array $book = null;
 
     /** The street's art in design pixels (a 960 x 500 stage, scaled by the .ct-* styles in style.css): file, left, bottom, width, and a class. */
     private const DECOR = [
@@ -76,8 +88,10 @@ final class Contribute
             return self::shrine($d, (string) $a['hint'], (string) $a['footer']);
         });
         $minn->block('blocks/contribute-ledger', static function (array $a) use ($minn, $data, $pending): string {
-            $d = $data();
-            if ($d === []) {
+            // The database's ledger once imported (ContributeLedger::load reads nothing it cannot), else data.json's.
+            self::$book ??= ['ledger' => ContributeLedger::loadSafely($minn->db)];
+            $d = ContributeLedger::merged($data(), self::$book['ledger']);
+            if (($d['costs'] ?? []) === []) {
                 return $pending('ledger');
             }
             $zone = Seasons::zone((string) ($minn->site->option('timezone_string') ?? ''), $minn->site->option('gmt_offset') ?? 0);
@@ -138,6 +152,13 @@ final class Contribute
         return [[$start, (int) ($c['cents'] ?? 0)]];
     }
 
+    /** The day a cost ended (YYYY-MM-DD, not charged on it or after), or null while it runs. */
+    private static function ends(array $c): ?string
+    {
+        $ends = (string) ($c['ends'] ?? '');
+        return self::date($ends) === null ? null : $ends;
+    }
+
     /** The price in effect on a day (YYYY-MM-DD): the last one from on or before it (the first before them all). */
     private static function priceOn(array $prices, string $iso): int
     {
@@ -166,17 +187,24 @@ final class Contribute
         $out = 0;
         foreach ($d['costs'] ?? [] as $c) {
             $every = (string) $c['every'];
-            $times = self::charges($start, $every, $today);
+            $due = self::charges($start, $every, $today);
             $prices = self::prices($c, (string) $d['start']);
+            $ends = self::ends($c);
             $list = [];
             $sum = 0;
-            for ($k = 0; $k < $times; $k++) {
+            for ($k = 0; $k < $due; $k++) {
                 $on = vsprintf('%04d-%02d-%02d', self::chargeDay($start, $every, $k));
+                if ($on < $prices[0][0]) {
+                    continue;
+                }
+                if ($ends !== null && $on >= $ends) {
+                    break;
+                }
                 $cents = self::priceOn($prices, $on);
                 $list[] = ['date' => $on, 'cents' => $cents];
                 $sum += $cents;
             }
-            $costs[] = ['id' => (string) $c['id'], 'times' => $times, 'cents' => $sum, 'now' => self::priceOn($prices, $iso), 'charges' => $list];
+            $costs[] = ['id' => (string) $c['id'], 'times' => count($list), 'cents' => $sum, 'now' => self::priceOn($prices, $iso), 'charges' => $list];
             $out += $sum;
         }
         $in = 0;
@@ -285,12 +313,22 @@ final class Contribute
             $every = (string) $c['every'];
             $cost = $t['costs'][$i];
             $now = $cost['now'];
+            $from = self::prices($c, (string) $d['start'])[0][0];
+            $ends = self::ends($c);
+            // What a month or a year costs now: the costs that have started and not ended.
+            $running = $from <= $iso && ($ends === null || $iso < $ends);
             if ($every === 'month') {
-                $monthly += $now;
+                $monthly += $running ? $now : 0;
                 $when = 'Every month, on the ' . self::ordinal($start[2]);
             } else {
-                $yearly += $now;
+                $yearly += $running ? $now : 0;
                 $when = 'Every year, on ' . (\DateTimeImmutable::createFromFormat('!Y-m-d', (string) $d['start']) ?: new \DateTimeImmutable())->format('j F');
+            }
+            if ($from > (string) $d['start']) {
+                $when .= ', from ' . self::day($from);
+            }
+            if ($ends !== null) {
+                $when .= ($ends <= $iso ? '; ended ' : ', until ') . self::day($ends);
             }
             $name = Html::esc((string) $c['name']);
             $was = '';

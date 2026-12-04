@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.84",
+  "version": "0.5.85",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1305,6 +1305,43 @@
       "day date NOT NULL",
       "user_id bigint(20) unsigned NOT NULL",
       "PRIMARY KEY  (day,user_id)"
+    ],
+    "groddle_contribute_ledger": [
+      "id tinyint(3) unsigned NOT NULL",
+      "start_on date NOT NULL",
+      "imported_at datetime NOT NULL",
+      "imported_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (id)"
+    ],
+    "groddle_contribute_costs": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "slug varchar(40) NOT NULL",
+      "name varchar(120) NOT NULL",
+      "every varchar(5) NOT NULL",
+      "ends_on date DEFAULT NULL",
+      "created_at datetime NOT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY slug (slug)"
+    ],
+    "groddle_contribute_prices": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "cost_id bigint(20) unsigned NOT NULL",
+      "from_on date NOT NULL",
+      "cents int(10) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY cost_from (cost_id,from_on)"
+    ],
+    "groddle_contribute_gifts": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "given_on date NOT NULL",
+      "source varchar(60) NOT NULL",
+      "cents int(10) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY given_on (given_on)"
     ]
   }
 }
