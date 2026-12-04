@@ -1382,13 +1382,15 @@ a.cc-name:focus { outline: none; }
   position: absolute; bottom: calc(248.75px - var(--i) * 35px); height: 37.5px; padding: 0 12px; isolation: isolate;
   display: flex; align-items: center; white-space: nowrap; text-decoration: none;
   font: 700 17.5px/1 var(--font-title); color: #fdf8ee; text-shadow: 0 0 2px rgba(255, 255, 255, 0.4);
-  transition: filter 0.15s;
 }
-.lost-arm::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url("/assets/ui/signpost/signpost_arm@3x.webp") 0 0 / 100% 100% no-repeat; }
+.lost-arm::before { transition: filter 0.15s; content: ""; position: absolute; inset: 0; z-index: -1; background: url("/assets/ui/signpost/signpost_arm@3x.webp") 0 0 / 100% 100% no-repeat; }
 .lost-arm-r { left: 2.5px; transform: rotate(-5.5deg); transform-origin: 0 50%; }
 .lost-arm-l { right: 2.5px; transform: rotate(5.5deg); transform-origin: 100% 50%; }
 .lost-arm-l::before { transform: scaleX(-1); }
-.lost-arm:hover, .lost-arm:focus-visible { color: #fff; filter: drop-shadow(0 0 4px #53e5ff) drop-shadow(0 0 2px #53e5ff); }
+.lost-arm > span { position: relative; z-index: 1; }
+/* The glow sits on the arm's board, not the link: a filter on the link let macOS Chrome paint the board over the words (12-03). */
+.lost-arm:hover, .lost-arm:focus-visible { color: #fff; }
+.lost-arm:hover::before, .lost-arm:focus-visible::before { filter: drop-shadow(0 0 4px #53e5ff) drop-shadow(0 0 2px #53e5ff); }
 .lost-arm:focus { outline: none; }
 .lost-arm:focus-visible { outline: 3px solid #53e5ff; outline-offset: 3px; border-radius: 4px; }
 /* lost.js shows a mystery quoin to grab (row 4 of the quoin sheet; mystery quoins pay nothing in Ur). */
