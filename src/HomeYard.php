@@ -340,7 +340,7 @@ final readonly class HomeYard
         }
         $all = self::unapplied($saved, $db->rows('SELECT id, kind, target, verb, took, what, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id', [$owner]));
         if ($place === 'yard') {
-            return Response::json(self::backYardView(self::rules(), $saved, $all, self::usesOf($db, $owner, $me, HomePool::today()), (int) floor(microtime(true) * 1000))
+            return Response::json(self::backYardView(self::rules(), $saved, $all, self::mineOf($db, $owner, $me, HomePool::today()), (int) floor(microtime(true) * 1000))
                 + ['owner' => $owner, 'name' => (new Characters($db))->namesOf([$owner])[$owner] ?? '', 'day' => HomePool::today()]);
         }
         $state = $saved;
@@ -380,7 +380,7 @@ final readonly class HomeYard
             $animals[] = ['id' => $row->id, 'classId' => $row->classId, 'x' => $x, 'homeX' => $homeX, 'state' => is_object($row->state ?? null) ? $row->state : (object) []];
         }
         $mine = [];
-        foreach (self::placeKeyed(self::usesOf($db, $owner, $me, HomePool::today()), 'street') as $what => $n) {
+        foreach (self::placeKeyed(self::mineOf($db, $owner, $me, HomePool::today()), 'street') as $what => $n) {
             $mine[$what] = $n;
         }
         $homes = Neighbours::homesSlice($state, false);
@@ -1590,6 +1590,30 @@ final readonly class HomeYard
             if ($t !== false && preg_match('/^y-(pet|water)-(.+)-\d+$/', (string) $r['mark'], $m) === 1) {
                 $k = $m[1] . ':' . $m[2];
                 $out[$k] = max($out[$k] ?? 0, $t * 1000);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * What a visitor's view calls mine (`mine`): my uses of each thing today (usesOf), and my last pet
+     * and water of each (careOf) as "petat:<id>" / "waterat:<id>" ms (careMine), so a visitor's copy
+     * of a Wood Tree keeps my own 5-minute clocks (wood_tree.js pet_intervals[pc], canPet / canWater
+     * 614-640) and does not offer a pet the judge refuses (yard1205).
+     */
+    public static function mineOf(Db $db, int $owner, int $visitor, int $day): array
+    {
+        return self::usesOf($db, $owner, $visitor, $day) + self::careMine(self::careOf($db, $owner, $visitor, $day));
+    }
+
+    /** careOf's "<pet|water>:<id>" => ms as `mine` keys: "petat:<id>" / "waterat:<id>" => ms. */
+    public static function careMine(array $care): array
+    {
+        $out = [];
+        foreach ($care as $k => $ms) {
+            [$verb, $id] = array_pad(explode(':', (string) $k, 2), 2, '');
+            if (($verb === 'pet' || $verb === 'water') && $id !== '' && is_int($ms) && $ms > 0) {
+                $out[$verb . 'at:' . $id] = $ms;
             }
         }
         return $out;
