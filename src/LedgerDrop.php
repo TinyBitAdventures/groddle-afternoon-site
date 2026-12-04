@@ -115,6 +115,14 @@ use Minn\RestError;
  *   floors at x >= from by dx in one transaction, recorded once per op (groddle_ledger_credited kind
  *   "shift"): asked again it moves nothing more and answers where the stacks it moved lie now.
  *
+ *   POST groddle/v1/ledger/drop/wear  (signed) {"op":"drop-…","id":<owner>,"from":100,"r":79}
+ *        200 {"status":"settled","r":79} | 409 {"status":"refused","why":"gone|place|stale|bad","r"?:<its points>}
+ *   #964: the owner's Crafty Bot used a tool lying on their shared floor (their house, a Tower floor or
+ *   their home street), and the tool it held wears, as Glitch (npc_crafty_bot.js wearTool 3143-3186):
+ *   its points go from `from` (what drops.go holds; a row with no points is a new tool) to `r`, never
+ *   up and never below 0. A tool at 0 stays where it lies, broken. A row whose points moved since is
+ *   refused as stale with its points.
+ *
  *   A merge raises a stack's count, which a part's id (<op>-t<from>) relied on never happening: each
  *   rise moves the stack's generation on, and a part of a grown stack is <op>-t<from>-g<gen>, so an id
  *   recorded before the rise is never answered "as recorded" for a new take (partId).
@@ -150,6 +158,7 @@ final readonly class LedgerDrop
     public const PLACE = '/groddle/v1/ledger/drop/place';
     public const MOVE = '/groddle/v1/ledger/drop/move';
     public const SHIFT = '/groddle/v1/ledger/drop/shift';
+    public const WEAR = '/groddle/v1/ledger/drop/wear';
 
     /** G1327: homes_unexpand's one shift (inc_homes.js:170, x - 150), and a room x no house reaches. */
     public const SHIFT_DX = -150;
@@ -228,6 +237,67 @@ final readonly class LedgerDrop
         $db = $this->minn->db;
         $out = Ledger::atomically($db, fn () => self::shiftStacks($db, Ledger::fromSeams($this->minn), $s, time()));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    #[Route(Method::Post, self::WEAR, policy: new Policy(Access::Public))]
+    public function wearRoute(Request $request): Response
+    {
+        $this->signed($request, self::WEAR);
+        $body = json_decode($request->body, true);
+        $op = is_array($body) ? ($body['op'] ?? null) : null;
+        $id = is_array($body) ? ($body['id'] ?? null) : null;
+        $from = is_array($body) ? ($body['from'] ?? null) : null;
+        $r = is_array($body) ? ($body['r'] ?? null) : null;
+        if (!self::opId($op) || !is_int($id) || $id <= 0 || !is_int($from) || !is_int($r) || $from < 1 || $from > 1000000 || $r < 0) {
+            throw new RestError('groddle_ledger_invalid', 'Not a wear.', 400);
+        }
+        $db = $this->minn->db;
+        $out = Ledger::atomically($db, fn () => self::wear($db, Ledger::fromSeams($this->minn), $op, $id, $from, $r, time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** The owner of a place whose shared floor is theirs: a house or Tower floor (floorOwner), or their home street. */
+    public static function placeOwner(string $street): int
+    {
+        if (preg_match('/^HOME-([1-9][0-9]{0,17})$/', $street, $m) === 1) {
+            return (int) $m[1];
+        }
+        return self::floorOwner($street);
+    }
+
+    /**
+     * PURE (#964): why `$id` may not wear the tool on `$row` from `$from` to `$r` points ('' when they may):
+     * 'gone' (not on the ground), 'place' (not on their own floor), 'stale' (its points moved), 'bad'
+     * (wear goes only down, never below 0).
+     *
+     * @param array{status: string, street: string, points: mixed}|null $row
+     */
+    public static function mayWear(?array $row, int $id, int $from, int $r): string
+    {
+        if ($row === null || ($row['status'] ?? '') !== 'ground') {
+            return 'gone';
+        }
+        if (self::placeOwner((string) $row['street']) !== $id) {
+            return 'place';
+        }
+        if ($row['points'] !== null && (int) $row['points'] !== $from) {
+            return 'stale';
+        }
+        return $r >= 0 && $r < $from ? '' : 'bad';
+    }
+
+    /** @return array{status: string, why?: string, r?: int} */
+    public static function wear(Db $db, Ledger $ledger, string $op, int $id, int $from, int $r, int $now): array
+    {
+        $drops = $db->table(self::TABLE);
+        $row = $db->row("SELECT status, street, points FROM {$drops} WHERE id = ? FOR UPDATE", [$op]);
+        $why = self::mayWear($row, $id, $from, $r);
+        if ($why !== '') {
+            return ['status' => 'refused', 'why' => $why] + ($why === 'stale' ? ['r' => (int) $row['points']] : []);
+        }
+        $db->execute("UPDATE {$drops} SET points = ? WHERE id = ?", [$r, $op]);
+        $ledger->log($id, 'drop_wear', ['drop' => $op, 'from' => $from, 'r' => $r], $now);
+        return ['status' => 'settled', 'r' => $r];
     }
 
     #[Route(Method::Post, self::TAKE, policy: new Policy(Access::Public))]
