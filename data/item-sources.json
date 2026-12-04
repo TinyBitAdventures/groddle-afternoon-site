@@ -96,6 +96,7 @@
 "bag_toolbox_chrome":{"cat":"Bags","src":["sold"],"ok":1,"price":2500},
 "bag_toolbox_green":{"cat":"Bags","src":["sold"],"ok":1,"price":2500},
 "bag_toolbox_red":{"cat":"Bags","src":["sold"],"ok":1,"price":2500},
+"bag_trophycase_made":{"cat":"Other","src":["other"],"ok":1},
 "banana":{"cat":"Food","src":["made","other"],"ok":1,"price":10},
 "banana_no_names":{"cat":"Food","src":["made"],"ok":1,"price":40},
 "barnacle":{"cat":"Resources","src":["harvest"],"ok":1,"price":8},
