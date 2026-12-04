@@ -83,6 +83,8 @@ use Minn\RestError;
  *        carries the kind). Kept in the lot's row (look, show_name, lot_name), so giving
  *        the lot up clears them. The game's js/quarter-lot-look.js checks the same rules first, and
  *        tells the block with an emote word so the other players there read the block again.
+ *        A new claim starts with its block's look (lookOf, the street JSON's `quarter.look`: 'plain' on
+ *        Isalan Interval Quarter, Austin 2026-12-04; '' elsewhere); a stored '' is "own" on every block.
  *
  * A block's lots are the game's own street JSON (assets/streets/<tsid>.json `quarter.lots`): every
  * block (1100, 1200, ...) of every quarter is one street there, and nothing here names one, so a
@@ -165,6 +167,8 @@ final readonly class Quarter
         // The price is the game's street JSON's, never a number in the request.
         $price = self::priceOf($street, $call['lot']);
         $call['kind'] = self::kindOf($street);
+        // The look a new claim starts with, the street JSON's too (Austin 2026-12-04: Isalan Interval Quarter's plain).
+        $call['look'] = self::lookOf($street);
         $state = Neighbours::state($this->minn->db, $call['id']);
         $out = Ledger::atomically($this->minn->db, fn () => $this->claim($call, $all, $price, Neighbours::hasHome($state), Neighbours::inTutorial($state), time()));
         $out['lots'] = $this->table();
@@ -409,6 +413,17 @@ final readonly class Quarter
         return is_int($price) && $price >= 0 && $price <= self::PRICE_MAX ? $price : 0;
     }
 
+    /**
+     * The look a new claim on this block starts with, from its street JSON's `quarter.look`, as the column
+     * keeps it: 'plain' (the lot's own house: Isalan Interval Quarter, Austin 2026-12-04, Alakol's own
+     * style) or '' (the owner's house, every other block, #807). Only a claim reads it: a stored '' is
+     * "own" on every block (lookOut), as the game reads a look with no value, so no owner's look changes.
+     */
+    public static function lookOf(mixed $street): string
+    {
+        return is_array($street) && (($street['quarter']['look'] ?? '') === 'plain') && self::kindOf($street) === self::KIND_LOT ? 'plain' : '';
+    }
+
     /** pols_sellHouse: what selling a lot bought for $paid brings back, floor($paid * 0.8). */
     public static function sellBack(int $paid): int
     {
@@ -575,7 +590,7 @@ final readonly class Quarter
             return ['status' => 'settled', 'lot' => $call['lot'], 'currants' => 0];
         }
         // The keys hold the rules if two claims race past the reads above: one lot, one owner.
-        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid) VALUES (?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price]);
+        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid, look) VALUES (?, ?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price, (string) ($call['look'] ?? '')]);
         if ($made === 0) {
             return ['status' => 'refused', 'why' => 'taken', 'text' => self::TEXT_TAKEN];
         }
