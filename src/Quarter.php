@@ -64,32 +64,31 @@ use Minn\RestError;
  *
  *   GET  groddle/v1/quarter/{street}        (signed in) the block's claimed lots with each owner's
  *        house as they keep it on their home street (G796, Neighbours::homeHouse) and its style,
- *        the look and name sign its owner chose (#807), and the lot the caller holds on any block
- *        (null for none) with what they paid for it, so the game can say "one lot each" before it
- *        asks and what selling it back brings:
- *        {"street","lots":[{"lot","owner":{"id","name","staff"?},"house","style","look","showName","name"}],"mine":{"street","lot","paid"}|null,"signKinds":["lot","apartment"]}
+ *        whether that house style is the lot's own house (homeHouse: home_house, Austin 2026-12-05,
+ *        one house style on the home street and the lot alike), the name sign its owner chose (#807),
+ *        and the lot the caller holds on any block (null for none) with what they paid for it, so the
+ *        game can say "one lot each" before it asks and what selling it back brings:
+ *        {"street","lots":[{"lot","owner":{"id","name","staff"?},"house","style","homeHouse","showName","name"}],"mine":{"street","lot","paid","homeHouse"}|null,"signKinds":["lot","apartment"]}
  *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
  *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque)
  *
- *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Default to show the
- *        owner's house, with the ability for folks to make it look generic. Also should give ability
- *        to list the player's name, name a sign or something."): the caller's own lot's look ("own",
- *        the default: their home-street house; "plain": the lot's own house, as Glitch's), whether
- *        their name shows on its sign (shown by default) and its short name ('' for none), any of
- *        the three: {"look"?,"showName"?,"name"?}
- *        200 {"status":"saved","street","lot","look","showName","name"} | 422 groddle_invalid (a name
+ *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Also should give ability
+ *        to list the player's name, name a sign or something."): whether the caller's name shows on
+ *        their lot's sign (shown by default), its short name ('' for none) and whether their house
+ *        style is the lot's own house (Customize your house), any of the three:
+ *        {"showName"?,"name"?,"homeHouse"?}
+ *        200 {"status":"saved","street","lot","showName","name","homeHouse"} | 422 groddle_invalid (a name
  *        the word filter or the rules refuse, as a character's: fields.name) | 409 groddle_quarter_none
  *        (no lot) | 403 groddle_suspended. #854: with "kind":"apartment" the caller's apartment's own
  *        name plaque on its door, showName only ({"kind":"apartment","showName":false}; the answer
- *        carries the kind). Kept in the lot's row (look, show_name, lot_name), so giving
+ *        carries the kind). Kept in the lot's row (show_name, lot_name, home_house), so giving
  *        the lot up clears them. The game's js/quarter-lot-look.js checks the same rules first, and
  *        tells the block with an emote word so the other players there read the block again.
- *        A new claim starts with its block's look (lookOf, the street JSON's `quarter.look`: 'plain' on
- *        Isalan Interval Quarter, Austin 2026-12-04; '' elsewhere); a stored '' is "own" on every block.
- *        #1004 (Austin 2026-12-05, "two separate choices"): {"homeHouse": bool} shows the lot's own house
- *        on the caller's home street (Customize your house), apart from the lot's look; kept in the lot's
- *        row (home_house, 0 on every row from before it and on every new claim), so giving the lot up
- *        clears it, and answered as "homeHouse". Visitors read it through lotHouse.
+ *        House style (Austin 2026-12-05: "It shouldn't be possible to display one thing for the quarter
+ *        but another on your street"): a player has one house style, drawn on their home street and on
+ *        their lot alike; home_house 1 makes it the lot's own house (0 on every new claim: the owner's
+ *        Glitch house), shown to visitors of either through lotHouse and the block's `homeHouse`. The
+ *        old per-lot look (#807's "own"/"plain", the look column) is gone: a "look" sent is ignored.
  *
  * A block's lots are the game's own street JSON (assets/streets/<tsid>.json `quarter.lots`): every
  * block (1100, 1200, ...) of every quarter is one street there, and nothing here names one, so a
@@ -172,8 +171,6 @@ final readonly class Quarter
         // The price is the game's street JSON's, never a number in the request.
         $price = self::priceOf($street, $call['lot']);
         $call['kind'] = self::kindOf($street);
-        // The look a new claim starts with, the street JSON's too (Austin 2026-12-04: Isalan Interval Quarter's plain).
-        $call['look'] = self::lookOf($street);
         $state = Neighbours::state($this->minn->db, $call['id']);
         $out = Ledger::atomically($this->minn->db, fn () => $this->claim($call, $all, $price, Neighbours::hasHome($state), Neighbours::inTutorial($state), time()));
         $out['lots'] = $this->table();
@@ -198,7 +195,7 @@ final readonly class Quarter
 
     // —— The game ——
 
-    /** #807: the caller's lot's look and name sign. */
+    /** #807: the caller's lot's name sign, and (Austin 2026-12-05) whether their house style is the lot's own house. */
     #[Route(Method::Post, '/groddle/v1/quarter/look', policy: new Policy(Access::SignedIn))]
     public function look(Request $request): Response
     {
@@ -215,20 +212,20 @@ final readonly class Quarter
         $kind = $read['kind'];
         $this->migrate();
         $t = $db->table(self::TABLE);
-        // The Quarter lot's look and sign, or (#854) the apartment's own name plaque (its show_name only).
-        $row = $db->row("SELECT street, lot, look, show_name, lot_name, home_house FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
+        // The Quarter lot's sign and house style, or (#854) the apartment's own name plaque (its show_name only).
+        $row = $db->row("SELECT street, lot, show_name, lot_name, home_house FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
         if ($row === null) {
             throw new RestError('groddle_quarter_none', $kind === self::KIND_APARTMENT ? self::TEXT_NO_APARTMENT : self::TEXT_NONE, 409);
         }
-        $next = $read['change'] + ['look' => (string) $row['look'], 'show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house']];
-        $db->execute("UPDATE {$t} SET look = ?, show_name = ?, lot_name = ?, home_house = ? WHERE user_id = ? AND kind = ?", [$next['look'], $next['show_name'], $next['lot_name'], $next['home_house'], $me, $kind]);
+        $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house']];
+        $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ? WHERE user_id = ? AND kind = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $me, $kind]);
         $out = [
             'status' => 'saved',
             'kind' => $kind,
             'street' => (string) $row['street'],
             'lot' => (int) $row['lot'],
-        ] + self::lookOut($next['look'], (bool) $next['show_name'], $next['lot_name']);
-        // #1004: a Quarter lot's house on the home street, its own choice (an apartment is a door: none).
+        ] + self::lookOut((bool) $next['show_name'], $next['lot_name']);
+        // A Quarter lot's own house as the owner's house style (an apartment is a door: none).
         if ($kind === self::KIND_LOT) {
             $out['homeHouse'] = $next['home_house'] === 1;
         }
@@ -246,7 +243,7 @@ final readonly class Quarter
         }
         $this->migrate();
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT lot, user_id, look, show_name, lot_name FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
+        $rows = $db->rows('SELECT lot, user_id, show_name, lot_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         // The Staff plaque (StaffPlaque): the owners whose houses say Staff, told to everyone here.
         $staff = StaffPlaque::of($db, array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
@@ -260,7 +257,7 @@ final readonly class Quarter
             }
             $state = Neighbours::state($db, $id);
             $showName = (int) ($r['show_name'] ?? 1) !== 0;
-            $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (string) ($r['look'] ?? ''), $showName, (string) ($r['lot_name'] ?? ''));
+            $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT, $showName, (string) ($r['lot_name'] ?? ''));
             $front = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
             $lots[] = $front;
@@ -297,21 +294,20 @@ final readonly class Quarter
         if ($id <= 0) {
             return null;
         }
-        $row = $db->row('SELECT street, lot, paid, look, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
+        $row = $db->row('SELECT street, lot, paid, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
         if ($row === null) {
             return null;
         }
         $out = ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'paid' => (int) $row['paid']];
-        // A Quarter lot's `look` (Austin 2026-12-04) and, apart from it (#1004), `homeHouse`: whether the
-        // owner's home street shows the lot's house, so their game keeps it in step (an apartment is a door: none).
-        return $kind === self::KIND_LOT ? $out + ['look' => ((string) ($row['look'] ?? '')) === 'plain' ? 'plain' : 'own', 'homeHouse' => (int) ($row['home_house'] ?? 0) === 1] : $out;
+        // A Quarter lot's `homeHouse`: whether the owner's house style is the lot's own house, so their game
+        // keeps their home street and the lot in step (Austin 2026-12-05; an apartment is a door: none).
+        return $kind === self::KIND_LOT ? $out + ['homeHouse' => (int) ($row['home_house'] ?? 0) === 1] : $out;
     }
 
     /**
      * Austin 2026-12-04 ("They can only have it look like this style of house if they select the quarter
-     * style"): the owner's Quarter lot's own house, which their home street shows when they picked it in
-     * Customize your house (#1004: home_house, apart from the lot's look, which a v0.93.0 site read here and
-     * so swapped the home house of every lot made plain for itself): {street, lot, sprite}, the sprite the
+     * style"): the owner's Quarter lot's own house when it is their house style (home_house, picked in
+     * Customize your house; one style on the home street and the lot alike, 2026-12-05): {street, lot, sprite}, the sprite the
      * block's street JSON stands that lot as; null with no lot, no pick, or no such lot on the block. Read from the claims and the game's street
      * JSON alone, never from a save, so nobody shows a block's house they don't hold. The game draws it
      * (js/home-house.js the `lot` house) where it would draw the owner's house.
@@ -468,27 +464,19 @@ final readonly class Quarter
         return is_int($price) && $price >= 0 && $price <= self::PRICE_MAX ? $price : 0;
     }
 
-    /**
-     * The look a new claim on this block starts with, from its street JSON's `quarter.look`, as the column
-     * keeps it: 'plain' (the lot's own house: Isalan Interval Quarter, Austin 2026-12-04, Alakol's own
-     * style) or '' (the owner's house, every other block, #807). Only a claim reads it: a stored '' is
-     * "own" on every block (lookOut), as the game reads a look with no value, so no owner's look changes.
-     */
-    public static function lookOf(mixed $street): string
-    {
-        return is_array($street) && (($street['quarter']['look'] ?? '') === 'plain') && self::kindOf($street) === self::KIND_LOT ? 'plain' : '';
-    }
-
     /** pols_sellHouse: what selling a lot bought for $paid brings back, floor($paid * 0.8). */
     public static function sellBack(int $paid): int
     {
         return $paid > 0 ? intdiv($paid * self::SELL_BACK_NUM, self::SELL_BACK_DEN) : 0;
     }
 
-    /** One front as the game draws it (#807: with its owner's look and sign). @return array<string, mixed> */
-    public static function front(int $lot, int $id, string $name, ?array $house, string $style, string $look = '', bool $showName = true, string $lotName = ''): array
+    /**
+     * One front as the game draws it: the owner's house style (`homeHouse` true: the lot's own house, else
+     * their `house`; Austin 2026-12-05) and their sign (#807). @return array<string, mixed>
+     */
+    public static function front(int $lot, int $id, string $name, ?array $house, string $style, bool $homeHouse = false, bool $showName = true, string $lotName = ''): array
     {
-        return ['lot' => $lot, 'owner' => ['id' => $id, 'name' => $name], 'house' => $house, 'style' => $style] + self::lookOut($look, $showName, $lotName);
+        return ['lot' => $lot, 'owner' => ['id' => $id, 'name' => $name], 'house' => $house, 'style' => $style, 'homeHouse' => $homeHouse] + self::lookOut($showName, $lotName);
     }
 
     /**
@@ -526,10 +514,10 @@ final readonly class Quarter
         return $front;
     }
 
-    /** #807: a lot's look as the game reads it ('' stored is the default, "own"). @return array{look: string, showName: bool, name: string} */
-    public static function lookOut(string $look, bool $showName, string $lotName): array
+    /** #807: a lot's sign as the game reads it. @return array{showName: bool, name: string} */
+    public static function lookOut(bool $showName, string $lotName): array
     {
-        return ['look' => $look === 'plain' ? 'plain' : 'own', 'showName' => $showName, 'name' => $lotName];
+        return ['showName' => $showName, 'name' => $lotName];
     }
 
     /** #807: a name as typed, its runs of spaces one space. */
@@ -552,8 +540,9 @@ final readonly class Quarter
     }
 
     /**
-     * #807: a look change as the game sends it ({"look"?: "own"|"plain", "showName"?: bool, "name"?: string,
-     * "homeHouse"?: bool (#1004)}), checked: the columns it sets (look '' for own) and null, or null and why.
+     * #807: a sign change as the game sends it ({"showName"?: bool, "name"?: string, "homeHouse"?: bool: the
+     * lot's own house as the owner's house style}), checked: the columns it sets and null, or null and why.
+     * A "look" (the per-lot look, gone 2026-12-05) from an older game is ignored.
      *
      * @return array{change: array<string, string|int>|null, why: string|null}
      */
@@ -564,12 +553,6 @@ final readonly class Quarter
             return $bad;
         }
         $change = [];
-        if (array_key_exists('look', $body)) {
-            if ($body['look'] !== 'own' && $body['look'] !== 'plain') {
-                return $bad;
-            }
-            $change['look'] = $body['look'] === 'plain' ? 'plain' : '';
-        }
         if (array_key_exists('showName', $body)) {
             if (!is_bool($body['showName'])) {
                 return $bad;
@@ -598,7 +581,7 @@ final readonly class Quarter
     /**
      * #854: a look request as the game sends it: lookChange's fields plus "kind" ("lot", the default, or
      * "apartment"). An apartment's door carries its owner's name only, so for it only showName may
-     * change (a look or a name is refused). @return array{kind: string, change: array<string, string|int>|null, why: string|null}
+     * change (a name or a house style is refused). @return array{kind: string, change: array<string, string|int>|null, why: string|null}
      */
     public static function lookRequest(mixed $body): array
     {
@@ -606,7 +589,7 @@ final readonly class Quarter
         if (!in_array($kind, self::SIGN_KINDS, true)) {
             return ['kind' => self::KIND_LOT, 'change' => null, 'why' => self::TEXT_LOOK];
         }
-        if ($kind === self::KIND_APARTMENT && (array_key_exists('look', $body) || array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
+        if ($kind === self::KIND_APARTMENT && (array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
             return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
         }
         $read = self::lookChange(is_array($body) ? array_diff_key($body, ['kind' => true]) : $body);
@@ -651,7 +634,7 @@ final readonly class Quarter
             return ['status' => 'settled', 'lot' => $call['lot'], 'currants' => 0];
         }
         // The keys hold the rules if two claims race past the reads above: one lot, one owner.
-        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid, look) VALUES (?, ?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price, (string) ($call['look'] ?? '')]);
+        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid) VALUES (?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price]);
         if ($made === 0) {
             return ['status' => 'refused', 'why' => 'taken', 'text' => self::TEXT_TAKEN];
         }
