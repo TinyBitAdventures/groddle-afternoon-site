@@ -18,7 +18,7 @@ use Minn\Http\Route;
  * see how full the game is. Each Quarter is its blocks as strips of lots along the road, each lot's
  * boundary drawn as on a plot map, claimed or for sale, with the lot's house where it is claimed
  * (the owner's own house as the game draws it where the lot shows their name, HouseArt; the lot's own
- * house for a plain look or a hidden name, Austin 2026-12-03); each reopened
+ * house for a hidden name, Austin 2026-12-03, or where the lot's house is the owner's house style); each reopened
  * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8", and a
  * taken door its owner's name where they show it (2026-12-01). At the top: lots and apartments
  * claimed of all, per quarter and tower, as figures and bars. HomesMap holds the data and the
@@ -196,8 +196,8 @@ final readonly class HomesPages
 
     /**
      * One lot of a strip. A claimed lot whose owner shows their name draws their own house (the
-     * claim's `house`, HomesMap::shown), the picture the game's places window shows; a plain look or
-     * a hidden name draws the lot's own house. @param array<string, mixed> $lot
+     * claim's `house`, HomesMap::shown), the picture the game's places window shows; a hidden name, or
+     * an owner whose house style is the lot's own house (`lotHouse`), draws the lot's own house. @param array<string, mixed> $lot
      */
     public static function lot(array $lot, string $assets): string
     {
@@ -210,7 +210,7 @@ final readonly class HomesPages
             $cost = $price === '' ? '' : "<span class=\"homes-lot-price\">{$price}</span>";
             return "            <li class=\"homes-lot\" data-state=\"free\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">For sale</span>{$cost}</li>\n";
         }
-        $pic = is_array($c['house'] ?? null) && $c['look'] !== 'plain' && $c['name'] !== '' ? HouseArt::picture($c['house']) : null;
+        $pic = is_array($c['house'] ?? null) && ($c['lotHouse'] ?? false) !== true && $c['name'] !== '' ? HouseArt::picture($c['house']) : null;
         $img = $pic !== null ? self::house($pic, $assets) : ($sprite === '' ? '' : '<img class="homes-house" src="' . self::esc($sprite) . '" alt="" loading="lazy" />');
         $who = $c['name'] !== ''
             ? ($c['slug'] !== '' ? '<a href="/players/' . self::esc(rawurlencode($c['slug'])) . '/">' . self::esc($c['name']) . '</a>' : self::esc($c['name']))
