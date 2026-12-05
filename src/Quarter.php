@@ -284,6 +284,25 @@ final readonly class Quarter
     }
 
     /**
+     * #1024 (Austin 2026-12-05: "visiting someone's house also gives us a way to go to their apartment"):
+     * the apartment `owner` holds, as its floor and door ({street, lot}, never what was paid), told to
+     * `me` on the owner's home street so their house door can lead to it; null with no apartment, or
+     * when the owner hides their name on its door and `me` may not read it (nameShownTo: the owner, a
+     * holder of its key, one with the owner on their buddy list), so a hidden door stays unnamed.
+     * The Quarter sign stays houses only (held).
+     *
+     * @return array{street: string, lot: int}|null
+     */
+    public static function apartmentFor(Db $db, int $owner, int $me): ?array
+    {
+        $row = self::heldRow($db, $owner, self::KIND_APARTMENT);
+        if ($row === null || !self::nameShownTo($db, $owner, $me, self::KIND_APARTMENT, self::showsName($db, $owner, self::KIND_APARTMENT))) {
+            return null;
+        }
+        return ['street' => $row['street'], 'lot' => $row['lot']];
+    }
+
+    /**
      * The home of one kind a player holds with what they paid for it, or null: only ever told to that player
      * (block's `mine`, for the game's sell verb), never to a visitor (held).
      *

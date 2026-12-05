@@ -58,6 +58,9 @@ use Minn\RestError;
  * - quarter: the owner's lot in the Quarter (Quarter::held), for the home
  *   street signpost's quarter arm (ours, Austin 2026-11-27), or null; never
  *   an apartment (Austin 2026-12-01, #854).
+ * - apartment: the owner's apartment, its floor and door (Quarter::apartmentFor),
+ *   for their house door's "Go to <name>'s apartment" (#1024, Austin 2026-12-05),
+ *   or null; none while the owner hides their name on its door from the caller.
  *
  * Who may read it: the owner, or anyone Neighbours lets visit (not blocked,
  * neither in the tutorial, the owner has a home).
@@ -124,6 +127,7 @@ final readonly class HomeStreet
             'restores' => $this->restores($theirs, $me, $owner),
             'towers' => $this->towers($theirs, $me, $owner),
             'quarter' => Quarter::held($db, $owner),
+            'apartment' => Quarter::apartmentFor($db, $owner, $me),
         ]);
     }
 
