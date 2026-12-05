@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.85",
+  "version": "0.5.86",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -678,6 +678,7 @@
       "show_name tinyint(1) NOT NULL DEFAULT 1",
       "lot_name varchar(32) NOT NULL DEFAULT ''",
       "paid int(11) NOT NULL DEFAULT 0",
+      "home_house tinyint(1) NOT NULL DEFAULT 0",
       "kind varchar(10) NOT NULL DEFAULT 'lot'",
       "PRIMARY KEY  (street,lot)",
       "UNIQUE KEY user_kind (user_id,kind)"

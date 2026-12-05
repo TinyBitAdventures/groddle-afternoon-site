@@ -86,6 +86,10 @@ use Minn\RestError;
  *        tells the block with an emote word so the other players there read the block again.
  *        A new claim starts with its block's look (lookOf, the street JSON's `quarter.look`: 'plain' on
  *        Isalan Interval Quarter, Austin 2026-12-04; '' elsewhere); a stored '' is "own" on every block.
+ *        #1004 (Austin 2026-12-05, "two separate choices"): {"homeHouse": bool} shows the lot's own house
+ *        on the caller's home street (Customize your house), apart from the lot's look; kept in the lot's
+ *        row (home_house, 0 on every row from before it and on every new claim), so giving the lot up
+ *        clears it, and answered as "homeHouse". Visitors read it through lotHouse.
  *
  * A block's lots are the game's own street JSON (assets/streets/<tsid>.json `quarter.lots`): every
  * block (1100, 1200, ...) of every quarter is one street there, and nothing here names one, so a
@@ -212,18 +216,23 @@ final readonly class Quarter
         $this->migrate();
         $t = $db->table(self::TABLE);
         // The Quarter lot's look and sign, or (#854) the apartment's own name plaque (its show_name only).
-        $row = $db->row("SELECT street, lot, look, show_name, lot_name FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
+        $row = $db->row("SELECT street, lot, look, show_name, lot_name, home_house FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
         if ($row === null) {
             throw new RestError('groddle_quarter_none', $kind === self::KIND_APARTMENT ? self::TEXT_NO_APARTMENT : self::TEXT_NONE, 409);
         }
-        $next = $read['change'] + ['look' => (string) $row['look'], 'show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name']];
-        $db->execute("UPDATE {$t} SET look = ?, show_name = ?, lot_name = ? WHERE user_id = ? AND kind = ?", [$next['look'], $next['show_name'], $next['lot_name'], $me, $kind]);
-        return Response::json([
+        $next = $read['change'] + ['look' => (string) $row['look'], 'show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house']];
+        $db->execute("UPDATE {$t} SET look = ?, show_name = ?, lot_name = ?, home_house = ? WHERE user_id = ? AND kind = ?", [$next['look'], $next['show_name'], $next['lot_name'], $next['home_house'], $me, $kind]);
+        $out = [
             'status' => 'saved',
             'kind' => $kind,
             'street' => (string) $row['street'],
             'lot' => (int) $row['lot'],
-        ] + self::lookOut($next['look'], (bool) $next['show_name'], $next['lot_name']))->withHeader('Cache-Control', 'private, no-store');
+        ] + self::lookOut($next['look'], (bool) $next['show_name'], $next['lot_name']);
+        // #1004: a Quarter lot's house on the home street, its own choice (an apartment is a door: none).
+        if ($kind === self::KIND_LOT) {
+            $out['homeHouse'] = $next['home_house'] === 1;
+        }
+        return Response::json($out)->withHeader('Cache-Control', 'private, no-store');
     }
 
     /** A block's claimed lots with each owner's house, for drawing the fronts. */
@@ -288,21 +297,22 @@ final readonly class Quarter
         if ($id <= 0) {
             return null;
         }
-        $row = $db->row('SELECT street, lot, paid, look FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
-        // `look` (Austin 2026-12-04): the owner's game shows their lot's house on their home street while it is plain.
+        $row = $db->row('SELECT street, lot, paid, look, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
         if ($row === null) {
             return null;
         }
         $out = ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'paid' => (int) $row['paid']];
-        // A Quarter lot's `look` (an apartment is a door: none).
-        return $kind === self::KIND_LOT ? $out + ['look' => ((string) ($row['look'] ?? '')) === 'plain' ? 'plain' : 'own'] : $out;
+        // A Quarter lot's `look` (Austin 2026-12-04) and, apart from it (#1004), `homeHouse`: whether the
+        // owner's home street shows the lot's house, so their game keeps it in step (an apartment is a door: none).
+        return $kind === self::KIND_LOT ? $out + ['look' => ((string) ($row['look'] ?? '')) === 'plain' ? 'plain' : 'own', 'homeHouse' => (int) ($row['home_house'] ?? 0) === 1] : $out;
     }
 
     /**
      * Austin 2026-12-04 ("They can only have it look like this style of house if they select the quarter
-     * style"): the owner's Quarter lot's own house, which their home street shows while the lot has the
-     * plain look: {street, lot, sprite}, the sprite the block's street JSON stands that lot as; null with
-     * no lot, the owner's own look, or no such lot on the block. Read from the claims and the game's street
+     * style"): the owner's Quarter lot's own house, which their home street shows when they picked it in
+     * Customize your house (#1004: home_house, apart from the lot's look, which a v0.93.0 site read here and
+     * so swapped the home house of every lot made plain for itself): {street, lot, sprite}, the sprite the
+     * block's street JSON stands that lot as; null with no lot, no pick, or no such lot on the block. Read from the claims and the game's street
      * JSON alone, never from a save, so nobody shows a block's house they don't hold. The game draws it
      * (js/home-house.js the `lot` house) where it would draw the owner's house.
      *
@@ -314,8 +324,8 @@ final readonly class Quarter
             return null;
         }
         $db = $minn->db;
-        $row = $db->row('SELECT street, lot, look FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]);
-        if ($row === null || (string) $row['look'] !== 'plain') {
+        $row = $db->row('SELECT street, lot, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]);
+        if ($row === null || (int) $row['home_house'] !== 1) {
             return null;
         }
         $street = (string) $row['street'];
@@ -542,8 +552,8 @@ final readonly class Quarter
     }
 
     /**
-     * #807: a look change as the game sends it ({"look"?: "own"|"plain", "showName"?: bool, "name"?: string}),
-     * checked: the columns it sets (look '' for own) and null, or null and why.
+     * #807: a look change as the game sends it ({"look"?: "own"|"plain", "showName"?: bool, "name"?: string,
+     * "homeHouse"?: bool (#1004)}), checked: the columns it sets (look '' for own) and null, or null and why.
      *
      * @return array{change: array<string, string|int>|null, why: string|null}
      */
@@ -565,6 +575,12 @@ final readonly class Quarter
                 return $bad;
             }
             $change['show_name'] = $body['showName'] ? 1 : 0;
+        }
+        if (array_key_exists('homeHouse', $body)) {
+            if (!is_bool($body['homeHouse'])) {
+                return $bad;
+            }
+            $change['home_house'] = $body['homeHouse'] ? 1 : 0;
         }
         if (array_key_exists('name', $body)) {
             if (!is_string($body['name'])) {
@@ -590,7 +606,7 @@ final readonly class Quarter
         if (!in_array($kind, self::SIGN_KINDS, true)) {
             return ['kind' => self::KIND_LOT, 'change' => null, 'why' => self::TEXT_LOOK];
         }
-        if ($kind === self::KIND_APARTMENT && (array_key_exists('look', $body) || array_key_exists('name', $body))) {
+        if ($kind === self::KIND_APARTMENT && (array_key_exists('look', $body) || array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
             return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
         }
         $read = self::lookChange(is_array($body) ? array_diff_key($body, ['kind' => true]) : $body);
