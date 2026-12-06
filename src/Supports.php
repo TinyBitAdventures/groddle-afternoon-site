@@ -265,6 +265,66 @@ final class Supports
             . " WHERE user_id = ? AND status NOT IN ('open', 'failed', 'expired') ORDER BY id DESC LIMIT 20", [$userId]);
     }
 
+    /**
+     * A signed-in supporter's own payments (every support of theirs), newest first, for Your support: the row's id
+     * (the Receipt link's), its support, its Stripe reference (kept on the server), the amount and when it came in.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function minePayments(int $userId): array
+    {
+        if ($userId <= 0) {
+            return [];
+        }
+        return $this->db->rows('SELECT p.id, p.support_id, p.ref, p.cents, p.paid_at FROM ' . $this->t(self::PAYMENTS) . ' p JOIN ' . $this->t(self::TABLE) . ' s ON s.id = p.support_id'
+            . ' WHERE s.user_id = ? ORDER BY p.paid_at DESC, p.id DESC LIMIT 1000', [$userId]);
+    }
+
+    /** One payment when it is the signed-in supporter's own, else null (another person's payment and a missing one alike). */
+    public function paymentOf(int $paymentId, int $userId): ?array
+    {
+        if ($paymentId <= 0 || $userId <= 0) {
+            return null;
+        }
+        return $this->db->row('SELECT p.id, p.support_id, p.ref, p.cents, p.paid_at FROM ' . $this->t(self::PAYMENTS) . ' p JOIN ' . $this->t(self::TABLE) . ' s ON s.id = p.support_id'
+            . ' WHERE p.id = ? AND s.user_id = ?', [$paymentId, $userId]);
+    }
+
+    /**
+     * PURE: where a payment's receipt is asked for, from its Stripe reference: ['invoice', id] for a month's invoice,
+     * ['payment_intent', id] for a one-time payment, null for anything else (a session id kept when Stripe gave no
+     * payment_intent has no receipt call).
+     *
+     * @return array{0: 'invoice'|'payment_intent', 1: string}|null
+     */
+    public static function receiptRef(string $ref): ?array
+    {
+        return match (true) {
+            preg_match('/^in_[A-Za-z0-9]{6,240}$/', $ref) === 1 => ['invoice', $ref],
+            preg_match('/^pi_[A-Za-z0-9]{6,240}$/', $ref) === 1 => ['payment_intent', $ref],
+            default => null,
+        };
+    }
+
+    /**
+     * PURE: the receipt address in what Stripe answered, read on click and never stored (it is a bearer link): an
+     * invoice's hosted_invoice_url, a payment_intent's latest_charge.receipt_url (expanded; the older charges.data
+     * shape too). Only an https address on a stripe.com host, else ''.
+     */
+    public static function receiptUrl(array $data): string
+    {
+        $url = match ($data['object'] ?? '') {
+            'invoice' => $data['hosted_invoice_url'] ?? '',
+            'payment_intent' => is_array($data['latest_charge'] ?? null) ? ($data['latest_charge']['receipt_url'] ?? '') : ($data['charges']['data'][0]['receipt_url'] ?? ''),
+            default => '',
+        };
+        if (!is_string($url) || !str_starts_with($url, 'https://')) {
+            return '';
+        }
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        return str_ends_with($host, '.stripe.com') && preg_match('/^[a-z0-9.-]+$/', $host) === 1 ? $url : '';
+    }
+
     /** The monthly support a signed-in supporter can manage in Stripe's portal (the newest), or null. */
     public function manageable(int $userId): ?array
     {

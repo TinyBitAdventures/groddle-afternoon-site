@@ -9,8 +9,9 @@ use Minn\Http;
 /**
  * The few Stripe API calls the site makes, server-side only, with the secret key from StripeKeys (Bearer, never
  * logged): the console's Test connection (GET /v1/balance), a Checkout Session made and read back
- * (POST and GET /v1/checkout/sessions), and a Customer Portal session (POST /v1/billing_portal/sessions). Form
- * encoded, as Stripe's API takes it.
+ * (POST and GET /v1/checkout/sessions), a Customer Portal session (POST /v1/billing_portal/sessions), and a
+ * payment's receipt read on click (GET /v1/invoices/{id}, GET /v1/payment_intents/{id}). Form encoded, as Stripe's
+ * API takes it.
  *
  * The client is handed in: the site's $minn->http (bound to minn.json's needs.http, which names
  * https://api.stripe.com/v1/), or a fake's in the tests (Minn\Http\Fake), so the tests never reach the network.
@@ -56,7 +57,25 @@ final readonly class StripeApi
         return $this->call('POST', 'billing_portal/sessions', ['customer' => $customer, 'return_url' => $returnUrl]);
     }
 
-    private function call(string $method, string $path, array $form = [], string $idempotencyKey = ''): array
+    /** GET /v1/invoices/{id}: a month's invoice, for its hosted page (the receipt, read when a supporter clicks Receipt). */
+    public function invoice(string $id): array
+    {
+        if (preg_match('/^in_[A-Za-z0-9]{6,240}$/', $id) !== 1) {
+            return ['ok' => false, 'status' => 400, 'error' => 'Not an invoice id.'];
+        }
+        return $this->call('GET', 'invoices/' . $id);
+    }
+
+    /** GET /v1/payment_intents/{id} with its latest charge expanded: a one-time payment, for the charge's receipt_url. */
+    public function paymentIntent(string $id): array
+    {
+        if (preg_match('/^pi_[A-Za-z0-9]{6,240}$/', $id) !== 1) {
+            return ['ok' => false, 'status' => 400, 'error' => 'Not a PaymentIntent id.'];
+        }
+        return $this->call('GET', 'payment_intents/' . $id, [], '', ['expand' => ['latest_charge']]);
+    }
+
+    private function call(string $method, string $path, array $form = [], string $idempotencyKey = '', array $query = []): array
     {
         if ($this->secret === '') {
             return ['ok' => false, 'status' => 0, 'error' => 'No Stripe secret key is saved.'];
@@ -67,7 +86,7 @@ final readonly class StripeApi
         }
         try {
             $reply = $method === 'GET'
-                ? $this->http->get(self::BASE . $path, headers: $headers, timeout: 15.0, redirects: 0, maxBytes: 1_048_576, hosts: [self::BASE])
+                ? $this->http->get(self::BASE . $path, query: $query, headers: $headers, timeout: 15.0, redirects: 0, maxBytes: 1_048_576, hosts: [self::BASE])
                 : $this->http->post(self::BASE . $path, form: $form, headers: $headers, timeout: 15.0, redirects: 0, maxBytes: 1_048_576, hosts: [self::BASE]);
         } catch (\Throwable) {
             return ['ok' => false, 'status' => 0, 'error' => 'Stripe could not be reached.'];

@@ -35,8 +35,17 @@ use Minn\Http\Throttle;
  *   POST /contribute/support/manage/  a signed-in supporter's monthly support: 303 to a Stripe Customer Portal
  *                                     session (change the amount's card, cancel, invoices). Needs the keys, never
  *                                     the switch: existing supporters can always manage what they have
+ *   /contribute/support/receipt/{id}/  one of a signed-in supporter's own payments (Austin 2026-12-06): Stripe is
+ *                                     asked for its receipt there and then (an invoice's hosted page, a one-time
+ *                                     payment's charge receipt) and the answer is a 303 to it. Receipt addresses
+ *                                     are bearer links, so none is stored or put on our page. Another person's
+ *                                     payment, a missing one, or no one signed in: the site's 404, before Stripe
+ *                                     is asked. Needs the keys, never the switch; throttled per player
+ *                                     (RECEIPT_LIMIT a RECEIPT_WINDOW)
  *
  * Checkout, thanks and cancelled are the site's 404 too while support isn't offered (the webhook still settles).
+ * Your support lists each support's payments under it (newest first, PAYMENTS_SHOWN at most, then how many
+ * earlier), each with a Receipt link; switched off, a signed-in supporter with payments still sees that section.
  *
  * Every POST is checked: a signed-in player's form carries the page's REST nonce (Nonce, as the Community forms);
  * a visitor's must come from this site (its Origin, else its Referer, names this host), since there is no session to
@@ -51,12 +60,18 @@ final readonly class DonatePages
     public const THANKS = '/contribute/support/thanks/';
     public const CANCELLED = '/contribute/support/cancelled/';
     public const MANAGE = '/contribute/support/manage/';
+    public const RECEIPT = '/contribute/support/receipt/';
 
     public const CSS = '/wp-content/themes/groddle/donate/donate.css';
     public const JS = '/wp-content/themes/groddle/donate/donate.js';
 
     public const CHECKOUT_LIMIT = 8;
     public const CHECKOUT_WINDOW = 600;
+    public const RECEIPT_LIMIT = 30;
+    public const RECEIPT_WINDOW = 600;
+
+    /** Payments listed under one support in Your support; older ones are counted ("and 3 earlier payments"). */
+    public const PAYMENTS_SHOWN = 12;
 
     public const COPY = [
         'title' => 'Support Groddle Afternoon',
@@ -84,6 +99,13 @@ final readonly class DonatePages
         'nothingToManage' => 'There is no monthly support on this account to manage.',
         'unavailable' => 'Stripe isn\'t answering right now. Try again in a little while.',
         'closed' => 'The site isn\'t taking new support right now. You can still manage the monthly support you have.',
+        'closedPast' => 'The site isn\'t taking new support right now. Your past support and its receipts are below.',
+        'receipt' => 'Receipt',
+        'receipts' => 'Each Receipt opens Stripe\'s page for that payment, which has the official receipt.',
+        'earlier' => 'and %d earlier payments',
+        'earlierOne' => 'and 1 earlier payment',
+        'receiptDown' => 'Stripe isn\'t answering right now, so the receipt can\'t be shown. Try again in a little while.',
+        'receiptKeys' => 'Receipts can\'t be shown right now. Stripe\'s emails to you have them too.',
         'thanksTitle' => 'Thank you',
         'thanksPaid' => 'Your gift of %s came through. Stripe emails you a receipt.',
         'thanksActive' => 'Your monthly support of %s is set up. Stripe emails you a receipt each month.',
@@ -113,9 +135,11 @@ final readonly class DonatePages
     public function chooser(Request $request): Response
     {
         if (!$this->offered()) {
-            // Switched off: only a signed-in supporter with a monthly support to manage still sees the page (Your support).
+            // Switched off: only a signed-in supporter with a monthly support to manage, or payments to see, still
+            // sees the page (Your support).
             $userId = $this->minn->reader->userId;
-            if ($userId <= 0 || !$this->keys()->ready() || $this->supports()->manageable($userId) === null) {
+            $supports = $this->supports();
+            if ($userId <= 0 || !$this->keys()->ready() || ($supports->manageable($userId) === null && $supports->minePayments($userId) === [])) {
                 throw new RouteMiss();
             }
             return $this->chooserPage(self::said((string) ($request->query('said') ?? '')), [], 200, true);
@@ -211,6 +235,34 @@ final readonly class DonatePages
         return self::see($url);
     }
 
+    #[Route(Method::Get, self::RECEIPT . '{id:[1-9][0-9]{0,18}}/', policy: new Policy(Access::Public))]
+    public function receipt(Request $request, string $id): Response
+    {
+        // The owner's own payment or the site's 404, with no detail and before anything is asked of Stripe.
+        $userId = $this->minn->reader->userId;
+        $payment = $this->supports()->paymentOf((int) $id, $userId);
+        $ref = $payment === null ? null : Supports::receiptRef((string) $payment['ref']);
+        if ($ref === null) {
+            throw new RouteMiss();
+        }
+        $keys = $this->keys();
+        if (!$keys->ready()) {
+            return $this->chooserPage(self::COPY['receiptKeys'], [], 503, !$this->offered());
+        }
+        $throttle = new Throttle($this->minn->db, 'groddle-afternoon.stripe-receipt', self::RECEIPT_LIMIT, self::RECEIPT_WINDOW);
+        if ($throttle->retryAfter('u' . $userId) !== null) {
+            return $this->chooserPage(self::COPY['slow'], [], 429, !$this->offered());
+        }
+        $throttle->hit('u' . $userId);
+        $api = new StripeApi($this->minn->http, $keys->secret());
+        $read = $ref[0] === 'invoice' ? $api->invoice($ref[1]) : $api->paymentIntent($ref[1]);
+        $url = $read['ok'] ? Supports::receiptUrl($read['data']) : '';
+        if ($url === '') {
+            return $this->chooserPage(self::COPY['receiptDown'], [], 502, !$this->offered());
+        }
+        return self::see($url);
+    }
+
     // == Helpers ==
 
     private function keys(): StripeKeys
@@ -292,6 +344,7 @@ final readonly class DonatePages
             'message' => $message,
             'form' => $form,
             'mine' => $mine,
+            'payments' => $supports->minePayments($userId),
             'manageable' => $supports->manageable($userId) !== null,
             'portalLogin' => self::portalLogin((string) ($this->minn->site->option(Supports::PORTAL_LOGIN_OPTION) ?? '')),
             'sponsors' => $this->sponsors(),
@@ -401,17 +454,52 @@ final readonly class DonatePages
         return Supports::words((int) $r['cents'], (string) $r['kind']) . ', ' . $state . ($day !== '' ? ', from ' . $day : '');
     }
 
+    /** PURE: a payment in words, for the list under its support: "6 Dec 2026, $5" (the day in UTC, as mineWords). */
+    public static function paymentWords(array $p): string
+    {
+        $when = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', (string) ($p['paid_at'] ?? ''), new \DateTimeZone('UTC'));
+        return ($when === false ? '' : $when->format('j M Y') . ', ') . Contribute::money((int) $p['cents']);
+    }
+
+    /**
+     * PURE: one support's payments as a list, newest first, PAYMENTS_SHOWN at most and then how many earlier; a
+     * Receipt link (our route, by the payment's row id) where Stripe has a receipt for it. No Stripe id on the page.
+     *
+     * @param list<array<string, mixed>> $payments that support's own
+     */
+    public static function paymentsList(array $payments): string
+    {
+        usort($payments, static fn (array $a, array $b): int => [(string) $b['paid_at'], (int) $b['id']] <=> [(string) $a['paid_at'], (int) $a['id']]);
+        $items = '';
+        foreach (array_slice($payments, 0, self::PAYMENTS_SHOWN) as $p) {
+            $link = Supports::receiptRef((string) ($p['ref'] ?? '')) === null ? ''
+                : ' <a href="' . self::RECEIPT . (int) $p['id'] . '/" rel="nofollow noopener" data-donate-receipt>' . Html::esc(self::COPY['receipt']) . '</a>';
+            $items .= '<li>' . Html::esc(self::paymentWords($p)) . $link . '</li>';
+        }
+        $earlier = count($payments) - self::PAYMENTS_SHOWN;
+        $more = $earlier > 0 ? '<p class="donate-paid-more">' . Html::esc($earlier === 1 ? self::COPY['earlierOne'] : sprintf(self::COPY['earlier'], $earlier)) . '</p>' : '';
+        return '<ul class="donate-paid">' . $items . '</ul>' . $more;
+    }
+
     /** PURE: the chooser's body: the two forms, a refusal or notice on top, Your support and the other way to give. */
     public static function chooserBody(array $v): string
     {
         $note = ($v['message'] ?? '') !== '' ? '<p class="donate-said" role="alert">' . Html::esc((string) $v['message']) . '</p>' : '';
         $test = ($v['test'] ?? true) ? '<p class="donate-test">' . Html::esc(self::COPY['test']) . '</p>' : '';
         $rows = '';
+        $paidBy = [];
+        foreach ($v['payments'] ?? [] as $p) {
+            $paidBy[(int) $p['support_id']][] = $p;
+        }
         foreach ($v['mine'] ?? [] as $r) {
-            $rows .= '<li data-support="' . (int) $r['id'] . '">' . Html::esc(self::mineWords($r)) . ((int) ($r['named'] ?? 0) === 1 ? ' <span class="donate-tag">named</span>' : '') . '</li>';
+            $paid = ($v['signedIn'] ?? false) && isset($paidBy[(int) $r['id']]) ? self::paymentsList($paidBy[(int) $r['id']]) : '';
+            $rows .= '<li data-support="' . (int) $r['id'] . '">' . Html::esc(self::mineWords($r)) . ((int) ($r['named'] ?? 0) === 1 ? ' <span class="donate-tag">named</span>' : '') . $paid . '</li>';
         }
         if ($v['signedIn'] ?? false) {
             $yours = ($rows === '' ? '<p>' . Html::esc(self::COPY['yoursNone']) . '</p>' : '<ul class="donate-mine">' . $rows . '</ul>');
+            if (str_contains($rows, 'data-donate-receipt')) {
+                $yours .= '<p class="donate-receipts">' . Html::esc(self::COPY['receipts']) . '</p>';
+            }
             if ($v['manageable'] ?? false) {
                 $yours .= '<form method="post" action="' . self::MANAGE . '" class="donate-manage"><input type="hidden" name="_wpnonce" value="' . Html::attr((string) ($v['nonce'] ?? '')) . '" />'
                     . '<button type="submit" class="donate-go donate-go-quiet" data-donate-manage>' . Html::esc(self::COPY['manage']) . '</button> <span>' . Html::esc(self::COPY['manageLead']) . '</span></form>';
@@ -425,7 +513,7 @@ final readonly class DonatePages
         }
         $sponsors = ($v['sponsors'] ?? '') !== '' ? '<p class="donate-other">' . Html::esc(self::COPY['sponsors']) . ' <a href="' . Html::attr((string) $v['sponsors']) . '" target="_blank" rel="noopener">GitHub Sponsors</a></p>' : '';
         $choose = ($v['closed'] ?? false)
-            ? '<p class="donate-stripe donate-closed" data-donate-closed>' . Html::esc(self::COPY['closed']) . '</p>'
+            ? '<p class="donate-stripe donate-closed" data-donate-closed>' . Html::esc(($v['manageable'] ?? false) ? self::COPY['closed'] : self::COPY['closedPast']) . '</p>'
             : '<div class="donate-cards">' . self::choiceForm('once', $v) . self::choiceForm('month', $v) . '</div>'
                 . '<p class="donate-stripe">' . Html::esc(self::COPY['stripe']) . '</p>';
         return self::head('Contribute', self::COPY['title'], self::COPY['lead'])

@@ -65,6 +65,11 @@
 .donate-yours h2 { margin-bottom: 10px; }
 .donate-mine { margin: 0 0 14px; padding-left: 20px; }
 .donate-mine li { margin: 4px 0; font-variant-numeric: tabular-nums; }
+.donate-paid { margin: 4px 0 10px; padding-left: 18px; list-style: circle; color: var(--muted); font-size: 15px; }
+.donate-paid li { margin: 2px 0; }
+.donate-paid a { margin-left: 4px; font-weight: 700; }
+.donate-paid-more { margin: -6px 0 10px 18px; color: var(--muted); font-size: 14px; }
+.donate-receipts { margin: 0 0 14px; color: var(--muted); font-size: 15px; }
 .donate-tag { display: inline-block; padding: 0 8px; border-radius: 999px; background: var(--track); color: var(--muted); font-size: 13px; font-weight: 700; }
 .donate-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .donate-manage span { color: var(--muted); font-size: 15px; }
