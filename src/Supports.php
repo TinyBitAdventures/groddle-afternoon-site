@@ -55,7 +55,9 @@ use Minn\Http;
  * in): thanks once a support settles (paid once, or a monthly one Stripe charges), and a goodbye when a monthly one
  * that was paid ends (customer.subscription.deleted). Each goes once per support: its column (thanks_mailed_at,
  * stop_mailed_at) is claimed in one UPDATE before sending, so the webhook, its retries and replays, and the thanks
- * page can't send it twice; a send that fails lets the claim go for the next event. They go to the address the
+ * page can't send it twice; a send that fails is logged (failureLine) and lets the claim go for the next event.
+ * Groddle sends them itself (SiteMail, mailer()): the thanks page runs without the WordPress layer and sends on the
+ * site's own transport, so no webhook is needed for the thanks to go out. They go to the address the
  * supporter gave Stripe (Checkout's customer_details, an invoice's customer_email; kept in the row's email column),
  * else the signed-in account's own address, and are never logged. Stripe still sends the official receipts.
  *
@@ -95,10 +97,14 @@ final class Supports
     {
     }
 
-    /** The site's mailer for the supporters' emails: the engine's, as the account emails use (Accounts::mail). */
+    /**
+     * The site's mailer for the supporters' emails (SiteMail): wp_mail where the WordPress layer is loaded (the
+     * webhook), else the engine's own transport (the thanks page, a public route that runs without the layer).
+     * A send that fails throws with the reason, which mailOnce logs.
+     */
     public static function mailer(Seams $minn): Closure
     {
-        return static fn (string $to, string $subject, string $html, array $headers): bool => $minn->accounts()->mail($to, $subject, $html, $headers);
+        return static fn (string $to, string $subject, string $html, array $headers): bool => SiteMail::send($minn, $to, $subject, $html, $headers);
     }
 
     /** Whether the console's switch is on (whatever the keys). */
@@ -688,6 +694,15 @@ final class Supports
         });
     }
 
+    /**
+     * The thanks email for a support already live whose thanks was never sent (the thanks page reloaded after a send
+     * that failed, or a support the webhook settled while mail was down): once, as ever.
+     */
+    public function thankIfOwed(int $id, int $now): void
+    {
+        $this->thankOnce($id, $now);
+    }
+
     /** The email that a monthly support stopped, once. */
     private function stoppedOnce(int $id, int $now): void
     {
@@ -704,7 +719,8 @@ final class Supports
     /**
      * Claims a support's email column, then sends: the claim is one UPDATE (whoever sets it sends), so two events
      * or a replay never send twice. With no mailer, no address, or a send that fails, the claim is let go for the
-     * next event. The address and the email are never logged; a mailer that throws changes nothing else.
+     * next event (a later webhook event, or the thanks page loaded again). A send that fails is written to the
+     * site's error log with the support's id and the reason (failureLine), never the address or the email.
      *
      * @param Closure(array, string, string, string): array{0: string, 1: string, 2: list<string>} $compose
      */
@@ -720,15 +736,31 @@ final class Supports
         }
         $home = rtrim((string) ($this->site->option('home') ?? ''), '/');
         $from = (string) ($this->site->option('groddle_mail_from') ?? '');
+        $why = '';
         try {
             [$subject, $html, $headers] = $compose($row, $home, $from, $this->supporterName($row));
-            $sent = ($this->mail)($to, $subject, $html, $headers) === true;
-        } catch (\Throwable) {
-            $sent = false;
+            $why = ($this->mail)($to, $subject, $html, $headers) === true ? '' : 'the mailer did not take it';
+        } catch (\Throwable $e) {
+            $why = $e->getMessage() !== '' ? $e->getMessage() : (new \ReflectionClass($e))->getShortName();
         }
-        if (!$sent) {
+        if ($why !== '') {
             $this->db->execute("UPDATE {$table} SET {$column} = NULL WHERE id = ?", [(int) $row['id']]);
+            error_log(self::failureLine($column === 'stop_mailed_at' ? 'stopped' : 'thanks', (int) $row['id'], $why, $to));
         }
+    }
+
+    /**
+     * PURE: the error log's line for an email that failed: "Groddle Afternoon: support thanks email failed for
+     * support #N: <reason>". Any address in the reason is blanked (the supporter's above all), and it is cut to
+     * one short line.
+     */
+    public static function failureLine(string $which, int $id, string $why, string $to = ''): string
+    {
+        $why = $to !== '' ? str_ireplace($to, '[address]', $why) : $why;
+        $why = (string) preg_replace('/[^\s<>"\'(),;:]+@[^\s<>"\'(),;:]+/', '[address]', $why);
+        $why = trim((string) preg_replace('/\s+/', ' ', $why));
+        $why = mb_strlen($why) > 200 ? mb_substr($why, 0, 200) . '...' : $why;
+        return "Groddle Afternoon: support {$which} email failed for support #{$id}: {$why}";
     }
 
     /** Where a supporter's email goes: the address they gave Stripe, else their account's (the login's), else ''. */

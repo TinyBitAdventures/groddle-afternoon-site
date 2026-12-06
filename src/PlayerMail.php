@@ -189,6 +189,7 @@ final class PlayerMail
                 . self::button($home . '/contribute/', 'Visit the Contribute page');
             $preheader = 'Your support of ' . Contribute::money($cents) . ' came through.';
         }
+        $content .= self::small(Html::esc(DonatePages::termsText()));
         return ['Thank you for supporting Groddle Afternoon', self::layout($home, $preheader, $content), self::headers($home, $from)];
     }
 
@@ -208,7 +209,8 @@ final class PlayerMail
             . self::paragraph('Thank you for every month of support. It really helped keep the game running, and you\'re always welcome in Groddle.')
             . self::paragraph('If you\'d like to start again, you can choose an amount any time.')
             . self::button($again, 'Support again')
-            . self::small('Stripe sends the official receipts, so the ones it already emailed you stay your record of each payment.');
+            . self::small('Stripe sends the official receipts, so the ones it already emailed you stay your record of each payment.')
+            . self::small(Html::esc(DonatePages::termsText()));
         return ['Your monthly support has stopped', self::layout($home, 'Your monthly support of ' . Contribute::money($cents) . ' a month has stopped.', $content), self::headers($home, $from)];
     }
 

@@ -31,7 +31,9 @@ use Minn\Http\Throttle;
  *   POST /contribute/support/checkout/  a choice: checked (Supports::choice), a support opened and its Checkout
  *                                     Session made, then 303 to Stripe's page (no card field is ever on ours)
  *   /contribute/support/thanks/?session_id=   back from Checkout: the session read back from Stripe (so the
- *                                     support settles even without webhooks), and thanks
+ *                                     support settles even without webhooks), and thanks. Settling sends the
+ *                                     thanks email from here (no WordPress layer: SiteMail's own transport); a
+ *                                     live support whose thanks never went out is sent it on a reload, once
  *   /contribute/support/cancelled/    Checkout closed before paying: nothing was charged
  *   POST /contribute/support/manage/  a signed-in supporter's monthly support: 303 to a Stripe Customer Portal
  *                                     session (change the amount's card, cancel, invoices). Needs the keys, never
@@ -194,6 +196,9 @@ final readonly class DonatePages
                 $supports->settleSession($read['data'], time());
                 $row = $supports->bySession($session);
             }
+        } elseif ($row !== null && in_array($row['status'], Supports::LIVE, true) && ($row['thanks_mailed_at'] ?? null) === null) {
+            // Live, but its thanks never went out (a send that failed): this page sends it, once.
+            $supports->thankIfOwed((int) $row['id'], time());
         }
         return $this->doc(self::COPY['thanksTitle'], self::thanksBody($row, $this->minn->reader->userId, $this->nonce()), true);
     }
@@ -484,7 +489,13 @@ final readonly class DonatePages
      */
     public static function terms(): string
     {
-        return '<p class="donate-terms" data-donate-terms>' . Html::esc(self::COPY['terms'] . ' ' . self::COPY['company']) . '</p>';
+        return '<p class="donate-terms" data-donate-terms>' . Html::esc(self::termsText()) . '</p>';
+    }
+
+    /** PURE: the terms line's words, as the pages and the supporters' emails (PlayerMail) say them. */
+    public static function termsText(): string
+    {
+        return self::COPY['terms'] . ' ' . self::COPY['company'];
     }
 
     /** PURE: the chooser's body: the two forms, a refusal or notice on top, Your support and the other way to support. */
