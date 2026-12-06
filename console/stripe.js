@@ -211,7 +211,7 @@ function boot() {
     const gifts = el('input', { type: 'checkbox', 'data-cst-ledger': '', checked: !!state.ledgerGifts, disabled: !state.ledgerImported && !state.ledgerGifts });
     gifts.addEventListener('change', () => run('/settings', { method: 'PUT', body: { ledgerGifts: gifts.checked } }));
     settingsBox.append(el('label', { class: 'cst-check' }, gifts, ' Add each payment to the Contribute ledger as a gift ("Stripe (one time)" or "Stripe (monthly)", with the character\'s name only for a supporter who asked to be named)'),
-      state.ledgerImported ? null : el('p', { class: 'console-hint', text: 'Import the ledger above first.' }));
+      ...(state.ledgerImported ? [] : [el('p', { class: 'console-hint', text: 'Import the ledger above first.' })]));
     const login = el('input', { type: 'url', value: state.portalLogin || '', placeholder: 'https://billing.stripe.com/p/login/test_...', 'data-cst-portal': '' });
     const form = el('form', { class: 'ctb-form' }, field('Customer Portal login link', login, 'ctb-wide'),
       el('div', { class: 'ctb-buttons' }, el('button', { type: 'submit' }, 'Save link')),
