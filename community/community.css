@@ -623,7 +623,7 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cmail-letter { display: flex; flex-direction: column; gap: 10px; padding: 12px 18px 18px; }
 .cmail-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .cx .cmail-back { display: none; }
-.cmail-paper { box-sizing: border-box; width: 100%; max-width: 680px; padding: 16px 18px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: 0 10px 24px -20px rgba(0, 0, 0, 0.5); }
+.cmail-paper { box-sizing: border-box; width: 100%; max-width: 680px; padding: 16px 18px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: 0 10px 24px -20px var(--cx-strong); }
 .cmail-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--row-line); }
 .cmail-head-txt { display: grid; gap: 2px; min-width: 0; }
 .cmail-from, .cmail-when { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
