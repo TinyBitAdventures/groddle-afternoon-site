@@ -216,7 +216,7 @@ final class ContributeLedger
             return 'Choose the day it came in.';
         }
         if ($date < $start || $date > $today) {
-            return 'A gift is dated from ' . $start . ' (the ledger\'s start) to today.';
+            return 'A payment is dated from ' . $start . ' (the ledger\'s start) to today.';
         }
         $source = self::sourceText($body['source'] ?? '');
         if ($source === '') {

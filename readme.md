@@ -98,14 +98,16 @@ left, or from the webroot:
 
 Players can support the game one time or monthly through Stripe Checkout, Stripe's own page (no card field is
 ever on ours). It is off until an administrator saves a Stripe test key pair in the console (Contribute tab,
-Stripe panel); live keys are refused for now. While keys are saved the Contribute page's Donate opens
-`/contribute/support/` instead of GitHub Sponsors (still offered there).
+Stripe panel); live keys are refused for now. While keys are saved and the switch is on, the Contribute page's
+Support opens `/contribute/support/` instead of GitHub Sponsors (still offered there). Support is voluntary, buys
+nothing in the game and is never called a donation or gift: Groddle Afternoon is a project of Anchor Development
+LLC, a for-profit company, so payments are not tax-deductible (Austin 2026-12-06). Checkout's button says Pay (Subscribe for a monthly one).
 
 | Class | What it does |
 |---|---|
 | `StripeKeys` | The publishable key, secret key and webhook signing secret, in one option; the two secrets sealed at rest with a key derived from wp-config.php's `SECURE_AUTH_KEY` (or `GRODDLE_SECRETS_KEY`), never sent back to a browser |
 | `StripeApi` | The few Stripe calls (balance, Checkout Sessions, Customer Portal sessions), through the client handed in |
-| `Supports` | The amounts (checked on the server), the Checkout params (`price_data`, nothing to set up in Stripe first), the tables `groddle_supports`, `groddle_support_payments`, `groddle_stripe_events`, and the settling; optionally each payment as a Contribute ledger gift |
+| `Supports` | The amounts (checked on the server), the Checkout params (`price_data`, nothing to set up in Stripe first), the tables `groddle_supports`, `groddle_support_payments`, `groddle_stripe_events`, and the settling; each payment added to the Contribute ledger |
 | `DonatePages` | `/contribute/support/` (the chooser and Your support), `checkout/`, `thanks/`, `cancelled/`, `manage/` (a Customer Portal session) |
 | `StripeWebhook` | `POST /wp-json/groddle/v1/stripe/webhook`: Stripe's events, signature checked, each event once |
 | `AdminStripe` | The console's `admin/stripe` routes (administrators only): keys, Test connection, settings, recent supports |

@@ -184,10 +184,10 @@ final class PlayerMail
             $amount = Html::esc(Contribute::money($cents));
             $content = self::heading('Thank you')
                 . self::paragraph($hi)
-                . self::paragraph('Your gift of <strong>' . $amount . '</strong> came through. Thank you! ' . $helps)
+                . self::paragraph('Your support of <strong>' . $amount . '</strong> came through. Thank you! ' . $helps)
                 . self::paragraph('Stripe emails you the official receipt for this payment, separately from this email.')
                 . self::button($home . '/contribute/', 'Visit the Contribute page');
-            $preheader = 'Your gift of ' . Contribute::money($cents) . ' came through.';
+            $preheader = 'Your support of ' . Contribute::money($cents) . ' came through.';
         }
         return ['Thank you for supporting Groddle Afternoon', self::layout($home, $preheader, $content), self::headers($home, $from)];
     }
@@ -205,7 +205,7 @@ final class PlayerMail
         $content = self::heading('Your monthly support has stopped')
             . self::paragraph($hi)
             . self::paragraph('Your monthly support of <strong>' . Html::esc(Contribute::money($cents) . ' a month') . '</strong> for Groddle Afternoon has stopped, so your card won\'t be charged for it again.')
-            . self::paragraph('Thank you for every month you gave. It really helped keep the game running, and you\'re always welcome in Groddle.')
+            . self::paragraph('Thank you for every month of support. It really helped keep the game running, and you\'re always welcome in Groddle.')
             . self::paragraph('If you\'d like to start again, you can choose an amount any time.')
             . self::button($again, 'Support again')
             . self::small('Stripe sends the official receipts, so the ones it already emailed you stay your record of each payment.');

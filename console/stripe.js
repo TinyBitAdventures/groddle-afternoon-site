@@ -3,7 +3,7 @@
  * to add Stripe test key pairs"; src/AdminStripe.php over src/StripeKeys.php and src/Supports.php). TEST MODE ONLY:
  *
  * - The switch (Austin 2026-12-06, off by default): support through the site, the chooser and the Contribute page's
- *   Donate, shows only with keys ready AND the switch on. Off, the chooser is the site's 404 and Donate goes to
+ *   Support, shows only with keys ready AND the switch on. Off, the chooser is the site's 404 and Support goes to
  *   GitHub Sponsors; the webhook and Manage support keep working for supporters already there.
  * - Keys: the publishable key (pk_test_), the secret key (sk_test_ or rk_test_) and the webhook signing secret
  *   (whsec_), each in a password box; a blank box keeps the saved key. Live keys are refused here and by the site.
@@ -11,7 +11,7 @@
  *   at rest. Remove the webhook secret alone, or every key. Test connection asks Stripe for the balance.
  * - Webhook: the address to give Stripe (or `stripe listen --forward-to` locally).
  * - Settings: Stripe's Customer Portal login link for supporters who gave without signing in, and a line saying
- *   every payment is a Contribute ledger gift (Austin 2026-12-06; no toggle: automatic, owed until the import).
+ *   every payment goes on the Contribute ledger (Austin 2026-12-06; no toggle: automatic, owed until the import).
  * - Recent supports: amount, one time or monthly, status, date, named or not, and the Stripe dashboard link. Never a
  *   card detail (the site has none).
  *
@@ -47,15 +47,15 @@ export function listenCommand(url) {
 /** PURE: what happens to payments on the Contribute ledger, before and after the ledger's import. */
 export function ledgerWords(imported) {
   return imported
-    ? 'Every payment is added to the Contribute ledger as a gift: "Stripe (one time)" or "Stripe (monthly)", with the character\'s name only for a supporter who asked to be named.'
-    : 'Every payment becomes a Contribute ledger gift when the ledger is imported (above). Payments that come in before then are added at the import.';
+    ? 'Every payment is added to the Contribute ledger: "Stripe (one time)" or "Stripe (monthly)", with the character\'s name only for a supporter who asked to be named.'
+    : 'Every payment is added to the Contribute ledger when the ledger is imported (above). Payments that come in before then are added at the import.';
 }
 
 /** PURE: the switch's state in words: what the site shows now. */
 export function switchWords(enabled, ready) {
-  if (enabled && ready) return 'On: the Contribute page\'s Donate opens the chooser.';
+  if (enabled && ready) return 'On: the Contribute page\'s Support opens the chooser.';
   if (enabled) return 'On, but waiting for keys: save a publishable and a secret key below.';
-  return 'Off: the chooser is hidden (the site\'s 404) and Donate goes to GitHub Sponsors. The webhook and Manage support keep working for supporters already there.';
+  return 'Off: the chooser is hidden (the site\'s 404) and the Contribute page\'s Support goes to GitHub Sponsors. The webhook and Manage support keep working for supporters already there.';
 }
 
 /** PURE: a support's status in words. */
@@ -141,7 +141,7 @@ function boot() {
   panel.append(
     el('section', { class: 'console-panel ctb cst', 'aria-labelledby': 'cst-title', 'data-cst': '' },
       el('div', { class: 'console-panel-head' }, el('h2', { id: 'cst-title' }, 'Stripe'), el('span', { class: 'cst-mode', text: 'Test mode' }), status),
-      el('p', { class: 'console-hint' }, 'One-time and monthly support through Stripe Checkout. With keys saved and the switch on, the Contribute page\'s Donate opens ',
+      el('p', { class: 'console-hint' }, 'One-time and monthly support through Stripe Checkout. With keys saved and the switch on, the Contribute page\'s Support opens ',
         el('a', { href: '/contribute/support/', target: '_blank', rel: 'noopener' }, 'the chooser'), '. Test keys only for now.'),
       switchBox, keysBox, hookBox, settingsBox),
     el('section', { class: 'console-panel ctb cst', 'aria-labelledby': 'cst-supports-title' },
@@ -176,7 +176,7 @@ function boot() {
     const on = el('input', { type: 'checkbox', role: 'switch', 'data-cst-enabled': '', checked: !!state.enabled, disabled: !ready && !state.enabled });
     on.addEventListener('change', () => run('/settings', { method: 'PUT', body: { enabled: on.checked } }));
     switchBox.replaceChildren(
-      el('label', { class: 'cst-check cst-switch-row' }, on, el('span', {}, el('b', { text: 'Take support on the site' }), ' (the chooser and the Contribute page\'s Donate)')),
+      el('label', { class: 'cst-check cst-switch-row' }, on, el('span', {}, el('b', { text: 'Take support on the site' }), ' (the chooser and the Contribute page\'s Support)')),
       el('p', { class: `console-hint cst-switch-state${state.enabled && ready ? ' cst-on' : ''}`, 'data-cst-switch-state': '', text: switchWords(!!state.enabled, ready) }),
       ...(!ready && !state.enabled ? [el('p', { class: 'console-hint', text: 'Save a publishable and a secret key first.' })] : []));
   }
@@ -240,7 +240,7 @@ function boot() {
     const login = el('input', { type: 'url', value: state.portalLogin || '', placeholder: 'https://billing.stripe.com/p/login/test_...', 'data-cst-portal': '' });
     const form = el('form', { class: 'ctb-form' }, field('Customer Portal login link', login, 'ctb-wide'),
       el('div', { class: 'ctb-buttons' }, el('button', { type: 'submit' }, 'Save link')),
-      el('p', { class: 'console-hint', text: 'Optional. Stripe\'s Settings, Billing, Customer portal gives a login link; the chooser shows it to supporters who gave without signing in, so they can manage a monthly support by email.' }));
+      el('p', { class: 'console-hint', text: 'Optional. Stripe\'s Settings, Billing, Customer portal gives a login link; the chooser shows it to supporters who paid without signing in, so they can manage a monthly support by email.' }));
     form.addEventListener('submit', (e) => { e.preventDefault(); run('/settings', { method: 'PUT', body: { portalLogin: login.value.trim() } }); });
     settingsBox.append(form);
   }

@@ -22,7 +22,7 @@ use Minn\Html;
  * shrine on it. Drawn here it is a plain link to GitHub Sponsors, so it works
  * without scripts; contribute.js, loaded once when the block is on the page,
  * turns it into the game's verb menu (the shrine's name, what the Giant is,
- * "1 Donate" and a footer line; no icon, as the game shows none for a shrine), whose Donate opens Sponsors in a new tab.
+ * "1 Support" and a footer line; no icon, as the game shows none for a shrine), whose Support opens Sponsors in a new tab.
  *
  * The ledger is worked out per request from the data and today's date in the
  * site's time zone (totals), so it stays current without a build: a monthly
@@ -85,7 +85,7 @@ final class Contribute
                 return $pending('shrine');
             }
             self::$used = true;
-            // With Stripe keys ready and the console's switch on, Donate opens the site's own chooser (DonatePages); else
+            // With Stripe keys ready and the console's switch on, Support opens the site's own chooser (DonatePages); else
             // GitHub Sponsors as before.
             $stripe = Supports::offered($minn->site);
             $named = $stripe ? self::namedSafely($minn) : [];
@@ -271,14 +271,14 @@ final class Contribute
 
     /**
      * The street with the shrine, and the verb menu its script opens over it. With $support (the Stripe chooser's
-     * address, DonatePages::BASE) Donate opens it in the same tab, and a line under the street links Manage your
-     * support and names the supporters who asked to be named ($named); else Donate is GitHub Sponsors in a new tab.
+     * address, DonatePages::BASE) Support opens it in the same tab, and a line under the street links Manage your
+     * support and names the supporters who asked to be named ($named); else Support is GitHub Sponsors in a new tab.
      * The same for every visitor, so the host's page cache can keep it.
      *
      * @param list<string> $named
      */
-    /** The menu's foot while Donate opens the support page (the block's own footer names GitHub Sponsors). */
-    public const SUPPORT_FOOTER = 'Opens the support page: give once or monthly, to help with what the game costs to run.';
+    /** The menu's foot while Support opens the support page (the block's own footer names GitHub Sponsors). */
+    public const SUPPORT_FOOTER = 'Opens the support page: support the game once or monthly, to help with what it costs to run.';
 
     public static function shrine(array $d, string $hint, string $footer, string $support = '', array $named = []): string
     {
@@ -291,7 +291,7 @@ final class Contribute
             ? '<span class="ct-sr"> (one time or monthly)</span>'
             : '<span class="ct-ext" aria-hidden="true">↗</span><span class="ct-sr"> (GitHub Sponsors, opens in a new tab)</span>';
         // Without Stripe the line under the street is GitHub Sponsors (Austin 2026-12-06: the page's own words no longer
-        // name it, so they hold either way); with it, Donate is the support page and the menu's foot says so.
+        // name it, so they hold either way); with it, Support is the support page and the menu's foot says so.
         $more = $sponsors === '' ? '' : '<p class="ct-sponsors-line">Or go straight to <a href="' . Html::attr($sponsors) . '" target="_blank" rel="noopener">GitHub Sponsors</a>.</p>';
         if ($support !== '') {
             $footer = self::SUPPORT_FOOTER;
@@ -327,7 +327,7 @@ final class Contribute
             <div class="ct-menu-head">
               <div class="ct-menu-titles"><p class="ct-menu-title" id="ct-shrine-menu-title">{$name}</p><p class="ct-menu-sub">{$about}</p></div>
             </div>
-            <a class="ct-menu-row" role="menuitem" href="{$url}"{$away} aria-keyshortcuts="1"><span class="ct-key" aria-hidden="true">1</span><span class="ct-label">Donate</span>{$row}</a>
+            <a class="ct-menu-row" role="menuitem" href="{$url}"{$away} aria-keyshortcuts="1"><span class="ct-key" aria-hidden="true">1</span><span class="ct-label">Support</span>{$row}</a>
             <p class="ct-menu-foot">{$footer}</p>
           </div>
         </div>
@@ -342,7 +342,7 @@ final class Contribute
         $since = 'since ' . self::day((string) $d['start']);
         $diff = $t['difference'];
         $tile = static fn (string $label, string $value, string $line, string $cls = ''): string => '<div class="tile' . ($cls === '' ? '' : " {$cls}") . '"><p class="tile-label">' . Html::esc($label) . '</p><div class="tile-num">' . Html::esc($value) . '</div><p class="tile-note">' . Html::esc($line) . '</p></div>';
-        $tiles = $tile('Money in, all time', self::money($t['in']), $t['gifts'] === 0 ? 'Nothing yet' : ($t['gifts'] === 1 ? 'From 1 gift' : "From {$t['gifts']} gifts"), 'ct-in')
+        $tiles = $tile('Money in, all time', self::money($t['in']), $t['gifts'] === 0 ? 'Nothing yet' : ($t['gifts'] === 1 ? 'From 1 payment' : "From {$t['gifts']} payments"), 'ct-in')
             . $tile('Money out, all time', self::money($t['out']), $since, 'ct-out')
             . $tile('Difference', self::money($diff), $diff < 0 ? 'More out than in' : ($diff > 0 ? 'More in than out' : 'Even'), 'ct-diff')
             . $tile('Months counted', (string) $t['months'], $since);

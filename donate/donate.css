@@ -61,6 +61,8 @@
 .donate-go-quiet:hover { background: var(--track); color: var(--fg); border-color: var(--border); }
 
 .donate-stripe { margin: 20px 0 0; color: var(--muted); font-size: 15px; }
+.donate-terms { margin: 10px 0 0; color: var(--muted); font-size: 15px; }
+.donate-done .donate-terms { margin-top: 20px; }
 .donate-yours { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--row-line); }
 .donate-yours h2 { margin-bottom: 10px; }
 .donate-mine { margin: 0 0 14px; padding-left: 20px; }

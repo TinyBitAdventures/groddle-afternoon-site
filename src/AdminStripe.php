@@ -27,16 +27,16 @@ use Minn\RestError;
  *   400 groddle_stripe_invalid (the reason in words)
  *
  *   State: {"keys": StripeKeys::view() (masked: "sk_test_…4242", never a secret), "enabled" (the switch),
- *           "offered" (keys ready AND the switch on: the chooser and Donate show), "webhookUrl", "ledgerImported"
+ *           "offered" (keys ready AND the switch on: the chooser and Support show), "webhookUrl", "ledgerImported"
  *           (every payment is a ledger gift; before the import they wait for it), "portalLogin",
  *           "supports": [Supports::recent()], "pages": {"chooser","thanks"}}
  *
  * The switch (Austin 2026-12-06: off by default; Supports::ENABLED_OPTION, its own option, never autoloaded) turns
- * the chooser and the Contribute page's Donate on and off. The webhook and Manage support work either way.
+ * the chooser and the Contribute page's Support on and off. The webhook and Manage support work either way.
  *
  * A key never comes back after it is saved, and no key is written to the activity log: its line names which keys
  * changed and their masks (groddle_admin_actions, kind contribute, op stripe_keys / stripe_remove / stripe_settings).
- * Saving or removing keys, or flipping the switch, changes where the Contribute page's Donate goes, so /contribute/
+ * Saving or removing keys, or flipping the switch, changes where the Contribute page's Support goes, so /contribute/
  * is purged from the host's page cache.
  */
 final readonly class AdminStripe
@@ -78,7 +78,7 @@ final readonly class AdminStripe
         $this->keys()->remove($this->minn->site, $only);
         $this->log($admin, ['op' => 'stripe_remove', 'only' => $only ? 'webhook' : 'all']);
         $this->purge();
-        return $this->answer(['text' => $only ? 'Removed the webhook signing secret.' : 'Removed the Stripe keys. The Contribute page\'s Donate goes to GitHub Sponsors again.']);
+        return $this->answer(['text' => $only ? 'Removed the webhook signing secret.' : 'Removed the Stripe keys. The Contribute page\'s Support goes to GitHub Sponsors again.']);
     }
 
     #[Route(Method::Post, self::BASE . '/test', policy: new Policy(Access::Cap, self::ADMIN))]
@@ -110,9 +110,9 @@ final readonly class AdminStripe
             $set['enabled'] = $on;
             $ready = $this->keys()->ready();
             $words = match (true) {
-                $on && $ready => 'Support is on: the Contribute page\'s Donate opens the chooser.',
+                $on && $ready => 'Support is on: the Contribute page\'s Support opens the chooser.',
                 $on => 'Support is on, but it waits for a publishable and a secret key.',
-                default => 'Support is off: the chooser is hidden and Donate goes to GitHub Sponsors. The webhook and Manage support keep working.',
+                default => 'Support is off: the chooser is hidden and the Contribute page\'s Support goes to GitHub Sponsors. The webhook and Manage support keep working.',
             };
         }
         if (array_key_exists('portalLogin', $in)) {

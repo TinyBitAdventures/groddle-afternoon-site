@@ -75,10 +75,10 @@ final readonly class DonatePages
 
     public const COPY = [
         'title' => 'Support Groddle Afternoon',
-        'lead' => 'Groddle Afternoon is free to play, with no ads. Gifts help pay for the servers, backups and tools that keep it running, and every one shows in the open ledger on the Contribute page.',
+        'lead' => 'Groddle Afternoon is free to play, with no ads. Support helps pay for the servers, backups and tools that keep it running, and every payment shows in the open ledger on the Contribute page.',
         'test' => 'Test mode: payments go to Stripe\'s test system and no real money moves. Pay with the test card 4242 4242 4242 4242, any future date and any three digits.',
         'once' => 'One time',
-        'onceLead' => 'A single gift.',
+        'onceLead' => 'A single payment.',
         'month' => 'Monthly',
         'monthLead' => 'A little every month. Change or cancel it any time.',
         'named' => 'Name my character on the Contribute page as a supporter',
@@ -87,12 +87,12 @@ final readonly class DonatePages
         'go' => 'Continue to Stripe',
         'yours' => 'Your support',
         'yoursNone' => 'Nothing yet on this account.',
-        'yoursOut' => 'Gave while signed in? Sign in to see your support here and manage it.',
-        'portalLogin' => 'Gave without signing in? Manage a monthly support on Stripe\'s page: it emails you a link to sign in with.',
-        'noPortal' => 'Gave without signing in? Each receipt Stripe emails you has a link to your payment. To change or stop a monthly support, reply to the receipt or write to us from the game\'s bug button, and we will sort it out.',
+        'yoursOut' => 'Supported while signed in? Sign in to see your support here and manage it.',
+        'portalLogin' => 'Supported without signing in? Manage a monthly support on Stripe\'s page: it emails you a link to sign in with.',
+        'noPortal' => 'Supported without signing in? Each receipt Stripe emails you has a link to your payment. To change or stop a monthly support, reply to the receipt or write to us from the game\'s bug button, and we will sort it out.',
         'manage' => 'Manage support',
         'manageLead' => 'Change your card, see your receipts or cancel, on Stripe\'s page.',
-        'sponsors' => 'Prefer GitHub? You can also give through GitHub Sponsors.',
+        'sponsors' => 'Prefer GitHub? You can also support the game through GitHub Sponsors.',
         'expired' => 'That page was open a long time. Choose again and it will go through.',
         'origin' => 'That form did not come from this page. Choose again here.',
         'slow' => 'That is a lot of tries in a short time. Wait a few minutes and try again.',
@@ -107,7 +107,7 @@ final readonly class DonatePages
         'receiptDown' => 'Stripe isn\'t answering right now, so the receipt can\'t be shown. Try again in a little while.',
         'receiptKeys' => 'Receipts can\'t be shown right now. Stripe\'s emails to you have them too.',
         'thanksTitle' => 'Thank you',
-        'thanksPaid' => 'Your gift of %s came through. Stripe emails you a receipt.',
+        'thanksPaid' => 'Your support of %s came through. Stripe emails you a receipt.',
         'thanksActive' => 'Your monthly support of %s is set up. Stripe emails you a receipt each month.',
         'thanksProcessing' => 'Stripe is still confirming your payment of %s. This page shows it once it has gone through, and Stripe emails you a receipt.',
         'thanksUnknown' => 'Thank you for supporting Groddle Afternoon. If your payment went through, Stripe emails you a receipt.',
@@ -115,6 +115,8 @@ final readonly class DonatePages
         'thanksManage' => 'You can change or cancel it any time from Your support.',
         'cancelledTitle' => 'Nothing was charged',
         'cancelledLead' => 'Checkout was closed before paying, so no money moved. You can choose again whenever you like.',
+        'terms' => 'Support is voluntary and isn\'t tax-deductible. It doesn\'t buy anything in the game.',
+        'company' => 'Groddle Afternoon is a project of Anchor Development LLC.',
         'back' => 'Back to the Contribute page',
         'again' => 'Choose again',
     ];
@@ -481,7 +483,16 @@ final readonly class DonatePages
         return '<ul class="donate-paid">' . $items . '</ul>' . $more;
     }
 
-    /** PURE: the chooser's body: the two forms, a refusal or notice on top, Your support and the other way to give. */
+    /**
+     * PURE: the plain terms line on the chooser and the thanks page (Austin 2026-12-06: Anchor Development LLC is a
+     * for-profit S corp in PA, so support is voluntary, buys nothing in the game and is not a tax-deductible donation).
+     */
+    public static function terms(): string
+    {
+        return '<p class="donate-terms" data-donate-terms>' . Html::esc(self::COPY['terms'] . ' ' . self::COPY['company']) . '</p>';
+    }
+
+    /** PURE: the chooser's body: the two forms, a refusal or notice on top, Your support and the other way to support. */
     public static function chooserBody(array $v): string
     {
         $note = ($v['message'] ?? '') !== '' ? '<p class="donate-said" role="alert">' . Html::esc((string) $v['message']) . '</p>' : '';
@@ -520,6 +531,7 @@ final readonly class DonatePages
             . "<main class=\"band donate\">\n  <div class=\"wrap\">\n"
             . $test . $note
             . $choose
+            . self::terms()
             . '<section class="donate-yours" id="yours" aria-labelledby="donate-yours-h"><h2 id="donate-yours-h">' . Html::esc(self::COPY['yours']) . '</h2>' . $yours . '</section>'
             . $sponsors
             . '<p class="donate-back"><a href="/contribute/">' . Html::esc(self::COPY['back']) . '</a></p>'
@@ -557,6 +569,7 @@ final readonly class DonatePages
         return self::head('Contribute', self::COPY['thanksTitle'], 'From all of us at Groddle Afternoon.')
             . "<main class=\"band donate donate-done\">\n  <div class=\"wrap\">\n"
             . '<div class="donate-note" data-donate-thanks="' . Html::attr($row === null ? 'unknown' : (string) $row['status']) . '">' . $p . $manage . '</div>'
+            . self::terms()
             . '<p class="donate-back"><a href="/contribute/">' . Html::esc(self::COPY['back']) . '</a></p>'
             . "\n  </div>\n</main>";
     }

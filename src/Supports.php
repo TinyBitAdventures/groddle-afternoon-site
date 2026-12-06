@@ -43,7 +43,7 @@ use Minn\Http;
  * page purges it from the host's page cache (PageCache).
  *
  * The switch (Austin 2026-12-06; ENABLED_OPTION, off by default, the console's Stripe panel): the chooser and the
- * Contribute page's Donate appear only when the keys are ready AND the switch is on (offered()). The webhook and
+ * Contribute page's Support appear only when the keys are ready AND the switch is on (offered()). The webhook and
  * Manage support never ask the switch: a support already open still settles, and a supporter can still manage it.
  *
  * Our own two emails (Austin 2026-12-06; PlayerMail::supportThanks and ::supportStopped, through the mailer handed
@@ -77,7 +77,7 @@ final class Supports
     /** Stripe's no-code Customer Portal login link (https://billing.stripe.com/p/login/...), for supporters who gave without signing in. */
     public const PORTAL_LOGIN_OPTION = 'groddle_stripe_portal_login';
 
-    /** '1' when the site offers support through Stripe (the chooser, Donate); off by default (the console's switch). */
+    /** '1' when the site offers support through Stripe (the chooser, Support); off by default (the console's switch). */
     public const ENABLED_OPTION = 'groddle_stripe_enabled';
 
     /** Statuses a support counts as live with: paid once, or a monthly one Stripe still charges. */
@@ -178,7 +178,7 @@ final class Supports
         $price = [
             'currency' => self::CURRENCY,
             'unit_amount' => $choice['cents'],
-            'product_data' => ['name' => $month ? 'Monthly support for Groddle Afternoon' : 'Support for Groddle Afternoon'],
+            'product_data' => ['name' => $month ? 'Support Groddle Afternoon (monthly)' : 'Support Groddle Afternoon (one time)'],
         ];
         if ($month) {
             $price['recurring'] = ['interval' => 'month'];
@@ -193,7 +193,8 @@ final class Supports
         if ($month) {
             $p['subscription_data'] = ['metadata' => $meta];
         } else {
-            $p['submit_type'] = 'donate';
+            // 'pay', never 'donate' (Austin 2026-12-06: support for a for-profit S corp's free game, not a donation).
+            $p['submit_type'] = 'pay';
             $p['payment_intent_data'] = ['metadata' => $meta];
         }
         if ($userId > 0) {
@@ -205,7 +206,7 @@ final class Supports
                     $p['customer_email'] = $email;
                 }
                 if (!$month) {
-                    // A signed-in supporter's one-time gift makes a customer too, so a monthly one later shares it.
+                    // A signed-in supporter's one-time payment makes a customer too, so a monthly one later shares it.
                     $p['customer_creation'] = 'always';
                 }
             }
