@@ -30,15 +30,21 @@ use Minn\RestError;
  *
  * One of each kind (Austin 2026-11-30): a player may hold one Quarter lot and one apartment at once,
  * where Glitch allowed one location in all (pols_canBuy has_other, 31-36). A row's `kind` is
- * "apartment" when its block's street JSON says `quarter.style` "apartment" (a tower floor), else
+ * "apartment" when its block's street JSON says `quarter.style` "apartment" (a tower floor),
+ * "treehouse" when it says "treehouse" (a Doon Way Treehouses block, Austin 2026-12-06: one Quarter lot,
+ * one apartment and one treehouse at once; ours, Glitch's treehouses were sold as houses), else
  * "lot" (kindOf). The table's unique key is (user_id, kind); tables declared in minn.json only ever
  * gain columns and keys, so migrate() backfills the kinds of the rows from before and drops the old
- * one-per-player key, once (option groddle_quarter_kinds), before any route reads the table.
+ * one-per-player key, once (option groddle_quarter_kinds), before any route reads the table. Treehouses
+ * came after that backfill, so every treehouse row is written with its kind and migrate() never looks for one.
+ * Which treehouse lots are for sale today is the realtime server's (its daily listing, quarter.go); the
+ * site keeps who holds which and what they paid, as for the other two kinds.
  *
  * The realtime server (groddle-afternoon-server quarter.go) decides who asked first and tells the
  * block; this keeps the claims (table groddle_quarter_lots: its primary key is the street and the
  * lot, so a lot has one owner, and (user_id, kind) is unique, so a player has one Quarter lot across
- * every block of every quarter and one apartment across every floor, however claims race; lot
+ * every block of every quarter, one apartment across every floor and one treehouse across every
+ * treehouse block, however claims race; lot
  * numbers are "<x><y>##", so no two blocks of one quarter
  * share one, but two quarters do: Marylpole Mount Quarter and Mien Evoke Quarter both have an 1105,
  * told apart by the street):
@@ -48,12 +54,13 @@ use Minn\RestError;
  *   POST groddle/v1/ledger/quarter/claim    (signed) {"op":"quarter-<16 hex>","id":7,"street":"GQR…","lot":1105}
  *        200 {"status":"settled","lot":1105,"currants":4000,"lots":[Row]}
  *        | 409 {"status":"refused","why":"lot|taken|have|currants|no_home|newxp","text":"…","lots":[Row]}
- *   POST groddle/v1/ledger/quarter/release  (signed) {"op":"quarter-…","id":7,"street"?:"GQR…","lot"?:1105,"kind"?:"lot"|"apartment"}
+ *   POST groddle/v1/ledger/quarter/release  (signed) {"op":"quarter-…","id":7,"street"?:"GQR…","lot"?:1105,"kind"?:"lot"|"apartment"|"treehouse"}
  *        the holding of the kind named, or of the street's kind (the server sends the street and
- *        lot it gives up), or the only one held; two held and neither named: refused "which".
- *        200 {"status":"settled","street":"GQR…","lot":1105,"currants":3200,"lots":[Row]} | 409 {"status":"refused","why":"none","lots":[Row]}
+ *        lot it gives up), or the only one held; several held and none named: refused "which".
+ *        200 {"status":"settled","street":"GQR…","lot":1105,"currants":3200,"lots":[Row]} | 409 {"status":"refused","why":"none|which","text":"…","lots":[Row]}
  *
- *   Row: {"street","lot","owner":7,"name":"Ada"}. `currants`: what this op took out of the
+ *   Row: {"street","lot","owner":7,"name":"Ada","at":1764979200}. `at`: when the lot was claimed, unix
+ *   seconds (UTC), so the realtime server can tell a treehouse sold today from its daily listing. `currants`: what this op took out of the
  *   character's ledger (a claim: the price) or put back (a release: floor(paid * 0.8)), recorded once
  *   per op as a settled trade with nobody (LedgerProject::settle: groddle_trades, b_id 0, in the same
  *   transaction as the lot's row), so the game applies it once through its trade slice
@@ -68,9 +75,11 @@ use Minn\RestError;
  *        one house style on the home street and the lot alike), the name sign its owner chose (#807),
  *        and the lot the caller holds on any block (null for none) with what they paid for it, so the
  *        game can say "one lot each" before it asks and what selling it back brings:
- *        {"street","lots":[{"lot","owner":{"id","name","staff"?},"house","style","homeHouse","showName","name"}],"mine":{"street","lot","paid","homeHouse"}|null,"signKinds":["lot","apartment"]}
+ *        {"street","lots":[{"lot","owner":{"id","name","staff"?},"house","style","homeHouse","showName","name"}],"mine":{"street","lot","paid","homeHouse"?}|null,
+ *         "held":{"lot":…|null,"apartment":…|null,"treehouse":…|null},"signKinds":["lot","apartment"]}
+ *        (`mine` is the caller's home of the block's kind; `held` every kind's, as `mine` is)
  *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
- *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque)
+ *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque; a treehouse has none)
  *
  *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Also should give ability
  *        to list the player's name, name a sign or something."): whether the caller's name shows on
@@ -116,11 +125,16 @@ final readonly class Quarter
     public const TEXT_TAKEN = 'Someone else has just claimed that lot.'; // ours
     public const TEXT_HAVE = "This location is for sale. You already own a Quarter lot, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named (one of each, 2026-11-30)
     public const TEXT_HAVE_APARTMENT = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
-    public const TEXT_WHICH = 'Say which home to give up: your Quarter lot or your apartment.'; // ours
+    public const TEXT_HAVE_TREEHOUSE = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
+    public const TEXT_WHICH = 'Say which home to give up: your Quarter lot, your apartment or your treehouse.'; // ours
 
     /** A row's kind of home (one of each per player, 2026-11-30). */
     public const KIND_LOT = 'lot';
     public const KIND_APARTMENT = 'apartment';
+    /** A Doon Way Treehouses lot (quarter.style "treehouse"; ours, Austin 2026-12-06). */
+    public const KIND_TREEHOUSE = 'treehouse';
+    /** Every kind, one of each per player. */
+    public const KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE];
     /** Set once migrate() has backfilled the kinds and dropped the one-per-player key. */
     public const MIGRATED = 'groddle_quarter_kinds';
     public const TEXT_CURRANTS = 'Not enough currants!'; // inc_pols.js:83 (pols_buyHouse)
@@ -142,6 +156,9 @@ final readonly class Quarter
      */
     public const OWNER_NAMES = 'shown-only';
     public const TEXT_NO_APARTMENT = "You don't have an apartment."; // ours
+    public const TEXT_NO_TREEHOUSE = "You don't have a treehouse."; // ours
+    /** Ours: a treehouse lot not on today's listing (the realtime server's refusal; the site keeps the words beside the others). */
+    public const TEXT_UNLISTED = "That treehouse isn't for sale today.";
 
     public function __construct(private Seams $minn)
     {
@@ -262,8 +279,11 @@ final readonly class Quarter
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
             $lots[] = $front;
         }
-        // `mine`: the caller's home of this block's kind (one of each); `held`: both kinds.
-        $held = [self::KIND_LOT => self::heldRow($db, $me, self::KIND_LOT), self::KIND_APARTMENT => self::heldRow($db, $me, self::KIND_APARTMENT)];
+        // `mine`: the caller's home of this block's kind (one of each); `held`: every kind.
+        $held = [];
+        foreach (self::KINDS as $k) {
+            $held[$k] = self::heldRow($db, $me, $k);
+        }
         // signKinds (#854): the kinds whose own sign look/look keeps, so a game knows an apartment's plaque may be hidden here.
         return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES]);
     }
@@ -380,6 +400,37 @@ final readonly class Quarter
         return null;
     }
 
+    /**
+     * Ours (Austin 2026-12-06): where the owner's treehouse is, {street, lot, style}, the style being the
+     * lot's own in its block's street JSON (`quarter.lots[].style`, '' when the lot names none); null with no
+     * treehouse. Neighbours' visit view carries it only to whoever may enter the treehouse (the house's keys).
+     *
+     * @return array{street: string, lot: int, style: string}|null
+     */
+    public static function treehouseOf(Seams $minn, int $owner): ?array
+    {
+        $row = self::heldRow($minn->db, $owner, self::KIND_TREEHOUSE);
+        if ($row === null) {
+            return null;
+        }
+        $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $row['street'] . '.json';
+        $json = preg_match('/^G[A-Z0-9]{12,14}$/', $row['street']) === 1 && is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        return ['street' => $row['street'], 'lot' => $row['lot'], 'style' => self::lotStyle($json, $row['lot'])];
+    }
+
+    /** A lot's own `style` in its block's street JSON (quarter.lots[].style), checked for shape, or ''. */
+    public static function lotStyle(mixed $street, int $lot): string
+    {
+        $rows = is_array($street) && is_array($street['quarter']['lots'] ?? null) ? $street['quarter']['lots'] : [];
+        foreach ($rows as $spot) {
+            if (is_array($spot) && ($spot['lot'] ?? null) === $lot) {
+                $style = $spot['style'] ?? null;
+                return is_string($style) && preg_match('/^[a-z0-9_]{1,64}$/', $style) === 1 ? $style : '';
+            }
+        }
+        return '';
+    }
+
     // —— Rules (pure: tests run them through php -r) ——
 
     /**
@@ -404,7 +455,7 @@ final readonly class Quarter
         $place = is_string($street) && preg_match('/^G[A-Z0-9]{12,14}$/', $street) === 1 && is_int($lot) && $lot >= 100 && $lot <= 9999;
         if (!$claim) {
             $kind = $body['kind'] ?? '';
-            if (!in_array($kind, ['', self::KIND_LOT, self::KIND_APARTMENT], true)) {
+            if ($kind !== '' && !in_array($kind, self::KINDS, true)) {
                 return null;
             }
             return ['op' => $op, 'id' => $id, 'street' => $place ? $street : '', 'lot' => $place ? $lot : 0, 'kind' => $kind];
@@ -455,10 +506,20 @@ final readonly class Quarter
     {
         return match ($why) {
             'taken' => self::TEXT_TAKEN,
-            'have' => $kind === self::KIND_APARTMENT ? self::TEXT_HAVE_APARTMENT : self::TEXT_HAVE,
+            'have' => match ($kind) {
+                self::KIND_APARTMENT => self::TEXT_HAVE_APARTMENT,
+                self::KIND_TREEHOUSE => self::TEXT_HAVE_TREEHOUSE,
+                default => self::TEXT_HAVE,
+            },
             'which' => self::TEXT_WHICH,
             'currants' => self::TEXT_CURRANTS,
-            'none' => self::TEXT_NONE,
+            // The kind asked for ('' or a lot: the Quarter's words, as before the other kinds).
+            'none' => match ($kind) {
+                self::KIND_APARTMENT => self::TEXT_NO_APARTMENT,
+                self::KIND_TREEHOUSE => self::TEXT_NO_TREEHOUSE,
+                default => self::TEXT_NONE,
+            },
+            'unlisted' => self::TEXT_UNLISTED,
             'newxp' => Neighbours::TEXT_NEWXP_US,
             'no_home' => Neighbours::TEXT_NO_HOME,
             default => self::TEXT_LOT,
@@ -483,10 +544,18 @@ final readonly class Quarter
         return $out;
     }
 
-    /** A block's kind of home from its street JSON: 'apartment' for a tower floor (quarter.style "apartment"), else 'lot'. */
+    /**
+     * A block's kind of home from its street JSON: 'apartment' for a tower floor (quarter.style "apartment"),
+     * 'treehouse' for a Doon Way Treehouses block (quarter.style "treehouse"), else 'lot'.
+     */
     public static function kindOf(mixed $street): string
     {
-        return is_array($street) && (($street['quarter']['style'] ?? '') === 'apartment') ? self::KIND_APARTMENT : self::KIND_LOT;
+        $style = is_array($street) && is_array($street['quarter'] ?? null) ? ($street['quarter']['style'] ?? '') : '';
+        return match ($style) {
+            'apartment' => self::KIND_APARTMENT,
+            'treehouse' => self::KIND_TREEHOUSE,
+            default => self::KIND_LOT,
+        };
     }
 
     /**
@@ -708,18 +777,20 @@ final readonly class Quarter
         }
         $rows = $db->rows("SELECT street, lot, paid, kind FROM {$t} WHERE user_id = ?" . ($kind !== '' ? ' AND kind = ?' : '') . ' FOR UPDATE', $kind !== '' ? [$id, $kind] : [$id]);
         if ($rows === []) {
-            return ['status' => 'refused', 'why' => 'none', 'text' => self::TEXT_NONE];
+            return ['status' => 'refused', 'why' => 'none', 'text' => self::text('none', $kind)];
         }
         if (count($rows) > 1) {
             return ['status' => 'refused', 'why' => 'which', 'text' => self::TEXT_WHICH];
         }
         $mine = $rows[0];
         $back = self::sellBack((int) $mine['paid']);
-        // Only that one: giving up the lot never touches the apartment, or the other way round.
+        // Only that one: giving up one kind never touches the others.
         $db->execute("DELETE FROM {$t} WHERE user_id = ? AND kind = ?", [$id, (string) $mine['kind']]);
         // Giving the apartment up takes every key to it back (pols_sellHouse acl_keys_remove_all_keys,
         // inc_pols.js 161); the realtime server walks its holders out (homes.go apartmentGone). No backup is
         // kept: a new apartment starts with none (Austin 2026-11-30).
+        // A treehouse's keys are the house's (Austin 2026-12-06: "reuse its door, keys and permissions"), so
+        // giving it up takes none back.
         if ((string) $mine['kind'] === 'apartment') {
             Neighbours::dropApartmentKeys($db, $id);
         }
@@ -800,20 +871,35 @@ final readonly class Quarter
         $this->minn->site->setOption(self::MIGRATED, '1');
     }
 
-    /** Every claimed lot with its owner's name ('' when hidden). @return list<array{street: string, lot: int, owner: int, name: string}> */
+    /**
+     * Every claimed lot with its owner's name ('' when hidden) and when it was claimed (`at`, unix seconds:
+     * the realtime server's treehouse listing tells a lot sold today from one held from before).
+     *
+     * @return list<array{street: string, lot: int, owner: int, name: string, at: int}>
+     */
     private function table(): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT street, lot, user_id, show_name FROM ' . $db->table(self::TABLE) . ' ORDER BY street, lot LIMIT ' . self::ROWS_MAX);
+        $rows = $db->rows('SELECT street, lot, user_id, show_name, claimed_at FROM ' . $db->table(self::TABLE) . ' ORDER BY street, lot LIMIT ' . self::ROWS_MAX);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         $out = [];
         foreach ($rows as $r) {
             $id = (int) $r['user_id'];
             // Austin 2026-12-01: the realtime server tells everyone on the block, so a hidden name stays out.
             $shown = (int) ($r['show_name'] ?? 1) !== 0;
-            $out[] = ['street' => (string) $r['street'], 'lot' => (int) $r['lot'], 'owner' => $id, 'name' => $shown ? ($names[$id] ?? '') : ''];
+            $out[] = ['street' => (string) $r['street'], 'lot' => (int) $r['lot'], 'owner' => $id, 'name' => $shown ? ($names[$id] ?? '') : '', 'at' => self::unixAt((string) ($r['claimed_at'] ?? ''))];
         }
         return $out;
+    }
+
+    /** A stored claimed_at (UTC, as claim() writes it with gmdate) as unix seconds; 0 when it is not one. */
+    public static function unixAt(string $stored): int
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $stored) !== 1) {
+            return 0;
+        }
+        $at = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $stored, new \DateTimeZone('UTC'));
+        return $at === false ? 0 : max(0, $at->getTimestamp());
     }
 
     /** @return list<int> */
