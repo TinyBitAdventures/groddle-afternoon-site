@@ -31,7 +31,9 @@ use Minn\RestError;
  *                                pictures: up to ReportPicture::MAX_PER_MESSAGE base64 JPEGs (the first is the report's
  *                                own picture, the rest its first message's); "picture" alone is one (older games);
  *                                any refused, none is kept: a groddle_report_picture* code
- *   POST tickets/{id}/messages   {"message","pictures"?,"picture"?}  {"ticket","messages"}    a reply; opens a closed ticket again;
+ *   POST tickets/{id}/messages   {"message","context"?,"pictures"?,"picture"?}  {"ticket","messages"}    a reply; opens a closed ticket again;
+ *                                context: what the game knew as the player wrote it (a new report's keys, BugReports::context),
+ *                                kept with the message for the administrators (TicketStore, #1000 follow-up);
  *                                pictures (G791, several since 2026-11-15): as a new report's, all the reply's; refused
  *                                with a groddle_report_picture* code, so the game sends the words again without them
  *   POST tickets/{id}/close      {"ticket","messages"}               withdrawn: closed_by player (the console's Row closedBy)
@@ -166,7 +168,9 @@ final readonly class Tickets
         $me = $this->me();
         $row = $this->mine($me, (int) $id);
         $body = $request->json();
-        $this->replyFor($me, (int) $row['id'], $body['message'] ?? null, static fn (): array => ReportPicture::fromBody($body));
+        // #1000 follow-up: the device and graphics line as the player wrote this reply, kept with it.
+        $context = is_array($body['context'] ?? null) ? BugReports::context($body['context']) : [];
+        $this->replyFor($me, (int) $row['id'], $body['message'] ?? null, static fn (): array => ReportPicture::fromBody($body), null, $context);
         return $this->thread((int) $row['id'], $me->id);
     }
 
@@ -178,8 +182,9 @@ final readonly class Tickets
      *
      * @param \Closure(): list<array{bytes: string, width: int, height: int}> $pictures
      * @param (\Closure(): list<array{name: string, text: string, bytes: int}>)|null $files
+     * @param array<string, mixed> $context BugReports::context sent with it ([]: none)
      */
-    public function replyFor(UserRecord $me, int $id, mixed $raw, \Closure $pictures, ?\Closure $files = null): int
+    public function replyFor(UserRecord $me, int $id, mixed $raw, \Closure $pictures, ?\Closure $files = null, array $context = []): int
     {
         $row = $this->mine($me, $id);
         $message = BugReports::message($raw, TicketStore::MAX_MESSAGE, 'groddle_ticket_long');
@@ -194,7 +199,7 @@ final readonly class Tickets
         // G791: pictures with the reply, checked after the reply's limits, with a limit of their own.
         $list = $this->picturesWithin($store, $me->id, $pictures(), $now, 0);
         $texts = $this->filesWithin($store, $me->id, $files === null ? [] : $files(), $now);
-        $store->add((int) $row['id'], $me->id, TicketStore::PLAYER, $message, $now, $list, $texts);
+        $store->add((int) $row['id'], $me->id, TicketStore::PLAYER, $message, $now, $list, $texts, $context);
         return (int) $row['id'];
     }
 

@@ -64,6 +64,13 @@ use Minn\Db;
  * /report-files/<ticket>/<message>/<position + 1> (TicketFiles), to the same two
  * people as the pictures. Both sides' threads list them as a message's "files".
  *
+ * Each message's own context (#1000 follow-up, 2026-12-06): what the game knew when the player
+ * wrote it (BugReports::context: the device and graphics line, the build, the street), kept per message
+ * in MESSAGES.context, so a reply sent after a graphics card reset or from another device says so.
+ * A new report's first message keeps the report's (also in TABLE.context, as before); a reply keeps the
+ * one the game sent with it (NULL when none came: an administrator's, an older game's). Messages from
+ * before schema 0.5.88 have NULL: the first one reads the report's, the others none (messagesOut).
+ *
  * Bodies are plain text (BugReports::clean: no control characters, newlines
  * kept, at most MAX_MESSAGE characters). They are stored as text and set as
  * text by every reader (the game, the console), and escaped in the email.
@@ -205,7 +212,7 @@ final readonly class TicketStore
             if ($id <= 0) {
                 return 0;
             }
-            $this->db->execute('INSERT INTO ' . $this->db->table(self::MESSAGES) . ' (ticket_id, author_user_id, author_role, body, created_at) VALUES (?, ?, ?, ?, ?)', [$id, $player, self::PLAYER, $message, $at]);
+            $this->db->execute('INSERT INTO ' . $this->db->table(self::MESSAGES) . ' (ticket_id, author_user_id, author_role, body, created_at, context) VALUES (?, ?, ?, ?, ?, ?)', [$id, $player, self::PLAYER, $message, $at, self::messageContextJson($context)]);
             $first = $this->db->insertId();
             if ($first > 0) {
                 $this->writePictures($id, $first, $player, $more, $at);
@@ -225,12 +232,13 @@ final readonly class TicketStore
      *
      * @param list<array{bytes: string, width: int, height: int}> $pictures ReportPicture::fromBody
      * @param list<array{name: string, text: string, bytes: int}> $files ReportFile::accept (a player's, from the website)
+     * @param array<string, mixed> $context BugReports::context the game sent with it ([]: none, kept as NULL)
      */
-    public function add(int $ticket, int $author, string $role, string $body, int $now, array $pictures = [], array $files = []): int
+    public function add(int $ticket, int $author, string $role, string $body, int $now, array $pictures = [], array $files = [], array $context = []): int
     {
-        return Ledger::atomically($this->db, function () use ($ticket, $author, $role, $body, $now, $pictures, $files): int {
+        return Ledger::atomically($this->db, function () use ($ticket, $author, $role, $body, $now, $pictures, $files, $context): int {
             $at = self::stamp($now);
-            $this->db->execute('INSERT INTO ' . $this->db->table(self::MESSAGES) . ' (ticket_id, author_user_id, author_role, body, created_at) VALUES (?, ?, ?, ?, ?)', [$ticket, $author, $role, $body, $at]);
+            $this->db->execute('INSERT INTO ' . $this->db->table(self::MESSAGES) . ' (ticket_id, author_user_id, author_role, body, created_at, context) VALUES (?, ?, ?, ?, ?, ?)', [$ticket, $author, $role, $body, $at, self::messageContextJson($context)]);
             $id = $this->db->insertId();
             if ($id > 0) {
                 $this->writePictures($ticket, $id, $author, $pictures, $at);
@@ -491,7 +499,7 @@ final readonly class TicketStore
     /** A thread's messages, oldest first (the newest THREAD_MAX). @return list<array<string, mixed>> */
     public function messages(int $ticket): array
     {
-        $rows = $this->db->rows('SELECT id, author_user_id, author_role, body, created_at, edited_at FROM ' . $this->db->table(self::MESSAGES) . ' WHERE ticket_id = ? ORDER BY id DESC LIMIT ' . self::THREAD_MAX, [$ticket]);
+        $rows = $this->db->rows('SELECT id, author_user_id, author_role, body, created_at, edited_at, context FROM ' . $this->db->table(self::MESSAGES) . ' WHERE ticket_id = ? ORDER BY id DESC LIMIT ' . self::THREAD_MAX, [$ticket]);
         return array_reverse($rows);
     }
 
@@ -763,7 +771,7 @@ final readonly class TicketStore
      * them at G791's address /report-pictures/<ticket>/<message>, or null. $files: messageFiles().
      * @return list<array<string, mixed>>
      */
-    public static function messagesOut(array $rows, ?array $revisions = null, array $pictures = [], array $files = []): array
+    public static function messagesOut(array $rows, ?array $revisions = null, array $pictures = [], array $files = [], array $report = [], int $firstId = 0): array
     {
         $out = [];
         foreach ($rows as $m) {
@@ -787,6 +795,10 @@ final readonly class TicketStore
                     'at' => SaveShape::time((string) $r['written_at']),
                     'replaced' => SaveShape::time((string) $r['replaced_at']),
                 ], $revisions[(int) $m['id']] ?? []);
+                // What the game knew when this message was written (an object), or null: none came with it.
+                // A message from before schema 0.5.88 has none of its own; the report's first reads the report's ($report).
+                $own = self::messageContextOf($m);
+                $row['context'] = $own !== null ? (object) $own : ((int) $m['id'] === $firstId && $report !== [] ? (object) $report : null);
             }
             $out[] = $row;
         }
@@ -808,6 +820,20 @@ final readonly class TicketStore
     {
         $ctx = json_decode((string) ($row['context'] ?? ''), true);
         return is_array($ctx) ? $ctx : [];
+    }
+
+    /** A message row's own context, decoded, or null (none kept: an administrator's, an older game's, before 0.5.88). @return array<string, mixed>|null */
+    public static function messageContextOf(array $row): ?array
+    {
+        $raw = $row['context'] ?? null;
+        $ctx = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        return is_array($ctx) && $ctx !== [] ? $ctx : null;
+    }
+
+    /** A message's context column: the JSON, or NULL when none came. */
+    public static function messageContextJson(array $context): ?string
+    {
+        return $context === [] ? null : self::contextJson($context);
     }
 
     public static function contextJson(array $context): string

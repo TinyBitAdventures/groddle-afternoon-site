@@ -259,7 +259,9 @@ final readonly class SupportPages
             // Theirs first: another player's report is missing before anything is read.
             $this->mine($me, (int) $id);
             [$pictures, $files] = $this->uploads($request);
-            $ticket = (new Tickets($this->minn))->replyFor($me, (int) $id, $form['message'] ?? null, $pictures, $files);
+            // Sent from the website, with its browser, as a new report there is (the console shows it under the message).
+            $context = ['from' => 'website'] + BugReports::context(['page' => self::BASE . $id . '/', 'agent' => (string) ($request->header('user-agent') ?? '')]);
+            $ticket = (new Tickets($this->minn))->replyFor($me, (int) $id, $form['message'] ?? null, $pictures, $files, $context);
             return Response::redirect(self::BASE . $ticket . '/?said=replied#latest', 303);
         } catch (RestError $e) {
             if ($e->status === 404) {
