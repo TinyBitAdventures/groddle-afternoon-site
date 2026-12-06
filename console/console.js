@@ -585,6 +585,26 @@ export function reportMenuFor(t, { open = false } = {}) {
   return items.map((i) => ({ enabled: true, reason: '', ...i }));
 }
 
+/**
+ * PURE: Previous (by -1) or Next (by 1) from the open report in the list as shown (ids in order, the filter and
+ * search applied): { id } to open, { load: true } when Next is past the last row and an older page waits (Show
+ * older's), null when there is nowhere to go or the open report is not in the list.
+ */
+export function reportStep(ids, open, by, more = false) {
+  const at = ids.indexOf(open);
+  if (at < 0) return null;
+  const to = at + by;
+  if (to < 0) return null;
+  if (to >= ids.length) return more && by > 0 ? { load: true } : null;
+  return { id: ids[to] };
+}
+
+/** PURE: where the open report is in the list ("3 of 20", of every report the filter and search match), '' when not in it. */
+export function reportPosition(ids, open, total = null) {
+  const at = ids.indexOf(open);
+  return at < 0 ? '' : `${at + 1} of ${Number.isFinite(total) ? total : ids.length}`;
+}
+
 /** A report's link in the console (/console/reports/<id>/). */
 export function reportLink(id, origin = '') {
   return `${origin}${consolePath({ tab: 'reports', id: Number(id) || 0 })}`;
@@ -1741,15 +1761,24 @@ function boot() {
     if (id === 'boards') { loadBoards(); loadSnaps(); }
     if (id === 'chat' && !chat.loaded) loadChat();
     // Every tab has its address (the Moderation, Server, Analytics and Ledger modules load from their panel showing).
-    go(id === 'reports' ? { tab: id, id: tickets.open || 0, q: tickets.q } : { tab: id });
+    go(id === 'reports' ? { tab: id, id: tickets.view === 'report' ? tickets.open : 0, q: tickets.q } : { tab: id });
+    keepTabInView(tabs.find((t) => t.dataset.consoleTab === id));
+  }
+  /** On a phone the tabs are one row that scrolls sideways: the chosen one is scrolled into it (never the page). */
+  function keepTabInView(t) {
+    if (!t || tablist.scrollWidth <= tablist.clientWidth) return;
+    const box = tablist.getBoundingClientRect();
+    const r = t.getBoundingClientRect();
+    if (r.left < box.left) tablist.scrollLeft -= box.left - r.left + 12;
+    else if (r.right > box.right) tablist.scrollLeft += r.right - box.right + 12;
   }
   /** The address for a route: a new history entry, or the same one changed (a search as it is typed). */
   let routing = false;
-  function go(route, { push = true } = {}) {
+  function go(route, { push = true, state = null } = {}) {
     if (routing) return;
     const url = consolePath(route);
     if (url === location.pathname + location.search && !location.hash) return;
-    history[push ? 'pushState' : 'replaceState'](null, '', url);
+    history[push ? 'pushState' : 'replaceState'](state, '', url);
   }
   tablist.addEventListener('click', (e) => { const t = e.target.closest('[role="tab"]'); if (t) showTab(t.dataset.consoleTab); });
   tablist.addEventListener('keydown', (e) => {
@@ -1815,7 +1844,9 @@ function boot() {
   // == Reports ==
   // total: every ticket for the filter (the header's number); more: an older page waits (Show older).
   // q: the search (admin/tickets q, Austin 2026-11-24), '' for none; it stays in the hash (#reports?q=...).
-  const tickets = { list: [], counts: {}, status: 'all', q: '', open: 0, thread: null, total: null, more: false };
+  // view: 'list' or 'report' (the address names a report); where the list and the report stack (a phone, a
+  // narrow window) they are two views, one at a time (Austin 2026-12-05: reading reports on a phone).
+  const tickets = { list: [], counts: {}, status: 'all', q: '', open: 0, thread: null, total: null, more: false, view: 'list' };
   function chip(status) {
     return el('span', { class: `console-chip console-chip-${status}`, text: TICKET_STATUS[status] || status });
   }
@@ -1828,20 +1859,25 @@ function boot() {
   }
   function renderTickets() {
     const list = $('[data-console-tickets]');
+    // A refresh (the poll, Back to the list) keeps the keyboard on the row it was on.
+    const focused = list.contains(document.activeElement) ? document.activeElement.closest('[data-ticket]')?.dataset.ticket : '';
     list.replaceChildren(...tickets.list.map((t) => {
       const btn = el('button', { type: 'button', class: 'console-ticket', 'data-ticket': t.id, 'aria-current': t.id === tickets.open ? 'true' : null, onclick: () => openTicket(t.id),
         oncontextmenu: (e) => { e.preventDefault(); openReportMenu(t, btn, { x: e.clientX, y: e.clientY }); },
         onkeydown: (e) => { if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') { e.preventDefault(); openReportMenu(t, btn, null); } } },
         el('span', { class: 'console-ticket-top' },
           t.unread ? el('span', { class: 'console-dot', title: 'Unread', 'aria-label': 'Unread' }) : null,
-          el('b', {}, ...marked(t.subject || '(no words)')),
+          el('b', {}, ...marked(t.subject || '(no words)'))),
+        // The chips start the line under the title, so the title has the row's width (up to two lines).
+        el('span', { class: 'console-sub console-ticket-meta' },
+          chip(t.status),
           t.playerReport ? el('span', { class: 'console-chip console-chip-player', text: 'Player report' }) : null,
-          chip(t.status)),
-        el('span', { class: 'console-sub' }, `#${t.id} · `, ...marked(t.player.name), t.player.admin ? el('span', { class: 'console-tag', text: 'Admin' }) : null, ` · ${t.lastAuthor === 'admin' ? 'you replied' : 'they wrote'} ${when(t.lastMessageAt)}`),
+          `#${t.id} · `, ...marked(t.player.name), t.player.admin ? el('span', { class: 'console-tag', text: 'Admin' }) : null, ` · ${t.lastAuthor === 'admin' ? 'you replied' : 'they wrote'} ${when(t.lastMessageAt)}`),
         matchLine(t, tickets.q) ? el('span', { class: 'console-sub console-ticket-match' }, ...marked(matchLine(t, tickets.q))) : null);
       const more = el('button', { type: 'button', class: 'console-menu-btn console-ticket-menu', 'aria-haspopup': 'menu', 'aria-label': `Actions for report #${t.id}`, onclick: (e) => openReportMenu(t, e.currentTarget, null) }, '⋯');
       return el('li', { 'data-unread': t.unread ? '1' : null }, btn, more);
     }));
+    if (focused) list.querySelector(`[data-ticket="${focused}"]`)?.focus({ preventScroll: true });
     $('[data-console-tickets-empty]').hidden = tickets.list.length > 0;
     $('[data-console-tickets-empty]').textContent = tickets.q ? 'No report matches that search.' : 'No reports here.';
     const found = $('[data-console-ticket-search-status]');
@@ -1853,6 +1889,7 @@ function boot() {
     for (const k of ['open', 'working', 'answered', 'closed']) $(`[data-console-status-count="${k}"]`).textContent = c[k] ? String(c[k]) : '';
     $('[data-console-reports-unread]').textContent = c.unread ? String(c.unread) : '';
     $('[data-console-tab="reports"]').setAttribute('aria-label', c.unread ? `Reports, ${c.unread} unread` : 'Reports');
+    renderSteps();
   }
   // older (Show older): the next page, offset = the rows loaded, added to the end. A refresh (the poll,
   // an action, the tab) asks again from the top for as many rows as are shown, so older pages stay put.
@@ -1929,11 +1966,15 @@ function boot() {
     } catch (err) { failed(err); } finally { e.currentTarget.disabled = false; }
   });
   function renderThread(r, focus = false) {
+    // Another report: What the game knew starts folded again.
+    if (r.ticket.id !== tickets.thread?.ticket?.id) $('[data-console-context]').open = false;
     tickets.thread = r;
     tickets.open = r.ticket.id;
     const t = r.ticket;
     $('[data-console-thread-empty]').hidden = true;
     $('[data-console-thread-body]').hidden = false;
+    threadBar.hidden = false;
+    delete threadBar.dataset.loading;
     $('[data-console-thread-subject]').textContent = t.subject || '(no words)';
     $('[data-console-thread-meta]').textContent = `#${t.id} from ${t.player.name}, ${when(t.createdAt)}`;
     const st = $('[data-console-thread-status]');
@@ -2151,11 +2192,88 @@ function boot() {
     const open = e.target.closest('[data-console-react-open]');
     if (open) return void (pickerFor === box && !reactPicker?.hidden ? closePicker() : openPicker(box, open));
   });
-  async function openTicket(id, focus = true) {
-    go({ tab: 'reports', id });
-    try { renderThread(await api.call(`admin/tickets/${id}`), focus); } catch (err) { return failed(err); }
+  async function openTicket(id, focus = true, { push = true } = {}) {
+    // From the list's view, the entry says so: Back (the bar's or the browser's) goes back to it.
+    go({ tab: 'reports', id }, { push, state: push ? (tickets.view === 'list' ? { list: true } : null) : history.state });
+    if (id !== tickets.open && stacked()) {
+      // One view at a time: the old report never shows while this one loads.
+      $('[data-console-thread-body]').hidden = true;
+      const empty = $('[data-console-thread-empty]');
+      empty.hidden = false;
+      empty.textContent = `Opening report #${id}…`;
+      threadBar.hidden = false;
+      threadBar.dataset.loading = '';
+    }
+    const turned = tickets.view !== 'report';
+    showView('report');
+    try {
+      renderThread(await api.call(`admin/tickets/${id}`), focus);
+      // The report came in after the view turned: its top again, now that it has its height.
+      if (turned && stacked()) threadToTop(true);
+    } catch (err) {
+      if (!$('[data-console-thread-empty]').hidden) $('[data-console-thread-empty]').textContent = err?.message || COPY.failed;
+      return failed(err);
+    }
     loadCredit(id);
   }
+
+  // == The list and the report as two views (Austin 2026-12-05: "Reading the reports on my phone is cumbersome") ==
+  // Where they stack (900 px and under, console.css) the list and the open report take turns: a row opens its
+  // report at the top, and Back (the bar's, or the browser's) shows the list again where it was, with its filter
+  // and search. Wider, both stay side by side and only the address changes. Previous and Next step through the
+  // list as filtered and searched, Show older's pages included, replacing the address so Back is still the list.
+  const reportsPanel = $('[data-console-tabpanel="reports"]');
+  const threadBar = $('[data-console-thread-bar]');
+  const threadBox = $('[data-console-thread]');
+  const stackedQuery = globalThis.matchMedia?.('(max-width: 900px)');
+  const stacked = () => Boolean(stackedQuery?.matches);
+  const listAt = { page: 0, pane: 0 };
+  const consoleBody = () => root.querySelector('.console-body');
+  function showView(view) {
+    if (tickets.view === view) return;
+    if (view === 'report') Object.assign(listAt, { page: scrollY, pane: consoleBody()?.scrollTop || 0 });
+    tickets.view = view;
+    reportsPanel.dataset.consoleView = view;
+    if (!stacked()) return;
+    if (view === 'report') return threadToTop(true);
+    scrollTo(0, listAt.page);
+    if (consoleBody()) consoleBody().scrollTop = listAt.pane;
+    // The keyboard goes back to the report's row (the scroll stays where the list was).
+    $(`[data-console-tickets] [data-ticket="${tickets.open}"]`)?.focus({ preventScroll: true });
+  }
+  /** The report's top in view: always where the views take turns, else only when it has scrolled away above. */
+  function threadToTop(always = false) {
+    const top = threadBox.getBoundingClientRect().top;
+    const limit = Math.max(0, consoleBody()?.getBoundingClientRect().top || 0);
+    if (always || top < limit - 1) threadBox.scrollIntoView({ block: 'start' });
+  }
+  function backToList() {
+    if (history.state?.list) return void history.back();
+    go({ tab: 'reports', q: tickets.q }, { push: false });
+    showView('list');
+  }
+  /** Where the open report is in the list: Previous, Next and "3 of 20". */
+  const listIds = () => tickets.list.map((x) => x.id);
+  function renderSteps() {
+    $('[data-console-thread-prev]').disabled = !reportStep(listIds(), tickets.open, -1, tickets.more);
+    $('[data-console-thread-next]').disabled = !reportStep(listIds(), tickets.open, 1, tickets.more);
+    $('[data-console-thread-pos]').textContent = reportPosition(listIds(), tickets.open, tickets.total);
+  }
+  let stepping = false;
+  async function step(by) {
+    if (stepping) return;
+    stepping = true;
+    try {
+      let to = reportStep(listIds(), tickets.open, by, tickets.more);
+      if (to?.load) { await loadTickets(true); to = reportStep(listIds(), tickets.open, by); }
+      if (!to?.id) return;
+      await openTicket(to.id, false, { push: false });
+      threadToTop(stacked());
+    } finally { stepping = false; renderSteps(); }
+  }
+  $('[data-console-thread-back]').addEventListener('click', backToList);
+  $('[data-console-thread-prev]').addEventListener('click', () => step(-1));
+  $('[data-console-thread-next]').addEventListener('click', () => step(1));
 
   // == A report's menu (Austin 2026-11-24): the list's rows and the open report, through showMenu ==
   function openReportMenu(t, opener, at) {
@@ -2372,7 +2490,7 @@ function boot() {
     routing = true;
     try {
       if (route.tab === 'reports' && route.id) { showTab('reports'); openTicket(route.id, false); }
-      else if (route.tab === 'reports') { setSearch(route.q, { hash: false, fill: true, load: false }); showTab('reports'); }
+      else if (route.tab === 'reports') { setSearch(route.q, { hash: false, fill: true, load: false }); showTab('reports'); showView('list'); }
       else if (route.tab === 'chat' && route.id) openChat({ id: route.id });
       else showTab(route.tab);
     } finally { routing = false; }

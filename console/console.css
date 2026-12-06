@@ -189,6 +189,7 @@ a.console-hint { color: var(--fg); }
 /* Reports: the list on the left, the thread on the right. */
 .console-reports { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; align-items: start; }
 .console-reports[hidden] { display: none; }
+.console-reports > .console-panel + .console-panel { margin-top: 0; }
 @media (max-width: 900px) { .console-reports { grid-template-columns: minmax(0, 1fr); } }
 .console-filter { display: flex; gap: 4px; flex-wrap: wrap; }
 .console .console-filter button { padding: 3px 10px; font-size: 12px; }
@@ -197,7 +198,7 @@ a.console-hint { color: var(--fg); }
 .console-ticketlist { max-height: 640px; overflow: auto; }
 .console-ticketlist li { display: flex; align-items: flex-start; gap: 2px; border-bottom: 1px solid var(--row-line); }
 .console-ticketlist li .console-ticket { flex: 1 1 auto; min-width: 0; }
-.console .console-ticket-menu { flex: none; margin-top: 6px; }
+.console .console-ticket-menu { flex: none; margin-top: 8px; }
 .console-ticket-match { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
 .console-ticketlist mark { background: var(--cx-soft, var(--track)); color: inherit; border-radius: 3px; box-shadow: inset 0 -2px 0 var(--accent); }
 .console-ticket-search { margin: 0 0 4px; }
@@ -206,8 +207,12 @@ a.console-hint { color: var(--fg); }
 .console .console-ticket { border-radius: 10px; }
 .console .console-ticket:hover { background: var(--cx-soft); }
 .console .console-ticket[aria-current="true"] { background: var(--cx-soft); box-shadow: inset 3px 0 0 var(--accent); }
-.console-ticket-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.console-ticket-top b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title has the row's width, up to two lines (Austin 2026-12-05: cut to a few words on a phone); the status
+   and Player report chips start the line under it. */
+.console-ticket-top { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.console-ticket-top b { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.console-ticket-top .console-dot { margin-top: 0.42em; }
+.console-ticket-meta .console-chip { display: inline-block; margin-right: 6px; vertical-align: 1px; }
 .console-ticketlist li:not([data-unread]) .console-ticket-top b { font-weight: 600; }
 .console-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #2d6a8f; }
 /* Status chips keep one fill and text in both themes, each at least 4.5:1. */
@@ -217,10 +222,31 @@ a.console-hint { color: var(--fg); }
 .console-chip-working { background: #8a5a00; color: #fff; }
 .console-chip:empty { display: none; }
 .console-thread-head { align-items: flex-start; }
-.console-thread-head h2 { overflow-wrap: anywhere; }
+.console-thread-head h2 { overflow-wrap: anywhere; scroll-margin-top: 72px; }
 .console-thread-head h2:focus { outline: none; }
 .console-thread-head .console-sub { margin: 2px 0 0; }
-.console-thread-acts { display: flex; align-items: center; gap: 6px; }
+.console-thread-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.console-thread-acts:not(:has(> :not([hidden]))) { display: none; }
+/* The open report's bar (Austin 2026-12-05): Back to the list where the two take turns, Previous and Next in the
+   list as filtered, where it is in it, its status and its menu. It stays at the top while the report scrolls
+   (overflow: clip, unlike hidden, leaves the pane as the scroller it sticks to); the head under it is the card's. */
+.console-thread { overflow: hidden; overflow: clip; }
+.console-thread-bar { position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 6px; margin: 0 -14px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--cx-parchment); }
+.console-thread-bar[hidden] { display: none; }
+.console-thread-bar ~ [data-console-thread-body] .console-thread-head { margin-top: 0; background: transparent; border-bottom: 0; padding-top: 12px; padding-bottom: 6px; }
+.console-thread-bar[data-loading] :is(.console-thread-pos, .console-thread-tools) { visibility: hidden; }
+.console .console-thread-back { display: none; }
+.console-thread-step { display: inline-flex; gap: 4px; }
+.console .console-step { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+.console .console-step::before, .console .console-thread-back::before {
+  content: ''; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: var(--step-icon) center / contain no-repeat; mask: var(--step-icon) center / contain no-repeat;
+  --step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 15 6-6 6 6'/%3E%3C/svg%3E");
+}
+.console .console-step-next::before { --step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+.console .console-thread-back::before { --step-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 6-6 6 6 6'/%3E%3C/svg%3E"); }
+.console-thread-pos { white-space: nowrap; }
+.console-thread-tools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .console-context { margin: 0 0 10px; padding: 6px 12px; border: 1px solid var(--row-line); border-radius: 12px; background: var(--surface); }
 .console-context summary { cursor: pointer; font-weight: 700; color: var(--lead); }
 .console-context dl { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 2px 10px; margin: 8px 0 2px; font-size: 12px; }
@@ -287,7 +313,7 @@ a.console-hint { color: var(--fg); }
 .console-broadcast .console-reply-foot [data-console-broadcast-len] { margin-left: auto; }
 .console-quote { margin: 0 0 8px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--track); white-space: pre-wrap; overflow-wrap: anywhere; }
 .console-reply label { font-weight: 700; }
-.console-reply textarea { font: inherit; font-weight: 600; color: var(--fg); background: var(--bg); border: 1px solid var(--cx-strong); border-radius: 14px; padding: 8px 14px; resize: vertical; min-height: 5em; }
+.console-reply textarea { font: inherit; font-weight: 600; color: var(--fg); background: var(--bg); border: 1px solid var(--cx-strong); border-radius: 14px; padding: 8px 14px; resize: vertical; min-height: 5em; scroll-margin: 72px 0 64px; }
 .console-reply textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .console-reply-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .console-reply-foot .console-check { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 400; cursor: pointer; }
@@ -392,6 +418,30 @@ a.console-hint { color: var(--fg); }
 .console-unscoredlist { max-height: 420px; overflow: auto; }
 .console-unscoredlist li { border-bottom: 1px solid var(--row-line); }
 
+/* Where the list and the report stack (900 px and under), they are two views (console.js showView): the list, or the
+   open report at the top with Back in its bar. The report reads at full width: the messages and the picture in the
+   page's own scroll, not boxes of their own. */
+@media (max-width: 900px) {
+  .console-reports[data-console-view="list"] > .console-thread { display: none; }
+  .console-reports[data-console-view="report"] > .console-tickets { display: none; }
+  .console .console-thread-back { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; padding: 0 12px 0 6px; }
+  .console-ticketlist { max-height: none; overflow: visible; }
+  .console-messages { max-height: none; overflow: visible; }
+  .console-picture { justify-items: stretch; }
+  .console-picture img { width: 100%; max-height: none; }
+}
+
+/* Touch screens: no hints about right-clicks and keys, and every button a thumb can hit (44 px). */
+@media (pointer: coarse) {
+  .console-tickets > .console-hint, .console-online .console-panel-head > .console-hint { display: none; }
+  .console .console-ticket { min-height: 44px; }
+  .console .console-ticket-menu, .console .console-step, .console-thread-bar .console-menu-btn { width: 44px; height: 44px; padding: 0; }
+  .console .console-ticket-menu { margin-top: 2px; }
+  .console .console-thread-back { min-height: 44px; }
+  .console .console-thread-acts .console-small { min-height: 40px; padding: 4px 16px; font-size: 14px; }
+  .console-menu button { min-height: 44px; align-items: center; }
+}
+
 /* Between a phone and a wide window the header keeps one row: the mark alone over the rail (as /chat/). The
    rail narrows with it. */
 @media (max-width: 960px) {
@@ -412,9 +462,34 @@ a.console-hint { color: var(--fg); }
   .console .console-tabs [role="tab"][aria-selected="true"] { box-shadow: inset 0 -3px 0 var(--accent); }
   .console-rail-foot { display: none; }
   .console-pane { display: block; }
-  .console-head { padding: 8px 12px; flex-wrap: wrap; }
+  .console-head { padding: 6px 12px; gap: 8px; }
+  .console-head-mark, .console .console-head .kicker { display: none; }
+  .console h1 { font-size: 15px; }
+  .console-server { padding: 3px 10px 3px 24px; font-size: 12px; }
+  .console-server::before { left: 9px; }
+  .console-tabs [role="tab"]::before { width: 24px; height: 24px; background-size: 14px, auto; }
   .console-body { overflow: visible; padding: 12px 10px 32px; }
+  /* What an action says floats over the bottom of the screen, wherever the page is scrolled. */
+  .console-note { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 40; margin: 0; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
+  /* iOS zooms into a field under 16 px. */
+  .console :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea), .console-dialog :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { font-size: 16px; }
+  /* Reports edge to edge; the list's head (the filter in one row that scrolls sideways) and the report's bar stay at the top. */
+  .console-body:has(> .console-reports:not([hidden])) { padding-top: 0; }
+  .console-reports > .console-panel { margin: 0 -10px; border-radius: 0; border-left: 0; border-right: 0; overflow: visible; }
+  .console-tickets > .console-panel-head { position: sticky; top: 0; z-index: 6; flex-wrap: nowrap; align-items: center; }
+  .console-tickets > .console-panel-head h2 { flex: none; }
+  .console-filter { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; margin-right: -14px; padding: 2px 14px 2px 2px; overflow-x: auto; scrollbar-width: none; }
+  .console-filter::-webkit-scrollbar { display: none; }
+  .console .console-filter button { flex: none; min-height: 36px; padding: 3px 12px; font-size: 13px; white-space: nowrap; }
+  .console-ticketlist li { align-items: flex-start; }
+  .console .console-ticket { padding: 10px 6px; }
+  /* The Minn bar's mark (fixed at the top left for an editor) stays clear of the header's logo, the tabs and the
+     bars that stay at the top: they leave its corner empty. */
+  body.console-page:has(#minn-cornerbar) .site-nav-app .wordmark { padding-left: 66px; }
+  body.console-page:has(#minn-cornerbar) .console-tabs { padding-left: 64px; }
+  body.console-page:has(#minn-cornerbar) :is(.console-tickets > .console-panel-head, .console-thread-bar) { box-sizing: border-box; min-height: 62px; padding-left: 66px; }
 }
+@media (max-width: 440px) { .console-thread-pos { display: none; } }
 
 
 /* The Players tab's Night sky panel (console/sky.js, src/AdminSky.php): its four buttons wrap on a narrow screen. */

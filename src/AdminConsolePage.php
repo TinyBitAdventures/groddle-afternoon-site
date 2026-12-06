@@ -71,6 +71,12 @@ use Minn\Http\Route;
  * and #hash routes are as before, so a new tab is a button in the tablist and
  * a panel in the pane.
  *
+ * Reports on a phone (Austin 2026-12-05: "Reading the reports on my phone is cumbersome"): where the list and
+ * the open report stack (900 px and under), they are two views, data-console-view on the tab's panel: a row
+ * opens its report at the top, at its own address, and Back (the report's bar, or the browser's) shows the list
+ * again where it was. The bar (data-console-thread-bar) stays at the top of the report at every width:
+ * Previous and Next in the list as filtered, its place in it, its status and its menu.
+ *
  * GET /console/me answers {"admin": true|false} for the reader, never cached:
  * site/theme.js (the game's) asks it, only in a browser that has been an
  * administrator's, before it puts the Console link in the header of a built
@@ -84,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-20';
+    public const ASSET_KEY = 'skin-21';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -328,7 +334,7 @@ HTML
     </section>
    </div>
   </div>
-  <div class="console-reports" id="console-reports" role="tabpanel" aria-labelledby="console-tab-reports" data-console-tabpanel="reports" hidden>
+  <div class="console-reports" id="console-reports" role="tabpanel" aria-labelledby="console-tab-reports" data-console-tabpanel="reports" data-console-view="list" hidden>
     <section class="console-panel console-tickets" aria-labelledby="console-tickets-title">
       <div class="console-panel-head">
         <h2 id="console-tickets-title">Reports <span class="console-count" data-console-tickets-count></span></h2>
@@ -352,6 +358,18 @@ HTML
       <p class="console-empty" data-console-tickets-empty hidden>No reports here.</p>
     </section>
     <section class="console-panel console-thread" aria-labelledby="console-thread-title" data-console-thread>
+      <div class="console-thread-bar" role="toolbar" aria-label="Report" data-console-thread-bar hidden>
+        <button type="button" class="console-thread-back" data-console-thread-back>Reports</button>
+        <span class="console-thread-step">
+          <button type="button" class="console-step console-step-prev" aria-label="Previous report" title="Previous report" data-console-thread-prev></button>
+          <button type="button" class="console-step console-step-next" aria-label="Next report" title="Next report" data-console-thread-next></button>
+        </span>
+        <span class="console-sub console-thread-pos" data-console-thread-pos></span>
+        <span class="console-thread-tools">
+          <span class="console-chip" data-console-thread-status></span>
+          <button type="button" class="console-menu-btn" aria-haspopup="menu" aria-label="More for this report" data-console-thread-menu>⋯</button>
+        </span>
+      </div>
       <p class="console-empty" data-console-thread-empty>Choose a report to read it.</p>
       <div data-console-thread-body hidden>
         <div class="console-panel-head console-thread-head">
@@ -360,12 +378,10 @@ HTML
             <p class="console-sub" data-console-thread-meta></p>
           </div>
           <div class="console-thread-acts">
-            <span class="console-chip" data-console-thread-status></span>
             <button type="button" class="console-small" data-console-thread-working>Mark working on it</button>
             <button type="button" class="console-small" data-console-thread-unworking hidden>Not working on it</button>
             <button type="button" class="console-small" data-console-thread-close>Close</button>
             <button type="button" class="console-small" data-console-thread-reopen hidden>Reopen</button>
-            <button type="button" class="console-menu-btn" aria-haspopup="menu" aria-label="More for this report" data-console-thread-menu>⋯</button>
           </div>
         </div>
         <details class="console-context" data-console-context>
