@@ -79,7 +79,7 @@ use Minn\RestError;
  *         "held":{"lot":…|null,"apartment":…|null,"treehouse":…|null},"signKinds":["lot","apartment"]}
  *        (`mine` is the caller's home of the block's kind; `held` every kind's, as `mine` is)
  *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
- *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque; a treehouse has none)
+ *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque; a treehouse's owner name, 2026-12-06)
  *
  *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Also should give ability
  *        to list the player's name, name a sign or something."): whether the caller's name shows on
@@ -90,7 +90,9 @@ use Minn\RestError;
  *        the word filter or the rules refuse, as a character's: fields.name) | 409 groddle_quarter_none
  *        (no lot) | 403 groddle_suspended. #854: with "kind":"apartment" the caller's apartment's own
  *        name plaque on its door, showName only ({"kind":"apartment","showName":false}; the answer
- *        carries the kind). Kept in the lot's row (show_name, lot_name, home_house), so giving
+ *        carries the kind). Austin 2026-12-06: with "kind":"treehouse" whether the caller's name shows
+ *        for their treehouse (its block, the Homes page), showName only ({"kind":"treehouse","showName":false}),
+ *        apart from the house's and the apartment's. Kept in the lot's row (show_name, lot_name, home_house), so giving
  *        the lot up clears them. The game's js/quarter-lot-look.js checks the same rules first, and
  *        tells the block with an emote word so the other players there read the block again.
  *        House style (Austin 2026-12-05: "It shouldn't be possible to display one thing for the quarter
@@ -147,8 +149,11 @@ final readonly class Quarter
     public const LOT_NAME = "/^[\\p{L}\\p{N}][\\p{L}\\p{N} '.,!&?-]*$/u";
     public const TEXT_LOT_NAME = 'Lot names are up to 24 letters, numbers, spaces and simple punctuation, starting with a letter or number.'; // ours
     public const TEXT_LOOK = 'Not a lot look.'; // ours
-    /** #854: the kinds of home whose own sign look/look route keeps (the block answer's signKinds; an apartment's name plaque). */
-    public const SIGN_KINDS = [self::KIND_LOT, self::KIND_APARTMENT];
+    /**
+     * #854: the kinds of home whose own sign look/look route keeps (the block answer's signKinds; an apartment's name
+     * plaque). Austin 2026-12-06: the treehouse's owner name too, hidden apart from the house's and the apartment's.
+     */
+    public const SIGN_KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE];
     /**
      * Austin 2026-12-01: an owner who hides their name (show_name off) is named by no route to another
      * player, unless that player holds a key to the place or has the owner on their buddy list (they see
@@ -232,7 +237,7 @@ final readonly class Quarter
         // The Quarter lot's sign and house style, or (#854) the apartment's own name plaque (its show_name only).
         $row = $db->row("SELECT street, lot, show_name, lot_name, home_house FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
         if ($row === null) {
-            throw new RestError('groddle_quarter_none', $kind === self::KIND_APARTMENT ? self::TEXT_NO_APARTMENT : self::TEXT_NONE, 409);
+            throw new RestError('groddle_quarter_none', self::text('none', $kind), 409);
         }
         $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house']];
         $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ? WHERE user_id = ? AND kind = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $me, $kind]);
@@ -317,6 +322,17 @@ final readonly class Quarter
     public static function apartmentFor(Db $db, int $owner, int $me): ?array
     {
         return self::placeFor($db, $owner, $me, self::KIND_APARTMENT);
+    }
+
+    /**
+     * Ours (Austin 2026-12-06): the treehouse `owner` holds ({street, lot}), told to `me` by the apartment door's
+     * rule (placeFor): while the owner hides their name for it, null to everyone but the owner.
+     *
+     * @return array{street: string, lot: int}|null
+     */
+    public static function treehouseFor(Db $db, int $owner, int $me): ?array
+    {
+        return self::placeFor($db, $owner, $me, self::KIND_TREEHOUSE);
     }
 
     /**
@@ -593,7 +609,8 @@ final readonly class Quarter
     /**
      * Austin 2026-12-01: whether `me` may read the name of `owner`, who holds a place of `kind` with
      * show_name `showName`: always while it is shown; hidden, only the owner, a holder of that place's key
-     * (a Quarter lot leads to the house, an apartment to the apartment) or one with the owner on their buddy list.
+     * (a Quarter lot leads to the house, an apartment to the apartment, a treehouse to the house: its keys are
+     * the house's) or one with the owner on their buddy list.
      */
     public static function nameShownTo(Db $db, int $owner, int $me, string $kind, bool $showName): bool
     {
@@ -690,9 +707,9 @@ final readonly class Quarter
     }
 
     /**
-     * #854: a look request as the game sends it: lookChange's fields plus "kind" ("lot", the default, or
-     * "apartment"). An apartment's door carries its owner's name only, so for it only showName may
-     * change (a name or a house style is refused). @return array{kind: string, change: array<string, string|int>|null, why: string|null}
+     * #854: a look request as the game sends it: lookChange's fields plus "kind" ("lot", the default,
+     * "apartment" or "treehouse"). An apartment's door and a treehouse carry their owner's name only, so for
+     * them only showName may change (a name or a house style is refused). @return array{kind: string, change: array<string, string|int>|null, why: string|null}
      */
     public static function lookRequest(mixed $body): array
     {
@@ -700,7 +717,7 @@ final readonly class Quarter
         if (!in_array($kind, self::SIGN_KINDS, true)) {
             return ['kind' => self::KIND_LOT, 'change' => null, 'why' => self::TEXT_LOOK];
         }
-        if ($kind === self::KIND_APARTMENT && (array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
+        if ($kind !== self::KIND_LOT && (array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
             return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
         }
         $read = self::lookChange(is_array($body) ? array_diff_key($body, ['kind' => true]) : $body);

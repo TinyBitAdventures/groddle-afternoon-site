@@ -207,7 +207,8 @@ final readonly class Neighbours
         // Austin 2026-12-01: a visit through a Quarter lot's front or an apartment door (`via`) names an
         // owner who hides their name there only to those Quarter::nameShownTo allows.
         $via = (string) ($request->query('via') ?? '');
-        $hide = in_array($via, [Quarter::KIND_LOT, Quarter::KIND_APARTMENT], true)
+        // A treehouse's (2026-12-06) by its own show_name, apart from the house's and the apartment's.
+        $hide = in_array($via, Quarter::SIGN_KINDS, true)
             && !Quarter::nameShownTo($this->minn->db, $owner, $me, $via, Quarter::showsName($this->minn->db, $owner, $via));
         $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner), $hide);
         if (is_string($view)) {
