@@ -11,3 +11,7 @@
 .cst-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; font-weight: 600; margin: 6px 0; }
 .cst-check input { margin-top: 2px; }
 .cst-table { min-width: 44em; }
+.cst-switch { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.cst-switch-row { margin: 0; font-size: 14px; }
+.cst-switch-state { margin: 4px 0 0; }
+.cst-switch-state.cst-on { color: var(--fg); font-weight: 700; }

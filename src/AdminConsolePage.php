@@ -84,7 +84,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-21';
+    public const ASSET_KEY = 'skin-22';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -99,7 +99,7 @@ final readonly class AdminConsolePage
     public const CONTRIBUTE_ASSET_KEY = 'contribute-1';
 
     /** Bumped when console/stripe.js or console/stripe.css changes (the Contribute tab's Stripe panel, AdminStripe). */
-    public const STRIPE_ASSET_KEY = 'stripe-1';
+    public const STRIPE_ASSET_KEY = 'stripe-2';
 
     /** Bumped when console/sky.js changes (the Players tab's Night sky panel, AdminSky). */
     public const SKY_ASSET_KEY = 'sky-3';

@@ -915,7 +915,12 @@ export function contributeLogWords(d = {}) {
     case 'cost_end': return `ended ${d.name || 'a cost'} on ${d.on || '?'} in the Contribute ledger`;
     case 'stripe_keys': return `saved Stripe test keys (${Object.values(d.keys || {}).join(', ') || 'none'})`;
     case 'stripe_remove': return d.only === 'webhook' ? 'removed the Stripe webhook signing secret' : 'removed the Stripe keys';
-    case 'stripe_settings': return `changed the Stripe settings${typeof d.ledgerGifts === 'boolean' ? ` (payments as ledger gifts ${d.ledgerGifts ? 'on' : 'off'})` : ''}`;
+    case 'stripe_settings': {
+      const bits = [];
+      if (typeof d.enabled === 'boolean') bits.push(`support ${d.enabled ? 'on' : 'off'}`);
+      if (typeof d.ledgerGifts === 'boolean') bits.push(`payments as ledger gifts ${d.ledgerGifts ? 'on' : 'off'}`);
+      return `changed the Stripe settings${bits.length ? ` (${bits.join(', ')})` : ''}`;
+    }
     default: return 'changed the Contribute ledger';
   }
 }

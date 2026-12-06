@@ -24,14 +24,19 @@ use Minn\Http\Throttle;
  *   /contribute/support/              the chooser: one time ($5, $10, $25 or other) or monthly ($3, $5, $10 a
  *                                     month or other), "name me on the Contribute page" for a signed-in player,
  *                                     their own supports and Manage support, GitHub Sponsors as another way.
- *                                     Only while Stripe keys are saved (else the site's 404)
+ *                                     Only while the site offers support: keys ready AND the console's switch on
+ *                                     (Supports::offered). Otherwise the site's 404, except for a signed-in
+ *                                     supporter with a monthly support to manage, who sees Your support alone
  *   POST /contribute/support/checkout/  a choice: checked (Supports::choice), a support opened and its Checkout
  *                                     Session made, then 303 to Stripe's page (no card field is ever on ours)
  *   /contribute/support/thanks/?session_id=   back from Checkout: the session read back from Stripe (so the
  *                                     support settles even without webhooks), and thanks
  *   /contribute/support/cancelled/    Checkout closed before paying: nothing was charged
  *   POST /contribute/support/manage/  a signed-in supporter's monthly support: 303 to a Stripe Customer Portal
- *                                     session (change the amount's card, cancel, invoices)
+ *                                     session (change the amount's card, cancel, invoices). Needs the keys, never
+ *                                     the switch: existing supporters can always manage what they have
+ *
+ * Checkout, thanks and cancelled are the site's 404 too while support isn't offered (the webhook still settles).
  *
  * Every POST is checked: a signed-in player's form carries the page's REST nonce (Nonce, as the Community forms);
  * a visitor's must come from this site (its Origin, else its Referer, names this host), since there is no session to
@@ -78,6 +83,7 @@ final readonly class DonatePages
         'slow' => 'That is a lot of tries in a short time. Wait a few minutes and try again.',
         'nothingToManage' => 'There is no monthly support on this account to manage.',
         'unavailable' => 'Stripe isn\'t answering right now. Try again in a little while.',
+        'closed' => 'The site isn\'t taking new support right now. You can still manage the monthly support you have.',
         'thanksTitle' => 'Thank you',
         'thanksPaid' => 'Your gift of %s came through. Stripe emails you a receipt.',
         'thanksActive' => 'Your monthly support of %s is set up. Stripe emails you a receipt each month.',
@@ -106,8 +112,13 @@ final readonly class DonatePages
     #[Route(Method::Get, self::BASE, policy: new Policy(Access::Public))]
     public function chooser(Request $request): Response
     {
-        if (!$this->keys()->ready()) {
-            throw new RouteMiss();
+        if (!$this->offered()) {
+            // Switched off: only a signed-in supporter with a monthly support to manage still sees the page (Your support).
+            $userId = $this->minn->reader->userId;
+            if ($userId <= 0 || !$this->keys()->ready() || $this->supports()->manageable($userId) === null) {
+                throw new RouteMiss();
+            }
+            return $this->chooserPage(self::said((string) ($request->query('said') ?? '')), [], 200, true);
         }
         return $this->chooserPage(self::said((string) ($request->query('said') ?? '')), [], 200);
     }
@@ -115,10 +126,10 @@ final readonly class DonatePages
     #[Route(Method::Post, self::CHECKOUT, policy: new Policy(Access::Public))]
     public function checkout(Request $request): Response
     {
-        $keys = $this->keys();
-        if (!$keys->ready()) {
-            return self::see(self::BASE);
+        if (!$this->offered()) {
+            throw new RouteMiss();
         }
+        $keys = $this->keys();
         $form = $request->json();
         $refusal = $this->formRefusal($request, $form);
         if ($refusal !== null) {
@@ -146,6 +157,9 @@ final readonly class DonatePages
     #[Route(Method::Get, self::THANKS, policy: new Policy(Access::Public))]
     public function thanks(Request $request): Response
     {
+        if (!$this->offered()) {
+            throw new RouteMiss();
+        }
         $session = (string) ($request->query('session_id') ?? '');
         $supports = $this->supports();
         $row = preg_match('/^cs_(?:test|live)_[A-Za-z0-9]{10,240}$/', $session) === 1 ? $supports->bySession($session) : null;
@@ -163,7 +177,10 @@ final readonly class DonatePages
     #[Route(Method::Get, self::CANCELLED, policy: new Policy(Access::Public))]
     public function cancelled(Request $request): Response
     {
-        return $this->doc(self::COPY['cancelledTitle'], self::cancelledBody($this->keys()->ready()), true);
+        if (!$this->offered()) {
+            throw new RouteMiss();
+        }
+        return $this->doc(self::COPY['cancelledTitle'], self::cancelledBody(true), true);
     }
 
     #[Route(Method::Post, self::MANAGE, policy: new Policy(Access::Public))]
@@ -181,12 +198,15 @@ final readonly class DonatePages
         }
         $row = $this->supports()->manageable($userId);
         if ($row === null) {
+            if (!$this->offered()) {
+                throw new RouteMiss();
+            }
             return $this->chooserPage(self::COPY['nothingToManage'], [], 404);
         }
         $made = (new StripeApi($this->minn->http, $keys->secret()))->portal((string) $row['customer_id'], $this->home() . self::BASE);
         $url = $made['ok'] ? (string) ($made['data']['url'] ?? '') : '';
         if (!str_starts_with($url, 'https://billing.stripe.com/')) {
-            return $this->chooserPage(self::COPY['unavailable'], [], 502);
+            return $this->chooserPage(self::COPY['unavailable'], [], 502, !$this->offered());
         }
         return self::see($url);
     }
@@ -200,7 +220,13 @@ final readonly class DonatePages
 
     private function supports(): Supports
     {
-        return new Supports($this->minn->db, $this->minn->site, $this->minn->http);
+        return new Supports($this->minn->db, $this->minn->site, $this->minn->http, Supports::mailer($this->minn));
+    }
+
+    /** Whether the site offers support now: keys ready and the console's switch on. */
+    private function offered(): bool
+    {
+        return Supports::offered($this->minn->site);
     }
 
     private function home(): string
@@ -255,7 +281,7 @@ final readonly class DonatePages
         return str_starts_with($url, 'https://github.com/') ? $url : '';
     }
 
-    private function chooserPage(string $message, array $form, int $status): Response
+    private function chooserPage(string $message, array $form, int $status, bool $closed = false): Response
     {
         $userId = $this->minn->reader->userId;
         $supports = $this->supports();
@@ -269,7 +295,8 @@ final readonly class DonatePages
             'manageable' => $supports->manageable($userId) !== null,
             'portalLogin' => self::portalLogin((string) ($this->minn->site->option(Supports::PORTAL_LOGIN_OPTION) ?? '')),
             'sponsors' => $this->sponsors(),
-            'test' => true,
+            'test' => !$closed,
+            'closed' => $closed,
         ]);
         return $this->doc(self::COPY['title'], $body, false, $status);
     }
@@ -397,11 +424,14 @@ final readonly class DonatePages
                 : '<p>' . Html::esc(self::COPY['noPortal']) . '</p>';
         }
         $sponsors = ($v['sponsors'] ?? '') !== '' ? '<p class="donate-other">' . Html::esc(self::COPY['sponsors']) . ' <a href="' . Html::attr((string) $v['sponsors']) . '" target="_blank" rel="noopener">GitHub Sponsors</a></p>' : '';
+        $choose = ($v['closed'] ?? false)
+            ? '<p class="donate-stripe donate-closed" data-donate-closed>' . Html::esc(self::COPY['closed']) . '</p>'
+            : '<div class="donate-cards">' . self::choiceForm('once', $v) . self::choiceForm('month', $v) . '</div>'
+                . '<p class="donate-stripe">' . Html::esc(self::COPY['stripe']) . '</p>';
         return self::head('Contribute', self::COPY['title'], self::COPY['lead'])
             . "<main class=\"band donate\">\n  <div class=\"wrap\">\n"
             . $test . $note
-            . '<div class="donate-cards">' . self::choiceForm('once', $v) . self::choiceForm('month', $v) . '</div>'
-            . '<p class="donate-stripe">' . Html::esc(self::COPY['stripe']) . '</p>'
+            . $choose
             . '<section class="donate-yours" id="yours" aria-labelledby="donate-yours-h"><h2 id="donate-yours-h">' . Html::esc(self::COPY['yours']) . '</h2>' . $yours . '</section>'
             . $sponsors
             . '<p class="donate-back"><a href="/contribute/">' . Html::esc(self::COPY['back']) . '</a></p>'

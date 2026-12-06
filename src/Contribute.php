@@ -85,8 +85,9 @@ final class Contribute
                 return $pending('shrine');
             }
             self::$used = true;
-            // With Stripe test keys saved, Donate opens the site's own chooser (DonatePages); else GitHub Sponsors as before.
-            $stripe = StripeKeys::fromSite($minn->site)->ready();
+            // With Stripe keys ready and the console's switch on, Donate opens the site's own chooser (DonatePages); else
+            // GitHub Sponsors as before.
+            $stripe = Supports::offered($minn->site);
             $named = $stripe ? self::namedSafely($minn) : [];
             return self::shrine($d, (string) $a['hint'], (string) $a['footer'], $stripe ? DonatePages::BASE : '', $named);
         });

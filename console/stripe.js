@@ -2,6 +2,9 @@
  * The console's Stripe panel, in the Contribute tab under the ledger (Austin 2026-12-05: "On Console I should be able
  * to add Stripe test key pairs"; src/AdminStripe.php over src/StripeKeys.php and src/Supports.php). TEST MODE ONLY:
  *
+ * - The switch (Austin 2026-12-06, off by default): support through the site, the chooser and the Contribute page's
+ *   Donate, shows only with keys ready AND the switch on. Off, the chooser is the site's 404 and Donate goes to
+ *   GitHub Sponsors; the webhook and Manage support keep working for supporters already there.
  * - Keys: the publishable key (pk_test_), the secret key (sk_test_ or rk_test_) and the webhook signing secret
  *   (whsec_), each in a password box; a blank box keeps the saved key. Live keys are refused here and by the site.
  *   Once saved a key never comes back: the panel shows "sk_test_…4242", when it was set, and whether it is sealed
@@ -39,6 +42,13 @@ export function keyProblem(field, value) {
 /** PURE: the Stripe CLI line that forwards test webhooks to this site. */
 export function listenCommand(url) {
   return `stripe listen --forward-to ${url}`;
+}
+
+/** PURE: the switch's state in words: what the site shows now. */
+export function switchWords(enabled, ready) {
+  if (enabled && ready) return 'On: the Contribute page\'s Donate opens the chooser.';
+  if (enabled) return 'On, but waiting for keys: save a publishable and a secret key below.';
+  return 'Off: the chooser is hidden (the site\'s 404) and Donate goes to GitHub Sponsors. The webhook and Manage support keep working for supporters already there.';
 }
 
 /** PURE: a support's status in words. */
@@ -115,6 +125,7 @@ function boot() {
   let busy = false;
 
   const status = el('p', { class: 'console-sub', role: 'status', 'aria-live': 'polite', 'data-cst-status': '' }, 'Asking the site.');
+  const switchBox = el('div', { class: 'cst-switch', 'data-cst-switch': '' });
   const keysBox = el('div', { 'data-cst-keys': '' });
   const hookBox = el('div', { 'data-cst-webhook': '' });
   const settingsBox = el('div', { 'data-cst-settings': '' });
@@ -123,9 +134,9 @@ function boot() {
   panel.append(
     el('section', { class: 'console-panel ctb cst', 'aria-labelledby': 'cst-title', 'data-cst': '' },
       el('div', { class: 'console-panel-head' }, el('h2', { id: 'cst-title' }, 'Stripe'), el('span', { class: 'cst-mode', text: 'Test mode' }), status),
-      el('p', { class: 'console-hint' }, 'One-time and monthly support through Stripe Checkout. While keys are saved, the Contribute page\'s Donate opens ',
+      el('p', { class: 'console-hint' }, 'One-time and monthly support through Stripe Checkout. With keys saved and the switch on, the Contribute page\'s Donate opens ',
         el('a', { href: '/contribute/support/', target: '_blank', rel: 'noopener' }, 'the chooser'), '. Test keys only for now.'),
-      keysBox, hookBox, settingsBox),
+      switchBox, keysBox, hookBox, settingsBox),
     el('section', { class: 'console-panel ctb cst', 'aria-labelledby': 'cst-supports-title' },
       el('div', { class: 'console-panel-head' }, el('h2', { id: 'cst-supports-title' }, 'Recent supports')), supportsBox));
 
@@ -151,6 +162,16 @@ function boot() {
       busy = false;
       panel.classList.remove('hz-loading');
     }
+  }
+
+  function drawSwitch() {
+    const ready = !!state.keys.ready;
+    const on = el('input', { type: 'checkbox', role: 'switch', 'data-cst-enabled': '', checked: !!state.enabled, disabled: !ready && !state.enabled });
+    on.addEventListener('change', () => run('/settings', { method: 'PUT', body: { enabled: on.checked } }));
+    switchBox.replaceChildren(
+      el('label', { class: 'cst-check cst-switch-row' }, on, el('span', {}, el('b', { text: 'Take support on the site' }), ' (the chooser and the Contribute page\'s Donate)')),
+      el('p', { class: `console-hint cst-switch-state${state.enabled && ready ? ' cst-on' : ''}`, 'data-cst-switch-state': '', text: switchWords(!!state.enabled, ready) }),
+      ...(!ready && !state.enabled ? [el('p', { class: 'console-hint', text: 'Save a publishable and a secret key first.' })] : []));
   }
 
   function drawKeys() {
@@ -193,7 +214,7 @@ function boot() {
         if (window.confirm('Remove the webhook signing secret? Payments still settle from the thanks page.')) run('/keys?only=webhook', { method: 'DELETE' });
       } }, 'Remove webhook secret') : null,
       k.publishable || k.secret ? el('button', { type: 'button', class: 'console-small console-danger', 'data-cst-remove': '', onclick: () => {
-        if (window.confirm('Remove every Stripe key? The Contribute page goes back to GitHub Sponsors.')) run('/keys', { method: 'DELETE' });
+        if (window.confirm('Remove every Stripe key? The Contribute page goes back to GitHub Sponsors, and the webhook and Manage support stop.')) run('/keys', { method: 'DELETE' });
       } }, 'Remove all keys') : null);
     keysBox.append(acts);
   }
@@ -238,6 +259,7 @@ function boot() {
 
   function draw() {
     if (!state) return;
+    drawSwitch();
     drawKeys();
     drawWebhook();
     drawSettings();
@@ -247,7 +269,7 @@ function boot() {
   async function load() {
     try {
       state = await api.call('');
-      say(state.keys.ready ? 'Keys saved: Checkout is on.' : 'No keys yet: the Contribute page uses GitHub Sponsors.');
+      say(state.offered ? 'Support is on: Checkout is open.' : state.keys.ready ? 'Keys saved, support switched off: the Contribute page uses GitHub Sponsors.' : 'No keys yet: the Contribute page uses GitHub Sponsors.');
       draw();
     } catch (err) {
       say(err?.status === 401 ? 'Signed out. Reload the page to sign in.' : (err?.message || 'That did not work.'), true);

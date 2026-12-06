@@ -150,6 +150,68 @@ final class PlayerMail
         return [$subjectLine, self::layout($home, 'An administrator replied to "' . $subject . '".', $content), self::headers($home, $from)];
     }
 
+    /**
+     * Thanks for a support that settled (Supports, once per support; Austin 2026-12-06). One time: the amount. Monthly:
+     * the amount a month, that Stripe charges and sends the receipts, and how to manage it ($manage: the support
+     * page's Your support for a supporter who was signed in, Stripe's portal login link for one who wasn't, or '' when
+     * there is none). Stripe's own receipt is the official one; this says so. $character is '' for a visitor.
+     *
+     * @return array{0: string, 1: string, 2: list<string>}
+     */
+    public static function supportThanks(string $home, string $from, string $character, string $kind, int $cents, string $manage = '', bool $signedIn = false): array
+    {
+        $home = rtrim($home, '/');
+        $hi = $character !== '' ? 'Hi <strong>' . Html::esc($character) . '</strong>,' : 'Hi,';
+        $helps = 'It helps pay for the servers, backups and tools that keep Groddle Afternoon running and free for everyone.';
+        if ($kind === 'month') {
+            $amount = Html::esc(Contribute::money($cents) . ' a month');
+            $content = self::heading('Thank you')
+                . self::paragraph($hi)
+                . self::paragraph('Your monthly support of <strong>' . $amount . '</strong> is set up. Thank you! ' . $helps)
+                . self::paragraph('Stripe charges your card once a month and emails you the official receipt each time, separately from this email.');
+            if ($manage !== '' && $signedIn) {
+                $content .= self::paragraph('To change your card, see your receipts or stop, sign in and use Manage support on the support page.')
+                    . self::button($manage, 'Manage support');
+            } elseif ($manage !== '') {
+                $content .= self::paragraph('To change your card, see your receipts or stop, open Stripe\'s page and sign in with this email address.')
+                    . self::button($manage, 'Manage support');
+            } else {
+                $content .= self::paragraph('To change your card or stop, reply to any receipt from Stripe, or write to us from the bug button in the game.')
+                    . self::button($home . '/contribute/', 'Visit the Contribute page');
+            }
+            $preheader = 'Your monthly support of ' . Contribute::money($cents) . ' a month is set up.';
+        } else {
+            $amount = Html::esc(Contribute::money($cents));
+            $content = self::heading('Thank you')
+                . self::paragraph($hi)
+                . self::paragraph('Your gift of <strong>' . $amount . '</strong> came through. Thank you! ' . $helps)
+                . self::paragraph('Stripe emails you the official receipt for this payment, separately from this email.')
+                . self::button($home . '/contribute/', 'Visit the Contribute page');
+            $preheader = 'Your gift of ' . Contribute::money($cents) . ' came through.';
+        }
+        return ['Thank you for supporting Groddle Afternoon', self::layout($home, $preheader, $content), self::headers($home, $from)];
+    }
+
+    /**
+     * A monthly support ended (customer.subscription.deleted, once per support): a kind line, and a way to start
+     * again ($again: the support page while the site offers it, else the Contribute page).
+     *
+     * @return array{0: string, 1: string, 2: list<string>}
+     */
+    public static function supportStopped(string $home, string $from, string $character, int $cents, string $again): array
+    {
+        $home = rtrim($home, '/');
+        $hi = $character !== '' ? 'Hi <strong>' . Html::esc($character) . '</strong>,' : 'Hi,';
+        $content = self::heading('Your monthly support has stopped')
+            . self::paragraph($hi)
+            . self::paragraph('Your monthly support of <strong>' . Html::esc(Contribute::money($cents) . ' a month') . '</strong> for Groddle Afternoon has stopped, so your card won\'t be charged for it again.')
+            . self::paragraph('Thank you for every month you gave. It really helped keep the game running, and you\'re always welcome in Groddle.')
+            . self::paragraph('If you\'d like to start again, you can choose an amount any time.')
+            . self::button($again, 'Support again')
+            . self::small('Stripe sends the official receipts, so the ones it already emailed you stay your record of each payment.');
+        return ['Your monthly support has stopped', self::layout($home, 'Your monthly support of ' . Contribute::money($cents) . ' a month has stopped.', $content), self::headers($home, $from)];
+    }
+
     /** From "Groddle Afternoon", sent as HTML. @return list<string> */
     public static function headers(string $home, string $from): array
     {

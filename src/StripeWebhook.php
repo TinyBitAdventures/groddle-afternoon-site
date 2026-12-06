@@ -23,7 +23,9 @@ use Minn\Http\Route;
  * Handled: checkout.session.completed and checkout.session.async_payment_succeeded (Supports::settleSession),
  * invoice.paid (a monthly support's payment, Supports::invoicePaid), customer.subscription.updated and
  * customer.subscription.deleted (its status, Supports::subscriptionChanged). Anything else answers 200 "ignored".
- * A live-mode event is ignored while the site takes test keys only.
+ * A live-mode event is ignored while the site takes test keys only. The console's switch is never asked: a support
+ * already open still settles while the site offers no new ones. Settling sends the supporter's thanks email, and a
+ * monthly support's end its goodbye, each once per support (Supports::mailOnce), so a replay never mails again.
  *
  *   200 {"received":true,"outcome":"..."}    400 bad signature or body    503 no webhook secret saved
  *   500 when handling failed (the event's claim is let go, so Stripe's retry runs it again)
@@ -53,7 +55,7 @@ final readonly class StripeWebhook
         if (is_string($event)) {
             return self::answer(['received' => false, 'outcome' => $event], 400);
         }
-        $supports = new Supports($this->minn->db, $this->minn->site, $this->minn->http);
+        $supports = new Supports($this->minn->db, $this->minn->site, $this->minn->http, Supports::mailer($this->minn));
         try {
             $outcome = $supports->handleEvent($event, time());
         } catch (\Throwable) {

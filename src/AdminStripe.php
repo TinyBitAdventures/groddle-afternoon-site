@@ -22,17 +22,21 @@ use Minn\RestError;
  *   PUT    admin/stripe/keys {"publishable","secret","webhook"}   State + {"text"}: a blank field keeps the saved one
  *   DELETE admin/stripe/keys[?only=webhook]     State + {"text"}: every key, or the webhook secret alone
  *   POST   admin/stripe/test                    State + {"ok":bool,"text"}: GET /v1/balance with the saved secret key
- *   PUT    admin/stripe/settings {"ledgerGifts":bool,"portalLogin":url|""}   State + {"text"}
+ *   PUT    admin/stripe/settings {"enabled":bool,"ledgerGifts":bool,"portalLogin":url|""}   State + {"text"}
  *
  *   400 groddle_stripe_invalid (the reason in words)
  *
- *   State: {"keys": StripeKeys::view() (masked: "sk_test_…4242", never a secret), "webhookUrl", "ledgerGifts",
+ *   State: {"keys": StripeKeys::view() (masked: "sk_test_…4242", never a secret), "enabled" (the switch),
+ *           "offered" (keys ready AND the switch on: the chooser and Donate show), "webhookUrl", "ledgerGifts",
  *           "ledgerImported", "portalLogin", "supports": [Supports::recent()], "pages": {"chooser","thanks"}}
+ *
+ * The switch (Austin 2026-12-06: off by default; Supports::ENABLED_OPTION, its own option, never autoloaded) turns
+ * the chooser and the Contribute page's Donate on and off. The webhook and Manage support work either way.
  *
  * A key never comes back after it is saved, and no key is written to the activity log: its line names which keys
  * changed and their masks (groddle_admin_actions, kind contribute, op stripe_keys / stripe_remove / stripe_settings).
- * Saving or removing keys changes where the Contribute page's Donate goes, so /contribute/ is purged from the host's
- * page cache.
+ * Saving or removing keys, or flipping the switch, changes where the Contribute page's Donate goes, so /contribute/
+ * is purged from the host's page cache.
  */
 final readonly class AdminStripe
 {
@@ -98,6 +102,18 @@ final readonly class AdminStripe
         $admin = $this->admin();
         $in = $request->json();
         $set = [];
+        $words = 'Saved.';
+        if (array_key_exists('enabled', $in)) {
+            $on = $in['enabled'] === true;
+            $this->minn->site->setOption(Supports::ENABLED_OPTION, $on ? '1' : '0', 'off');
+            $set['enabled'] = $on;
+            $ready = $this->keys()->ready();
+            $words = match (true) {
+                $on && $ready => 'Support is on: the Contribute page\'s Donate opens the chooser.',
+                $on => 'Support is on, but it waits for a publishable and a secret key.',
+                default => 'Support is off: the chooser is hidden and Donate goes to GitHub Sponsors. The webhook and Manage support keep working.',
+            };
+        }
         if (array_key_exists('ledgerGifts', $in)) {
             $on = $in['ledgerGifts'] === true;
             $this->minn->site->setOption(Supports::LEDGER_OPTION, $on ? '1' : '0', 'off');
@@ -115,7 +131,10 @@ final readonly class AdminStripe
             throw new RestError('groddle_stripe_invalid', 'Nothing to change.', 400);
         }
         $this->log($admin, ['op' => 'stripe_settings'] + $set);
-        return $this->answer(['text' => 'Saved.']);
+        if (isset($set['enabled'])) {
+            $this->purge();
+        }
+        return $this->answer(['text' => $words]);
     }
 
     // == Helpers ==
@@ -156,6 +175,8 @@ final readonly class AdminStripe
         $home = rtrim((string) ($this->minn->site->option('home') ?? ''), '/');
         $state = [
             'keys' => $this->keys()->view(),
+            'enabled' => Supports::switchedOn($this->minn->site),
+            'offered' => Supports::switchedOn($this->minn->site) && $this->keys()->ready(),
             'webhookUrl' => $home . '/wp-json' . StripeWebhook::PATH,
             'ledgerGifts' => ($this->minn->site->option(Supports::LEDGER_OPTION) ?? '') === '1',
             'ledgerImported' => ContributeLedger::loadSafely($this->minn->db) !== null,

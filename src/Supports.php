@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Closure;
 use Minn\Content\Site;
 use Minn\Db;
+use Minn\Extension\Seams;
 use Minn\Http;
 
 /**
@@ -34,6 +36,21 @@ use Minn\Http;
  * Contribute ledger (ContributeLedger, once imported): "Stripe (one time)" or "Stripe (monthly)", and ", from
  * <character>" only for a named supporter. Either way, a payment that changes the page purges it from the host's
  * page cache (PageCache).
+ *
+ * The switch (Austin 2026-12-06; ENABLED_OPTION, off by default, the console's Stripe panel): the chooser and the
+ * Contribute page's Donate appear only when the keys are ready AND the switch is on (offered()). The webhook and
+ * Manage support never ask the switch: a support already open still settles, and a supporter can still manage it.
+ *
+ * Our own two emails (Austin 2026-12-06; PlayerMail::supportThanks and ::supportStopped, through the mailer handed
+ * in): thanks once a support settles (paid once, or a monthly one Stripe charges), and a goodbye when a monthly one
+ * that was paid ends (customer.subscription.deleted). Each goes once per support: its column (thanks_mailed_at,
+ * stop_mailed_at) is claimed in one UPDATE before sending, so the webhook, its retries and replays, and the thanks
+ * page can't send it twice; a send that fails lets the claim go for the next event. They go to the address the
+ * supporter gave Stripe (Checkout's customer_details, an invoice's customer_email; kept in the row's email column),
+ * else the signed-in account's own address, and are never logged. Stripe still sends the official receipts.
+ *
+ * TODO: a daily catch-up check that asks Stripe about supports still open or processing and settles them (and sends
+ * their emails) when a webhook never came; it needs Minn's scheduled-job seam, being built in another lane.
  */
 final class Supports
 {
@@ -57,13 +74,35 @@ final class Supports
     /** Stripe's no-code Customer Portal login link (https://billing.stripe.com/p/login/...), for supporters who gave without signing in. */
     public const PORTAL_LOGIN_OPTION = 'groddle_stripe_portal_login';
 
+    /** '1' when the site offers support through Stripe (the chooser, Donate); off by default (the console's switch). */
+    public const ENABLED_OPTION = 'groddle_stripe_enabled';
+
     /** Statuses a support counts as live with: paid once, or a monthly one Stripe still charges. */
     public const LIVE = ['paid', 'active', 'past_due', 'trialing'];
     /** A monthly support's statuses that have a subscription to manage. */
     public const MANAGEABLE = ['active', 'past_due', 'unpaid', 'trialing', 'paused', 'incomplete'];
 
-    public function __construct(private Db $db, private Site $site, private Http $http)
+    /** @param ?Closure(string, string, string, list<string>): bool $mail sends an email (to, subject, HTML, headers); null sends none */
+    public function __construct(private Db $db, private Site $site, private Http $http, private ?Closure $mail = null)
     {
+    }
+
+    /** The site's mailer for the supporters' emails: the engine's, as the account emails use (Accounts::mail). */
+    public static function mailer(Seams $minn): Closure
+    {
+        return static fn (string $to, string $subject, string $html, array $headers): bool => $minn->accounts()->mail($to, $subject, $html, $headers);
+    }
+
+    /** Whether the console's switch is on (whatever the keys). */
+    public static function switchedOn(Site $site): bool
+    {
+        return ($site->option(self::ENABLED_OPTION) ?? '') === '1';
+    }
+
+    /** Whether the site offers support: the keys are ready and the switch is on. */
+    public static function offered(Site $site, ?string $material = null): bool
+    {
+        return self::switchedOn($site) && StripeKeys::fromSite($site, $material)->ready();
     }
 
     // == The choice (PURE) ==
@@ -341,6 +380,10 @@ final class Supports
         }
         $customer = self::idOf($s['customer'] ?? null);
         $fields = ['customer_id' => $customer !== '' ? $customer : ($row['customer_id'] ?: null)];
+        $email = self::emailOf($s['customer_details']['email'] ?? null) ?: self::emailOf($s['customer_email'] ?? null);
+        if ($email !== '') {
+            $fields['email'] = $email;
+        }
         if ($row['kind'] === 'month') {
             $sub = self::idOf($s['subscription'] ?? null);
             $fields['subscription_id'] = $sub !== '' ? $sub : ($row['subscription_id'] ?: null);
@@ -356,6 +399,7 @@ final class Supports
             if ($paid && $invoice !== '') {
                 $this->recordPayment((int) $row['id'], $invoice, (int) ($s['amount_total'] ?? $row['cents']), (string) ($s['currency'] ?? self::CURRENCY), $now);
             }
+            $this->thankOnce((int) $row['id'], $now);
             return $outcome;
         }
         $pi = self::idOf($s['payment_intent'] ?? null);
@@ -370,6 +414,7 @@ final class Supports
         $was = $row['status'];
         $this->set((int) $row['id'], $fields + ['status' => 'paid'] + ($was === 'paid' ? [] : ['settled_at' => self::at($now)]), $now);
         $this->recordPayment((int) $row['id'], $pi !== '' ? $pi : $sessionId, (int) ($s['amount_total'] ?? $row['cents']), (string) ($s['currency'] ?? self::CURRENCY), $now);
+        $this->thankOnce((int) $row['id'], $now);
         return $was === 'paid' ? 'unchanged' : 'paid';
     }
 
@@ -414,6 +459,10 @@ final class Supports
         if ($customer !== '') {
             $fields['customer_id'] = $customer;
         }
+        $email = self::emailOf($inv['customer_email'] ?? null);
+        if ($email !== '' && (string) ($row['email'] ?? '') === '') {
+            $fields['email'] = $email;
+        }
         if (in_array($row['status'], ['open', 'processing', 'past_due', 'unpaid', 'incomplete'], true)) {
             $fields['status'] = 'active';
             if ($row['settled_at'] === null) {
@@ -422,6 +471,7 @@ final class Supports
         }
         $this->set((int) $row['id'], $fields, $now);
         $new = $this->recordPayment((int) $row['id'], $invoice, (int) ($inv['amount_paid'] ?? 0), (string) ($inv['currency'] ?? self::CURRENCY), $now);
+        $this->thankOnce((int) $row['id'], $now);
         return $new ? 'payment' : 'duplicate payment';
     }
 
@@ -451,6 +501,10 @@ final class Supports
         $this->set((int) $row['id'], $fields, $now);
         if ((int) $row['named'] === 1 && ($fields['status'] ?? $row['status']) !== $row['status']) {
             $this->purge();
+        }
+        // Only a monthly support that was paid at least once is told it stopped (not a Checkout left unpaid).
+        if ($deleted && $row['settled_at'] !== null) {
+            $this->stoppedOnce((int) $row['id'], $now);
         }
         return $deleted ? 'canceled' : 'status ' . ($fields['status'] ?? $row['status']);
     }
@@ -524,6 +578,96 @@ final class Supports
         $fields['updated_at'] = self::at($now);
         $cols = implode(', ', array_map(static fn (string $c): string => "{$c} = ?", array_keys($fields)));
         $this->db->execute('UPDATE ' . $this->t(self::TABLE) . " SET {$cols} WHERE id = ?", [...array_values($fields), $id]);
+    }
+
+    // == The supporters' emails ==
+
+    /** PURE: an email address as Stripe sends one, or '' when it is none. */
+    public static function emailOf(mixed $v): string
+    {
+        $v = is_string($v) ? trim($v) : '';
+        return $v !== '' && strlen($v) <= 190 && filter_var($v, FILTER_VALIDATE_EMAIL) !== false ? $v : '';
+    }
+
+    /** The thanks email, once, when the support is live (paid once, or a monthly one Stripe charges). */
+    private function thankOnce(int $id, int $now): void
+    {
+        $row = $this->byId($id);
+        if ($row === null || !in_array($row['status'], self::LIVE, true)) {
+            return;
+        }
+        $this->mailOnce($row, 'thanks_mailed_at', $now, function (array $row, string $home, string $from, string $name): array {
+            $manage = '';
+            if ($row['kind'] === 'month') {
+                $manage = (int) $row['user_id'] > 0 ? $home . DonatePages::BASE . '#yours' : DonatePages::portalLogin((string) ($this->site->option(self::PORTAL_LOGIN_OPTION) ?? ''));
+            }
+            return PlayerMail::supportThanks($home, $from, $name, (string) $row['kind'], (int) $row['cents'], $manage, (int) $row['user_id'] > 0);
+        });
+    }
+
+    /** The email that a monthly support stopped, once. */
+    private function stoppedOnce(int $id, int $now): void
+    {
+        $row = $this->byId($id);
+        if ($row === null || $row['kind'] !== 'month') {
+            return;
+        }
+        $this->mailOnce($row, 'stop_mailed_at', $now, function (array $row, string $home, string $from, string $name): array {
+            $again = $home . (self::offered($this->site) ? DonatePages::BASE : '/contribute/');
+            return PlayerMail::supportStopped($home, $from, $name, (int) $row['cents'], $again);
+        });
+    }
+
+    /**
+     * Claims a support's email column, then sends: the claim is one UPDATE (whoever sets it sends), so two events
+     * or a replay never send twice. With no mailer, no address, or a send that fails, the claim is let go for the
+     * next event. The address and the email are never logged; a mailer that throws changes nothing else.
+     *
+     * @param Closure(array, string, string, string): array{0: string, 1: string, 2: list<string>} $compose
+     */
+    private function mailOnce(array $row, string $column, int $now, Closure $compose): void
+    {
+        $to = $this->recipient($row);
+        if ($this->mail === null || $to === '') {
+            return;
+        }
+        $table = $this->t(self::TABLE);
+        if ($this->db->execute("UPDATE {$table} SET {$column} = ? WHERE id = ? AND {$column} IS NULL", [self::at($now), (int) $row['id']]) !== 1) {
+            return;
+        }
+        $home = rtrim((string) ($this->site->option('home') ?? ''), '/');
+        $from = (string) ($this->site->option('groddle_mail_from') ?? '');
+        try {
+            [$subject, $html, $headers] = $compose($row, $home, $from, $this->supporterName($row));
+            $sent = ($this->mail)($to, $subject, $html, $headers) === true;
+        } catch (\Throwable) {
+            $sent = false;
+        }
+        if (!$sent) {
+            $this->db->execute("UPDATE {$table} SET {$column} = NULL WHERE id = ?", [(int) $row['id']]);
+        }
+    }
+
+    /** Where a supporter's email goes: the address they gave Stripe, else their account's (the login's), else ''. */
+    private function recipient(array $row): string
+    {
+        $given = self::emailOf($row['email'] ?? null);
+        if ($given !== '' || (int) $row['user_id'] <= 0) {
+            return $given;
+        }
+        $login = (new Logins($this->db))->loginOf((int) $row['user_id']);
+        return self::emailOf($this->db->value('SELECT user_email FROM ' . $this->t('users') . ' WHERE ID = ?', [$login]));
+    }
+
+    /** The character a signed-in supporter gave as (else the display name), never the username; '' for a visitor. */
+    private function supporterName(array $row): string
+    {
+        $id = (int) $row['user_id'];
+        if ($id <= 0) {
+            return '';
+        }
+        $name = (string) ($this->db->value('SELECT name FROM ' . $this->t(Characters::TABLE) . ' WHERE user_id = ?', [$id]) ?? '');
+        return $name !== '' ? $name : (string) ($this->db->value('SELECT display_name FROM ' . $this->t('users') . ' WHERE ID = ?', [$id]) ?? '');
     }
 
     // == Webhook events ==
