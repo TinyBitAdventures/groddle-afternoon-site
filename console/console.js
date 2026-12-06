@@ -2209,7 +2209,7 @@ function boot() {
     try {
       renderThread(await api.call(`admin/tickets/${id}`), focus);
       // The report came in after the view turned: its top again, now that it has its height.
-      if (turned && stacked()) threadToTop(true);
+      if (turned && stacked() && tickets.view === 'report') threadToTop(true);
     } catch (err) {
       if (!$('[data-console-thread-empty]').hidden) $('[data-console-thread-empty]').textContent = err?.message || COPY.failed;
       return failed(err);
