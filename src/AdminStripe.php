@@ -22,13 +22,14 @@ use Minn\RestError;
  *   PUT    admin/stripe/keys {"publishable","secret","webhook"}   State + {"text"}: a blank field keeps the saved one
  *   DELETE admin/stripe/keys[?only=webhook]     State + {"text"}: every key, or the webhook secret alone
  *   POST   admin/stripe/test                    State + {"ok":bool,"text"}: GET /v1/balance with the saved secret key
- *   PUT    admin/stripe/settings {"enabled":bool,"ledgerGifts":bool,"portalLogin":url|""}   State + {"text"}
+ *   PUT    admin/stripe/settings {"enabled":bool,"portalLogin":url|""}   State + {"text"}
  *
  *   400 groddle_stripe_invalid (the reason in words)
  *
  *   State: {"keys": StripeKeys::view() (masked: "sk_test_…4242", never a secret), "enabled" (the switch),
- *           "offered" (keys ready AND the switch on: the chooser and Donate show), "webhookUrl", "ledgerGifts",
- *           "ledgerImported", "portalLogin", "supports": [Supports::recent()], "pages": {"chooser","thanks"}}
+ *           "offered" (keys ready AND the switch on: the chooser and Donate show), "webhookUrl", "ledgerImported"
+ *           (every payment is a ledger gift; before the import they wait for it), "portalLogin",
+ *           "supports": [Supports::recent()], "pages": {"chooser","thanks"}}
  *
  * The switch (Austin 2026-12-06: off by default; Supports::ENABLED_OPTION, its own option, never autoloaded) turns
  * the chooser and the Contribute page's Donate on and off. The webhook and Manage support work either way.
@@ -114,11 +115,6 @@ final readonly class AdminStripe
                 default => 'Support is off: the chooser is hidden and Donate goes to GitHub Sponsors. The webhook and Manage support keep working.',
             };
         }
-        if (array_key_exists('ledgerGifts', $in)) {
-            $on = $in['ledgerGifts'] === true;
-            $this->minn->site->setOption(Supports::LEDGER_OPTION, $on ? '1' : '0', 'off');
-            $set['ledgerGifts'] = $on;
-        }
         if (array_key_exists('portalLogin', $in)) {
             $url = is_string($in['portalLogin']) ? trim($in['portalLogin']) : '';
             if ($url !== '' && DonatePages::portalLogin($url) === '') {
@@ -178,7 +174,6 @@ final readonly class AdminStripe
             'enabled' => Supports::switchedOn($this->minn->site),
             'offered' => Supports::switchedOn($this->minn->site) && $this->keys()->ready(),
             'webhookUrl' => $home . '/wp-json' . StripeWebhook::PATH,
-            'ledgerGifts' => ($this->minn->site->option(Supports::LEDGER_OPTION) ?? '') === '1',
             'ledgerImported' => ContributeLedger::loadSafely($this->minn->db) !== null,
             'portalLogin' => DonatePages::portalLogin((string) ($this->minn->site->option(Supports::PORTAL_LOGIN_OPTION) ?? '')),
             'supports' => (new Supports($this->minn->db, $this->minn->site, $this->minn->http))->recent(50),

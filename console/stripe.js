@@ -10,8 +10,8 @@
  *   Once saved a key never comes back: the panel shows "sk_test_…4242", when it was set, and whether it is sealed
  *   at rest. Remove the webhook secret alone, or every key. Test connection asks Stripe for the balance.
  * - Webhook: the address to give Stripe (or `stripe listen --forward-to` locally).
- * - Settings: payments as Contribute ledger gifts (off by default), and Stripe's Customer Portal login link for
- *   supporters who gave without signing in.
+ * - Settings: Stripe's Customer Portal login link for supporters who gave without signing in, and a line saying
+ *   every payment is a Contribute ledger gift (Austin 2026-12-06; no toggle: automatic, owed until the import).
  * - Recent supports: amount, one time or monthly, status, date, named or not, and the Stripe dashboard link. Never a
  *   card detail (the site has none).
  *
@@ -42,6 +42,13 @@ export function keyProblem(field, value) {
 /** PURE: the Stripe CLI line that forwards test webhooks to this site. */
 export function listenCommand(url) {
   return `stripe listen --forward-to ${url}`;
+}
+
+/** PURE: what happens to payments on the Contribute ledger, before and after the ledger's import. */
+export function ledgerWords(imported) {
+  return imported
+    ? 'Every payment is added to the Contribute ledger as a gift: "Stripe (one time)" or "Stripe (monthly)", with the character\'s name only for a supporter who asked to be named.'
+    : 'Every payment becomes a Contribute ledger gift when the ledger is imported (above). Payments that come in before then are added at the import.';
 }
 
 /** PURE: the switch's state in words: what the site shows now. */
@@ -229,10 +236,7 @@ function boot() {
 
   function drawSettings() {
     settingsBox.replaceChildren(el('h3', { class: 'cst-sub', text: 'Settings' }));
-    const gifts = el('input', { type: 'checkbox', 'data-cst-ledger': '', checked: !!state.ledgerGifts, disabled: !state.ledgerImported && !state.ledgerGifts });
-    gifts.addEventListener('change', () => run('/settings', { method: 'PUT', body: { ledgerGifts: gifts.checked } }));
-    settingsBox.append(el('label', { class: 'cst-check' }, gifts, ' Add each payment to the Contribute ledger as a gift ("Stripe (one time)" or "Stripe (monthly)", with the character\'s name only for a supporter who asked to be named)'),
-      ...(state.ledgerImported ? [] : [el('p', { class: 'console-hint', text: 'Import the ledger above first.' })]));
+    settingsBox.append(el('p', { class: 'console-hint', 'data-cst-gifts': '', text: ledgerWords(!!state.ledgerImported) }));
     const login = el('input', { type: 'url', value: state.portalLogin || '', placeholder: 'https://billing.stripe.com/p/login/test_...', 'data-cst-portal': '' });
     const form = el('form', { class: 'ctb-form' }, field('Customer Portal login link', login, 'ctb-wide'),
       el('div', { class: 'ctb-buttons' }, el('button', { type: 'submit' }, 'Save link')),

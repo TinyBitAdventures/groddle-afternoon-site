@@ -32,10 +32,15 @@ use Minn\Http;
  * (Checkout done, the payment not yet), active / past_due / unpaid / canceled / incomplete... (a monthly support:
  * Stripe's subscription status), expired (Checkout left unfinished).
  *
- * Optionally (the console's toggle, LEDGER_OPTION, off by default) each payment that comes in is also a gift on the
- * Contribute ledger (ContributeLedger, once imported): "Stripe (one time)" or "Stripe (monthly)", and ", from
- * <character>" only for a named supporter. Either way, a payment that changes the page purges it from the host's
- * page cache (PageCache).
+ * Every payment that comes in is also a gift on the Contribute ledger (Austin 2026-12-06: "Any support that comes
+ * in via Stripe should automatically add to the open ledger"; the console's old toggle is gone, its option row
+ * ignored): "Stripe (one time)" or "Stripe (monthly)", and ", from <character>" only for a named supporter, dated
+ * the day it came in. One gift per payment row (so per Stripe reference): the row's gift_id is claimed in one
+ * UPDATE ... AND gift_id = 0, and a gift that loses the claim is taken back. Before the console's one-time import
+ * (ContributeLedger) there is no ledger in the database to add to: the payment keeps gift_id 0, owed, and the
+ * import adds every owed one (giftsOwed). Refunds are not followed yet (charge.refunded is ignored): a refunded
+ * payment's gift stays until an administrator edits or deletes it in the console. A payment that changes the
+ * page purges it from the host's page cache (PageCache).
  *
  * The switch (Austin 2026-12-06; ENABLED_OPTION, off by default, the console's Stripe panel): the chooser and the
  * Contribute page's Donate appear only when the keys are ready AND the switch is on (offered()). The webhook and
@@ -69,8 +74,6 @@ final class Supports
 
     public const CURRENCY = 'usd';
 
-    /** '1' when settled payments are also written into the Contribute ledger as gifts (the console's toggle). */
-    public const LEDGER_OPTION = 'groddle_stripe_ledger_gifts';
     /** Stripe's no-code Customer Portal login link (https://billing.stripe.com/p/login/...), for supporters who gave without signing in. */
     public const PORTAL_LOGIN_OPTION = 'groddle_stripe_portal_login';
 
@@ -571,7 +574,8 @@ final class Supports
 
     /**
      * Records a payment that came in, once per Stripe reference: true when it is new (the support's paid total and
-     * count go up, and with the console's toggle on it becomes a ledger gift), false when it was already recorded.
+     * count go up, and it becomes a ledger gift, or is owed one until the ledger is imported), false when it was
+     * already recorded.
      */
     public function recordPayment(int $supportId, string $ref, int $cents, string $currency, int $now): bool
     {
@@ -585,20 +589,48 @@ final class Supports
         $paymentId = $this->db->insertId();
         $this->db->execute('UPDATE ' . $this->t(self::TABLE) . ' SET paid_cents = paid_cents + ?, payments = payments + 1 WHERE id = ?', [$cents, $supportId]);
         $row = $this->byId($supportId) ?? [];
-        $gift = $this->ledgerGift($row, $cents, $now);
-        if ($gift > 0) {
-            $this->db->execute('UPDATE ' . $this->t(self::PAYMENTS) . ' SET gift_id = ? WHERE id = ?', [$gift, $paymentId]);
-        }
+        $gift = $this->giftFor($paymentId, $row, $cents, $now, $now);
         if ($gift > 0 || (int) ($row['named'] ?? 0) === 1) {
             $this->purge();
         }
         return true;
     }
 
-    /** Whether payments become ledger gifts (the console's toggle, off by default). */
-    public function ledgerGifts(): bool
+    /**
+     * Every payment still owed its ledger gift (gift_id 0: it came in before the ledger was imported), as a gift
+     * dated the day it came in, oldest first: how many were added. Nothing before the import. The console's import
+     * calls it straight after seeding the ledger.
+     */
+    public function giftsOwed(int $now): int
     {
-        return ($this->site->option(self::LEDGER_OPTION) ?? '') === '1';
+        if (ContributeLedger::loadSafely($this->db) === null) {
+            return 0;
+        }
+        $added = 0;
+        foreach ($this->db->rows('SELECT id, support_id, cents, paid_at FROM ' . $this->t(self::PAYMENTS) . ' WHERE gift_id = 0 AND cents > 0 ORDER BY id') as $p) {
+            $paidAt = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', (string) $p['paid_at'], new \DateTimeZone('UTC'));
+            if ($this->giftFor((int) $p['id'], $this->byId((int) $p['support_id']) ?? [], (int) $p['cents'], $paidAt === false ? $now : $paidAt->getTimestamp(), $now) > 0) {
+                $added++;
+            }
+        }
+        return $added;
+    }
+
+    /**
+     * A payment row's ledger gift, once: added, then the row's gift_id claimed in one UPDATE (a gift that loses the
+     * claim to another request is taken back). Its id, or 0 (no ledger yet, nothing to add, or already given).
+     */
+    private function giftFor(int $paymentId, array $row, int $cents, int $paidAt, int $now): int
+    {
+        $gift = $this->ledgerGift($row, $cents, $paidAt, $now);
+        if ($gift <= 0) {
+            return 0;
+        }
+        if ($this->db->execute('UPDATE ' . $this->t(self::PAYMENTS) . ' SET gift_id = ? WHERE id = ? AND gift_id = 0', [$gift, $paymentId]) !== 1) {
+            (new ContributeLedger($this->db))->deleteGift($gift);
+            return 0;
+        }
+        return $gift;
     }
 
     /** PURE: a payment's ledger source: where it came from, and the character only for a named supporter. */
@@ -609,10 +641,10 @@ final class Supports
         return $named && $name !== '' ? mb_substr($source . ', from ' . $name, 0, ContributeLedger::SOURCE_MAX) : $source;
     }
 
-    /** With the toggle on and the ledger imported: the payment as a gift on today's date (the site's), its id; else 0. */
-    private function ledgerGift(array $row, int $cents, int $now): int
+    /** With the ledger imported: the payment as a gift on the day it came in (the site's), its id; else 0. */
+    private function ledgerGift(array $row, int $cents, int $paidAt, int $now): int
     {
-        if ($row === [] || $cents <= 0 || !$this->ledgerGifts()) {
+        if ($row === [] || $cents <= 0) {
             return 0;
         }
         $ledger = new ContributeLedger($this->db);
@@ -622,8 +654,9 @@ final class Supports
         }
         $zone = Seasons::zone((string) ($this->site->option('timezone_string') ?? ''), $this->site->option('gmt_offset') ?? 0);
         $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d');
+        $on = min($today, (new \DateTimeImmutable('@' . $paidAt))->setTimezone($zone)->format('Y-m-d'));
         $name = (int) $row['user_id'] > 0 ? (string) ($this->db->value('SELECT display_name FROM ' . $this->t('users') . ' WHERE ID = ?', [(int) $row['user_id']]) ?? '') : '';
-        $g = ContributeLedger::gift(['date' => $today, 'source' => self::giftSource((string) $row['kind'], (int) $row['named'] === 1, $name), 'cents' => $cents], (string) $book['start'], $today);
+        $g = ContributeLedger::gift(['date' => $on, 'source' => self::giftSource((string) $row['kind'], (int) $row['named'] === 1, $name), 'cents' => $cents], (string) $book['start'], $today);
         return is_array($g) ? $ledger->addGift($g, $now) : 0;
     }
 

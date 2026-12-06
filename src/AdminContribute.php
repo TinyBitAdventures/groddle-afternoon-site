@@ -77,9 +77,12 @@ final readonly class AdminContribute
         if (!$done['imported']) {
             return $this->answer(['importedNow' => false, 'text' => 'The ledger is already in the database: nothing was imported.']);
         }
-        return $this->wrote($admin, ['op' => 'import', 'costs' => $done['costs'], 'gifts' => $done['gifts']], [
+        // Stripe payments that came in before the import were owed their gifts (Supports): added now.
+        $stripe = (new Supports($this->minn->db, $this->minn->site, $this->minn->http))->giftsOwed(time());
+        return $this->wrote($admin, ['op' => 'import', 'costs' => $done['costs'], 'gifts' => $done['gifts'], 'stripe' => $stripe], [
             'importedNow' => true,
-            'text' => "Imported {$done['costs']} costs and {$done['gifts']} gifts. The page reads the database now.",
+            'text' => "Imported {$done['costs']} costs and {$done['gifts']} gifts. The page reads the database now."
+                . ($stripe === 0 ? '' : ($stripe === 1 ? ' Added 1 Stripe payment that came in before.' : " Added {$stripe} Stripe payments that came in before.")),
         ]);
     }
 
