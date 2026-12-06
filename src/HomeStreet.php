@@ -60,7 +60,8 @@ use Minn\RestError;
  *   an apartment (Austin 2026-12-01, #854).
  * - apartment: the owner's apartment, its floor and door (Quarter::apartmentFor),
  *   for their house door's "Go to <name>'s apartment" (#1024, Austin 2026-12-05),
- *   or null; none while the owner hides their name on its door from the caller.
+ *   or null; none to anyone but the owner while they hide their name on its
+ *   door (#1026, Austin 2026-12-05).
  *
  * Who may read it: the owner, or anyone Neighbours lets visit (not blocked,
  * neither in the tutorial, the owner has a home).

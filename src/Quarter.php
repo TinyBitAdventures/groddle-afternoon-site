@@ -286,17 +286,24 @@ final readonly class Quarter
     /**
      * #1024 (Austin 2026-12-05: "visiting someone's house also gives us a way to go to their apartment"):
      * the apartment `owner` holds, as its floor and door ({street, lot}, never what was paid), told to
-     * `me` on the owner's home street so their house door can lead to it; null with no apartment, or
-     * when the owner hides their name on its door and `me` may not read it (nameShownTo: the owner, a
-     * holder of its key, one with the owner on their buddy list), so a hidden door stays unnamed.
+     * `me` on the owner's home street so their house door can lead to it; null with no apartment.
+     * #1026 (Austin 2026-12-05: "A hidden apartment should not display a travel option from their house
+     * front door"): while the owner hides their name on its door (show_name 0), null to everyone but the
+     * owner, with no buddy or key exception (those still read the name on the door itself, nameShownTo).
      * The Quarter sign stays houses only (held).
      *
      * @return array{street: string, lot: int}|null
      */
     public static function apartmentFor(Db $db, int $owner, int $me): ?array
     {
-        $row = self::heldRow($db, $owner, self::KIND_APARTMENT);
-        if ($row === null || !self::nameShownTo($db, $owner, $me, self::KIND_APARTMENT, self::showsName($db, $owner, self::KIND_APARTMENT))) {
+        return self::placeFor($db, $owner, $me, self::KIND_APARTMENT);
+    }
+
+    /** @return array{street: string, lot: int}|null */
+    private static function placeFor(Db $db, int $owner, int $me, string $kind): ?array
+    {
+        $row = self::heldRow($db, $owner, $kind);
+        if ($row === null || (($me <= 0 || $owner !== $me) && !self::showsName($db, $owner, $kind))) {
             return null;
         }
         return ['street' => $row['street'], 'lot' => $row['lot']];
