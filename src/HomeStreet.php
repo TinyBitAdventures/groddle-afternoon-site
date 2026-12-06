@@ -55,12 +55,15 @@ use Minn\RestError;
  *   put in alone before it was shared, from the save (the server takes it
  *   once, when it makes the project, and checks it against the floor's needs).
  *
- * - quarter: the owner's lot in the Quarter (Quarter::held), for the home
+ * - quarter: the owner's lot in the Quarter (Quarter::lotFor), for the home
  *   street signpost's quarter arm (ours, Austin 2026-11-27), or null; never
- *   an apartment (Austin 2026-12-01, #854).
+ *   an apartment (Austin 2026-12-01, #854); none to anyone but the owner while
+ *   they hide their name on the lot's sign (#1026).
  * - apartment: the owner's apartment, its floor and door (Quarter::apartmentFor),
  *   for their house door's "Go to <name>'s apartment" (#1024, Austin 2026-12-05),
- *   or null; none while the owner hides their name on its door from the caller.
+ *   or null; none to anyone but the owner while they hide their name on its
+ *   door (#1026, Austin 2026-12-05). The two are kept apart: each follows its
+ *   own home's show_name.
  *
  * Who may read it: the owner, or anyone Neighbours lets visit (not blocked,
  * neither in the tutorial, the owner has a home).
@@ -126,7 +129,7 @@ final readonly class HomeStreet
             'key' => $owner === $me || LedgerBoxes::hasKey($db, $owner, $me),
             'restores' => $this->restores($theirs, $me, $owner),
             'towers' => $this->towers($theirs, $me, $owner),
-            'quarter' => Quarter::held($db, $owner),
+            'quarter' => Quarter::lotFor($db, $owner, $me),
             'apartment' => Quarter::apartmentFor($db, $owner, $me),
         ]);
     }
