@@ -868,6 +868,8 @@ export function logWords(line) {
     }
     // The Night sky panel (console/sky.js, src/AdminSky.php): a meteor shower or a lone shooting star for everyone online.
     case 'meteor': return meteorLogWords(d, line.delivery);
+    // G1375: the Glitchmas Tree card (console/glitchmas-tree.js, src/AdminGlitchmasTree.php).
+    case 'xmas_tree': return xmasTreeLogWords(d, line.delivery);
     // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
     case 'greeter': return greeterLogWords(who, d, line.delivery);
     // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
@@ -924,6 +926,14 @@ export function meteorLogWords(d = {}, delivery = 'live') {
   if (delivery === 'busy') return `tried to start ${what}, but the sky was busy`;
   if (d.op === 'stop') return delivery === 'none' ? 'tried to stop the sky show, but nothing was on' : `stopped the sky show${typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`} online)` : ''}`;
   return `started ${what}${typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`} online)` : ''}`;
+}
+
+/** PURE: a Glitchmas Tree card press in the activity log (kind xmas_tree; detail op scale | spawn | reset, scale, job; delivery live | started | held | closed | none | down). */
+export function xmasTreeLogWords(d = {}, delivery = 'live') {
+  const what = d.op === 'scale' ? `sized the Glitchmas Tree ${d.scale}x` : d.op === 'spawn' ? 'set the Glitchmas Tree out' : 'started the Glitchmas Tree again';
+  if (delivery === 'live') return `${what}${d.job ? ` (${d.job})` : ''}`;
+  const why = { started: 'someone had already put something in', held: 'it is held back on the server', closed: 'it is not Glitchmas', none: 'no tree stands', down: 'realtime server not answering' }[delivery] || delivery;
+  return `tried: ${what.replace(/^(sized|set|started)/, (w) => ({ sized: 'size', set: 'set', started: 'start' })[w])} (${why})`;
 }
 
 /** PURE: a Greeters panel press in the activity log (kind greeter; detail op graduate | revoke | clear; delivery live | offline | down). */

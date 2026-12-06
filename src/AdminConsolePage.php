@@ -100,6 +100,8 @@ final readonly class AdminConsolePage
 
     /** Bumped when console/sky.js changes (the Players tab's Night sky panel, AdminSky). */
     public const SKY_ASSET_KEY = 'sky-3';
+    /** Bumped when console/glitchmas-tree.js changes (the Players tab's Glitchmas Tree card, AdminGlitchmasTree, G1375). */
+    public const XMAS_ASSET_KEY = 'xmas-1';
 
     /** Bumped when console/greeters.js changes (the Players tab's Greeters panel, AdminGreeters). */
     public const GREETERS_ASSET_KEY = 'greeters-1';
@@ -214,6 +216,8 @@ final readonly class AdminConsolePage
             . "<script type=\"module\" src=\"{$a}moderation.js?v={$v}\"></script>\n"
             // The Players tab's Night sky panel (console/sky.js, AdminSky): meteor showers and lone shooting stars.
             . "<script type=\"module\" src=\"{$a}sky.js?v=" . self::SKY_ASSET_KEY . "\"></script>\n"
+            // The Players tab's Glitchmas Tree card (console/glitchmas-tree.js, AdminGlitchmasTree): its size, set out, start again.
+            . "<script type=\"module\" src=\"{$a}glitchmas-tree.js?v=" . self::XMAS_ASSET_KEY . "\"></script>\n"
             // The Players tab's Greeters panel (console/greeters.js, AdminGreeters): graduate, revoke, clear a bar.
             . "<script type=\"module\" src=\"{$a}greeters.js?v=" . self::GREETERS_ASSET_KEY . "\"></script>\n"
             // The Server tab (console/server.js, AdminConsole::health): its own files and key, so a change there leaves console.js's cache alone.
