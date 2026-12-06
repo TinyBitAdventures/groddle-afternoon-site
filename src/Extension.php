@@ -103,7 +103,7 @@ final class Extension implements MinnExtension
         $minn->routes(new TicketPictures($minn));
         // A text file a player added to a report on the website, to its player and the administrators.
         $minn->routes(new TicketFiles($minn));
-        // Supporting Groddle with Stripe Checkout (/contribute/support/: the chooser, thanks, cancelled, Manage support), while test keys are saved (DonatePages).
+        // Supporting Groddle with Stripe Checkout (/contribute/support/: the chooser, thanks, cancelled, Manage support), while test keys are saved and the console's switch is on (DonatePages, Supports::offered).
         $minn->routes(new DonatePages($minn, $root));
         // /privacy goes to the privacy policy page.
         $minn->routes(new PrivacyLinks($minn));
