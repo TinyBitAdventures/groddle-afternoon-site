@@ -1,0 +1,13 @@
+/* The console's Stripe panel (console/stripe.js, src/AdminStripe.php), in the Contribute tab under the ledger. It
+   borrows the ledger's .ctb-* forms and tables (console/contribute.css); light and dark from community.css's tokens.
+   Its own key (AdminConsolePage::STRIPE_ASSET_KEY). */
+
+.cst-mode { padding: 1px 9px; border-radius: 999px; background: color-mix(in srgb, var(--sun) 22%, var(--bg)); color: var(--fg); font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+.cst .console-panel-head { gap: 8px; }
+.cst-keys { margin: 10px 0 6px; padding: 0; list-style: none; display: grid; gap: 4px; }
+.cst-keys code, .cst-url { font-size: 13px; overflow-wrap: anywhere; }
+.cst-sub { margin: 16px 0 4px; font-size: 14px; }
+.cst-acts { flex-wrap: wrap; margin: 2px 0 6px; }
+.cst-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; font-weight: 600; margin: 6px 0; }
+.cst-check input { margin-top: 2px; }
+.cst-table { min-width: 44em; }

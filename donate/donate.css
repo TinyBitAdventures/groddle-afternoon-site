@@ -1,0 +1,75 @@
+/* Supporting Groddle with Stripe (/contribute/support/, src/DonatePages.php): the chooser, thanks and cancelled
+   pages. Colours come from the tokens restoration.css defines for both themes, the Contribute page's own; phone
+   first, two cards side by side from 760px. */
+
+.donate .wrap > :first-child { margin-top: 0; }
+.donate h2 { margin: 0; font-family: var(--font-title); font-size: 24px; }
+
+.donate-test {
+  margin: 0 0 20px; padding: 10px 14px; border: 1px dashed var(--sun); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--sun) 14%, var(--surface)); font-size: 15px;
+}
+.donate-said {
+  margin: 0 0 20px; padding: 10px 14px; border-left: 4px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-weight: 700;
+}
+
+.donate-cards { display: grid; gap: 16px; grid-template-columns: 1fr; }
+@media (min-width: 760px) { .donate-cards { grid-template-columns: 1fr 1fr; gap: 24px; } }
+.donate-card {
+  display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 20px; min-width: 0;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.donate-card-lead { margin: -6px 0 0; color: var(--muted); }
+
+.donate-amounts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.donate-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+.donate-chip { position: relative; display: inline-flex; }
+.donate-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.donate-chip span {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--chip-solid); color: var(--fg); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.donate-per { font-size: 14px; font-weight: 400; color: var(--muted); padding: 0 !important; border: 0 !important; min-height: 0 !important; background: none !important; margin-left: 3px; }
+.donate-chip input:checked + span { background: var(--play-bg); border-color: var(--play-bg); color: var(--play-fg); }
+.donate-chip input:checked + span .donate-per { color: inherit; }
+.donate-chip input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.donate-custom { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; }
+.donate-custom-label { margin-right: 4px; }
+.donate-dollar { color: var(--muted); }
+.donate-custom input {
+  width: 7em; min-height: 40px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg); color: var(--fg); font: inherit; font-variant-numeric: tabular-nums;
+}
+.donate-custom input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.donate-range { margin: -6px 0 0; color: var(--muted); font-size: 14px; }
+
+.donate-named { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; }
+.donate-named input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--play-bg); }
+.donate-named-out { margin: 0; color: var(--muted); font-size: 15px; }
+
+.donate-go {
+  display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; min-height: 44px; padding: 0 22px;
+  border: 1px solid var(--play-bg); border-radius: 999px; background: var(--play-bg); color: var(--play-fg);
+  font: inherit; font-weight: 700; text-decoration: none; cursor: pointer;
+}
+.donate-go:hover { background: var(--play-hover); border-color: var(--play-hover); color: var(--play-fg); }
+.donate-go:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.donate-card .donate-go { margin-top: auto; }
+.donate-go-quiet { background: transparent; color: var(--fg); border-color: var(--border); }
+.donate-go-quiet:hover { background: var(--track); color: var(--fg); border-color: var(--border); }
+
+.donate-stripe { margin: 20px 0 0; color: var(--muted); font-size: 15px; }
+.donate-yours { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--row-line); }
+.donate-yours h2 { margin-bottom: 10px; }
+.donate-mine { margin: 0 0 14px; padding-left: 20px; }
+.donate-mine li { margin: 4px 0; font-variant-numeric: tabular-nums; }
+.donate-tag { display: inline-block; padding: 0 8px; border-radius: 999px; background: var(--track); color: var(--muted); font-size: 13px; font-weight: 700; }
+.donate-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.donate-manage span { color: var(--muted); font-size: 15px; }
+.donate-other { margin-top: 24px; }
+.donate-back { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+.donate-note { padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); font-size: 18px; }
+.donate-note p { margin: 0 0 10px; }
+.donate-note p:last-child { margin-bottom: 0; }

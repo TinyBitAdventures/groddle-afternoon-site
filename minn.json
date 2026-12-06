@@ -1,13 +1,13 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.87",
+  "version": "0.5.88",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
   },
   "extension": "Groddle\\Minn\\Extension",
   "needs": {
-    "http": ["https://challenges.cloudflare.com/turnstile/v0/siteverify", "https://www.googleapis.com/oauth2/v3/certs", "https://play.groddleafternoon.com/ws", "http://127.0.0.1:8793/ws", "http://127.0.0.1:8794/validate", "http://127.0.0.1:8794/render", "http://127.0.0.1:8794/decos", "http://127.0.0.1:8794/style", "http://127.0.0.1:8794/guide"]
+    "http": ["https://challenges.cloudflare.com/turnstile/v0/siteverify", "https://www.googleapis.com/oauth2/v3/certs", "https://play.groddleafternoon.com/ws", "http://127.0.0.1:8793/ws", "http://127.0.0.1:8794/validate", "http://127.0.0.1:8794/render", "http://127.0.0.1:8794/decos", "http://127.0.0.1:8794/style", "http://127.0.0.1:8794/guide", "https://api.stripe.com/v1/"]
   },
   "blocks": [
     "groddle/stamp",
@@ -1342,6 +1342,49 @@
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (id)",
       "KEY given_on (given_on)"
+    ],
+    "groddle_supports": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "kind varchar(5) NOT NULL",
+      "cents int(10) unsigned NOT NULL",
+      "currency char(3) NOT NULL DEFAULT 'usd'",
+      "status varchar(20) NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "named tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "session_id varchar(255) DEFAULT NULL",
+      "payment_intent varchar(255) DEFAULT NULL",
+      "subscription_id varchar(255) DEFAULT NULL",
+      "customer_id varchar(255) DEFAULT NULL",
+      "livemode tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "cancel_at_end tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "paid_cents bigint(20) unsigned NOT NULL DEFAULT 0",
+      "payments int(10) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "updated_at datetime NOT NULL",
+      "settled_at datetime DEFAULT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY session_id (session_id)",
+      "KEY subscription_id (subscription_id)",
+      "KEY user_id (user_id)"
+    ],
+    "groddle_support_payments": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "support_id bigint(20) unsigned NOT NULL",
+      "ref varchar(255) NOT NULL",
+      "cents int(10) unsigned NOT NULL",
+      "currency char(3) NOT NULL DEFAULT 'usd'",
+      "paid_at datetime NOT NULL",
+      "gift_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY ref (ref)",
+      "KEY support_id (support_id)"
+    ],
+    "groddle_stripe_events": [
+      "event_id varchar(255) NOT NULL",
+      "type varchar(80) NOT NULL",
+      "received_at datetime NOT NULL",
+      "outcome varchar(20) NOT NULL DEFAULT ''",
+      "PRIMARY KEY  (event_id)"
     ]
   }
 }

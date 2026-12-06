@@ -79,13 +79,16 @@ final class Contribute
             return self::$data;
         };
         $pending = static fn (string $what): string => '<p class="report-pending">' . Html::esc("The {$what} appears once the game is built (public/contribute/data.json).") . '</p>';
-        $minn->block('blocks/contribute-shrine', static function (array $a) use ($data, $pending): string {
+        $minn->block('blocks/contribute-shrine', static function (array $a) use ($minn, $data, $pending): string {
             $d = $data();
             if ($d === []) {
                 return $pending('shrine');
             }
             self::$used = true;
-            return self::shrine($d, (string) $a['hint'], (string) $a['footer']);
+            // With Stripe test keys saved, Donate opens the site's own chooser (DonatePages); else GitHub Sponsors as before.
+            $stripe = StripeKeys::fromSite($minn->site)->ready();
+            $named = $stripe ? self::namedSafely($minn) : [];
+            return self::shrine($d, (string) $a['hint'], (string) $a['footer'], $stripe ? DonatePages::BASE : '', $named);
         });
         $minn->block('blocks/contribute-ledger', static function (array $a) use ($minn, $data, $pending): string {
             // The database's ledger once imported (ContributeLedger::load reads nothing it cannot), else data.json's.
@@ -255,11 +258,40 @@ final class Contribute
         return '<img class="ct-art' . ($cls === '' ? '' : ' ' . $cls) . '" src="' . Html::attr($src) . '"' . $set . ' alt="" loading="lazy" style="--x:' . $x . ';--b:' . $b . ';--w:' . $w . '" />';
     }
 
-    /** The street with the shrine, and the verb menu its script opens over it. */
-    private static function shrine(array $d, string $hint, string $footer): string
+    /** The named supporters (Supports::namedSupporters), or none when the tables can't be read. @return list<string> */
+    private static function namedSafely(Seams $minn): array
+    {
+        try {
+            return (new Supports($minn->db, $minn->site, $minn->http))->namedSupporters();
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * The street with the shrine, and the verb menu its script opens over it. With $support (the Stripe chooser's
+     * address, DonatePages::BASE) Donate opens it in the same tab, and a line under the street links Manage your
+     * support and names the supporters who asked to be named ($named); else Donate is GitHub Sponsors in a new tab.
+     * The same for every visitor, so the host's page cache can keep it.
+     *
+     * @param list<string> $named
+     */
+    public static function shrine(array $d, string $hint, string $footer, string $support = '', array $named = []): string
     {
         $s = $d['shrine'] ?? [];
-        $url = Html::attr((string) ($d['sponsors'] ?? ''));
+        $sponsors = (string) ($d['sponsors'] ?? '');
+        $url = Html::attr($support !== '' ? $support : $sponsors);
+        $away = $support !== '' ? '' : ' target="_blank" rel="noopener"';
+        $where = $support !== '' ? ': help with the costs, one time or monthly' : ': help with the costs on GitHub Sponsors (opens in a new tab)';
+        $row = $support !== ''
+            ? '<span class="ct-sr"> (one time or monthly)</span>'
+            : '<span class="ct-ext" aria-hidden="true">↗</span><span class="ct-sr"> (GitHub Sponsors, opens in a new tab)</span>';
+        $more = '';
+        if ($support !== '') {
+            $more = '<p class="ct-support-more" data-ct-support><a href="' . Html::attr($support . '#yours') . '">Manage your support</a>'
+                . ($sponsors !== '' ? ' <span aria-hidden="true">·</span> <a href="' . Html::attr($sponsors) . '" target="_blank" rel="noopener">GitHub Sponsors</a>' : '') . '</p>'
+                . ($named === [] ? '' : '<p class="ct-supporters" data-ct-supporters>Thanks to our supporters: ' . Html::esc(implode(', ', $named)) . '.</p>');
+        }
         $name = Html::esc('Shrine to ' . (string) ($s['name'] ?? ''));
         $sheet = Html::attr("url('" . (string) ($s['sheet3x'] ?? $s['sheet'] ?? '') . "')");
         $back = implode('', array_map(self::art(...), self::DECOR));
@@ -276,18 +308,19 @@ final class Contribute
               <div class="ct-ground"></div>
               {$front}
               <span class="ct-butterfly" aria-hidden="true"></span>
-              <a class="ct-shrine" id="ct-shrine" href="{$url}" target="_blank" rel="noopener" data-ct-shrine>
+              <a class="ct-shrine" id="ct-shrine" href="{$url}"{$away} data-ct-shrine>
                 <span class="ct-shrine-art" style="--sheet:{$sheet}"></span>
-                <span class="ct-nameplate">{$name}</span><span class="ct-sr" data-ct-sr>: help with the costs on GitHub Sponsors (opens in a new tab)</span>
+                <span class="ct-nameplate">{$name}</span><span class="ct-sr" data-ct-sr>{$where}</span>
               </a>
             </div>
             {$hint}
           </div>
+          {$more}
           <div class="ct-menu" id="ct-shrine-menu" role="menu" aria-labelledby="ct-shrine-menu-title" hidden>
             <div class="ct-menu-head">
               <div class="ct-menu-titles"><p class="ct-menu-title" id="ct-shrine-menu-title">{$name}</p><p class="ct-menu-sub">{$about}</p></div>
             </div>
-            <a class="ct-menu-row" role="menuitem" href="{$url}" target="_blank" rel="noopener" aria-keyshortcuts="1"><span class="ct-key" aria-hidden="true">1</span><span class="ct-label">Donate</span><span class="ct-ext" aria-hidden="true">↗</span><span class="ct-sr"> (GitHub Sponsors, opens in a new tab)</span></a>
+            <a class="ct-menu-row" role="menuitem" href="{$url}"{$away} aria-keyshortcuts="1"><span class="ct-key" aria-hidden="true">1</span><span class="ct-label">Donate</span>{$row}</a>
             <p class="ct-menu-foot">{$footer}</p>
           </div>
         </div>

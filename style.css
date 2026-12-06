@@ -771,6 +771,10 @@ a.cb-bar-label { color: var(--fg); }
 @keyframes ct-flap { to { background-position-x: calc(-980 * var(--u)); } }
 @keyframes ct-flutter { 25% { translate: calc(40 * var(--u)) calc(-24 * var(--u)); } 50% { translate: calc(84 * var(--u)) calc(8 * var(--u)); } 75% { translate: calc(30 * var(--u)) calc(22 * var(--u)); } }
 .ct-hint { position: absolute; z-index: 3; right: 12px; top: 12px; margin: 0; padding: 4px 11px; border-radius: 999px; font-size: 13px; font-weight: 700; color: #2f4a2c; background: rgba(251, 250, 242, 0.88); }
+/* Under the street while Stripe is on (Contribute::shrine with DonatePages): Manage your support, GitHub Sponsors, and the supporters who asked to be named. */
+.ct-support-more, .ct-supporters { margin: 10px 2px 0; font-size: 15px; color: var(--muted); }
+.ct-support-more a { font-weight: 700; }
+.ct-supporters { color: var(--fg); }
 /* The shrine: Pot's sheet from the game (6 x 4 cells of 151 x 188, drawn 1.2 times), frame 0 at rest; open plays the bowl tipping forward (cells 0-11). */
 .ct-shrine {
   --fw: calc(181.2 * var(--u)); --fh: calc(225.6 * var(--u));

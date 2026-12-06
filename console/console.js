@@ -913,6 +913,9 @@ export function contributeLogWords(d = {}) {
     case 'cost_add': return `added the cost ${d.name || '?'} to the Contribute ledger: ${usd(d.cents)} every ${d.every || 'month'} from ${d.from || '?'}`;
     case 'cost_price': return `set ${d.name || 'a cost'} to ${usd(d.cents)} from ${d.from || '?'} in the Contribute ledger`;
     case 'cost_end': return `ended ${d.name || 'a cost'} on ${d.on || '?'} in the Contribute ledger`;
+    case 'stripe_keys': return `saved Stripe test keys (${Object.values(d.keys || {}).join(', ') || 'none'})`;
+    case 'stripe_remove': return d.only === 'webhook' ? 'removed the Stripe webhook signing secret' : 'removed the Stripe keys';
+    case 'stripe_settings': return `changed the Stripe settings${typeof d.ledgerGifts === 'boolean' ? ` (payments as ledger gifts ${d.ledgerGifts ? 'on' : 'off'})` : ''}`;
     default: return 'changed the Contribute ledger';
   }
 }
