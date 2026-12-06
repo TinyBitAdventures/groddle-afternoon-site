@@ -44,6 +44,9 @@ use Minn\Extension\Seams;
  *   plaque on its door, #854, POST quarter/look with "kind":"apartment"): a public character with
  *   the plaque on is named and linked to their Players page; one who hides it, or has no public
  *   page, is a taken door with no name and no link. An apartment has no house or lot name.
+ * - a treehouse (Quarter kind treehouse, a Doon Way Treehouses block; ours, Austin 2026-12-06: "a
+ *   treehouse is never marked on any map for others") is not on the page at all: its blocks are left
+ *   out of the places (placesFrom) and its holdings out of the claims (claims()).
  * Never an email, a login, an IP or a user id.
  */
 final readonly class HomesMap
@@ -74,8 +77,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look). */
-    public const FORMAT = 5;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: no treehouses). */
+    public const FORMAT = 6;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -122,7 +125,9 @@ final readonly class HomesMap
             "SELECT q.street, q.lot, q.kind, q.user_id, q.claimed_at, q.home_house, q.show_name, q.lot_name, c.name, {$barred} AS barred,"
             . ' (s.level >= ' . Profiles::LISTED_LEVEL . " AND l.retired_at IS NULL AND NOT {$barred}) AS listed"
             . " FROM {$q} q LEFT JOIN {$c} c ON c.user_id = q.user_id LEFT JOIN {$s} s ON s.user_id = q.user_id LEFT JOIN {$l} l ON l.user_id = q.user_id"
-            . ' ORDER BY q.street, q.lot LIMIT ' . Quarter::ROWS_MAX
+            // A treehouse is never marked on the map (Austin 2026-12-06).
+            . ' WHERE q.kind <> ? ORDER BY q.street, q.lot LIMIT ' . Quarter::ROWS_MAX,
+            [Quarter::KIND_TREEHOUSE]
         );
         $slugs = [];
         foreach ($rows as $r) {
@@ -202,6 +207,10 @@ final readonly class HomesMap
             $tower = ($m[3] ?? '') !== '';
             $street = is_string($row['file'] ?? null) ? $load($row['file']) : null;
             $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : null;
+            // A treehouse block is never on the map (Austin 2026-12-06): not a place, and so never a claim on one.
+            if (Quarter::kindOf($street) === Quarter::KIND_TREEHOUSE) {
+                continue;
+            }
             $lots = [];
             foreach (is_array($q['lots'] ?? null) ? $q['lots'] : [] as $spot) {
                 $lot = is_array($spot) ? ($spot['lot'] ?? null) : null;
