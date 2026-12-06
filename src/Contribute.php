@@ -277,6 +277,9 @@ final class Contribute
      *
      * @param list<string> $named
      */
+    /** The menu's foot while Donate opens the support page (the block's own footer names GitHub Sponsors). */
+    public const SUPPORT_FOOTER = 'Opens the support page: give once or monthly, to help with what the game costs to run.';
+
     public static function shrine(array $d, string $hint, string $footer, string $support = '', array $named = []): string
     {
         $s = $d['shrine'] ?? [];
@@ -287,8 +290,11 @@ final class Contribute
         $row = $support !== ''
             ? '<span class="ct-sr"> (one time or monthly)</span>'
             : '<span class="ct-ext" aria-hidden="true">↗</span><span class="ct-sr"> (GitHub Sponsors, opens in a new tab)</span>';
-        $more = '';
+        // Without Stripe the line under the street is GitHub Sponsors (Austin 2026-12-06: the page's own words no longer
+        // name it, so they hold either way); with it, Donate is the support page and the menu's foot says so.
+        $more = $sponsors === '' ? '' : '<p class="ct-sponsors-line">Or go straight to <a href="' . Html::attr($sponsors) . '" target="_blank" rel="noopener">GitHub Sponsors</a>.</p>';
         if ($support !== '') {
+            $footer = self::SUPPORT_FOOTER;
             $more = '<p class="ct-support-more" data-ct-support><a href="' . Html::attr($support . '#yours') . '">Manage your support</a>'
                 . ($sponsors !== '' ? ' <span aria-hidden="true">·</span> <a href="' . Html::attr($sponsors) . '" target="_blank" rel="noopener">GitHub Sponsors</a>' : '') . '</p>'
                 . ($named === [] ? '' : '<p class="ct-supporters" data-ct-supporters>Thanks to our supporters: ' . Html::esc(implode(', ', $named)) . '.</p>');
