@@ -12,8 +12,9 @@
  * - Webhook: the address to give Stripe (or `stripe listen --forward-to` locally).
  * - Settings: Stripe's Customer Portal login link for supporters who gave without signing in, and a line saying
  *   every payment goes on the Contribute ledger (Austin 2026-12-06; no toggle: automatic, owed until the import).
- * - Recent supports: amount, one time or monthly, status, date, named or not, and the Stripe dashboard link. Never a
- *   card detail (the site has none).
+ * - Recent supports: amount, one time or monthly, status, date, and the Stripe dashboard link. Never a card detail
+ *   (the site has none). No "named" column: support names no one, on the site or the ledger (Austin 2026-12-06:
+ *   support gives nothing back).
  *
  * Its own module beside contribute.js, with its own REST nonce; GET admin/stripe the first time the tab shows.
  */
@@ -47,7 +48,7 @@ export function listenCommand(url) {
 /** PURE: what happens to payments on the Contribute ledger, before and after the ledger's import. */
 export function ledgerWords(imported) {
   return imported
-    ? 'Every payment is added to the Contribute ledger: "Stripe (one time)" or "Stripe (monthly)", with the character\'s name only for a supporter who asked to be named.'
+    ? 'Every payment is added to the Contribute ledger as "Stripe (one time)" or "Stripe (monthly)", without the supporter\'s name.'
     : 'Every payment is added to the Contribute ledger when the ledger is imported (above). Payments that come in before then are added at the import.';
 }
 
@@ -64,14 +65,13 @@ export function statusWords(s) {
   return ({ open: 'at Checkout', failed: 'did not start', paid: 'paid', processing: 'being confirmed', canceled: 'cancelled', past_due: 'payment due', expired: 'left unfinished' })[s.status] || String(s.status || '').replace(/_/g, ' ');
 }
 
-/** PURE: a support's row as words: [date, amount, how often, status, named, who, paid so far]. */
+/** PURE: a support's row as words: [date, amount, how often, status, who, paid so far]. */
 export function supportCells(s) {
   return [
     String(s.created || '').slice(0, 10),
     money(s.cents),
     s.kind === 'month' ? 'monthly' : 'one time',
     statusWords(s),
-    s.named ? 'named' : 'no',
     s.signedIn ? (s.name || 'a player') : 'not signed in',
     s.payments ? `${money(s.paidCents)} (${s.payments})` : '',
   ];
@@ -253,12 +253,12 @@ function boot() {
     for (const s of list) {
       const cells = supportCells(s);
       body.append(el('tr', { 'data-cst-support': String(s.id) },
-        ...cells.map((c, i) => el('td', { class: i === 1 || i === 6 ? 'console-num' : null, text: c })),
+        ...cells.map((c, i) => el('td', { class: i === 1 || i === 5 ? 'console-num' : null, text: c })),
         el('td', {}, s.dashboard ? el('a', { href: s.dashboard, target: '_blank', rel: 'noopener' }, 'Stripe') : '')));
     }
-    const head = ['Date', 'Amount', 'How often', 'Status', 'Named', 'Supporter', 'Paid so far', ''];
+    const head = ['Date', 'Amount', 'How often', 'Status', 'Supporter', 'Paid so far', ''];
     supportsBox.append(el('div', { class: 'ctb-table-wrap' }, el('table', { class: 'console-table ctb-table cst-table' },
-      el('thead', {}, el('tr', {}, ...head.map((h, i) => el('th', { scope: 'col', class: i === 1 || i === 6 ? 'console-num' : null, text: h })))), body)));
+      el('thead', {}, el('tr', {}, ...head.map((h, i) => el('th', { scope: 'col', class: i === 1 || i === 5 ? 'console-num' : null, text: h })))), body)));
   }
 
   function draw() {

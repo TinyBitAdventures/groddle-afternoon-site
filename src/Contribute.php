@@ -88,8 +88,7 @@ final class Contribute
             // With Stripe keys ready and the console's switch on, Support opens the site's own chooser (DonatePages); else
             // GitHub Sponsors as before.
             $stripe = Supports::offered($minn->site);
-            $named = $stripe ? self::namedSafely($minn) : [];
-            return self::shrine($d, (string) $a['hint'], (string) $a['footer'], $stripe ? DonatePages::BASE : '', $named);
+            return self::shrine($d, (string) $a['hint'], (string) $a['footer'], $stripe ? DonatePages::BASE : '');
         });
         $minn->block('blocks/contribute-ledger', static function (array $a) use ($minn, $data, $pending): string {
             // The database's ledger once imported (ContributeLedger::load reads nothing it cannot), else data.json's.
@@ -259,28 +258,17 @@ final class Contribute
         return '<img class="ct-art' . ($cls === '' ? '' : ' ' . $cls) . '" src="' . Html::attr($src) . '"' . $set . ' alt="" loading="lazy" style="--x:' . $x . ';--b:' . $b . ';--w:' . $w . '" />';
     }
 
-    /** The named supporters (Supports::namedSupporters), or none when the tables can't be read. @return list<string> */
-    private static function namedSafely(Seams $minn): array
-    {
-        try {
-            return (new Supports($minn->db, $minn->site, $minn->http))->namedSupporters();
-        } catch (\Throwable) {
-            return [];
-        }
-    }
+    /** The menu's foot while Support opens the support page (the block's own footer names GitHub Sponsors). */
+    public const SUPPORT_FOOTER = 'Opens the support page: support the game once or monthly, to help with what it costs to run.';
 
     /**
      * The street with the shrine, and the verb menu its script opens over it. With $support (the Stripe chooser's
      * address, DonatePages::BASE) Support opens it in the same tab, and a line under the street links Manage your
-     * support and names the supporters who asked to be named ($named); else Support is GitHub Sponsors in a new tab.
-     * The same for every visitor, so the host's page cache can keep it.
-     *
-     * @param list<string> $named
+     * support; else Support is GitHub Sponsors in a new tab. The same for every visitor, so the host's page cache can
+     * keep it. No supporter is ever named here (Austin 2026-12-06: support gives nothing back, not even a thank-you
+     * by name, since a benefit would mean collecting tax on it; Supports).
      */
-    /** The menu's foot while Support opens the support page (the block's own footer names GitHub Sponsors). */
-    public const SUPPORT_FOOTER = 'Opens the support page: support the game once or monthly, to help with what it costs to run.';
-
-    public static function shrine(array $d, string $hint, string $footer, string $support = '', array $named = []): string
+    public static function shrine(array $d, string $hint, string $footer, string $support = ''): string
     {
         $s = $d['shrine'] ?? [];
         $sponsors = (string) ($d['sponsors'] ?? '');
@@ -296,8 +284,7 @@ final class Contribute
         if ($support !== '') {
             $footer = self::SUPPORT_FOOTER;
             $more = '<p class="ct-support-more" data-ct-support><a href="' . Html::attr($support . '#yours') . '">Manage your support</a>'
-                . ($sponsors !== '' ? ' <span aria-hidden="true">·</span> <a href="' . Html::attr($sponsors) . '" target="_blank" rel="noopener">GitHub Sponsors</a>' : '') . '</p>'
-                . ($named === [] ? '' : '<p class="ct-supporters" data-ct-supporters>Thanks to our supporters: ' . Html::esc(implode(', ', $named)) . '.</p>');
+                . ($sponsors !== '' ? ' <span aria-hidden="true">·</span> <a href="' . Html::attr($sponsors) . '" target="_blank" rel="noopener">GitHub Sponsors</a>' : '') . '</p>';
         }
         $name = Html::esc('Shrine to ' . (string) ($s['name'] ?? ''));
         $sheet = Html::attr("url('" . (string) ($s['sheet3x'] ?? $s['sheet'] ?? '') . "')");

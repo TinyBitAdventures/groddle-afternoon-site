@@ -45,10 +45,6 @@
 .donate-custom input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .donate-range { margin: -6px 0 0; color: var(--muted); font-size: 14px; }
 
-.donate-named { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; }
-.donate-named input { margin-top: 4px; width: 18px; height: 18px; accent-color: var(--play-bg); }
-.donate-named-out { margin: 0; color: var(--muted); font-size: 15px; }
-
 .donate-go {
   display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; min-height: 44px; padding: 0 22px;
   border: 1px solid var(--play-bg); border-radius: 999px; background: var(--play-bg); color: var(--play-fg);
@@ -72,7 +68,6 @@
 .donate-paid a { margin-left: 4px; font-weight: 700; }
 .donate-paid-more { margin: -6px 0 10px 18px; color: var(--muted); font-size: 14px; }
 .donate-receipts { margin: 0 0 14px; color: var(--muted); font-size: 15px; }
-.donate-tag { display: inline-block; padding: 0 8px; border-radius: 999px; background: var(--track); color: var(--muted); font-size: 13px; font-weight: 700; }
 .donate-manage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .donate-manage span { color: var(--muted); font-size: 15px; }
 .donate-other { margin-top: 24px; }

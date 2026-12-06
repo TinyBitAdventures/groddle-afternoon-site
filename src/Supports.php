@@ -17,14 +17,19 @@ use Minn\Http;
  * The choice (choice()): one time (ONCE_PRESETS or a custom amount from ONCE_MIN to ONCE_MAX) or monthly
  * (MONTH_PRESETS or custom, MONTH_MIN to MONTH_MAX), in US dollars, checked here and never taken from the browser
  * as a price: the form sends which preset or the dollars typed, and the server builds the Checkout Session's
- * price_data itself (checkoutParams; no Products or Prices to make in Stripe beforehand). A signed-in supporter may
- * ask to be named on the Contribute page by their character's name (off unless ticked); a supporter who is not
- * signed in is never named.
+ * price_data itself (checkoutParams; no Products or Prices to make in Stripe beforehand).
+ *
+ * Support gives nothing back (Austin 2026-12-06: naming a supporter "would be technically providing something that
+ * would require us to collect taxes ... it truly needs to be a support without any benefit"; Anchor Development LLC
+ * is a for-profit S corp): no supporter is named anywhere, not on the Contribute page, not on the ledger, with no
+ * badge or perk. The chooser has no naming box, a form that still sends "named" is ignored, and every new support
+ * is stored with named 0. The column stays (no schema change); rows from before 2026-12-06 may hold 1, which
+ * nothing reads.
  *
  * The tables (minn.json, additive): groddle_supports, one row a Checkout (its Stripe ids: the session, the
- * payment_intent or subscription, the customer; the amount, the interval, the status, the Minn user when signed in,
- * named or not), groddle_support_payments, one row a payment that came in (keyed by its Stripe reference: the
- * payment_intent of a one-time support, the invoice of each month, so the same payment is never counted twice,
+ * payment_intent or subscription, the customer; the amount, the interval, the status, the Minn user when signed in;
+ * named, always 0 now and read by nothing), groddle_support_payments, one row a payment that came in (keyed by
+ * its Stripe reference: the payment_intent of a one-time support, the invoice of each month, so the same payment is never counted twice,
  * whether the webhook or the success page saw it first), and groddle_stripe_events, the webhook events handled.
  * No card details ever: Checkout keeps them on Stripe's page.
  *
@@ -34,8 +39,8 @@ use Minn\Http;
  *
  * Every payment that comes in is also a gift on the Contribute ledger (Austin 2026-12-06: "Any support that comes
  * in via Stripe should automatically add to the open ledger"; the console's old toggle is gone, its option row
- * ignored): "Stripe (one time)" or "Stripe (monthly)", and ", from <character>" only for a named supporter, dated
- * the day it came in. One gift per payment row (so per Stripe reference): the row's gift_id is claimed in one
+ * ignored): "Stripe (one time)" or "Stripe (monthly)", never a supporter's name (giftSource), dated the day it
+ * came in. One gift per payment row (so per Stripe reference): the row's gift_id is claimed in one
  * UPDATE ... AND gift_id = 0, and a gift that loses the claim is taken back. Before the console's one-time import
  * (ContributeLedger) there is no ledger in the database to add to: the payment keeps gift_id 0, owed, and the
  * import adds every owed one (giftsOwed). Refunds are not followed yet (charge.refunded is ignored): a refunded
@@ -123,12 +128,13 @@ final class Supports
 
     /**
      * PURE: the choice a form sends, checked: {"kind": "once"|"month", "amount": a preset's cents or "custom",
-     * "custom": dollars, "named": "1"}. Returns ['kind', 'cents', 'named'] or the reason in words. A preset must be
-     * one of the kind's presets; a custom amount must be in the kind's range; named only counts when signed in.
+     * "custom": dollars}. Returns ['kind', 'cents'] or the reason in words. A preset must be one of the kind's
+     * presets; a custom amount must be in the kind's range. Any other field (an old form's "named") is ignored, not
+     * refused: support names no one (Austin 2026-12-06).
      *
-     * @return array{kind: string, cents: int, named: bool}|string
+     * @return array{kind: string, cents: int}|string
      */
-    public static function choice(array $form, bool $signedIn): array|string
+    public static function choice(array $form): array|string
     {
         $kind = $form['kind'] ?? '';
         if ($kind !== 'once' && $kind !== 'month') {
@@ -151,8 +157,7 @@ final class Supports
                 return 'Choose an amount.';
             }
         }
-        $named = $signedIn && in_array($form['named'] ?? '', ['1', 'on', 'yes', true], true);
-        return ['kind' => $kind, 'cents' => $cents, 'named' => $named];
+        return ['kind' => $kind, 'cents' => $cents];
     }
 
     /** PURE: a support's amount in words: "$5 one time", "$3 a month". */
@@ -167,14 +172,14 @@ final class Supports
      * or subscription it makes (so every webhook finds its row). A signed-in supporter's user id rides as
      * client_reference_id, and their customer is reused when one is known (else their email fills Checkout in).
      *
-     * @param array{kind: string, cents: int, named: bool} $choice
+     * @param array{kind: string, cents: int} $choice
      * @return array<string, mixed>
      */
     public static function checkoutParams(array $choice, int $supportId, string $home, int $userId = 0, string $email = '', string $customer = ''): array
     {
         $home = rtrim($home, '/');
         $month = $choice['kind'] === 'month';
-        $meta = ['groddle' => '1', 'support_id' => (string) $supportId, 'user_id' => (string) $userId, 'named' => $choice['named'] ? '1' : '0'];
+        $meta = ['groddle' => '1', 'support_id' => (string) $supportId, 'user_id' => (string) $userId];
         $price = [
             'currency' => self::CURRENCY,
             'unit_amount' => $choice['cents'],
@@ -226,11 +231,11 @@ final class Supports
         return gmdate('Y-m-d H:i:s', $now);
     }
 
-    /** A new support, sent to Checkout next: its id. @param array{kind: string, cents: int, named: bool} $choice */
+    /** A new support, sent to Checkout next: its id. @param array{kind: string, cents: int} $choice */
     public function open(array $choice, int $userId, int $now): int
     {
-        $this->db->execute('INSERT INTO ' . $this->t(self::TABLE) . ' (kind, cents, currency, status, user_id, named, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
-            $choice['kind'], $choice['cents'], self::CURRENCY, 'open', $userId, $choice['named'] ? 1 : 0, self::at($now), self::at($now),
+        $this->db->execute('INSERT INTO ' . $this->t(self::TABLE) . ' (kind, cents, currency, status, user_id, named, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)', [
+            $choice['kind'], $choice['cents'], self::CURRENCY, 'open', $userId, self::at($now), self::at($now),
         ]);
         return $this->db->insertId();
     }
@@ -265,7 +270,7 @@ final class Supports
         if ($userId <= 0) {
             return [];
         }
-        return $this->db->rows('SELECT id, kind, cents, status, named, cancel_at_end, paid_cents, payments, created_at, subscription_id, customer_id FROM ' . $this->t(self::TABLE)
+        return $this->db->rows('SELECT id, kind, cents, status, cancel_at_end, paid_cents, payments, created_at, subscription_id, customer_id FROM ' . $this->t(self::TABLE)
             . " WHERE user_id = ? AND status NOT IN ('open', 'failed', 'expired') ORDER BY id DESC LIMIT 20", [$userId]);
     }
 
@@ -340,15 +345,6 @@ final class Supports
         return null;
     }
 
-    /** The names of signed-in supporters who asked to be named and whose support is live, A to Z. @return list<string> */
-    public function namedSupporters(): array
-    {
-        $live = implode(',', array_map(static fn (string $s): string => "'{$s}'", self::LIVE));
-        $rows = $this->db->rows('SELECT DISTINCT u.display_name AS name FROM ' . $this->t(self::TABLE) . ' s JOIN ' . $this->t('users') . ' u ON u.ID = s.user_id'
-            . " WHERE s.named = 1 AND s.user_id > 0 AND s.status IN ({$live}) ORDER BY u.display_name");
-        return array_values(array_filter(array_map(static fn (array $r): string => trim((string) $r['name']), $rows), static fn (string $n): bool => $n !== ''));
-    }
-
     /** The newest supports for the console: no card details (there are none here), the supporter's name only when signed in. @return list<array<string, mixed>> */
     public function recent(int $limit = 50): array
     {
@@ -359,7 +355,6 @@ final class Supports
             'cents' => (int) $r['cents'],
             'status' => (string) $r['status'],
             'cancelAtEnd' => (int) $r['cancel_at_end'] === 1,
-            'named' => (int) $r['named'] === 1,
             'signedIn' => (int) $r['user_id'] > 0,
             'name' => (int) $r['user_id'] > 0 ? (string) ($r['name'] ?? '') : '',
             'paidCents' => (int) $r['paid_cents'],
@@ -388,7 +383,7 @@ final class Supports
      * Opens a support and its Checkout Session: ['url' => Stripe's page] or ['error' => words for the supporter].
      * Stripe's own error never reaches a supporter (the console's Test connection shows it).
      *
-     * @param array{kind: string, cents: int, named: bool} $choice
+     * @param array{kind: string, cents: int} $choice
      */
     public function startCheckout(StripeApi $api, array $choice, int $userId, string $email, string $home, int $now): array
     {
@@ -563,9 +558,6 @@ final class Supports
             $fields['customer_id'] = $customer;
         }
         $this->set((int) $row['id'], $fields, $now);
-        if ((int) $row['named'] === 1 && ($fields['status'] ?? $row['status']) !== $row['status']) {
-            $this->purge();
-        }
         // Only a monthly support that was paid at least once is told it stopped (not a Checkout left unpaid).
         if ($deleted && $row['settled_at'] !== null) {
             $this->stoppedOnce((int) $row['id'], $now);
@@ -591,7 +583,7 @@ final class Supports
         $this->db->execute('UPDATE ' . $this->t(self::TABLE) . ' SET paid_cents = paid_cents + ?, payments = payments + 1 WHERE id = ?', [$cents, $supportId]);
         $row = $this->byId($supportId) ?? [];
         $gift = $this->giftFor($paymentId, $row, $cents, $now, $now);
-        if ($gift > 0 || (int) ($row['named'] ?? 0) === 1) {
+        if ($gift > 0) {
             $this->purge();
         }
         return true;
@@ -634,12 +626,10 @@ final class Supports
         return $gift;
     }
 
-    /** PURE: a payment's ledger source: where it came from, and the character only for a named supporter. */
-    public static function giftSource(string $kind, bool $named, string $name): string
+    /** PURE: a payment's ledger source: where it came from and nothing else, never the supporter (Austin 2026-12-06: support names no one). */
+    public static function giftSource(string $kind): string
     {
-        $source = $kind === 'month' ? 'Stripe (monthly)' : 'Stripe (one time)';
-        $name = trim((string) preg_replace('/[\x00-\x1f@]+/', '', $name));
-        return $named && $name !== '' ? mb_substr($source . ', from ' . $name, 0, ContributeLedger::SOURCE_MAX) : $source;
+        return $kind === 'month' ? 'Stripe (monthly)' : 'Stripe (one time)';
     }
 
     /** With the ledger imported: the payment as a gift on the day it came in (the site's), its id; else 0. */
@@ -656,8 +646,7 @@ final class Supports
         $zone = Seasons::zone((string) ($this->site->option('timezone_string') ?? ''), $this->site->option('gmt_offset') ?? 0);
         $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d');
         $on = min($today, (new \DateTimeImmutable('@' . $paidAt))->setTimezone($zone)->format('Y-m-d'));
-        $name = (int) $row['user_id'] > 0 ? (string) ($this->db->value('SELECT display_name FROM ' . $this->t('users') . ' WHERE ID = ?', [(int) $row['user_id']]) ?? '') : '';
-        $g = ContributeLedger::gift(['date' => $on, 'source' => self::giftSource((string) $row['kind'], (int) $row['named'] === 1, $name), 'cents' => $cents], (string) $book['start'], $today);
+        $g = ContributeLedger::gift(['date' => $on, 'source' => self::giftSource((string) $row['kind']), 'cents' => $cents], (string) $book['start'], $today);
         return is_array($g) ? $ledger->addGift($g, $now) : 0;
     }
 

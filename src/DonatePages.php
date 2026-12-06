@@ -22,8 +22,9 @@ use Minn\Http\Throttle;
  * (donate/donate.js only ticks "Other" when an amount is typed). TEST MODE while StripeKeys takes test keys only.
  *
  *   /contribute/support/              the chooser: one time ($5, $10, $25 or other) or monthly ($3, $5, $10 a
- *                                     month or other), "name me on the Contribute page" for a signed-in player,
- *                                     their own supports and Manage support, GitHub Sponsors as another way.
+ *                                     month or other), a signed-in player's own supports and Manage support,
+ *                                     GitHub Sponsors as another way. No naming box: support gives nothing back,
+ *                                     no public name, badge or perk (Austin 2026-12-06; Supports).
  *                                     Only while the site offers support: keys ready AND the console's switch on
  *                                     (Supports::offered). Otherwise the site's 404, except for a signed-in
  *                                     supporter with a monthly support to manage, who sees Your support alone
@@ -81,8 +82,6 @@ final readonly class DonatePages
         'onceLead' => 'A single payment.',
         'month' => 'Monthly',
         'monthLead' => 'A little every month. Change or cancel it any time.',
-        'named' => 'Name my character on the Contribute page as a supporter',
-        'namedOut' => 'Sign in first if you would like your character named on the Contribute page.',
         'stripe' => 'Stripe handles the payment on its own page, so your card details never reach this site. Stripe emails you a receipt.',
         'go' => 'Continue to Stripe',
         'yours' => 'Your support',
@@ -111,7 +110,6 @@ final readonly class DonatePages
         'thanksActive' => 'Your monthly support of %s is set up. Stripe emails you a receipt each month.',
         'thanksProcessing' => 'Stripe is still confirming your payment of %s. This page shows it once it has gone through, and Stripe emails you a receipt.',
         'thanksUnknown' => 'Thank you for supporting Groddle Afternoon. If your payment went through, Stripe emails you a receipt.',
-        'thanksNamed' => 'Your character\'s name is on the Contribute page now.',
         'thanksManage' => 'You can change or cancel it any time from Your support.',
         'cancelledTitle' => 'Nothing was charged',
         'cancelledLead' => 'Checkout was closed before paying, so no money moved. You can choose again whenever you like.',
@@ -168,7 +166,7 @@ final readonly class DonatePages
             return $this->chooserPage(self::COPY['slow'], $form, 429);
         }
         $throttle->hit($key);
-        $choice = Supports::choice($form, $userId > 0);
+        $choice = Supports::choice($form);
         if (is_string($choice)) {
             return $this->chooserPage($choice, $form, 422);
         }
@@ -397,8 +395,8 @@ final readonly class DonatePages
     }
 
     /**
-     * PURE: one of the two choices as a form: amount chips (radio buttons), Other with a dollars box, the named box
-     * for a signed-in player, and the button. $form is what was sent last (kept after a refusal).
+     * PURE: one of the two choices as a form: amount chips (radio buttons), Other with a dollars box, and the button.
+     * $form is what was sent last (kept after a refusal). Nothing to ask for in return: no naming box (Supports).
      */
     public static function choiceForm(string $kind, array $v): string
     {
@@ -423,9 +421,6 @@ final readonly class DonatePages
         $other = '<label class="donate-custom" for="' . $id . '"><span class="donate-custom-label">Other amount</span><span class="donate-dollar" aria-hidden="true">$</span>'
             . '<input id="' . $id . '" name="custom" type="text" inputmode="decimal" autocomplete="off" size="6" maxlength="9" value="' . Html::attr($custom) . '" aria-describedby="' . $id . '-range" data-donate-custom /></label>'
             . '<p class="donate-range" id="' . $id . '-range">' . Html::esc($range) . '</p>';
-        $named = ($v['signedIn'] ?? false)
-            ? '<label class="donate-named"><input type="checkbox" name="named" value="1"' . ($mine && ($sent['named'] ?? '') === '1' ? ' checked' : '') . ' /> <span>' . Html::esc(self::COPY['named']) . '</span></label>'
-            : '<p class="donate-named-out">' . Html::esc(self::COPY['namedOut']) . '</p>';
         $nonce = ($v['nonce'] ?? '') !== '' ? '<input type="hidden" name="_wpnonce" value="' . Html::attr((string) $v['nonce']) . '" />' : '';
         $title = $month ? self::COPY['month'] : self::COPY['once'];
         return '<form class="donate-card" method="post" action="' . self::CHECKOUT . '" data-donate-kind="' . $kind . '" aria-labelledby="donate-' . $kind . '-h">'
@@ -433,7 +428,7 @@ final readonly class DonatePages
             . '<p class="donate-card-lead">' . Html::esc($month ? self::COPY['monthLead'] : self::COPY['onceLead']) . '</p>'
             . '<input type="hidden" name="kind" value="' . $kind . '" />' . $nonce
             . '<fieldset class="donate-amounts"><legend class="donate-sr">Amount' . ($month ? ' a month' : '') . '</legend>' . $chips . '</fieldset>'
-            . $other . $named
+            . $other
             . '<button type="submit" class="donate-go">' . Html::esc(self::COPY['go']) . '</button>'
             . '</form>';
     }
@@ -504,7 +499,7 @@ final readonly class DonatePages
         }
         foreach ($v['mine'] ?? [] as $r) {
             $paid = ($v['signedIn'] ?? false) && isset($paidBy[(int) $r['id']]) ? self::paymentsList($paidBy[(int) $r['id']]) : '';
-            $rows .= '<li data-support="' . (int) $r['id'] . '">' . Html::esc(self::mineWords($r)) . ((int) ($r['named'] ?? 0) === 1 ? ' <span class="donate-tag">named</span>' : '') . $paid . '</li>';
+            $rows .= '<li data-support="' . (int) $r['id'] . '">' . Html::esc(self::mineWords($r)) . $paid . '</li>';
         }
         if ($v['signedIn'] ?? false) {
             $yours = ($rows === '' ? '<p>' . Html::esc(self::COPY['yoursNone']) . '</p>' : '<ul class="donate-mine">' . $rows . '</ul>');
@@ -560,9 +555,6 @@ final readonly class DonatePages
                 $lines[] = sprintf(self::COPY['thanksProcessing'], $words);
             } else {
                 $lines[] = self::COPY['thanksUnknown'];
-            }
-            if ((int) $row['named'] === 1 && in_array($status, Supports::LIVE, true)) {
-                $lines[] = self::COPY['thanksNamed'];
             }
         }
         $p = implode('', array_map(static fn (string $l): string => '<p>' . Html::esc($l) . '</p>', $lines));

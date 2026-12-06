@@ -99,7 +99,7 @@ final readonly class AdminConsolePage
     public const CONTRIBUTE_ASSET_KEY = 'contribute-2';
 
     /** Bumped when console/stripe.js or console/stripe.css changes (the Contribute tab's Stripe panel, AdminStripe). */
-    public const STRIPE_ASSET_KEY = 'stripe-4';
+    public const STRIPE_ASSET_KEY = 'stripe-5';
 
     /** Bumped when console/sky.js changes (the Players tab's Night sky panel, AdminSky). */
     public const SKY_ASSET_KEY = 'sky-3';
