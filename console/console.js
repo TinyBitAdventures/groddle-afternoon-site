@@ -778,6 +778,8 @@ export function menuFor(player, { me = 0, online = false } = {}) {
   if (player.admin) items.push({ id: 'interrogation', label: 'Go to the Interrogation room', enabled: online, reason: online ? '' : 'Only for a connected game.' });
   // The Staff plaque (the site's StaffPlaque): only an administrator's row (staffPlaque true or false; null for a player).
   if (typeof player.staffPlaque === 'boolean') items.push({ id: 'staff', label: staffPlaqueLabel(player, self), enabled: true });
+  // The staff pet cat (the site's PetCat): only an administrator's row (petCat true or false; null for a player).
+  if (typeof player.petCat === 'boolean') items.push({ id: 'petcat', label: petCatLabel(player, self), enabled: true });
   if (player.banned) items.push({ id: 'unban', label: 'Unban', enabled: true });
   else items.push({ id: 'ban', label: 'Ban…', enabled: !self && !player.admin, reason: self ? 'Not yourself.' : player.admin ? 'Administrators cannot be banned.' : '' });
   return items.map((i) => ({ reason: '', ...i }));
@@ -790,6 +792,15 @@ export function menuFor(player, { me = 0, online = false } = {}) {
 export function staffPlaqueLabel(player, self = false) {
   const whose = self ? 'my house' : `${player.name}'s house`;
   return player.staffPlaque ? `Take Staff off ${whose}` : `Show Staff on ${whose}`;
+}
+
+/**
+ * The staff pet cat's menu words (Austin 2026-12-06: "I want a pet cat on my home street ... just as a staff
+ * feature"): a Heli Kitty on an administrator's home street, one each, named in the game by its owner.
+ */
+export function petCatLabel(player, self = false) {
+  const whose = self ? 'my' : `${player.name}'s`;
+  return player.petCat ? `Take away ${whose} pet cat` : `Give ${self ? 'me' : player.name} a pet cat`;
 }
 
 /**
@@ -856,6 +867,7 @@ export function logWords(line) {
     case 'unban': return `unbanned ${who}`;
     case 'rename': return `renamed ${d.from || who} to ${d.to || who}`;
     case 'staff': return d.show === false ? `took Staff off ${who}'s house` : `put Staff on ${who}'s house`;
+    case 'petcat': return d.keep === false ? `took away ${who}'s pet cat` : `gave ${who} a pet cat`;
     case 'give': return `gave ${who} ${d.text || 'something'}${how}`;
     case 'refill': return `refilled ${who}'s mood and energy${how}`;
     // An administrator who sent themselves went there (the room only takes administrators, so this is the usual line).
@@ -1504,6 +1516,15 @@ function boot() {
         say(r.text || 'Done.');
         for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) o.staffPlaque = r.staffPlaque;
         p.staffPlaque = r.staffPlaque;
+        renderOnline();
+        renderFound();
+        loadLog();
+      }).catch(failed);
+    } else if (kind === 'petcat') {
+      api.call(`admin/players/${p.id}/pet-cat`, { method: 'POST', body: { keep: !p.petCat } }).then((r) => {
+        say(r.text || 'Done.');
+        for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) o.petCat = r.petCat;
+        p.petCat = r.petCat;
         renderOnline();
         renderFound();
         loadLog();
