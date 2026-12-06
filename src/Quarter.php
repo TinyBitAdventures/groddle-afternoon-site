@@ -349,16 +349,19 @@ final readonly class Quarter
      * block's street JSON stands that lot as; null with no lot, no pick, or no such lot on the block. Read from the claims and the game's street
      * JSON alone, never from a save, so nobody shows a block's house they don't hold. The game draws it
      * (js/home-house.js the `lot` house) where it would draw the owner's house.
+     * #1026 (Austin 2026-12-05: "if the name is hidden, only the owner sees the arm"): told to `me`, by lotFor's
+     * rule: while the owner hides their name on the lot's sign, everyone but the owner gets the sprite alone
+     * ({sprite}), never the lot's street and number, so a visit leads nobody to a lot whose name is hidden.
      *
-     * @return array{street: string, lot: int, sprite: string}|null
+     * @return array{street?: string, lot?: int, sprite: string}|null
      */
-    public static function lotHouse(Seams $minn, int $owner): ?array
+    public static function lotHouse(Seams $minn, int $owner, int $me): ?array
     {
         if ($owner <= 0) {
             return null;
         }
         $db = $minn->db;
-        $row = $db->row('SELECT street, lot, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]);
+        $row = $db->row('SELECT street, lot, show_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]);
         if ($row === null || (int) $row['home_house'] !== 1) {
             return null;
         }
@@ -370,7 +373,8 @@ final readonly class Quarter
         $json = json_decode((string) file_get_contents($file), true);
         foreach (is_array($json['quarter']['lots'] ?? null) ? $json['quarter']['lots'] : [] as $spot) {
             if (is_array($spot) && ($spot['lot'] ?? null) === (int) $row['lot'] && is_string($spot['sprite'] ?? null) && preg_match('/^[a-z0-9_]{1,64}$/', $spot['sprite']) === 1) {
-                return ['street' => $street, 'lot' => (int) $row['lot'], 'sprite' => $spot['sprite']];
+                $shown = ($me > 0 && $me === $owner) || (int) ($row['show_name'] ?? 1) !== 0;
+                return $shown ? ['street' => $street, 'lot' => (int) $row['lot'], 'sprite' => $spot['sprite']] : ['sprite' => $spot['sprite']];
             }
         }
         return null;
