@@ -29,10 +29,26 @@ use Minn\RestError;
  *        (t: a one-copy attachment's own words, a Cubimal's name ...: CopyTags; they go with it)
  *        200 {"status":"sent","letter":Letter,"receipt":Receipt,"tell":"<token>"|null} | 409 {"status":"refused","why","text","cost"?}
  *   POST groddle/v1/mail/{id}/collect      200 {"status":"collected"|"done","receipt":Receipt|null,"letter":Letter} | 409 refused ("early")
+ *   POST groddle/v1/mail/read              {"ids":["<16 hex>",…]}  200 {"status":"read","read":[id],"unread":n}
+ *   POST groddle/v1/mail/delete            {"ids":["<16 hex>",…]}  200 {"status":"deleted","deleted":[id],"refused":[{"id","why":"attached","text"}],"unread":n}
  *
  *   Letter: {"id","box":"in"|"returned"|"sent","from":{id,name},"to":{id,name},"text","item":{c,n,r?}|null,"currants",
  *            "postage","at" (arrives, ms),"sent" (ms),"collected":bool,"reply":{"text","from":{id,name}}|null,"why"?,
- *            "subject"? (a letter from nobody, G570: LedgerMail::subject)}
+ *            "subject"? (a letter from nobody, G570: LedgerMail::subject), "read":bool (in and returned only)}
+ *   GET also lists "deleted": the ids of letters to this player deleted in the last KEEP_DAYS (never in "letters").
+ *
+ * Read and deleted (mail1206, Austin 2026-12-05: the website's Mailbox, src/MailPages.php): the
+ * receiver's own marks on a letter, kept here so the game, the website and the phone agree. Glitch
+ * kept is_read on the letter (inc_mail.js mail_read 588-605, doMailRead main.js 6774-6783, with
+ * message_ids and is_unread) and told www each time it changed, "so it can update unread count on
+ * mobile" (the callback mail_read.php); delete took the letter away (mail_remove_player_message
+ * 565-581, doMailDelete 6785-6794), which the client offered only once nothing was left in it
+ * (MailReadUI.as:540-541 "You still have attachments!"). Here: read anywhere is read everywhere
+ * (read_at, set once and never taken back: no client offers Mark as unread), deleted anywhere is
+ * deleted everywhere (deleted_at; refused while the letter still holds things, so a delete never
+ * loses them). The game reads both from GET and sends its own (features/player-mail-feature.js).
+ * Only the receiver's box carries them: the sender's Sent copy shows no read mark (Glitch had no read
+ * receipts), and a letter that comes back from the Post starts unread and undeleted for its sender.
  *   Receipt: {"op":"mail-<id>-s|c","gave":{"items":[{c,n}],"currants"},"got":{…}}, a settled trade with
  *   nobody (groddle_trades, b_id 0, as LedgerAuction records its moves): the save applies it once
  *   (the trade slice's applied list); until then a write is compared as if it had not happened, and a
@@ -168,6 +184,9 @@ final readonly class LedgerMail
     public const TEXT_BUSY = "You've sent a lot of mail this hour. Try again a little later.";
     public const TEXT_EARLY = 'That letter is still on its way.';
     public const TEXT_NOTHING = 'There is nothing to collect.';
+    public const TEXT_ATTACHED = 'You still have attachments!'; // MailReadUI.as:541 (delete refused)
+    /** The most ids one read or delete call takes (a GET lists at most LIST_MAX a box). */
+    public const MARK_MAX = self::LIST_MAX;
     // No name: "gone" means the recipient's account is gone, so there is no name left to show (G318).
     public const TEXT_RETURN_GONE = 'Your letter came back: there is nobody at that address any more. Here are your things.';
     public const TEXT_RETURN_BLOCKED = 'Your letter to %s came back: they would not take it. Here are your things.';
@@ -184,19 +203,14 @@ final readonly class LedgerMail
         $db = $this->minn->db;
         $me = $this->me();
         $now = time();
-        Ledger::atomically($db, fn () => $this->sweep($me, $now));
+        $box = $this->boxFor($me);
         $t = $db->table(self::TABLE);
         $since = gmdate('Y-m-d H:i:s', $now - self::KEEP_DAYS * 86400);
-        $stamp = gmdate('Y-m-d H:i:s', $now);
-        $in = $db->rows("SELECT * FROM {$t} WHERE deliver_to = ? AND deliver_at <= ? AND (deliver_at >= ? OR collected_at IS NULL) ORDER BY deliver_at DESC, id LIMIT " . self::LIST_MAX, [$me, $stamp, $since]);
-        $ignoring = $this->ignoring($me);
-        $in = array_values(array_filter($in, static fn (array $r): bool => self::shown($r, $ignoring)));
-        $sent = $db->rows("SELECT * FROM {$t} WHERE from_id = ? AND created_at >= ? ORDER BY created_at DESC, id LIMIT " . self::LIST_MAX, [$me, $since]);
-        $next = $db->value("SELECT MIN(deliver_at) FROM {$t} WHERE deliver_to = ? AND deliver_at > ?", [$me, $stamp]);
         return Response::json([
-            'letters' => $this->letters(array_reverse($in), $me),
-            'sent' => $this->letters(array_reverse($sent), $me),
-            'next' => is_string($next) ? self::ms($next) : null,
+            'letters' => array_reverse($box['letters']),
+            'sent' => array_reverse($box['sent']),
+            'next' => $box['next'],
+            'deleted' => array_map('strval', array_column($db->rows("SELECT id FROM {$t} WHERE deliver_to = ? AND deleted_at >= ? ORDER BY deleted_at DESC, id LIMIT " . self::LIST_MAX, [$me, $since]), 'id')),
             'receipts' => $this->receipts($me),
             'rules' => self::rules(),
             'now' => $now * 1000,
@@ -384,8 +398,25 @@ final readonly class LedgerMail
         if (!self::isId($id)) {
             throw new RestError('groddle_mail_unknown', self::TEXT_NOTHING, 404);
         }
-        $me = $this->me();
-        $out = Ledger::atomically($this->minn->db, function () use ($id, $me): array {
+        $out = $this->collectFor($this->me(), $id);
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * Collecting one letter's things for its receiver (the game's Receive and the website's,
+     * MailPages): once. The letter row is locked (FOR UPDATE) and the move is recorded once under its
+     * op (settleAlone), so two Receives at once (the game and a web page, two tabs) settle one move and
+     * the other answers "done" with the same receipt, which each save applies once (the trade slice's
+     * applied list; Ledger::catchUp on a load).
+     *
+     * @return array{status: string, receipt?: ?array, letter?: array, why?: string, text?: string}
+     */
+    public function collectFor(int $me, string $id): array
+    {
+        if (!self::isId($id)) {
+            return self::refused('not_found', self::TEXT_NOTHING);
+        }
+        return Ledger::atomically($this->minn->db, function () use ($id, $me): array {
             $db = $this->minn->db;
             $t = $db->table(self::TABLE);
             $now = time();
@@ -407,7 +438,152 @@ final readonly class LedgerMail
             $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
             return ['status' => 'collected', 'receipt' => $this->receipt($op), 'letter' => $this->letters([$row], $me)[0]];
         });
-        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    // —— Read and deleted ——
+
+    #[Route(Method::Post, '/groddle/v1/mail/read', policy: new Policy(Access::SignedIn))]
+    public function read(Request $request): Response
+    {
+        Logins::guard($request, (int) $this->minn->reader->userId);
+        $ids = self::idList($request->json());
+        if ($ids === null) {
+            throw new RestError('groddle_mail_invalid', 'Not a list of letters.', 400);
+        }
+        $me = $this->me();
+        return Response::json(['status' => 'read', 'read' => $this->markRead($me, $ids, time()), 'unread' => $this->unreadCount($me)]);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/mail/delete', policy: new Policy(Access::SignedIn))]
+    public function delete(Request $request): Response
+    {
+        Logins::guard($request, (int) $this->minn->reader->userId);
+        $ids = self::idList($request->json());
+        if ($ids === null) {
+            throw new RestError('groddle_mail_invalid', 'Not a list of letters.', 400);
+        }
+        $me = $this->me();
+        $out = $this->deleteFor($me, $ids, time());
+        return Response::json(['status' => 'deleted'] + $out + ['unread' => $this->unreadCount($me)]);
+    }
+
+    /** The ids a read or delete call names: 1 to MARK_MAX letter ids, each once; null when it is not that. */
+    public static function idList(mixed $body): ?array
+    {
+        $ids = is_array($body) ? ($body['ids'] ?? null) : null;
+        if (!is_array($ids) || $ids === [] || count($ids) > self::MARK_MAX || !array_is_list($ids)) {
+            return null;
+        }
+        foreach ($ids as $id) {
+            if (!self::isId($id)) {
+                return null;
+            }
+        }
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Marks letters read for their receiver (mail_read, is_read true): those in $me's box that have
+     * arrived and are not deleted. Returns the ids that are read now (marked here or before); a letter
+     * that is not theirs, not here yet or deleted is left out.
+     *
+     * @param list<string> $ids
+     * @return list<string>
+     */
+    public function markRead(int $me, array $ids, int $now): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $marks = implode(', ', array_fill(0, count($ids), '?'));
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $db->execute("UPDATE {$t} SET read_at = ? WHERE deliver_to = ? AND id IN ({$marks}) AND deliver_at <= ? AND read_at IS NULL AND deleted_at IS NULL", [$stamp, $me, ...$ids, $stamp]);
+        return array_map('strval', array_column($db->rows("SELECT id FROM {$t} WHERE deliver_to = ? AND id IN ({$marks}) AND read_at IS NOT NULL AND deleted_at IS NULL ORDER BY id", [$me, ...$ids]), 'id'));
+    }
+
+    /**
+     * Deletes letters for their receiver (doMailDelete): those in $me's box that have arrived and hold
+     * nothing left to collect (MailReadUI.as:540-541; a letter with things in it is refused, "You still
+     * have attachments!", so nothing it holds is ever lost). A deleted letter is read too. Returns the
+     * ids deleted (now or before) and the refused ones with why; one that is not theirs or not here yet
+     * is in neither.
+     *
+     * @param list<string> $ids
+     * @return array{deleted: list<string>, refused: list<array{id: string, why: string, text: string}>}
+     */
+    public function deleteFor(int $me, array $ids, int $now): array
+    {
+        $deleted = $refused = [];
+        if ($ids === []) {
+            return ['deleted' => [], 'refused' => []];
+        }
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        Ledger::atomically($db, function () use ($db, $t, $me, $ids, $stamp, &$deleted, &$refused): void {
+            $deleted = $refused = [];
+            $marks = implode(', ', array_fill(0, count($ids), '?'));
+            foreach ($db->rows("SELECT id, class_tsid, currants, collected_at, deleted_at FROM {$t} WHERE deliver_to = ? AND id IN ({$marks}) AND deliver_at <= ? ORDER BY id FOR UPDATE", [$me, ...$ids, $stamp]) as $r) {
+                $id = (string) $r['id'];
+                if ($r['deleted_at'] !== null) {
+                    $deleted[] = $id;
+                } elseif (self::holdsThings($r)) {
+                    $refused[] = ['id' => $id, 'why' => 'attached', 'text' => self::TEXT_ATTACHED];
+                } else {
+                    $db->execute("UPDATE {$t} SET deleted_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ? AND deleted_at IS NULL", [$stamp, $stamp, $id]);
+                    $deleted[] = $id;
+                }
+            }
+        });
+        return ['deleted' => $deleted, 'refused' => $refused];
+    }
+
+    /** PURE: whether a letter row still holds a stack or currants not collected. */
+    public static function holdsThings(array $row): bool
+    {
+        return ((string) ($row['class_tsid'] ?? '') !== '' || (int) ($row['currants'] ?? 0) > 0) && ($row['collected_at'] ?? null) === null;
+    }
+
+    /**
+     * How many letters in $me's box are unread: arrived, not deleted, listed by GET (the last
+     * KEEP_DAYS, or older with things still in them) and shown (a plain letter from someone they
+     * block is not: shown()). The website's Mailbox count. Returns are swept first, as GET does, so a
+     * letter that came back is counted where the list shows it.
+     */
+    public function unreadCount(int $me): int
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $ignores = $db->table(Buddies::IGNORES);
+        $now = time();
+        Ledger::atomically($db, fn () => $this->sweep($me, $now));
+        return (int) $db->value("SELECT COUNT(*) FROM {$t} m LEFT JOIN {$ignores} i ON i.user_id = m.deliver_to AND i.ignored_id = m.from_id
+            WHERE m.deliver_to = ? AND m.deliver_at <= ? AND (m.deliver_at >= ? OR m.collected_at IS NULL) AND m.read_at IS NULL AND m.deleted_at IS NULL
+              AND NOT (m.status <> 'returned' AND m.class_tsid = '' AND m.currants = 0 AND i.user_id IS NOT NULL)", [$me, gmdate('Y-m-d H:i:s', $now), gmdate('Y-m-d H:i:s', $now - self::KEEP_DAYS * 86400)]);
+    }
+
+    /**
+     * The website's Mailbox (MailPages): the letters GET lists for $me, as Letters, with the next
+     * arrival (ms) and the sent ones. Sweeps returns first, as GET does.
+     *
+     * @return array{letters: list<array>, sent: list<array>, next: ?int}
+     */
+    public function boxFor(int $me): array
+    {
+        $db = $this->minn->db;
+        $now = time();
+        Ledger::atomically($db, fn () => $this->sweep($me, $now));
+        $t = $db->table(self::TABLE);
+        $since = gmdate('Y-m-d H:i:s', $now - self::KEEP_DAYS * 86400);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $in = $db->rows("SELECT * FROM {$t} WHERE deliver_to = ? AND deliver_at <= ? AND (deliver_at >= ? OR collected_at IS NULL) AND deleted_at IS NULL ORDER BY deliver_at DESC, id LIMIT " . self::LIST_MAX, [$me, $stamp, $since]);
+        $ignoring = $this->ignoring($me);
+        $in = array_values(array_filter($in, static fn (array $r): bool => self::shown($r, $ignoring)));
+        $sent = $db->rows("SELECT * FROM {$t} WHERE from_id = ? AND created_at >= ? ORDER BY created_at DESC, id LIMIT " . self::LIST_MAX, [$me, $since]);
+        $next = $db->value("SELECT MIN(deliver_at) FROM {$t} WHERE deliver_to = ? AND deliver_at > ?", [$me, $stamp]);
+        return ['letters' => $this->letters($in, $me), 'sent' => $this->letters($sent, $me), 'next' => is_string($next) ? self::ms($next) : null];
     }
 
     // —— Returns ——
@@ -430,7 +606,7 @@ final readonly class LedgerMail
         $stamp = gmdate('Y-m-d H:i:s', $now);
         foreach ($rows as $r) {
             $why = (int) $r['gone'] === 1 ? 'gone' : 'blocked';
-            $db->execute("UPDATE {$t} SET status = 'returned', why = ?, deliver_to = from_id, deliver_at = ?, returned_at = ? WHERE id = ? AND status = 'sent' AND collected_at IS NULL", [$why, $stamp, $stamp, (string) $r['id']]);
+            $db->execute("UPDATE {$t} SET status = 'returned', why = ?, deliver_to = from_id, deliver_at = ?, returned_at = ?, read_at = NULL, deleted_at = NULL WHERE id = ? AND status = 'sent' AND collected_at IS NULL", [$why, $stamp, $stamp, (string) $r['id']]);
             (Ledger::fromSeams($this->minn))->log((int) $r['from_id'], 'mail', ['mail' => (string) $r['id'], 'did' => 'returned', 'why' => $why], $now);
         }
     }
@@ -691,6 +867,9 @@ final readonly class LedgerMail
                 'reply' => $r['quote_from'] === null ? null : ['text' => (string) $r['quote'], 'from' => $who((int) $r['quote_from'])],
                 'replied' => $r['replied_at'] !== null,
             ];
+            if ($box !== 'sent') {
+                $letter['read'] = ($r['read_at'] ?? null) !== null;
+            }
             if (($subject = self::subject($r)) !== null) {
                 $letter['subject'] = $subject;
             }

@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.87",
+  "version": "0.5.88",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -269,6 +269,8 @@
       "collected_at datetime NULL DEFAULT NULL",
       "replied_at datetime NULL DEFAULT NULL",
       "returned_at datetime NULL DEFAULT NULL",
+      "read_at datetime NULL DEFAULT NULL",
+      "deleted_at datetime NULL DEFAULT NULL",
       "PRIMARY KEY  (id)",
       "KEY from_id (from_id,created_at)",
       "KEY to_id (to_id)",
