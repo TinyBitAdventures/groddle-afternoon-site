@@ -92,7 +92,7 @@ use Minn\RestError;
  *
  * A block's lots are the game's own street JSON (assets/streets/<tsid>.json `quarter.lots`): every
  * block (1100, 1200, ...) of every quarter is one street there, and nothing here names one, so a
- * new block or quarter needs no change on the site. HomeStreet sends the owner's lot (held) for the home street's quarter arm.
+ * new block or quarter needs no change on the site. HomeStreet sends the owner's lot (lotFor) for the home street's quarter arm.
  */
 final readonly class Quarter
 {
@@ -269,8 +269,8 @@ final readonly class Quarter
     }
 
     /**
-     * The Quarter lot a player holds on any block, or null: the home street's quarter arm (HomeStreet),
-     * told to the owner and visitors alike, so without what was paid. Never an apartment (Austin
+     * The Quarter lot a player holds on any block, or null, without what was paid (HomeStreet's quarter
+     * arm reads it through lotFor, which keeps a hidden lot back from visitors). Never an apartment (Austin
      * 2026-12-01, #854: "I don't think the apartment should ever be listed on a quarter lot sign as
      * they aren't close to each other"; the Map hops between home, house and apartment). The one of
      * each kind checks read heldRow per kind (block's `mine` and `held`, claim's "have").
@@ -290,13 +290,25 @@ final readonly class Quarter
      * #1026 (Austin 2026-12-05: "A hidden apartment should not display a travel option from their house
      * front door"): while the owner hides their name on its door (show_name 0), null to everyone but the
      * owner, with no buddy or key exception (those still read the name on the door itself, nameShownTo).
-     * The Quarter sign stays houses only (held).
+     * The Quarter sign stays houses only (lotFor).
      *
      * @return array{street: string, lot: int}|null
      */
     public static function apartmentFor(Db $db, int $owner, int $me): ?array
     {
         return self::placeFor($db, $owner, $me, self::KIND_APARTMENT);
+    }
+
+    /**
+     * #1026: the Quarter lot `owner` holds (held), told to `me` for the home street signpost's quarter arm,
+     * by the apartment door's rule (apartmentFor): while the owner hides their name on the lot's sign,
+     * null to everyone but the owner, so neither home leads a visitor to a place whose name is hidden.
+     *
+     * @return array{street: string, lot: int}|null
+     */
+    public static function lotFor(Db $db, int $owner, int $me): ?array
+    {
+        return self::placeFor($db, $owner, $me, self::KIND_LOT);
     }
 
     /** @return array{street: string, lot: int}|null */
