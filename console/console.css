@@ -488,6 +488,10 @@ a.console-hint { color: var(--fg); }
   body.console-page:has(#minn-cornerbar) .site-nav-app .wordmark { padding-left: 66px; }
   body.console-page:has(#minn-cornerbar) .console-tabs { padding-left: 64px; }
   body.console-page:has(#minn-cornerbar) :is(.console-tickets > .console-panel-head, .console-thread-bar) { box-sizing: border-box; min-height: 62px; padding-left: 66px; }
+  /* The console's head leaves the corner too, and on every tab but Reports (whose list head and report bar stay
+     at the top instead) it stays at the top itself, so no tab's content scrolls under the mark. */
+  body.console-page:has(#minn-cornerbar) .console-head { box-sizing: border-box; min-height: 62px; padding-left: 66px; }
+  body.console-page:has(#minn-cornerbar) .console-pane:has(> .console-body > .console-reports[hidden]) > .console-head { position: sticky; top: 0; z-index: 7; }
 }
 @media (max-width: 440px) { .console-thread-pos { display: none; } }
 
