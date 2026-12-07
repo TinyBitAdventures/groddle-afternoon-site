@@ -14,7 +14,6 @@ use Minn\Http\Request;
 use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\Http\RouteMiss;
-use Minn\Http\Throttle;
 
 /**
  * Supporting Groddle with Stripe Checkout (Austin 2026-12-05), the pages: drawn whole on the server in the site's
