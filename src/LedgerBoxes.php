@@ -85,6 +85,12 @@ use Minn\RestError;
  * boxSiteUid, the realtime server's home_boxes.go cabinetStreet). A house key
  * opens the house's cabinets only, an apartment key the apartment's only.
  *
+ * The treehouse (ours, Austin 2026-12-06: "reuse its door, keys and permissions"; Glitch's treehouse came
+ * furnished with a bag_cabinet_treehouse_3_3): a cabinet in the owner's treehouse (js/treehouse.js,
+ * systems.features.homes.treehouse.placed) opens to the owner and the holders of the HOUSE's key; its uid
+ * is TREEHOUSE_UID_BASE + its piece id (past every apartment uid). The game's boxSiteUid and the realtime
+ * server's cabinetStreet (TREE_<owner>) must key it the same.
+ *
  * Find Sellers (Austin 2026-11-29): also a box on a floor of the owner's Tower
  * (systems.features.homes.towerDecor[floor].placed), which every visitor may
  * buy from, as Glitch's Tower was a public home location (GSJS
@@ -114,6 +120,9 @@ final readonly class LedgerBoxes
 
     /** A cabinet in the owner's apartment: APARTMENT_UID_BASE + its piece id (past every Tower floor's uids). */
     public const APARTMENT_UID_BASE = 100000000;
+
+    /** A cabinet in the owner's treehouse: TREEHOUSE_UID_BASE + its piece id (past every apartment uid; ours). */
+    public const TREEHOUSE_UID_BASE = 200000000;
 
     /**
      * classProps width (cols) x height (rows): bag_furniture_cabinet.js and its variants, and (G683)
@@ -697,10 +706,14 @@ final readonly class LedgerBoxes
 
     /**
      * Where a box's uid stands: ['tower' => floor or null, 'apartment' => true for the owner's apartment,
-     * 'id' => the room's piece id]; tower null and apartment false is the house's ground floor.
+     * 'id' => the room's piece id], with 'treehouse' => true for one in the owner's treehouse only (read it as
+     * `$at['treehouse'] ?? false`); tower null and apartment false with no treehouse is the house's ground floor.
      */
     public static function place(int $uid): array
     {
+        if ($uid >= self::TREEHOUSE_UID_BASE) {
+            return ['tower' => null, 'apartment' => false, 'treehouse' => true, 'id' => $uid - self::TREEHOUSE_UID_BASE];
+        }
         if ($uid >= self::APARTMENT_UID_BASE) {
             return ['tower' => null, 'apartment' => true, 'id' => $uid - self::APARTMENT_UID_BASE];
         }
@@ -716,20 +729,28 @@ final readonly class LedgerBoxes
         return self::APARTMENT_UID_BASE + $id;
     }
 
-    /** The place whose key opens a cabinet: the apartment's for one in it, else the house's. */
-    public static function keyPlace(int $uid): string
+    /** The uid of piece $id in the owner's treehouse. */
+    public static function treehouseUid(int $id): int
     {
-        return $uid >= self::APARTMENT_UID_BASE ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_HOUSE;
+        return self::TREEHOUSE_UID_BASE + $id;
     }
 
-    /** The placed row a cabinet's uid names: on the house's ground floor, or in the owner's apartment (cabinets stay off the Tower). */
+    /** The place whose key opens a cabinet: the apartment's for one in it, else the house's (the treehouse's are the house's). */
+    public static function keyPlace(int $uid): string
+    {
+        return self::place($uid)['apartment'] ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_HOUSE;
+    }
+
+    /** The placed row a cabinet's uid names: on the house's ground floor, or in the owner's apartment or treehouse (cabinets stay off the Tower). */
     public static function cabinetRow(?object $state, int $uid): ?object
     {
         $at = self::place($uid);
-        if (!$at['apartment']) {
+        $tree = $at['treehouse'] ?? false;
+        if (!$at['apartment'] && !$tree) {
             return $at['tower'] === null ? LedgerFurniture::placed($state, $uid) : null;
         }
-        $placed = $state?->systems?->features?->homes?->apartment?->placed ?? null;
+        $homes = $state?->systems?->features?->homes ?? null;
+        $placed = $tree ? ($homes?->treehouse?->placed ?? null) : ($homes?->apartment?->placed ?? null);
         foreach (is_array($placed) ? $placed : [] as $row) {
             if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $at['id'] && $at['id'] > 0) {
                 return $row;
@@ -748,7 +769,7 @@ final readonly class LedgerBoxes
     public static function boxRow(?object $state, int $uid): ?object
     {
         $at = self::place($uid);
-        if ($at['apartment']) {
+        if ($at['apartment'] || ($at['treehouse'] ?? false)) {
             return null;
         }
         if ($at['tower'] === null) {
@@ -947,7 +968,7 @@ final readonly class LedgerBoxes
         }
         $at = self::place((int) $o['uid']);
         $homes = $state->systems->features->homes ?? null;
-        $decor = $at['apartment'] ? ($homes->apartment ?? null) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null));
+        $decor = ($at['treehouse'] ?? false) ? ($homes->treehouse ?? null) : ($at['apartment'] ? ($homes->apartment ?? null) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null)));
         $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : [];
         $uid = $at['id'];
         $class = (string) $o['class_tsid'];

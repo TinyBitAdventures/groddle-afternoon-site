@@ -72,6 +72,13 @@ use Minn\RestError;
  * holds for the back yard's own answers (HomeYard ?place=yard, HomeMachines'
  * house machines, HomeStreet's house Note Poles).
  *
+ * The treehouse (ours, Austin 2026-12-06: "reuse its door, keys and permissions"): a Doon Way
+ * Treehouses lot (Quarter kind treehouse) is a room of the house's, opened by the house's keys: the
+ * owner, a house-key holder, or someone the realtime server let in at the treehouse's door (a let-in
+ * proof with "at":"treehouse", which opens the treehouse only). The visit view carries its furniture
+ * (`homes.treehouse`, no cabinet's slots, as the apartment's) and where it is (`treehouse`: {street,
+ * lot, style}) to them only (forVisitor). It has no keys of its own (keyPlace knows none).
+ *
  * R5 (G1313, Austin 2026-11-25: "as Glitch: key holders and let-in visitors
  * go upstairs; upper floors shared like the ground floor"): every floor of the
  * house is the house (isHousePlace). Glitch's house was one location, its
@@ -89,6 +96,8 @@ final readonly class Neighbours
     /** The places a let-in proof names (the realtime server's homes.go placeHouse, placeApartment). */
     public const PLACE_HOUSE = 'house';
     public const PLACE_APARTMENT = 'apartment';
+    /** Ours: the treehouse's door (homes.go TREE_<owner>); its keys are the house's. */
+    public const PLACE_TREEHOUSE = 'treehouse';
 
     public const KEYS = 'groddle_house_keys';
 
@@ -198,7 +207,8 @@ final readonly class Neighbours
         // Austin 2026-12-01: a visit through a Quarter lot's front or an apartment door (`via`) names an
         // owner who hides their name there only to those Quarter::nameShownTo allows.
         $via = (string) ($request->query('via') ?? '');
-        $hide = in_array($via, [Quarter::KIND_LOT, Quarter::KIND_APARTMENT], true)
+        // A treehouse's (2026-12-06) by its own show_name, apart from the house's and the apartment's.
+        $hide = in_array($via, Quarter::SIGN_KINDS, true)
             && !Quarter::nameShownTo($this->minn->db, $owner, $me, $via, Quarter::showsName($this->minn->db, $owner, $via));
         $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner), $hide);
         if (is_string($view)) {
@@ -382,6 +392,12 @@ final readonly class Neighbours
         return $id > 0 && $db->value('SELECT 1 FROM ' . $db->table(Quarter::TABLE) . " WHERE user_id = ? AND kind = 'apartment'", [$id]) !== null;
     }
 
+    /** Whether a player holds a treehouse (Quarter: a row of kind treehouse). */
+    public static function hasTreehouse(Db $db, int $id): bool
+    {
+        return $id > 0 && $db->value('SELECT 1 FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, Quarter::KIND_TREEHOUSE]) !== null;
+    }
+
     /** Whether holder has a key to owner's place (pure on the tables; a block is the caller's to check). */
     public static function keyIn(Db $db, int $owner, int $holder, string $place): bool
     {
@@ -433,6 +449,14 @@ final readonly class Neighbours
         // location's own keys, inc_acl_keys.js acl_keys_player_has_key). The owner sees both.
         $house = $key || $letIn === self::PLACE_HOUSE;
         $apartment = $aptKey || $letIn === self::PLACE_APARTMENT;
+        // The treehouse by the house's key, or a let-in at the treehouse's own door (a house let-in is not one).
+        $treehouse = $key || $letIn === self::PLACE_TREEHOUSE;
+        $tree = Quarter::treehouseOf($this->minn, $owner);
+        if ($tree === null && is_object($homes) && property_exists($homes, 'treehouse')) {
+            // Given up (or never held): its furniture is no room anyone can stand in.
+            $homes = clone $homes;
+            unset($homes->treehouse);
+        }
         // A hidden name (home() `via`): none in the answer, nor in the pass the realtime server reads.
         if ($hideName) {
             $name = '';
@@ -452,8 +476,10 @@ final readonly class Neighbours
             'stacks' => self::stackRows(self::savedEntry($db, $owner, 'droppedItems'), self::feature($theirs, 'homes')),
             'key' => $key,
             'aptKey' => $aptKey,
+            // Where the owner's treehouse is ({street, lot, style}, null for none): forVisitor keeps it for who may enter.
+            'treehouse' => $tree,
             'pass' => $this->pass($me, $owner, $name, $key, $aptKey),
-        ], $house, $apartment);
+        ], $house, $apartment, $treehouse);
     }
 
     /**
@@ -462,18 +488,29 @@ final readonly class Neighbours
      * Butler, the gnomes and stacks out there) and the house from outside (`home.house`), with no
      * furniture or swatches of any floor (`decor`, the upper floors' `floors`) or of the apartment
      * (`apartment`), no back yard (`backYard`, `yardStyle`), and no gnome, stack or Icon on any floor of the house (R5).
+     * The treehouse (`homes.treehouse` and where it is, `treehouse`) goes only with $treehouse (the owner, a
+     * house key, or a let-in at its door); `insideTreehouse` says which.
      *
      * @param array<string, mixed> $view
      * @return array<string, mixed>
      */
-    public static function forVisitor(array $view, bool $inside, bool $apartment = false): array
+    public static function forVisitor(array $view, bool $inside, bool $apartment = false, bool $treehouse = false): array
     {
         $view['inside'] = $inside;
         $view['insideApartment'] = $apartment;
+        $view['insideTreehouse'] = $treehouse;
         if (!$apartment && is_object($view['homes'] ?? null)) {
             $homes = clone $view['homes'];
             unset($homes->apartment);
             $view['homes'] = $homes;
+        }
+        if (!$treehouse) {
+            unset($view['treehouse']);
+            if (is_object($view['homes'] ?? null)) {
+                $homes = clone $view['homes'];
+                unset($homes->treehouse);
+                $view['homes'] = $homes;
+            }
         }
         if ($inside) {
             return $view;
@@ -530,8 +567,8 @@ final readonly class Neighbours
 
     /**
      * The place a good let-in proof lets me into (homes.go insideProof's "at"): PLACE_HOUSE (the house and
-     * its back yard) or PLACE_APARTMENT, or null for a bad proof. A proof from before "at" (an older
-     * realtime server) is the house's, the one place it meant then.
+     * its back yard), PLACE_APARTMENT or PLACE_TREEHOUSE (ours: the treehouse only), or null for a bad proof.
+     * A proof from before "at" (an older realtime server) is the house's, the one place it meant then.
      */
     public static function insidePlace(string $token, ?string $secret, int $me, int $owner, int $now): ?string
     {
@@ -549,7 +586,7 @@ final readonly class Neighbours
             return null;
         }
         $at = $claims['at'] ?? self::PLACE_HOUSE;
-        return in_array($at, [self::PLACE_HOUSE, self::PLACE_APARTMENT], true) ? $at : null;
+        return in_array($at, [self::PLACE_HOUSE, self::PLACE_APARTMENT, self::PLACE_TREEHOUSE], true) ? $at : null;
     }
 
     private static function refusal(string $error): RestError
@@ -1087,6 +1124,11 @@ final readonly class Neighbours
         // in after a knock (inc_pols.js pols_canEnter 461-532).
         if ($furniture && is_object($homes->apartment ?? null)) {
             $out->apartment = self::withoutCabinets($homes->apartment);
+        }
+        // The owner's treehouse (the game's js/treehouse.js, homes-feature `treehouse`; ours): a room of the
+        // house's as the apartment is, for who may enter it (forVisitor: the house's keys or its own let-in).
+        if ($furniture && is_object($homes->treehouse ?? null)) {
+            $out->treehouse = self::withoutCabinets($homes->treehouse);
         }
         foreach (['streetStyle', 'yardStyle'] as $key) {
             $value = $homes->{$key} ?? null;

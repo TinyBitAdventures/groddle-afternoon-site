@@ -20,7 +20,10 @@ use Minn\Http\Route;
  * (the owner's own house as the game draws it where the lot shows their name, HouseArt; the lot's own
  * house for a hidden name, Austin 2026-12-03, or where the lot's house is the owner's house style); each reopened
  * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8", and a
- * taken door its owner's name where they show it (2026-12-01). At the top: lots and apartments
+ * taken door its owner's name where they show it (2026-12-01); Doon Way Treehouses (ours, Austin
+ * 2026-12-06) is a strip of its lots like a Quarter block, a held one its owner's name where they show it
+ * for their treehouse, one nobody holds a plain lot with no "For sale" and no price (only the realtime
+ * server's daily listing is for sale, and the Gazette tells it). At the top: lots and apartments
  * claimed of all, per quarter and tower, as figures and bars. HomesMap holds the data and the
  * privacy rules (names only as their owners chose, the same rule for lots and apartments).
  *
@@ -42,8 +45,8 @@ final readonly class HomesPages
     public const CSS = '/wp-content/themes/groddle/homes/homes.css';
 
     public const TITLE = 'Homes';
-    public const DESCRIPTION = 'Every Quarter lot and tower apartment in Groddle Afternoon multiplayer, claimed or still for sale.';
-    public const LEAD = "Every Quarter lot and tower apartment in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot and one apartment: buy them in the game.";
+    public const DESCRIPTION = 'Every Quarter lot, tower apartment and treehouse in Groddle Afternoon multiplayer, claimed or still for sale.';
+    public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse: buy them in the game.";
 
     /** The apartment door (door_asset_apartment_pol, Tiny Speck CC0), as the floors draw it. */
     public const DOOR = 'assets/decos/groddle/door_asset_apartment_pol.webp';
@@ -140,14 +143,18 @@ final readonly class HomesPages
             $out .= self::adminPart($snap);
         }
         $out .= self::summary($snap);
-        $out .= self::legend();
+        $out .= self::legend(in_array('treehouse', array_column($snap['areas'], 'kind'), true));
         foreach ($snap['areas'] as $area) {
-            $out .= $area['kind'] === 'tower' ? self::tower($area, $admin, $assets) : self::quarter($area, $admin, $assets);
+            $out .= match ($area['kind']) {
+                'tower' => self::tower($area, $admin, $assets),
+                'treehouse' => self::treehouses($area, $admin, $assets),
+                default => self::quarter($area, $admin, $assets),
+            };
         }
         if ($snap['areas'] === []) {
             $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
         }
-        $out .= '    <p class="homes-foot">Counted every minute. A home shows its owner\'s name only where they show it on its sign or door plaque and their character has a public page. A Quarter lot also shows its lot name when they gave it one.'
+        $out .= '    <p class="homes-foot">Counted every minute. A home shows its owner\'s name only where they show it (its sign, door plaque or treehouse) and their character has a public page. Which treehouses are for sale changes every day: the Gazette lists them. A Quarter lot also shows its lot name when they gave it one.'
             . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to buy one.') . "</p>\n";
         return $out . "  </div>\n</main>";
     }
@@ -157,9 +164,15 @@ final readonly class HomesPages
     {
         $lots = $snap['lots'];
         $apts = $snap['apartments'];
-        $all = ['claimed' => $lots['claimed'] + $apts['claimed'], 'total' => $lots['total'] + $apts['total']];
+        $trees = $snap['treehouses'] ?? ['claimed' => 0, 'total' => 0];
+        $all = ['claimed' => $lots['claimed'] + $apts['claimed'] + $trees['claimed'], 'total' => $lots['total'] + $apts['total'] + $trees['total']];
+        $figures = [['Quarter lots claimed', $lots], ['Apartments taken', $apts]];
+        if ($trees['total'] > 0) {
+            $figures[] = ['Treehouses held', $trees];
+        }
+        $figures[] = ['Homes in all', $all];
         $out = "    <section class=\"homes-summary\" aria-labelledby=\"homes-full\">\n      <h2 id=\"homes-full\">How full it is</h2>\n      <div class=\"homes-figures\">\n";
-        foreach ([['Quarter lots claimed', $lots], ['Apartments taken', $apts], ['Homes in all', $all]] as [$label, $n]) {
+        foreach ($figures as [$label, $n]) {
             $out .= '        <div class="homes-figure"><p class="homes-figure-n">' . (int) $n['claimed'] . ' <span>of ' . (int) $n['total'] . '</span></p><p class="homes-figure-label">' . self::esc($label) . '</p>' . self::bar((int) $n['claimed'], (int) $n['total']) . "</div>\n";
         }
         $out .= "      </div>\n      <ul class=\"homes-places\">\n";
@@ -169,13 +182,52 @@ final readonly class HomesPages
         return $out . "      </ul>\n    </section>\n";
     }
 
-    /** The key to the map. */
-    public static function legend(): string
+    /** The key to the map ($treehouses: a treehouse nobody holds too, which is not "for sale"). */
+    public static function legend(bool $treehouses = false): string
     {
         return "    <ul class=\"homes-legend\" aria-label=\"Key\">\n"
             . "      <li><span class=\"homes-key\" data-state=\"claimed\" aria-hidden=\"true\"></span>Claimed</li>\n"
             . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale</li>\n"
+            . ($treehouses ? "      <li><span class=\"homes-key\" data-state=\"open\" aria-hidden=\"true\"></span>Treehouse nobody holds</li>\n" : '')
             . "    </ul>\n";
+    }
+
+    /**
+     * Doon Way Treehouses (2026-12-06): its blocks as strips of lots, as a quarter's, each lot the treehouse its
+     * street JSON draws. @param array<string, mixed> $area
+     */
+    public static function treehouses(array $area, bool $admin, string $assets): string
+    {
+        $out = self::areaHead($area, $admin, 'treehouses held') . "      <div class=\"homes-map\">\n";
+        foreach ($area['parts'] as $part) {
+            $out .= '        <div class="homes-block">' . "\n"
+                . '          <h3 class="homes-block-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></h3>\n"
+                . '          <ol class="homes-strip" style="--lots: ' . count($part['lots']) . "\">\n";
+            foreach ($part['lots'] as $lot) {
+                $out .= self::treehouseLot($lot, $assets);
+            }
+            $out .= "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n";
+        }
+        return $out . "      </div>\n    </section>\n";
+    }
+
+    /**
+     * One treehouse lot: held, its owner's name and Players page where they show it for their treehouse (HomesMap::door),
+     * else "Claimed" with no name and no link; nobody's, a plain lot (data-state "open") with no "For sale" and no price,
+     * since only the day's listing is for sale. @param array<string, mixed> $lot
+     */
+    public static function treehouseLot(array $lot, string $assets): string
+    {
+        $c = $lot['claim'];
+        $no = (int) $lot['lot'];
+        $img = $lot['sprite'] !== '' ? '<img class="homes-house" src="' . self::esc($assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp') . '" alt="" loading="lazy" />' : '';
+        if ($c === null) {
+            return "            <li class=\"homes-lot\" data-state=\"open\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"visually-hidden\">, nobody's treehouse</span></li>\n";
+        }
+        $who = $c['name'] !== ''
+            ? ($c['slug'] !== '' ? '<a href="/players/' . self::esc(rawurlencode($c['slug'])) . '/">' . self::esc($c['name']) . '</a>' : self::esc($c['name']))
+            : 'Claimed';
+        return "            <li class=\"homes-lot\" data-state=\"claimed\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">{$who}</span></li>\n";
     }
 
     /** A quarter: its blocks as strips of lots, each lot's boundary, number, house and who. @param array<string, mixed> $area */
@@ -290,7 +342,7 @@ final readonly class HomesPages
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
     private static function areaHead(array $area, bool $admin, string $words): string
     {
-        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : 'quarter') . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
+        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : 'quarter')) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
             . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2><p class="homes-count">' . (int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words . '</p>';
         if ($admin) {
             $advice = HomesMap::advice($area);

@@ -44,6 +44,12 @@ use Minn\Extension\Seams;
  *   plaque on its door, #854, POST quarter/look with "kind":"apartment"): a public character with
  *   the plaque on is named and linked to their Players page; one who hides it, or has no public
  *   page, is a taken door with no name and no link. An apartment has no house or lot name.
+ * - a treehouse (Quarter kind treehouse, a Doon Way Treehouses block, quarter.style "treehouse"; ours,
+ *   Austin 2026-12-06) shows its owner's name by the same rule, from the treehouse's own show_name
+ *   (POST quarter/look with "kind":"treehouse"), apart from the house's and the apartment's; a hidden
+ *   one is a held lot with no name and no link. A treehouse has no house or lot name, and a lot nobody
+ *   holds is just a lot: never "for sale" or a price, since which ones are for sale is the realtime
+ *   server's daily listing (the Gazette tells it), not every lot nobody holds.
  * Never an email, a login, an IP or a user id.
  */
 final readonly class HomesMap
@@ -74,8 +80,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look). */
-    public const FORMAT = 5;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses). */
+    public const FORMAT = 6;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -136,7 +142,7 @@ final readonly class HomesMap
         foreach ($rows as $r) {
             $house = null;
             $style = 'meadow';
-            if ((int) ($r['listed'] ?? 0) === 1 && (int) ($r['show_name'] ?? 0) === 1 && (int) ($r['home_house'] ?? 0) !== 1 && (string) ($r['name'] ?? '') !== '' && (string) ($r['kind'] ?? Quarter::KIND_LOT) !== Quarter::KIND_APARTMENT) {
+            if ((int) ($r['listed'] ?? 0) === 1 && (int) ($r['show_name'] ?? 0) === 1 && (int) ($r['home_house'] ?? 0) !== 1 && (string) ($r['name'] ?? '') !== '' && (string) ($r['kind'] ?? Quarter::KIND_LOT) === Quarter::KIND_LOT) {
                 $state = Neighbours::storedState($db, (int) $r['user_id']);
                 $house = Neighbours::homeHouse($state);
                 $style = Neighbours::homeStyle($state);
@@ -202,6 +208,7 @@ final readonly class HomesMap
             $tower = ($m[3] ?? '') !== '';
             $street = is_string($row['file'] ?? null) ? $load($row['file']) : null;
             $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : null;
+            $treehouse = Quarter::kindOf($street) === Quarter::KIND_TREEHOUSE;
             $lots = [];
             foreach (is_array($q['lots'] ?? null) ? $q['lots'] : [] as $spot) {
                 $lot = is_array($spot) ? ($spot['lot'] ?? null) : null;
@@ -209,8 +216,9 @@ final readonly class HomesMap
                     continue;
                 }
                 $sprite = is_string($spot['sprite'] ?? null) && preg_match(self::SPRITE, $spot['sprite']) === 1 ? $spot['sprite'] : '';
-                // What it costs, as Quarter charges it (the street JSON's price, Quarter::priceOf).
-                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => Quarter::priceOf($street, $lot)];
+                // What it costs, as Quarter charges it (the street JSON's price, Quarter::priceOf); a treehouse none
+                // (only the day's listing is for sale, so the page never prices one).
+                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => $treehouse ? 0 : Quarter::priceOf($street, $lot)];
             }
             if ($lots === []) {
                 if ($tower) {
@@ -222,7 +230,7 @@ final readonly class HomesMap
             $apartment = ($q['style'] ?? '') === 'apartment';
             $name = is_string($q['label'] ?? null) && $q['label'] !== '' ? $q['label'] : $m[1];
             $id = self::slug($name);
-            $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : 'quarter', 'name' => $name, 'parts' => []];
+            $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : ($treehouse ? 'treehouse' : 'quarter'), 'name' => $name, 'parts' => []];
             $y = is_int($q['block']['y'] ?? null) ? $q['block']['y'] : 1;
             $x = is_int($q['block']['x'] ?? null) ? $q['block']['x'] : 1;
             $areas[$id]['parts'][] = [
@@ -236,8 +244,9 @@ final readonly class HomesMap
             usort($area['parts'], static fn (array $a, array $b): int => [$a['order'], $a['street']] <=> [$b['order'], $b['street']]);
         }
         unset($area);
-        // Quarters first, then towers, each by name.
-        uasort($areas, static fn (array $a, array $b): int => [$a['kind'] === 'tower', $a['name']] <=> [$b['kind'] === 'tower', $b['name']]);
+        // Quarters first, then the treehouses, then towers, each by name.
+        $rank = ['quarter' => 0, 'treehouse' => 1, 'tower' => 2];
+        uasort($areas, static fn (array $a, array $b): int => [$rank[$a['kind']], $a['name']] <=> [$rank[$b['kind']], $b['name']]);
         $unopened = [];
         foreach ($closed as $name => $floors) {
             if (!isset($areas[self::slug($name)])) {
@@ -250,7 +259,7 @@ final readonly class HomesMap
 
     /**
      * The snapshot from the places and the claim rows (claims()): each area and part with its counts,
-     * each lot with what the page shows of its claim (null: for sale), the claims of the last DAYS
+     * each lot with what the page shows of its claim (null: for sale; a treehouse's: nobody holds it), the claims of the last DAYS
      * days, day by day, and the totals.
      *
      * @param array{areas: list<array<string, mixed>>, unopened?: list<array>} $places
@@ -270,7 +279,7 @@ final readonly class HomesMap
         }
         $paceFrom = gmdate('Y-m-d', $now - (self::PACE_DAYS - 1) * 86400);
         $areas = [];
-        $totals = ['quarter' => [0, 0], 'tower' => [0, 0]];
+        $totals = ['quarter' => [0, 0], 'tower' => [0, 0], 'treehouse' => [0, 0]];
         foreach ($places['areas'] ?? [] as $area) {
             $tower = $area['kind'] === 'tower';
             $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []];
@@ -290,7 +299,7 @@ final readonly class HomesMap
                                 $a['week']++;
                             }
                         }
-                        $claim = $tower ? self::door($r) : self::shown($r);
+                        $claim = $tower || $area['kind'] === 'treehouse' ? self::door($r) : self::shown($r);
                     }
                     $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim];
                 }
@@ -307,6 +316,7 @@ final readonly class HomesMap
             'areas' => $areas,
             'lots' => ['claimed' => $totals['quarter'][0], 'total' => $totals['quarter'][1]],
             'apartments' => ['claimed' => $totals['tower'][0], 'total' => $totals['tower'][1]],
+            'treehouses' => ['claimed' => $totals['treehouse'][0], 'total' => $totals['treehouse'][1]],
             'days' => $days,
             'unopened' => array_values($places['unopened'] ?? []),
         ];
@@ -335,8 +345,8 @@ final readonly class HomesMap
     }
 
     /**
-     * What an apartment door shows of its claim: its owner's name and Players page by the lot's rule
-     * (shown(), from the apartment's own show_name), never a house or a lot name (it has neither).
+     * What an apartment door (or a treehouse, 2026-12-06) shows of its claim: its owner's name and Players page by
+     * the lot's rule (shown(), from its own show_name), never a house or a lot name (it has neither).
      *
      * @param array<string, mixed> $r a claims() row
      * @return array{lotHouse: bool, name: string, slug: string, lotName: string}
@@ -366,8 +376,9 @@ final readonly class HomesMap
         $total = (int) $area['total'];
         $free = $total - (int) $area['claimed'];
         $pct = self::percent((int) $area['claimed'], $total);
-        $what = $tower ? ['apartment', 'apartments'] : ['lot', 'lots'];
-        $more = $tower ? 'reopen another tower' : 'open another block or street';
+        $tree = $area['kind'] === 'treehouse';
+        $what = $tower ? ['apartment', 'apartments'] : ($tree ? ['treehouse', 'treehouses'] : ['lot', 'lots']);
+        $more = $tower ? 'reopen another tower' : ($tree ? 'open another treehouse block' : 'open another block or street');
         if ($total === 0) {
             return ['hot' => false, 'text' => 'No homes here.'];
         }
