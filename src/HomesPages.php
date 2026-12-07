@@ -21,9 +21,9 @@ use Minn\Http\Route;
  * house for a hidden name, Austin 2026-12-03, or where the lot's house is the owner's house style); each reopened
  * tower is a building of its floors, each floor's eight doors taken or free, with "5 of 8", and a
  * taken door its owner's name where they show it (2026-12-01); Doon Way Treehouses (ours, Austin
- * 2026-12-06) is a strip of its lots like a Quarter block, a held one its owner's name where they show it
- * for their treehouse, one nobody holds a plain lot with no "For sale" and no price (only the realtime
- * server's daily listing is for sale, and the Gazette tells it). At the top: lots and apartments
+ * 2026-12-06; three blocks since 2026-12-07) is a strip of each block's lots like a Quarter block, a held one
+ * its owner's name where they show it for their treehouse, one nobody holds for sale with its price (Austin
+ * 2026-12-07: every treehouse nobody holds is for sale, no daily limit). At the top: lots and apartments
  * claimed of all, per quarter and tower, as figures and bars. HomesMap holds the data and the
  * privacy rules (names only as their owners chose, the same rule for lots and apartments).
  *
@@ -143,7 +143,7 @@ final readonly class HomesPages
             $out .= self::adminPart($snap);
         }
         $out .= self::summary($snap);
-        $out .= self::legend(in_array('treehouse', array_column($snap['areas'], 'kind'), true));
+        $out .= self::legend();
         foreach ($snap['areas'] as $area) {
             $out .= match ($area['kind']) {
                 'tower' => self::tower($area, $admin, $assets),
@@ -154,7 +154,7 @@ final readonly class HomesPages
         if ($snap['areas'] === []) {
             $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
         }
-        $out .= '    <p class="homes-foot">Counted every minute. A home shows its owner\'s name only where they show it (its sign, door plaque or treehouse) and their character has a public page. Which treehouses are for sale changes every day: the Gazette lists them. A Quarter lot also shows its lot name when they gave it one.'
+        $out .= '    <p class="homes-foot">Counted every minute. A home shows its owner\'s name only where they show it (its sign, door plaque or treehouse) and their character has a public page. Every treehouse nobody holds is for sale: buy one in the game with a Groddle Gazette. A Quarter lot also shows its lot name when they gave it one.'
             . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to buy one.') . "</p>\n";
         return $out . "  </div>\n</main>";
     }
@@ -182,13 +182,12 @@ final readonly class HomesPages
         return $out . "      </ul>\n    </section>\n";
     }
 
-    /** The key to the map ($treehouses: a treehouse nobody holds too, which is not "for sale"). */
-    public static function legend(bool $treehouses = false): string
+    /** The key to the map. */
+    public static function legend(): string
     {
         return "    <ul class=\"homes-legend\" aria-label=\"Key\">\n"
             . "      <li><span class=\"homes-key\" data-state=\"claimed\" aria-hidden=\"true\"></span>Claimed</li>\n"
             . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale</li>\n"
-            . ($treehouses ? "      <li><span class=\"homes-key\" data-state=\"open\" aria-hidden=\"true\"></span>Treehouse nobody holds</li>\n" : '')
             . "    </ul>\n";
     }
 
@@ -213,8 +212,8 @@ final readonly class HomesPages
 
     /**
      * One treehouse lot: held, its owner's name and Players page where they show it for their treehouse (HomesMap::door),
-     * else "Claimed" with no name and no link; nobody's, a plain lot (data-state "open") with no "For sale" and no price,
-     * since only the day's listing is for sale. A held one with an occasion banner (LotBanners, set by an administrator:
+     * else "Claimed" with no name and no link; nobody's, for sale with its price as a Quarter lot (Austin 2026-12-07:
+     * every treehouse nobody holds is for sale). A held one with an occasion banner (LotBanners, set by an administrator:
      * `claim.banner`) shows the banner as a ribbon across the card in place of any name. @param array<string, mixed> $lot
      */
     public static function treehouseLot(array $lot, string $assets): string
@@ -223,7 +222,9 @@ final readonly class HomesPages
         $no = (int) $lot['lot'];
         $img = $lot['sprite'] !== '' ? '<img class="homes-house" src="' . self::esc($assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp') . '" alt="" loading="lazy" />' : '';
         if ($c === null) {
-            return "            <li class=\"homes-lot\" data-state=\"open\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"visually-hidden\">, nobody's treehouse</span></li>\n";
+            $price = self::price((int) ($lot['price'] ?? 0));
+            $cost = $price === '' ? '' : "<span class=\"homes-lot-price\">{$price}</span>";
+            return "            <li class=\"homes-lot\" data-state=\"free\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">For sale</span>{$cost}</li>\n";
         }
         $banner = is_string($c['banner'] ?? null) ? $c['banner'] : '';
         if ($banner !== '') {

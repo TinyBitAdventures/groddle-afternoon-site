@@ -37,8 +37,8 @@ use Minn\RestError;
  * gain columns and keys, so migrate() backfills the kinds of the rows from before and drops the old
  * one-per-player key, once (option groddle_quarter_kinds), before any route reads the table. Treehouses
  * came after that backfill, so every treehouse row is written with its kind and migrate() never looks for one.
- * Which treehouse lots are for sale today is the realtime server's (its daily listing, quarter.go); the
- * site keeps who holds which and what they paid, as for the other two kinds.
+ * Every treehouse lot nobody holds is for sale (Austin 2026-12-07: no daily limit; the realtime server's
+ * listing, treehouse_listing.go); the site keeps who holds which and what they paid, as for the other two kinds.
  *
  * The realtime server (groddle-afternoon-server quarter.go) decides who asked first and tells the
  * block; this keeps the claims (table groddle_quarter_lots: its primary key is the street and the
@@ -60,7 +60,7 @@ use Minn\RestError;
  *        200 {"status":"settled","street":"GQR…","lot":1105,"currants":3200,"lots":[Row]} | 409 {"status":"refused","why":"none|which","text":"…","lots":[Row]}
  *
  *   Row: {"street","lot","owner":7,"name":"Ada","at":1764979200}. `at`: when the lot was claimed, unix
- *   seconds (UTC), so the realtime server can tell a treehouse sold today from its daily listing. `currants`: what this op took out of the
+ *   seconds (UTC), so the realtime server's treehouse listing can name the lots sold today. `currants`: what this op took out of the
  *   character's ledger (a claim: the price) or put back (a release: floor(paid * 0.8)), recorded once
  *   per op as a settled trade with nobody (LedgerProject::settle: groddle_trades, b_id 0, in the same
  *   transaction as the lot's row), so the game applies it once through its trade slice
@@ -162,8 +162,8 @@ final readonly class Quarter
     public const OWNER_NAMES = 'shown-only';
     public const TEXT_NO_APARTMENT = "You don't have an apartment."; // ours
     public const TEXT_NO_TREEHOUSE = "You don't have a treehouse."; // ours
-    /** Ours: a treehouse lot not on today's listing (the realtime server's refusal; the site keeps the words beside the others). */
-    public const TEXT_UNLISTED = "That treehouse isn't for sale today.";
+    /** Ours: a treehouse lot not on the listing (an older realtime server's refusal, kept beside the others; since 2026-12-07 every free lot is listed). */
+    public const TEXT_UNLISTED = "That treehouse isn't for sale.";
 
     public function __construct(private Seams $minn)
     {
@@ -896,7 +896,7 @@ final readonly class Quarter
 
     /**
      * Every claimed lot with its owner's name ('' when hidden) and when it was claimed (`at`, unix seconds:
-     * the realtime server's treehouse listing tells a lot sold today from one held from before).
+     * the realtime server's treehouse listing names the lots sold today).
      *
      * @return list<array{street: string, lot: int, owner: int, name: string, at: int}>
      */
