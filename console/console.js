@@ -352,7 +352,7 @@ export const PICTURE_HINT = Object.freeze({
   webAlt: 'The picture the player added',
   snapAlt: 'The snap the player reported',
 });
-export const CONTEXT_LABELS = Object.freeze([['from', 'Sent from'], ['streetName', 'Street'], ['street', 'Street id'], ['x', 'x'], ['y', 'y'], ['build', 'Build'], ['page', 'Page'], ['agent', 'Browser'], ['screen', 'Screen'], ['panels', 'Open windows'], ['adblock', 'Ad blocker'], ['marks', 'Extension marks'], ['extensions', 'Extensions (player)']]);
+export const CONTEXT_LABELS = Object.freeze([['from', 'Sent from'], ['streetName', 'Street'], ['street', 'Street id'], ['x', 'x'], ['y', 'y'], ['build', 'Build'], ['page', 'Page'], ['agent', 'Browser'], ['screen', 'Screen'], ['gpu', 'Graphics'], ['panels', 'Open windows'], ['adblock', 'Ad blocker'], ['marks', 'Extension marks'], ['extensions', 'Extensions (player)']]);
 
 /** A report's context as [label, value] rows, errors last, empty ones left out. */
 export function contextRows(ctx) {
@@ -360,6 +360,18 @@ export function contextRows(ctx) {
   const rows = CONTEXT_LABELS.filter(([k]) => typeof c[k] === 'string' && c[k] !== '').map(([k, label]) => [label, c[k]]);
   (Array.isArray(c.errors) ? c.errors : []).forEach((e, i) => { if (typeof e === 'string' && e) rows.push([`Error ${i + 1}`, e]); });
   return rows;
+}
+
+/**
+ * #1000 follow-up (2026-12-06): the one line a message's own context shows closed (src/TicketStore.php keeps one
+ * per message): the graphics line (renderer, limits, restores), the screen and the build; "Website" and the browser
+ * for one written there. '' when it carries none of them.
+ */
+export function messageDeviceLine(ctx) {
+  const c = ctx && typeof ctx === 'object' ? ctx : {};
+  const s = (k) => (typeof c[k] === 'string' ? c[k].trim() : '');
+  if (s('from') === 'website') return ['Website', s('agent')].filter(Boolean).join(' · ');
+  return [s('gpu'), s('screen'), s('build')].filter(Boolean).join(' · ') || s('agent');
 }
 
 /**
@@ -2042,6 +2054,7 @@ function boot() {
       linkedBody(m.body),
       replyPictures(m),
       replyFiles(m),
+      messageContext(m),
       messageHistory(m, when),
       reactionRow(t.id, m))));
     const msgs = $('[data-console-messages]');
@@ -2123,6 +2136,17 @@ function boot() {
       });
       return a;
     }));
+  }
+  /**
+   * What the game knew when this message was written (#1000 follow-up): its device line, opening to every row.
+   * None for an administrator's message or one from before 2026-12-06 that is not the report's first.
+   */
+  function messageContext(m) {
+    const rows = contextRows(m?.context);
+    if (!rows.length) return null;
+    return el('details', { class: 'console-context console-msg-context', 'data-console-msg-context': '' },
+      el('summary', { text: messageDeviceLine(m.context) || 'What the game knew' }),
+      el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])));
   }
   /** The text files a player added on the website (Support), as downloads under the words. */
   function replyFiles(m) {

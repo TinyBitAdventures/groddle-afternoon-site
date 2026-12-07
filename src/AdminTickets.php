@@ -53,6 +53,10 @@ use Minn\RestError;
  *                                for older readers (G791), or null; "reactions" as Tickets' Message, "you" the
  *                                administrator asking; "files" the text files the player added on the website
  *                                ([{"url","name","bytes"}], /report-files/{ticket}/{message}/{n}, TicketFiles)
+ *                                  "context": what the game knew when that message was written (the thread's "context"
+ *                                  keys: the device and graphics line, build, street; #1000 follow-up), or null when
+ *                                  none came (an administrator's, an older game's, a reply before 2026-12-06); the
+ *                                  thread's "context" stays the report's own, as sent with its first message
  *   A player's report of another player (PlayerReports, G872) also has "playerReport" in its thread:
  *                                  {"reported":{"id","name"},"linesStatus":"ok"|"off"|"down","windowMinutes":30,
  *                                  "lines":[{"at","kind":"local"|"channel"|"party","place","id","name","text","shown","deleted","reported"}]}
@@ -254,7 +258,7 @@ final readonly class AdminTickets
         $report = PlayerReports::forTicket($this->minn->db, $id, $this->streetIndex());
         return Response::json($extra + [
             'ticket' => $this->row($row, $names, $report === null ? [] : [$id => $report['reported']], Team::of($this->minn->db, [(int) $row['player_user_id']])),
-            'messages' => (new TicketReactions($this->minn->db))->attach($id, TicketStore::messagesOut($store->messages($id), $store->revisions($id), $store->messagePictures($id), $store->messageFiles($id)), (int) ($this->minn->user()?->id ?? 0)),
+            'messages' => (new TicketReactions($this->minn->db))->attach($id, TicketStore::messagesOut($store->messages($id), $store->revisions($id), $store->messagePictures($id), $store->messageFiles($id), TicketStore::contextOf($row), (int) ($store->first($id)['id'] ?? 0)), (int) ($this->minn->user()?->id ?? 0)),
             'context' => (object) TicketStore::contextOf($row),
             'picture' => $store->pictureOut($id),
             'playerReport' => $report,
