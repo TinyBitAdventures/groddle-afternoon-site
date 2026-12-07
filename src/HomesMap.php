@@ -108,6 +108,21 @@ final readonly class HomesMap
     }
 
     /**
+     * Lane homecard: the places alone (no claims counted), for a player's page (PlayerHomes): the kept
+     * snapshot's when it is for this street index, else read again (snapshot() keeps them).
+     *
+     * @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>}
+     */
+    public function places(): array
+    {
+        $kept = json_decode((string) ($this->minn->site->option(self::OPTION) ?? ''), true);
+        if (is_array($kept) && ($kept['format'] ?? 0) === self::FORMAT && ($kept['key'] ?? '') === $this->indexKey() && is_array($kept['places'] ?? null)) {
+            return $kept['places'];
+        }
+        return $this->readPlaces();
+    }
+
+    /**
      * Every claimed home, one row each, with what the page may show of its owner: the one query, and
      * for a Quarter lot that shows its owner's name and house (shown()) the house from their save
      * (Quarter::block's reading: Neighbours::homeHouse and homeStyle).

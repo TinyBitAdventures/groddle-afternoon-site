@@ -500,6 +500,10 @@ final class HomeLayout
     public static function render(array $layout, array $ctx): string
     {
         $layout = self::framed($layout);
+        // Lane homecard: a card's narrower view of the street, centred on one thing (the Tower).
+        if (isset($ctx['focus'])) {
+            $layout = self::focused($layout, (int) $ctx['focus'], (int) ($ctx['focusW'] ?? self::FOCUS_W)) ?? $layout;
+        }
         if (($layout['v'] ?? null) === self::STREET_VERSION) {
             return self::renderStreet($layout, $ctx);
         }
@@ -587,6 +591,44 @@ final class HomeLayout
         return $layout;
     }
 
+    /** Lane homecard: how wide a card's view of one thing on the street is at the least (view px). */
+    public const FOCUS_W = 760;
+
+    /**
+     * The index of the first spot of one of `kinds` in a stored layout (a Tower: tower, scaffolding),
+     * or null when the street shows none.
+     *
+     * @param list<string> $kinds
+     */
+    public static function spotOf(array $layout, array $kinds): ?int
+    {
+        foreach (is_array($layout['spots'] ?? null) ? $layout['spots'] : [] as $i => $spot) {
+            if (is_array($spot) && in_array($spot['k'] ?? null, $kinds, true)) {
+                return (int) $i;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Lane homecard (Austin 2026-12-07: a card per home, the Tower's outside as it stands on the home
+     * street): a version 2 layout seen through a narrower view, at least `w` wide and wide enough for
+     * the spot with a margin either side, its camera centred on the spot, so the card pans the same
+     * street. Null for version 1 (only its view was kept) or a spot it does not have.
+     */
+    public static function focused(array $layout, int $spot, int $w = self::FOCUS_W): ?array
+    {
+        $box = $layout['spots'][$spot]['b'] ?? null;
+        if (($layout['v'] ?? null) !== self::STREET_VERSION || !is_array($box)) {
+            return null;
+        }
+        $SW = (int) $layout['sw'];
+        $view = min($SW, (int) $layout['w'], max($w, (int) round($box[2] * 1.6)));
+        $layout['w'] = $view;
+        $layout['cx'] = max(0, min($SW - $view, (int) round($box[0] + $box[2] / 2 - $view / 2)));
+        return $layout;
+    }
+
     /**
      * Version 2: the whole street, its layers each a stage-wide box moved by
      * the camera times its parallax factor (style.css .hd-pan .hd-layer, from
@@ -647,13 +689,17 @@ final class HomeLayout
         }
         $owner = Html::esc($ctx['owner']);
         $things = self::things($spots);
-        return '<figure class="profile-home home-diorama hd-pan">'
-            . "\n      " . '<div class="hd-stage" tabindex="0" role="group" aria-label="' . Html::attr($ctx['owner'] . "'s home street") . '" aria-describedby="hd-hint"'
+        // Lane homecard: a second view of the street on the page (a card) brings its own hint id, name and words.
+        $hint = Html::attr((string) ($ctx['hintId'] ?? 'hd-hint'));
+        $label = (string) ($ctx['label'] ?? $ctx['owner'] . "'s home street");
+        $words = isset($ctx['caption']) ? Html::esc((string) $ctx['caption']) : "{$owner}'s home street, drawn from the game's own art. Point at anything to see what it is.{$things}";
+        return '<figure class="profile-home home-diorama hd-pan' . (isset($ctx['class']) ? ' ' . Html::attr((string) $ctx['class']) : '') . '">'
+            . "\n      " . '<div class="hd-stage" tabindex="0" role="group" aria-label="' . Html::attr($label) . '" aria-describedby="' . $hint . '"'
             . ' data-w="' . $W . '" data-sw="' . $SW . '" data-cx="' . $CX . '"'
             . ' style="aspect-ratio:' . $W . ' / ' . $H . ';--w:' . $W . ';--cam:' . $CX . '">'
             . self::filtersSvg($filters) . $body
             . "\n      </div>"
-            . "\n      <figcaption class=\"hd-caption\"><span class=\"hd-hint\" id=\"hd-hint\" hidden>Use the arrows, your arrow keys or drag to look around. </span>{$owner}'s home street, drawn from the game's own art. Point at anything to see what it is.{$things}</figcaption>"
+            . "\n      <figcaption class=\"hd-caption\"><span class=\"hd-hint\" id=\"{$hint}\" hidden>Use the arrows, your arrow keys or drag to look around. </span>{$words}</figcaption>"
             . "\n    </figure>";
     }
 
