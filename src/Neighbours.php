@@ -1080,11 +1080,28 @@ final readonly class Neighbours
         }
         $copy = clone $decor;
         $copy->placed = array_map(static function (mixed $row): mixed {
-            if (!is_object($row) || !property_exists($row, 'contents')) {
+            if (!is_object($row)) {
                 return $row;
             }
-            $r = clone $row;
-            unset($r->contents);
+            $r = $row;
+            if (property_exists($row, 'contents')) {
+                $r = clone $row;
+                unset($r->contents);
+            }
+            // #1055: a box's copies' own words (a Cubimal's name, a note's words) as a visitor is shown
+            // them (LedgerBoxes::shownWords: cleaned, a note's title only, a Plop's seeds not at all).
+            if (is_object($r->display ?? null) && is_array($r->display->tags ?? null)) {
+                $r = $r === $row ? clone $row : $r;
+                $r->display = clone $r->display;
+                $class = (string) ($r->display->classTsid ?? '');
+                $economy = Economy::shared();
+                $shown = array_map(static fn ($t) => LedgerBoxes::shownWords($economy, $class, $t), json_decode((string) json_encode(array_values($r->display->tags)), true));
+                if (array_filter($shown, static fn ($t) => $t !== null) === []) {
+                    unset($r->display->tags);
+                } else {
+                    $r->display->tags = json_decode((string) json_encode($shown), false);
+                }
+            }
             return $r;
         }, $decor->placed);
         return $copy;
