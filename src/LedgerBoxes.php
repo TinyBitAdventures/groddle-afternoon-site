@@ -69,6 +69,26 @@ use Minn\RestError;
  * carries each one's "r" (catchUpBuyer gives a save that missed it their wear), and the owner's
  * side takes them off the front of the box (catchUp). One price for the box, as Glitch's
  * sale_price was per unit of its class whatever a tool's wear.
+ *
+ * #1055 (Austin 2026-12-07, "Yes, as Glitch" and "Yes, sellable"): a box keeps each copy's own words
+ * too (display.tags beside display.points, lined up the same way; the game's js/box-copies.js): a
+ * Cubimal's name and battle level, a note's words, a Teleportation Script's destination, a lit
+ * pumpkin's phrases, a Still, a Draught's Giant, a Plop's seeds. Glitch's box held the item itself
+ * (bag_furniture_sdb.js deposit 718-802), so its instance props went with it to the buyer. Here:
+ *  - The words are the owner's stored save's, never a page's (R70). A visitor is shown them cleaned
+ *    (shownWords: the word filter, a note's title only, a Plop's seeds hidden until examined) with a key
+ *    per copy (keys: keys[i] names exactly the first i + 1 copies, points and words, as stored); the
+ *    buy names the key of the copies it takes ("key") and is refused (TEXT_CHANGED_COPIES) if the box
+ *    no longer starts with them.
+ *  - The buyer gets each copy with its words (CopyTags; a note's writer found as on the ground,
+ *    GroundNotes::settledTag, and named, GroundNotes::outOne), in the trade ("t") and the answer
+ *    ("tags"); the op keeps them (groddle_home_box_ops.tags: {"own": as the box kept them, "got": as
+ *    the buyer got them}), so a save that missed its side catches up with them.
+ *  - A copy sold is found by its words wherever it stands (boxNow, catchUp, the game's js/home-storage.js
+ *    takeSoldCopies): until the owner's save applies the sale, it is not for sale again even if the
+ *    owner took it out and put it back in another place, and the owner's side takes that very copy
+ *    (from the box, or from the pack if it was taken back), so no copy is both the owner's and the
+ *    buyer's (a sale and a take-back at once).
  *   POST groddle/v1/ledger/cabinet  {"op":"cab-<16 hex>","actor":9,"owner":7,"uid":5,"kind":"take|put","slot":2,"class":"apple","n":3}
  *        200 {"status":"settled","kind","class","uid","slot","n","contents"} | 409 {"status":"refused","why","text"}
  *   GET    groddle/v1/homes/boxes                     mine: {"boxes":[{uid,class,price,selling,income,stock,untradeable?}],"ops":[the owner's side not applied]}
@@ -173,6 +193,10 @@ final readonly class LedgerBoxes
     public const TEXT_BAGS = 'Only the owner can move a bag with things in it in or out of a cabinet.'; // ours (#108)
     public const TEXT_SHORT = "You don't have that many.";                               // ours
     public const TEXT_CHANGED = 'Oops, the tools in that box have changed. Please try your purchase again.'; // ours (#922), as TEXT_PRICE
+    public const TEXT_CHANGED_COPIES = 'Oops, what is in that box has changed. Please try your purchase again.'; // ours (#1055), as TEXT_PRICE
+
+    /** #1055: a key names the first copies of a box (keys()): 16 hex. */
+    public const KEY_RE = '/^[0-9a-f]{16}$/';
 
     public function __construct(private Seams $minn)
     {
@@ -274,9 +298,14 @@ final readonly class LedgerBoxes
             throw new RestError('groddle_ledger_invalid', 'Not a purchase.', 400);
         }
         $expect = $points === null ? null : array_map(static fn ($r): ?int => self::copyPoint($r), $points);
+        // #1055: the key of the copies the store showed (keys()); none from an older page.
+        $key = $body['key'] ?? null;
+        if ($key !== null && (!is_string($key) || preg_match(self::KEY_RE, $key) !== 1)) {
+            throw new RestError('groddle_ledger_invalid', 'Not a purchase.', 400);
+        }
         $db = $this->minn->db;
         $ledger = Ledger::fromSeams($this->minn);
-        $out = Ledger::atomically($db, fn () => self::buy($db, $ledger, $op, $ints['buyer'], $ints['owner'], $ints['uid'], $ints['count'], $ints['price'], time(), $expect));
+        $out = Ledger::atomically($db, fn () => self::buy($db, $ledger, $op, $ints['buyer'], $ints['owner'], $ints['uid'], $ints['count'], $ints['price'], time(), $expect, $key));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -320,7 +349,7 @@ final readonly class LedgerBoxes
      * sellItem 1139-1278 in one transaction: the owner's save row, then the
      * box, then both ledgers in id order. The op settles once.
      */
-    public static function buy(Db $db, Ledger $ledger, string $op, int $buyer, int $owner, int $uid, int $count, int $price, int $now, ?array $expect = null): array
+    public static function buy(Db $db, Ledger $ledger, string $op, int $buyer, int $owner, int $uid, int $count, int $price, int $now, ?array $expect = null, ?string $key = null): array
     {
         $refuse = static function (string $why, string $text) use ($ledger, $buyer, $op, $now): array {
             $ledger->log($buyer, 'refuse', ['sdb' => $op, 'why' => $why], $now);
@@ -329,7 +358,7 @@ final readonly class LedgerBoxes
         // Every buyer of this house waits here in turn: the second buyer of the last one finds it gone.
         $version = $db->value('SELECT version FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ? FOR UPDATE', [$owner]);
         $ops = $db->table(self::OPS);
-        $had = $db->row("SELECT owner_id, actor_id, uid, kind, class_tsid, n, price, points FROM {$ops} WHERE op = ? FOR UPDATE", [$op]);
+        $had = $db->row("SELECT owner_id, actor_id, uid, kind, class_tsid, n, price, points, tags FROM {$ops} WHERE op = ? FOR UPDATE", [$op]);
         if ($had !== null) {
             if ((int) $had['actor_id'] !== $buyer || (int) $had['owner_id'] !== $owner || $had['kind'] !== 'buy') {
                 return $refuse('gone', self::TEXT_NOT_SELLING);
@@ -337,8 +366,9 @@ final readonly class LedgerBoxes
             $n = (int) $had['n'];
             $p = (int) $had['price'];
             $sold = self::opPoints($had['points'] ?? null);
+            $got = self::opTags($had['tags'] ?? null)['got'];
             return ['status' => 'settled', 'again' => true, 'class' => (string) $had['class_tsid'], 'uid' => (int) $had['uid'], 'n' => $n, 'price' => $p, 'total' => $n * $p,
-                'stock' => self::stockOf($db, $owner, Neighbours::state($db, $owner), (int) $had['uid'], (string) $had['class_tsid'])] + ($sold !== null ? ['points' => $sold] : []);
+                'stock' => self::stockOf($db, $owner, Neighbours::state($db, $owner), (int) $had['uid'], (string) $had['class_tsid'])] + ($sold !== null ? ['points' => $sold] : []) + ($got !== null ? ['tags' => $got] : []);
         }
         if ($buyer === $owner) {
             return $refuse('own', self::TEXT_OWN);
@@ -369,7 +399,8 @@ final readonly class LedgerBoxes
         if (LedgerFurniture::opId(self::listingOf($db, $owner, $uid))) {
             return $refuse('gone', self::TEXT_NOT_SELLING);
         }
-        $stock = self::stockOf($db, $owner, $state, $uid, $class);
+        $now_ = self::boxNow($db, $owner, $state, $uid, $class);
+        $stock = $now_['stock'];
         if ($stock <= 0) {
             return $refuse('gone', self::TEXT_NOT_SELLING);
         }
@@ -386,11 +417,20 @@ final readonly class LedgerBoxes
             return $refuse('gone', self::TEXT_CANT_FIND);
         }
         // #922: the tools this sale takes (the box's oldest), exactly the ones the buyer was shown.
-        $copies = self::copiesFor($db, $owner, $state, $uid, $class);
+        $copies = $now_['points'];
         $sold = $copies === null ? null : array_slice($copies, 0, $n);
         if ($sold !== null && $expect !== null && array_slice($expect, 0, $n) !== $sold) {
             return $refuse('changed', self::TEXT_CHANGED);
         }
+        // #1055: and their words, exactly the copies the store showed (the key of the first n).
+        $soldOwn = $now_['tags'] === null ? null : array_slice($now_['tags'], 0, $n);
+        if ($soldOwn !== null && array_filter($soldOwn, static fn ($t) => $t !== null) === []) {
+            $soldOwn = null;
+        }
+        if ($key !== null && $key !== (self::keys($now_)[$n - 1] ?? '')) {
+            return $refuse('changed', self::TEXT_CHANGED_COPIES);
+        }
+        $soldGot = $soldOwn === null ? null : self::soldWords($db, Economy::shared(), $owner, $class, $soldOwn, $now);
         $total = $n * $price;
         if ($states[$buyer]['currants'] < $total) {
             return $refuse('short', self::TEXT_AFFORD);
@@ -402,17 +442,18 @@ final readonly class LedgerBoxes
         $oItems[$class] -= $n;
         self::move($db, $owner, $states[$owner]['currants'], $oItems, $states[$owner]['items'], $now);
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        // #922: each tool bought is its own item in the buyer's side, with its points ("r").
-        $got = $sold === null ? self::goods([$class => $n], 0) : self::copyGoods($class, $sold);
+        // #922: each tool bought is its own item in the buyer's side, with its points ("r"); #1055: and its words ("t").
+        $got = $sold === null && $soldGot === null ? self::goods([$class => $n], 0) : self::copyGoods($class, $sold ?? array_fill(0, $n, null), $soldGot);
         self::trade($db, $op, $buyer, self::goods([], $total), $got, $stamp);
         self::trade($db, $op . '-o', $owner, $got, self::goods([], 0), $stamp);
-        $db->execute("INSERT INTO {$ops} (op, owner_id, actor_id, uid, kind, class_tsid, n, price, slot, points, created_at) VALUES (?, ?, ?, ?, 'buy', ?, ?, ?, -1, ?, ?)", [$op, $owner, $buyer, $uid, $class, $n, $price, $sold === null ? null : (string) json_encode($sold), $stamp]);
+        $tagsJson = $soldOwn === null ? null : (string) json_encode(['own' => $soldOwn, 'got' => $soldGot], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $db->execute("INSERT INTO {$ops} (op, owner_id, actor_id, uid, kind, class_tsid, n, price, slot, points, tags, created_at) VALUES (?, ?, ?, ?, 'buy', ?, ?, ?, -1, ?, ?, ?)", [$op, $owner, $buyer, $uid, $class, $n, $price, $sold === null ? null : (string) json_encode($sold), $tagsJson, $stamp]);
         // this.income += total_cost; checkEmpty: a box that sells out stops selling.
         $left = $stock - $n;
         $db->execute("UPDATE {$t} SET income = income + ?, selling = ?, updated_at = ? WHERE owner_id = ? AND uid = ?", [$total, $left > 0 ? 1 : 0, $stamp, $owner, $uid]);
         $ledger->log($buyer, 'sdb', ['sdb' => $op, 'from' => $owner, 'gave' => ['currants' => $total], 'got' => [$class => $n]], $now);
         $ledger->log($owner, 'sdb', ['sdb' => $op, 'to' => $buyer, 'gave' => [$class => $n], 'income' => $total], $now);
-        return ['status' => 'settled', 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => $price, 'total' => $total, 'stock' => $left] + ($sold !== null ? ['points' => $sold] : []);
+        return ['status' => 'settled', 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => $price, 'total' => $total, 'stock' => $left] + ($sold !== null ? ['points' => $sold] : []) + ($soldGot !== null ? ['tags' => $soldGot] : []);
     }
 
     /**
@@ -580,7 +621,8 @@ final readonly class LedgerBoxes
             $boxes[] = ['uid' => $uid, 'class' => $class, 'price' => (int) $r['price'], 'selling' => (int) $r['selling'] === 1 && $stock > 0 && $tradeable, 'income' => (int) $r['income'], 'stock' => $stock]
                 + ($tradeable ? [] : ['untradeable' => true]);
         }
-        return ['boxes' => $boxes, 'ops' => array_map(static fn (array $o): array => ['op' => $o['op'] . '-o', 'uid' => $o['uid'], 'kind' => $o['kind'], 'class' => $o['class'], 'n' => $o['n'], 'slot' => $o['slot']], self::pending($db, $owner))];
+        // #1055: a sale's words as the box kept them, so the owner's game takes those very copies.
+        return ['boxes' => $boxes, 'ops' => array_map(static fn (array $o): array => ['op' => $o['op'] . '-o', 'uid' => $o['uid'], 'kind' => $o['kind'], 'class' => $o['class'], 'n' => $o['n'], 'slot' => $o['slot']] + ($o['tags'] !== null ? ['tags' => $o['tags']] : []), self::pending($db, $owner))];
     }
 
     /**
@@ -599,11 +641,16 @@ final readonly class LedgerBoxes
             if (!$economy->tradeable((string) $r['class_tsid'])) {
                 continue;
             }
-            $stock = self::stockOf($db, $owner, $state, (int) $r['uid'], (string) $r['class_tsid']);
-            if ($stock > 0) {
-                // #922: a box of tools names each one's own wear, in the order a sale takes them.
-                $copies = self::copiesFor($db, $owner, $state, (int) $r['uid'], (string) $r['class_tsid']);
-                $out[] = ['uid' => (int) $r['uid'], 'class' => (string) $r['class_tsid'], 'price' => (int) $r['price'], 'stock' => $stock] + ($copies !== null ? ['points' => $copies] : []);
+            $now = self::boxNow($db, $owner, $state, (int) $r['uid'], (string) $r['class_tsid']);
+            if ($now['stock'] > 0) {
+                // #922: a box of tools names each one's own wear, in the order a sale takes them;
+                // #1055: each copy's words (cleaned), and the keys a buy names.
+                $class = (string) $r['class_tsid'];
+                $words = $now['tags'] === null ? null : array_map(static fn ($t) => self::shownWords($economy, $class, $t), $now['tags']);
+                $out[] = ['uid' => (int) $r['uid'], 'class' => $class, 'price' => (int) $r['price'], 'stock' => $now['stock']]
+                    + ($now['points'] !== null ? ['points' => $now['points']] : [])
+                    + ($words !== null && array_filter($words, static fn ($w) => $w !== null) !== [] ? ['tags' => $words] : [])
+                    + ($now['points'] !== null || $now['tags'] !== null ? ['keys' => self::keys($now)] : []);
             }
         }
         return $out;
@@ -619,7 +666,7 @@ final readonly class LedgerBoxes
     {
         $ops = $db->table(self::OPS);
         $trades = $db->table(Ledger::TRADES);
-        $sql = "SELECT o.op, o.uid, o.kind, o.class_tsid, o.n, o.slot FROM {$ops} o JOIN {$trades} t ON t.trade_id = CONCAT(o.op, '-o') WHERE o.owner_id = ? AND o.kind IN ('buy', 'take', 'put') AND t.status = 'settled' AND t.a_applied_at IS NULL";
+        $sql = "SELECT o.op, o.uid, o.kind, o.class_tsid, o.n, o.slot, o.tags FROM {$ops} o JOIN {$trades} t ON t.trade_id = CONCAT(o.op, '-o') WHERE o.owner_id = ? AND o.kind IN ('buy', 'take', 'put') AND t.status = 'settled' AND t.a_applied_at IS NULL";
         $args = [$owner];
         if ($uid !== null) {
             $sql .= ' AND o.uid = ?';
@@ -627,7 +674,8 @@ final readonly class LedgerBoxes
         }
         $out = [];
         foreach ($db->rows($sql . ' ORDER BY o.created_at, o.op LIMIT ' . self::PENDING_MAX, $args) as $r) {
-            $out[] = ['op' => (string) $r['op'], 'uid' => (int) $r['uid'], 'kind' => (string) $r['kind'], 'class' => (string) $r['class_tsid'], 'n' => (int) $r['n'], 'slot' => (int) $r['slot'] >= 0 ? (int) $r['slot'] : null];
+            $out[] = ['op' => (string) $r['op'], 'uid' => (int) $r['uid'], 'kind' => (string) $r['kind'], 'class' => (string) $r['class_tsid'], 'n' => (int) $r['n'], 'slot' => (int) $r['slot'] >= 0 ? (int) $r['slot'] : null,
+                'tags' => self::opTags($r['tags'] ?? null)['own']];
         }
         return $out;
     }
@@ -639,46 +687,216 @@ final readonly class LedgerBoxes
      */
     public static function stockOf(Db $db, int $owner, ?object $state, int $uid, string $class): int
     {
-        $row = self::boxRow($state, $uid);
-        if ($row === null || (string) ($row->classTsid ?? '') !== self::SDB || !is_object($row->display ?? null) || (string) ($row->display->classTsid ?? '') !== $class) {
-            return 0;
-        }
-        $n = max(0, (int) ($row->display->count ?? 0));
-        foreach (self::pending($db, $owner, $uid) as $o) {
-            if ($o['kind'] === 'buy' && $o['class'] === $class) {
-                $n -= $o['n'];
-            }
-        }
-        $held = (int) ($db->value('SELECT count FROM ' . $db->table(Ledger::ITEMS) . ' WHERE user_id = ? AND class_tsid = ?', [$owner, $class]) ?? 0);
-        return max(0, min($n, $held));
+        return self::boxNow($db, $owner, $state, $uid, $class)['stock'];
     }
 
     /**
      * #922: the tools a box sells, in the order a sale takes them (the oldest first): each one's own
      * points from the stored save (display.points; null for a new one), less those the purchases its
-     * save has not applied took (they came off the front), cut to what is for sale now (stockOf).
-     * Null for a box that keeps no copies (a box of plain things).
+     * save has not applied took, cut to what is for sale now (stockOf). Null for a box that keeps no
+     * copies (a box of plain things).
      *
      * @return list<?int>|null
      */
     public static function copiesFor(Db $db, int $owner, ?object $state, int $uid, string $class): ?array
     {
+        return self::boxNow($db, $owner, $state, $uid, $class)['points'];
+    }
+
+    /**
+     * A box now, in the order a sale takes its copies (the oldest first): the stored save's display,
+     * less what the purchases its save has not applied took, cut to what the owner's ledger holds.
+     * `points` (#922) each copy's points and `tags` (#1055) each copy's words as the box keeps them,
+     * each null when the box keeps no such list. A purchase took its copies by their words when it
+     * named any (withoutSold; the game's js/home-storage.js takeSoldCopies), else off the front.
+     *
+     * @return array{stock: int, points: ?list<?int>, tags: ?list<mixed>}
+     */
+    public static function boxNow(Db $db, int $owner, ?object $state, int $uid, string $class): array
+    {
         $row = self::boxRow($state, $uid);
-        if ($row === null || !is_object($row->display ?? null) || (string) ($row->display->classTsid ?? '') !== $class || !is_array($row->display->points ?? null)) {
-            return null;
+        if ($row === null || (string) ($row->classTsid ?? '') !== self::SDB || !is_object($row->display ?? null) || (string) ($row->display->classTsid ?? '') !== $class) {
+            return ['stock' => 0, 'points' => null, 'tags' => null];
         }
-        $points = array_values($row->display->points);
+        $count = max(0, (int) ($row->display->count ?? 0));
+        $hasPoints = is_array($row->display->points ?? null);
+        $hasTags = is_array($row->display->tags ?? null);
+        $points = $hasPoints ? array_values($row->display->points) : [];
+        $tags = $hasTags ? json_decode((string) json_encode(array_values($row->display->tags)), true) : [];
         $copies = [];
-        for ($i = 0, $count = max(0, (int) ($row->display->count ?? 0)); $i < $count; $i++) {
-            $copies[] = self::copyPoint($points[$i] ?? null);
+        for ($i = 0; $i < $count; $i++) {
+            $copies[] = ['r' => self::copyPoint($points[$i] ?? null), 't' => $tags[$i] ?? null];
         }
-        $sold = 0;
         foreach (self::pending($db, $owner, $uid) as $o) {
             if ($o['kind'] === 'buy' && $o['class'] === $class) {
-                $sold += $o['n'];
+                $copies = self::withoutSold($copies, $o['tags'], $o['n']);
             }
         }
-        return array_slice($copies, min($sold, count($copies)), self::stockOf($db, $owner, $state, $uid, $class));
+        $held = (int) ($db->value('SELECT count FROM ' . $db->table(Ledger::ITEMS) . ' WHERE user_id = ? AND class_tsid = ?', [$owner, $class]) ?? 0);
+        $copies = array_slice($copies, 0, max(0, min(count($copies), $held)));
+        return [
+            'stock' => count($copies),
+            'points' => $hasPoints ? array_map(static fn (array $c): ?int => $c['r'], $copies) : null,
+            'tags' => $hasTags ? array_map(static fn (array $c): mixed => $c['t'], $copies) : null,
+        ];
+    }
+
+    /**
+     * PURE (#1055): a box's copies ([{r, t}], oldest first) less the $n a purchase took: each copy it
+     * named by its words ($sold, as the box kept them) wherever it stands, one not found having left
+     * the box already (taken back to the pack); the rest off the front, copies with no words first.
+     *
+     * @param list<array{r: ?int, t: mixed}> $copies
+     * @return list<array{r: ?int, t: mixed}>
+     */
+    public static function withoutSold(array $copies, ?array $sold, int $n): array
+    {
+        return self::takeSold($copies, $sold, $n)['rest'];
+    }
+
+    /**
+     * PURE (#1055): withoutSold, and what the purchase took that the box no longer had: `missing` the
+     * words of each named copy not found (taken back to the pack), `over` how many plain ones more.
+     *
+     * @param list<array{r: ?int, t: mixed}> $copies
+     * @return array{rest: list<array{r: ?int, t: mixed}>, missing: list<mixed>, over: int}
+     */
+    public static function takeSold(array $copies, ?array $sold, int $n): array
+    {
+        $gone = [];
+        $named = 0;
+        $missing = [];
+        foreach (array_slice(array_values($sold ?? []), 0, max(0, $n)) as $t) {
+            if ($t === null) {
+                continue;
+            }
+            $named++;
+            $want = self::wordsKey($t);
+            $found = false;
+            foreach ($copies as $i => $c) {
+                if (!isset($gone[$i]) && $c['t'] !== null && self::wordsKey($c['t']) === $want) {
+                    $gone[$i] = true;
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                $missing[] = $t;
+            }
+        }
+        $rest = max(0, $n - $named);
+        foreach ([true, false] as $plainFirst) {
+            foreach ($copies as $i => $c) {
+                if ($rest <= 0) {
+                    break 2;
+                }
+                if (isset($gone[$i]) || ($plainFirst && $c['t'] !== null)) {
+                    continue;
+                }
+                $gone[$i] = true;
+                $rest--;
+            }
+        }
+        return ['rest' => array_values(array_filter($copies, static fn (int $i): bool => !isset($gone[$i]), ARRAY_FILTER_USE_KEY)), 'missing' => $missing, 'over' => $rest];
+    }
+
+    /** One copy's words as compared (the same JSON the game's JSON.stringify writes for them). */
+    private static function wordsKey(mixed $t): string
+    {
+        return (string) json_encode($t, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    /**
+     * PURE (#1055): a box's keys: keys[i] names exactly its first i + 1 copies as stored (points and
+     * words), each the last one's hash chained on (sha256, 16 hex). A buy names the key of the copies it
+     * takes; the game never makes one, it hands back the one it was shown.
+     *
+     * @param array{points: ?list<?int>, tags: ?list<mixed>, stock: int} $now
+     * @return list<string>
+     */
+    public static function keys(array $now): array
+    {
+        $out = [];
+        $k = '';
+        for ($i = 0; $i < $now['stock']; $i++) {
+            $k = substr(hash('sha256', $k . "\n" . self::wordsKey([$now['points'][$i] ?? null, $now['tags'][$i] ?? null])), 0, 16);
+            $out[] = $k;
+        }
+        return $out;
+    }
+
+    /**
+     * #1055: one copy's words as a visitor is shown them, cleaned as words that go to another player are
+     * (CopyTags, the word filter): a note's title only (its words are the buyer's to read), a Plop's
+     * seeds not at all (plop.js: unknown until examined). Null for none.
+     */
+    public static function shownWords(Economy $economy, string $class, mixed $t): mixed
+    {
+        $kind = $economy->tagKind($class);
+        if ($t === null || $kind === '' || $kind === 'plop') {
+            return null;
+        }
+        if ($kind === CopyTags::NOTE) {
+            $note = CopyTags::clean($economy->tagRules(), 'note', self::packNote($t), (int) floor(microtime(true) * 1000));
+            if (!is_array($note)) {
+                return null;
+            }
+            return $note['title'] !== '' ? ['title' => $note['title']] : ['title' => '', 'body' => '…'];
+        }
+        return CopyTags::clean($economy->tagRules(), $kind, $t, (int) floor(microtime(true) * 1000));
+    }
+
+    /**
+     * #1055: the words of the copies sold as the buyer gets them: checked (CopyTags), a note's writer
+     * found as for a note left on the ground (GroundNotes::settledTag: the owner, unless the named
+     * writer's very words reached them) and named (GroundNotes::outOne). Null each for none.
+     *
+     * @param list<mixed> $own
+     * @return list<mixed>
+     */
+    public static function soldWords(Db $db, Economy $economy, int $owner, string $class, array $own, int $now): array
+    {
+        $out = [];
+        foreach ($own as $t) {
+            if ($t === null) {
+                $out[] = null;
+                continue;
+            }
+            if ($economy->tagKind($class) === CopyTags::NOTE) {
+                $json = CopyTags::json($economy, $class, 1, self::packNote($t), $now * 1000);
+                $out[] = $json === null ? null : GroundNotes::outOne($db, GroundNotes::settledTag($db, $owner, GroundNotes::claim(CopyTags::decode($json))));
+                continue;
+            }
+            $json = CopyTags::json($economy, $class, 1, $t, $now * 1000);
+            $out[] = $json === null ? null : CopyTags::decode($json);
+        }
+        return $out;
+    }
+
+    /**
+     * PURE (#1055): a note's words as the pack keeps them (the game's js/street-furniture.js noteWords) as
+     * its giver would send them, {title, body, author} (the game's js/copy-tags.js cleanNote): a street
+     * note's own words win, and the writer is another player ("player:<id>") or the giver (0). Words
+     * already in that shape pass as they are.
+     */
+    public static function packNote(mixed $t): mixed
+    {
+        if (!is_array($t) || array_key_exists('author', $t)) {
+            return $t;
+        }
+        $pack = false;
+        foreach (['lastEditor', 'initialTitle', 'initialText', 'remakeText', 'authorName', 'lastEdited', 'id'] as $k) {
+            $pack = $pack || array_key_exists($k, $t);
+        }
+        if (!$pack) {
+            return $t;
+        }
+        $title = is_string($t['initialTitle'] ?? null) && $t['initialTitle'] !== '' ? $t['initialTitle'] : ($t['title'] ?? '');
+        $body = is_string($t['initialText'] ?? null) && $t['initialText'] !== ''
+            ? html_entity_decode(str_replace('\\n', "\n", $t['initialText']), ENT_QUOTES | ENT_HTML5, 'UTF-8')
+            : ($t['body'] ?? '');
+        $author = preg_match('/^player:(\d{1,15})$/', (string) ($t['lastEditor'] ?? ''), $m) === 1 ? (int) $m[1] : 0;
+        return ['title' => $title, 'body' => $body, 'author' => $author];
     }
 
     /** One copy's points as a box keeps them (the game's js/home-storage.js boxCopyPoint): 0 to 1000000, or null for a new one. */
@@ -694,14 +912,31 @@ final readonly class LedgerBoxes
         return is_array($list) ? array_map(static fn ($r): ?int => self::copyPoint($r), array_values($list)) : null;
     }
 
-    /** #922: tools as trade goods, one item each with its points ("r", as LedgerDrop's and the auctions'). */
-    private static function copyGoods(string $class, array $points): string
+    /**
+     * #1055: an op's sold words as kept ({"own": as the box kept them, "got": as the buyer got them}),
+     * each null for a sale of copies with none.
+     *
+     * @return array{own: ?list<mixed>, got: ?list<mixed>}
+     */
+    public static function opTags(mixed $raw): array
+    {
+        $v = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        $list = static fn ($l): ?array => is_array($l) && array_is_list($l) ? $l : null;
+        return ['own' => $list($v['own'] ?? null), 'got' => $list($v['got'] ?? null)];
+    }
+
+    /**
+     * #922: tools as trade goods, one item each with its points ("r", as LedgerDrop's and the auctions');
+     * #1055: and its words ("t", as the buyer gets them).
+     */
+    private static function copyGoods(string $class, array $points, ?array $words = null): string
     {
         $list = [];
-        foreach ($points as $r) {
-            $list[] = ['c' => $class, 'n' => 1] + ($r !== null ? ['r' => $r] : []);
+        foreach (array_values($points) as $i => $r) {
+            $t = $words[$i] ?? null;
+            $list[] = ['c' => $class, 'n' => 1] + ($r !== null ? ['r' => $r] : []) + ($t !== null ? ['t' => $t] : []);
         }
-        return (string) json_encode(['items' => $list, 'currants' => 0]);
+        return (string) json_encode(['items' => $list, 'currants' => 0], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
     /**
@@ -960,7 +1195,7 @@ final readonly class LedgerBoxes
     public static function catchUp(Db $db, array $entries, int $user, array $p): array
     {
         $op = substr($p['trade'], 0, -2);
-        $o = $db->row('SELECT uid, kind, class_tsid, n, slot FROM ' . $db->table(self::OPS) . ' WHERE op = ? AND owner_id = ?', [$op, $user]);
+        $o = $db->row('SELECT uid, kind, class_tsid, n, slot, tags FROM ' . $db->table(self::OPS) . ' WHERE op = ? AND owner_id = ?', [$op, $user]);
         $raw = $entries['playerState'] ?? null;
         $state = is_string($raw) && $raw !== '' ? json_decode($raw, false) : null;
         if ($o === null || !$state instanceof \stdClass || in_array($p['trade'], LedgerMath::applied($entries), true)) {
@@ -981,15 +1216,35 @@ final readonly class LedgerBoxes
             }
         }
         $left = $n;
+        $sold = $kind === 'buy' ? self::opTags($o['tags'] ?? null)['own'] : null;
+        $fromPack = $sold ?? [];
         if ($kind === 'buy' && $row !== null && ($row->display ?? null) instanceof \stdClass && (string) ($row->display->classTsid ?? '') === $class) {
             $have = LedgerMath::count($row->display->count ?? 0);
-            $k = min($have, $left);
-            $left -= $k;
-            // #922: the tools sold were the box's oldest (copiesFor), so they come off the front.
-            if (is_array($row->display->points ?? null)) {
-                $row->display->points = array_values(array_slice(array_values($row->display->points), $k));
+            // #922: the tools sold were the box's oldest (copiesFor), so they come off the front;
+            // #1055: a copy sold by its words is that copy, wherever it stands (takeSold), or, taken
+            // back meanwhile, that copy in the pack (below).
+            $points = is_array($row->display->points ?? null) ? array_values($row->display->points) : null;
+            $tags = is_array($row->display->tags ?? null) ? json_decode((string) json_encode(array_values($row->display->tags)), true) : null;
+            $copies = [];
+            for ($i = 0; $i < $have; $i++) {
+                $copies[] = ['r' => $points === null ? null : ($points[$i] ?? null), 't' => $tags[$i] ?? null];
             }
-            $row->display->count = $have - $k;
+            $took = self::takeSold($copies, $sold, $n);
+            $left = count($took['missing']) + $took['over'];
+            $fromPack = $took['missing'];
+            $rest = $took['rest'];
+            if ($points !== null) {
+                $row->display->points = array_map(static fn (array $c) => $c['r'], $rest);
+            }
+            if ($tags !== null) {
+                $kept = array_map(static fn (array $c) => $c['t'], $rest);
+                if (array_filter($kept, static fn ($t) => $t !== null) === []) {
+                    unset($row->display->tags);
+                } else {
+                    $row->display->tags = json_decode((string) json_encode($kept), false);
+                }
+            }
+            $row->display->count = count($rest);
             if ($row->display->count <= 0) {
                 unset($row->display, $row->selling);
             }
@@ -1031,7 +1286,15 @@ final readonly class LedgerBoxes
                 $state->inventory = new \stdClass();
             }
             $inv = $state->inventory;
+            // #1055: a copy sold by its words that was taken back to the pack leaves the pack, that copy.
+            $packed = $kind === 'buy' && $fromPack !== [] && self::packCopiesOut($state, $class, $fromPack, LedgerMath::count($inv->{$class} ?? 0));
             $inv->{$class} = max(0, LedgerMath::count($inv->{$class} ?? 0) + ($kind === 'put' ? $left : -$left));
+            if ($packed) {
+                // The copies that left were the last: the pack's copies and words end with the count.
+                $tool = $state->systems->tools->condition->{$class};
+                $tool->copies = array_slice($tool->copies, 0, $inv->{$class});
+                $tool->tags = array_slice($tool->tags, 0, $inv->{$class});
+            }
         }
         if (!($state->systems->features->{LedgerMath::TRADE_SLICE} ?? null) instanceof \stdClass) {
             $state->systems->features->{LedgerMath::TRADE_SLICE} = new \stdClass();
@@ -1042,6 +1305,43 @@ final readonly class LedgerBoxes
         $slice->applied = array_values(array_slice($applied, -LedgerMath::APPLIED_KEEP));
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return $entries;
+    }
+
+    /**
+     * #1055: the copies a sale named by their words leave a stored save's pack (js/tools.js copies and
+     * tags, systems.tools.condition[class]): each matching copy is moved last, so the count going down
+     * takes it (the game's js/box-copies.js soldCopiesLeaveLast). $held: the count before. True when
+     * any moved.
+     *
+     * @param list<mixed> $words
+     */
+    public static function packCopiesOut(\stdClass $state, string $class, array $words, int $held): bool
+    {
+        $row = $state->systems->tools->condition->{$class} ?? null;
+        if (!$row instanceof \stdClass || !is_array($row->tags ?? null)) {
+            return false;
+        }
+        $tags = json_decode((string) json_encode(array_values($row->tags)), true);
+        $copies = is_array($row->copies ?? null) ? array_values($row->copies) : [];
+        $tags = array_pad(array_slice($tags, 0, $held), $held, null);
+        $copies = array_pad(array_slice($copies, 0, $held), $held, null);
+        $last = [];
+        foreach ($words as $t) {
+            $want = self::wordsKey($t);
+            foreach ($tags as $i => $h) {
+                if ($h !== null && !isset($last[$i]) && self::wordsKey($h) === $want) {
+                    $last[$i] = true;
+                    break;
+                }
+            }
+        }
+        if ($last === []) {
+            return false;
+        }
+        $order = array_merge(array_values(array_filter(array_keys($tags), static fn ($i) => !isset($last[$i]))), array_keys($last));
+        $row->tags = json_decode((string) json_encode(array_map(static fn ($i) => $tags[$i], $order)), false);
+        $row->copies = array_map(static fn ($i) => $copies[$i], $order);
+        return true;
     }
 
     /** #922: the buyer's side of a purchase from a box: sdb- <16 hex>. */
@@ -1057,17 +1357,20 @@ final readonly class LedgerBoxes
      */
     public static function catchUpBuyer(Db $db, array $entries, int $user, array $p): array
     {
-        $o = $db->row('SELECT class_tsid, n, points FROM ' . $db->table(self::OPS) . " WHERE op = ? AND actor_id = ? AND kind = 'buy'", [$p['trade'], $user]);
+        $o = $db->row('SELECT class_tsid, n, points, tags FROM ' . $db->table(self::OPS) . " WHERE op = ? AND actor_id = ? AND kind = 'buy'", [$p['trade'], $user]);
         $sold = $o === null ? null : self::opPoints($o['points'] ?? null);
-        if ($sold === null || $sold === [] || in_array($p['trade'], LedgerMath::applied($entries), true)) {
+        // #1055: and the words each copy came with (as the buyer got them; a Plop's seeds aside).
+        $got = $o === null ? null : self::opTags($o['tags'] ?? null)['got'];
+        $class = $o === null ? '' : (string) $o['class_tsid'];
+        $words = $got !== null && Economy::shared()->tagKind($class) !== 'plop' ? $got : null;
+        if (($sold === null || $sold === []) && $words === null || in_array($p['trade'], LedgerMath::applied($entries), true)) {
             return LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
         }
-        $class = (string) $o['class_tsid'];
         $raw = $entries['playerState'] ?? null;
         $state = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
         $had = LedgerMath::count(is_array($state) ? ($state['inventory'][$class] ?? 0) : 0);
         $entries = LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
-        return LedgerDrop::withToolPoints($entries, $class, $sold, $had);
+        return LedgerDrop::withToolPoints($entries, $class, $sold ?? array_fill(0, (int) $o['n'], null), $had, 1, null, $words);
     }
 
     // —— Helpers ——

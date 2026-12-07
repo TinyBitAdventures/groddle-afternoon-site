@@ -1021,8 +1021,9 @@ final readonly class LedgerDrop
      * $tag: the one copy's own words (CopyTags), kept in `tags` beside `copies` (js/tools.js row.tags).
      * #922: $points may be a list, one per copy added (null: a new one), for copies that each came with
      * their own (a purchase from a Storage Display Box, LedgerBoxes::catchUpBuyer); $n is then its length.
+     * #1055: $tags, one copy's words each, lined up with $points (the same purchase).
      */
-    public static function withToolPoints(array $entries, string $class, int|array $points, int $had, int $n = 1, mixed $tag = null): array
+    public static function withToolPoints(array $entries, string $class, int|array $points, int $had, int $n = 1, mixed $tag = null, ?array $tags = null): array
     {
         $add = is_array($points)
             ? array_map(static fn ($r): ?int => is_numeric($r) ? max(0, (int) $r) : null, array_values($points))
@@ -1071,15 +1072,16 @@ final readonly class LedgerDrop
             $row = (object) ['uses' => 0, 'repairs' => 0];
         }
         $row->copies = $copies;
-        if ($tag !== null || is_array($row->tags ?? null)) {
-            $tags = array_slice(is_array($row->tags ?? null) ? array_values($row->tags) : [], 0, max(0, $had));
-            while (count($tags) < $had) {
-                $tags[] = null;
+        $each = $tags !== null ? array_values($tags) : null;
+        if ($tag !== null || $each !== null || is_array($row->tags ?? null)) {
+            $list = array_slice(is_array($row->tags ?? null) ? array_values($row->tags) : [], 0, max(0, $had));
+            while (count($list) < $had) {
+                $list[] = null;
             }
             for ($i = 0; $i < max(1, $n); $i++) {
-                $tags[] = $n === 1 ? $tag : null;
+                $list[] = $each !== null ? ($each[$i] ?? null) : ($n === 1 ? $tag : null);
             }
-            $row->tags = $tags;
+            $row->tags = $list;
         }
         if ($first !== null) {
             $row->remaining = $first;
