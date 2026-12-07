@@ -105,7 +105,7 @@ final readonly class AdminConsolePage
     public const CONTRIBUTE_ASSET_KEY = 'contribute-2';
 
     /** Bumped when console/stripe.js or console/stripe.css changes (the Contribute tab's Stripe panel, AdminStripe). */
-    public const STRIPE_ASSET_KEY = 'stripe-5';
+    public const STRIPE_ASSET_KEY = 'stripe-6';
 
     /** Bumped when console/sky.js changes (the Players tab's Night sky panel, AdminSky). */
     public const SKY_ASSET_KEY = 'sky-3';
@@ -241,7 +241,7 @@ final readonly class AdminConsolePage
             // The Contribute tab (console/contribute.js, AdminContribute): the Contribute page's gifts and costs.
             . "<link rel=\"stylesheet\" href=\"{$a}contribute.css?v=" . self::CONTRIBUTE_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}contribute.js?v=" . self::CONTRIBUTE_ASSET_KEY . "\"></script>\n"
-            // The Contribute tab's Stripe panel (console/stripe.js, AdminStripe): test keys and recent supports, after the ledger.
+            // The Contribute tab's Stripe panel (console/stripe.js, AdminStripe): the mode, test and live keys, and recent supports, after the ledger.
             . "<link rel=\"stylesheet\" href=\"{$a}stripe.css?v=" . self::STRIPE_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}stripe.js?v=" . self::STRIPE_ASSET_KEY . "\"></script>\n"
             . ($builder ? "<script type=\"module\" src=\"{$a}builder-keys.js?v={$v}\"></script>\n" : '')

@@ -12,7 +12,8 @@ use Minn\Http;
 
 /**
  * Supporting Groddle with Stripe (Austin 2026-12-05: "players that want to support Groddle directly ... donate one
- * time and also recurring support"): the records, the amounts and the settling, TEST MODE for now (StripeKeys).
+ * time and also recurring support"): the records, the amounts and the settling, in the mode the console chose
+ * (StripeKeys: test, or live since Austin 2026-12-07: "I want live keys wired in this release").
  *
  * The choice (choice()): one time (ONCE_PRESETS or a custom amount from ONCE_MIN to ONCE_MAX) or monthly
  * (MONTH_PRESETS or custom, MONTH_MIN to MONTH_MAX), in US dollars, checked here and never taken from the browser
@@ -61,6 +62,13 @@ use Minn\Http;
  * supporter gave Stripe (Checkout's customer_details, an invoice's customer_email; kept in the row's email column),
  * else the signed-in account's own address, and are never logged. Stripe still sends the official receipts.
  *
+ * Test and live (Austin 2026-12-07): every support and every payment row keeps its mode (livemode, 1 for live; the
+ * payments' column is new and additive, so a rollback still runs). A support's events must be of its own mode (an
+ * event of the other mode is 'unknown' to it). A payment reaches the Contribute ledger, and its support gets our
+ * emails, when it is live, or when it is a test payment while the site is in test mode (counts()): in live mode a
+ * test payment still settles its own support (a test support left open before the switch) but never reaches the
+ * ledger and sends no email, and the import's owed gifts skip it too.
+ *
  * TODO: a daily catch-up check that asks Stripe about supports still open or processing and settles them (and sends
  * their emails) when a webhook never came; it needs Minn's scheduled-job seam, being built in another lane.
  */
@@ -105,6 +113,27 @@ final class Supports
     public static function mailer(Seams $minn): Closure
     {
         return static fn (string $to, string $subject, string $html, array $headers): bool => SiteMail::send($minn, $to, $subject, $html, $headers);
+    }
+
+    /**
+     * Whether a payment of this mode reaches the Contribute ledger and gets our emails: a live payment always (real
+     * money came in); a test payment only while the site is in test mode (Austin 2026-12-07).
+     */
+    public function counts(bool $live): bool
+    {
+        return $live || StripeKeys::activeMode($this->site) === 'test';
+    }
+
+    /** PURE: an object's mode as Stripe gives it (its livemode), else the row's. */
+    public static function liveOf(array $o, array $row): bool
+    {
+        return is_bool($o['livemode'] ?? null) ? $o['livemode'] : (int) ($row['livemode'] ?? 0) === 1;
+    }
+
+    /** PURE: whether a Stripe object can belong to a support row: same mode, or the object doesn't say. */
+    public static function sameMode(array $o, array $row): bool
+    {
+        return !is_bool($o['livemode'] ?? null) || $o['livemode'] === ((int) ($row['livemode'] ?? 0) === 1);
     }
 
     /** Whether the console's switch is on (whatever the keys). */
@@ -276,7 +305,7 @@ final class Supports
         if ($userId <= 0) {
             return [];
         }
-        return $this->db->rows('SELECT id, kind, cents, status, cancel_at_end, paid_cents, payments, created_at, subscription_id, customer_id FROM ' . $this->t(self::TABLE)
+        return $this->db->rows('SELECT id, kind, cents, status, cancel_at_end, paid_cents, payments, created_at, subscription_id, customer_id, livemode FROM ' . $this->t(self::TABLE)
             . " WHERE user_id = ? AND status NOT IN ('open', 'failed', 'expired') ORDER BY id DESC LIMIT 20", [$userId]);
     }
 
@@ -291,7 +320,7 @@ final class Supports
         if ($userId <= 0) {
             return [];
         }
-        return $this->db->rows('SELECT p.id, p.support_id, p.ref, p.cents, p.paid_at FROM ' . $this->t(self::PAYMENTS) . ' p JOIN ' . $this->t(self::TABLE) . ' s ON s.id = p.support_id'
+        return $this->db->rows('SELECT p.id, p.support_id, p.ref, p.cents, p.paid_at, p.livemode FROM ' . $this->t(self::PAYMENTS) . ' p JOIN ' . $this->t(self::TABLE) . ' s ON s.id = p.support_id'
             . ' WHERE s.user_id = ? ORDER BY p.paid_at DESC, p.id DESC LIMIT 1000', [$userId]);
     }
 
@@ -301,7 +330,7 @@ final class Supports
         if ($paymentId <= 0 || $userId <= 0) {
             return null;
         }
-        return $this->db->row('SELECT p.id, p.support_id, p.ref, p.cents, p.paid_at FROM ' . $this->t(self::PAYMENTS) . ' p JOIN ' . $this->t(self::TABLE) . ' s ON s.id = p.support_id'
+        return $this->db->row('SELECT p.id, p.support_id, p.ref, p.cents, p.paid_at, p.livemode FROM ' . $this->t(self::PAYMENTS) . ' p JOIN ' . $this->t(self::TABLE) . ' s ON s.id = p.support_id'
             . ' WHERE p.id = ? AND s.user_id = ?', [$paymentId, $userId]);
     }
 
@@ -366,11 +395,12 @@ final class Supports
             'paidCents' => (int) $r['paid_cents'],
             'payments' => (int) $r['payments'],
             'created' => (string) $r['created_at'],
+            'live' => (int) ($r['livemode'] ?? 0) === 1,
             'dashboard' => self::dashboardUrl($r),
         ], $rows);
     }
 
-    /** PURE: where a support is in the Stripe dashboard (test mode's own address), or null before it has an id. */
+    /** PURE: where a support is in the Stripe dashboard (test mode's own /test/ address for a test row), or null before it has an id. */
     public static function dashboardUrl(array $r): ?string
     {
         $base = 'https://dashboard.stripe.com/' . ((int) ($r['livemode'] ?? 0) === 1 ? '' : 'test/');
@@ -428,9 +458,10 @@ final class Supports
     {
         $sessionId = (string) ($s['id'] ?? '');
         $row = $this->bySession($sessionId);
-        if ($row === null || ($s['metadata']['support_id'] ?? '') !== (string) $row['id']) {
+        if ($row === null || ($s['metadata']['support_id'] ?? '') !== (string) $row['id'] || !self::sameMode($s, $row)) {
             return 'unknown';
         }
+        $live = self::liveOf($s, $row);
         $status = (string) ($s['status'] ?? '');
         $paid = in_array($s['payment_status'] ?? '', ['paid', 'no_payment_required'], true);
         if ($status === 'expired') {
@@ -462,7 +493,7 @@ final class Supports
             }
             $invoice = self::idOf($s['invoice'] ?? null);
             if ($paid && $invoice !== '') {
-                $this->recordPayment((int) $row['id'], $invoice, (int) ($s['amount_total'] ?? $row['cents']), (string) ($s['currency'] ?? self::CURRENCY), $now);
+                $this->recordPayment((int) $row['id'], $invoice, (int) ($s['amount_total'] ?? $row['cents']), (string) ($s['currency'] ?? self::CURRENCY), $now, $live);
             }
             $this->thankOnce((int) $row['id'], $now);
             return $outcome;
@@ -478,7 +509,7 @@ final class Supports
         }
         $was = $row['status'];
         $this->set((int) $row['id'], $fields + ['status' => 'paid'] + ($was === 'paid' ? [] : ['settled_at' => self::at($now)]), $now);
-        $this->recordPayment((int) $row['id'], $pi !== '' ? $pi : $sessionId, (int) ($s['amount_total'] ?? $row['cents']), (string) ($s['currency'] ?? self::CURRENCY), $now);
+        $this->recordPayment((int) $row['id'], $pi !== '' ? $pi : $sessionId, (int) ($s['amount_total'] ?? $row['cents']), (string) ($s['currency'] ?? self::CURRENCY), $now, $live);
         $this->thankOnce((int) $row['id'], $now);
         return $was === 'paid' ? 'unchanged' : 'paid';
     }
@@ -516,7 +547,7 @@ final class Supports
         $sub = self::invoiceSubscription($inv);
         $row = $sub === '' ? null : $this->rowForSubscription($sub, self::invoiceSupportId($inv));
         $invoice = self::idOf($inv['id'] ?? null);
-        if ($row === null || $invoice === '') {
+        if ($row === null || $invoice === '' || !self::sameMode($inv, $row)) {
             return 'unknown';
         }
         $fields = ['subscription_id' => $sub];
@@ -535,7 +566,7 @@ final class Supports
             }
         }
         $this->set((int) $row['id'], $fields, $now);
-        $new = $this->recordPayment((int) $row['id'], $invoice, (int) ($inv['amount_paid'] ?? 0), (string) ($inv['currency'] ?? self::CURRENCY), $now);
+        $new = $this->recordPayment((int) $row['id'], $invoice, (int) ($inv['amount_paid'] ?? 0), (string) ($inv['currency'] ?? self::CURRENCY), $now, self::liveOf($inv, $row));
         $this->thankOnce((int) $row['id'], $now);
         return $new ? 'payment' : 'duplicate payment';
     }
@@ -547,7 +578,7 @@ final class Supports
         $meta = is_array($sub['metadata'] ?? null) ? $sub['metadata'] : [];
         $supportId = is_string($meta['support_id'] ?? null) && preg_match('/^\d{1,18}$/', $meta['support_id']) === 1 ? (int) $meta['support_id'] : 0;
         $row = $id === '' ? null : $this->rowForSubscription($id, $supportId);
-        if ($row === null) {
+        if ($row === null || !self::sameMode($sub, $row)) {
             return 'unknown';
         }
         $status = $deleted ? 'canceled' : (string) ($sub['status'] ?? '');
@@ -573,22 +604,23 @@ final class Supports
 
     /**
      * Records a payment that came in, once per Stripe reference: true when it is new (the support's paid total and
-     * count go up, and it becomes a ledger gift, or is owed one until the ledger is imported), false when it was
-     * already recorded.
+     * count go up, and it becomes a ledger gift, or is owed one until the ledger is imported, when it counts()),
+     * false when it was already recorded. $live is the payment's mode (null: its support row's).
      */
-    public function recordPayment(int $supportId, string $ref, int $cents, string $currency, int $now): bool
+    public function recordPayment(int $supportId, string $ref, int $cents, string $currency, int $now, ?bool $live = null): bool
     {
         if ($ref === '' || $cents < 0) {
             return false;
         }
-        $added = $this->db->execute('INSERT IGNORE INTO ' . $this->t(self::PAYMENTS) . ' (support_id, ref, cents, currency, paid_at) VALUES (?, ?, ?, ?, ?)', [$supportId, $ref, $cents, strtolower(substr($currency, 0, 3)), self::at($now)]);
+        $live ??= (int) ($this->byId($supportId)['livemode'] ?? 0) === 1;
+        $added = $this->db->execute('INSERT IGNORE INTO ' . $this->t(self::PAYMENTS) . ' (support_id, ref, cents, currency, paid_at, livemode) VALUES (?, ?, ?, ?, ?, ?)', [$supportId, $ref, $cents, strtolower(substr($currency, 0, 3)), self::at($now), $live ? 1 : 0]);
         if ($added !== 1) {
             return false;
         }
         $paymentId = $this->db->insertId();
         $this->db->execute('UPDATE ' . $this->t(self::TABLE) . ' SET paid_cents = paid_cents + ?, payments = payments + 1 WHERE id = ?', [$cents, $supportId]);
         $row = $this->byId($supportId) ?? [];
-        $gift = $this->giftFor($paymentId, $row, $cents, $now, $now);
+        $gift = $this->counts($live) ? $this->giftFor($paymentId, $row, $cents, $now, $now) : 0;
         if ($gift > 0) {
             $this->purge();
         }
@@ -597,8 +629,8 @@ final class Supports
 
     /**
      * Every payment still owed its ledger gift (gift_id 0: it came in before the ledger was imported), as a gift
-     * dated the day it came in, oldest first: how many were added. Nothing before the import. The console's import
-     * calls it straight after seeding the ledger.
+     * dated the day it came in, oldest first: how many were added. Nothing before the import, and in live mode no
+     * test payment (counts()). The console's import calls it straight after seeding the ledger.
      */
     public function giftsOwed(int $now): int
     {
@@ -606,7 +638,8 @@ final class Supports
             return 0;
         }
         $added = 0;
-        foreach ($this->db->rows('SELECT id, support_id, cents, paid_at FROM ' . $this->t(self::PAYMENTS) . ' WHERE gift_id = 0 AND cents > 0 ORDER BY id') as $p) {
+        $liveOnly = !$this->counts(false);
+        foreach ($this->db->rows('SELECT id, support_id, cents, paid_at FROM ' . $this->t(self::PAYMENTS) . ' WHERE gift_id = 0 AND cents > 0' . ($liveOnly ? ' AND livemode = 1' : '') . ' ORDER BY id') as $p) {
             $paidAt = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', (string) $p['paid_at'], new \DateTimeZone('UTC'));
             if ($this->giftFor((int) $p['id'], $this->byId((int) $p['support_id']) ?? [], (int) $p['cents'], $paidAt === false ? $now : $paidAt->getTimestamp(), $now) > 0) {
                 $added++;
@@ -678,11 +711,11 @@ final class Supports
         return $v !== '' && strlen($v) <= 190 && filter_var($v, FILTER_VALIDATE_EMAIL) !== false ? $v : '';
     }
 
-    /** The thanks email, once, when the support is live (paid once, or a monthly one Stripe charges). */
+    /** The thanks email, once, when the support is live (paid once, or a monthly one Stripe charges) and its mode counts(). */
     private function thankOnce(int $id, int $now): void
     {
         $row = $this->byId($id);
-        if ($row === null || !in_array($row['status'], self::LIVE, true)) {
+        if ($row === null || !in_array($row['status'], self::LIVE, true) || !$this->counts((int) $row['livemode'] === 1)) {
             return;
         }
         $this->mailOnce($row, 'thanks_mailed_at', $now, function (array $row, string $home, string $from, string $name): array {
@@ -703,11 +736,11 @@ final class Supports
         $this->thankOnce($id, $now);
     }
 
-    /** The email that a monthly support stopped, once. */
+    /** The email that a monthly support stopped, once (when its mode counts()). */
     private function stoppedOnce(int $id, int $now): void
     {
         $row = $this->byId($id);
-        if ($row === null || $row['kind'] !== 'month') {
+        if ($row === null || $row['kind'] !== 'month' || !$this->counts((int) $row['livemode'] === 1)) {
             return;
         }
         $this->mailOnce($row, 'stop_mailed_at', $now, function (array $row, string $home, string $from, string $name): array {
@@ -799,12 +832,9 @@ final class Supports
         $this->db->execute('DELETE FROM ' . $this->t(self::EVENTS) . ' WHERE event_id = ?', [$id]);
     }
 
-    /** A verified event (StripeWebhook::verify), handled once: what happened, in a word or two. */
+    /** A verified event (StripeWebhook::verify), test or live, handled once: what happened, in a word or two. */
     public function handleEvent(array $event, int $now): string
     {
-        if (($event['livemode'] ?? false) === true) {
-            return 'ignored live';
-        }
         $type = (string) $event['type'];
         $handled = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed', 'checkout.session.expired', 'invoice.paid', 'customer.subscription.updated', 'customer.subscription.deleted'];
         if (!in_array($type, $handled, true)) {
@@ -814,6 +844,8 @@ final class Supports
             return 'duplicate';
         }
         $o = $event['data']['object'];
+        // The event's mode is the one its signing secret proved (StripeWebhook): the object is held to it.
+        $o['livemode'] = ($event['livemode'] ?? false) === true;
         $outcome = match ($type) {
             'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired' => $this->settleSession($o, $now),
             'checkout.session.async_payment_failed' => $this->asyncFailed($o, $now),

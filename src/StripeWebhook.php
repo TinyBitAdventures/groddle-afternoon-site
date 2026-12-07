@@ -15,19 +15,25 @@ use Minn\Http\Route;
 /**
  * Stripe's webhook (POST /wp-json/groddle/v1/stripe/webhook): how a support settles for certain, server to server.
  * Open to anyone (Stripe signs in no cookie), so nothing is believed until the Stripe-Signature header checks out
- * against the webhook signing secret StripeKeys keeps: HMAC-SHA256 of "<t>.<raw body>", any v1 signature matching,
- * with the timestamp within TOLERANCE seconds of now (verify). Each event is handled once: its id goes into
+ * against a webhook signing secret StripeKeys keeps: HMAC-SHA256 of "<t>.<raw body>", any v1 signature matching,
+ * with the timestamp within TOLERANCE seconds of now (verify). Test and live events come signed with their own
+ * endpoint's secret (Austin 2026-12-07, live keys): each event is checked against the secret of the mode it claims
+ * (its "livemode"), whichever mode the site is in, so a test support still open keeps settling after the switch to
+ * live. A mode whose secret isn't saved answers 503 and changes nothing; an event that claims the other mode fails
+ * the check, since its claim is inside the signed body. Each event is handled once: its id goes into
  * groddle_stripe_events first, and a repeat (Stripe retries, or a replayed request) answers 200 "duplicate" and
  * changes nothing (Supports::claimEvent).
  *
  * Handled: checkout.session.completed and checkout.session.async_payment_succeeded (Supports::settleSession),
  * invoice.paid (a monthly support's payment, Supports::invoicePaid), customer.subscription.updated and
  * customer.subscription.deleted (its status, Supports::subscriptionChanged). Anything else answers 200 "ignored".
- * A live-mode event is ignored while the site takes test keys only. The console's switch is never asked: a support
+ * Which payments reach the Contribute ledger and get our emails is Supports' rule (in live mode, live payments
+ * only). The console's switch is never asked: a support
  * already open still settles while the site offers no new ones. Settling sends the supporter's thanks email, and a
  * monthly support's end its goodbye, each once per support (Supports::mailOnce), so a replay never mails again.
  *
- *   200 {"received":true,"outcome":"..."}    400 bad signature or body    503 no webhook secret saved
+ *   200 {"received":true,"outcome":"..."}    400 bad signature or body    503 no webhook secret saved for the
+ *   event's mode
  *   500 when handling failed (the event's claim is let go, so Stripe's retry runs it again)
  *
  * REST answers are never in the host's page cache, and the route asks for no sign-in. Nothing from the event or
@@ -47,13 +53,17 @@ final readonly class StripeWebhook
     public function receive(Request $request): Response
     {
         $keys = StripeKeys::fromSite($this->minn->site);
-        $secret = $keys->webhookSecret();
+        $mode = self::claimedMode($request->body);
+        $secret = $keys->webhookSecret($mode);
         if ($secret === '') {
             return self::answer(['received' => false, 'outcome' => 'not configured'], 503);
         }
         $event = self::verify($request->body, (string) ($request->header('stripe-signature') ?? ''), $secret, time());
         if (is_string($event)) {
             return self::answer(['received' => false, 'outcome' => $event], 400);
+        }
+        if ((($event['livemode'] ?? false) === true ? 'live' : 'test') !== $mode) {
+            return self::answer(['received' => false, 'outcome' => 'bad body'], 400);
         }
         $supports = new Supports($this->minn->db, $this->minn->site, $this->minn->http, Supports::mailer($this->minn));
         try {
@@ -108,6 +118,16 @@ final readonly class StripeWebhook
             return 'bad body';
         }
         return $event;
+    }
+
+    /**
+     * PURE: the mode an event claims before it is checked ('live' when its top-level "livemode" is true, else 'test'),
+     * only to choose which signing secret checks it: nothing else is read from a body before verify.
+     */
+    public static function claimedMode(string $body): string
+    {
+        $claim = json_decode($body, true);
+        return is_array($claim) && ($claim['livemode'] ?? false) === true ? 'live' : 'test';
     }
 
     /** PURE: a Stripe-Signature header for a body (the tests, and a local replay): "t=<now>,v1=<hex>". */

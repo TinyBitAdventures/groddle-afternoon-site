@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.89",
+  "version": "0.5.90",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1388,6 +1388,7 @@
       "currency char(3) NOT NULL DEFAULT 'usd'",
       "paid_at datetime NOT NULL",
       "gift_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "livemode tinyint(1) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (id)",
       "UNIQUE KEY ref (ref)",
       "KEY support_id (support_id)"

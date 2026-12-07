@@ -19,7 +19,10 @@ use Minn\Http\Throttle;
 /**
  * Supporting Groddle with Stripe Checkout (Austin 2026-12-05), the pages: drawn whole on the server in the site's
  * look (the header menu, restoration.css's tokens for both themes, donate/donate.css), working without JavaScript
- * (donate/donate.js only ticks "Other" when an amount is typed). TEST MODE while StripeKeys takes test keys only.
+ * (donate/donate.js only ticks "Other" when an amount is typed). Checkout runs in the mode the console chose
+ * (StripeKeys: test or live, Austin 2026-12-07); the chooser says "Test mode" and gives the test card only in test
+ * mode. A support's own Stripe objects are read with the keys of that support's mode (the thanks page's read-back,
+ * Manage support, Receipt), since Stripe keeps test and live apart.
  *
  *   /contribute/support/              the chooser: one time ($5, $10, $25 or other) or monthly ($3, $5, $10 a
  *                                     month or other), a signed-in player's own supports and Manage support,
@@ -190,8 +193,9 @@ final readonly class DonatePages
         $supports = $this->supports();
         $row = preg_match('/^cs_(?:test|live)_[A-Za-z0-9]{10,240}$/', $session) === 1 ? $supports->bySession($session) : null;
         $keys = $this->keys();
-        if ($row !== null && in_array($row['status'], ['open', 'processing'], true) && $keys->ready()) {
-            $read = (new StripeApi($this->minn->http, $keys->secret()))->checkoutSession($session);
+        $rowMode = $row !== null && (int) $row['livemode'] === 1 ? 'live' : 'test';
+        if ($row !== null && in_array($row['status'], ['open', 'processing'], true) && $keys->secret($rowMode) !== '') {
+            $read = (new StripeApi($this->minn->http, $keys->secret($rowMode)))->checkoutSession($session);
             if ($read['ok']) {
                 $supports->settleSession($read['data'], time());
                 $row = $supports->bySession($session);
@@ -232,7 +236,7 @@ final readonly class DonatePages
             }
             return $this->chooserPage(self::COPY['nothingToManage'], [], 404);
         }
-        $made = (new StripeApi($this->minn->http, $keys->secret()))->portal((string) $row['customer_id'], $this->home() . self::BASE);
+        $made = (new StripeApi($this->minn->http, $keys->secret((int) ($row['livemode'] ?? 0) === 1 ? 'live' : 'test')))->portal((string) $row['customer_id'], $this->home() . self::BASE);
         $url = $made['ok'] ? (string) ($made['data']['url'] ?? '') : '';
         if (!str_starts_with($url, 'https://billing.stripe.com/')) {
             return $this->chooserPage(self::COPY['unavailable'], [], 502, !$this->offered());
@@ -251,7 +255,8 @@ final readonly class DonatePages
             throw new RouteMiss();
         }
         $keys = $this->keys();
-        if (!$keys->ready()) {
+        $payMode = (int) ($payment['livemode'] ?? 0) === 1 ? 'live' : 'test';
+        if (!$keys->ready() || $keys->secret($payMode) === '') {
             return $this->chooserPage(self::COPY['receiptKeys'], [], 503, !$this->offered());
         }
         $throttle = new Throttle($this->minn->db, 'groddle-afternoon.stripe-receipt', self::RECEIPT_LIMIT, self::RECEIPT_WINDOW);
@@ -259,7 +264,7 @@ final readonly class DonatePages
             return $this->chooserPage(self::COPY['slow'], [], 429, !$this->offered());
         }
         $throttle->hit('u' . $userId);
-        $api = new StripeApi($this->minn->http, $keys->secret());
+        $api = new StripeApi($this->minn->http, $keys->secret($payMode));
         $read = $ref[0] === 'invoice' ? $api->invoice($ref[1]) : $api->paymentIntent($ref[1]);
         $url = $read['ok'] ? Supports::receiptUrl($read['data']) : '';
         if ($url === '') {
@@ -353,7 +358,7 @@ final readonly class DonatePages
             'manageable' => $supports->manageable($userId) !== null,
             'portalLogin' => self::portalLogin((string) ($this->minn->site->option(Supports::PORTAL_LOGIN_OPTION) ?? '')),
             'sponsors' => $this->sponsors(),
-            'test' => !$closed,
+            'test' => !$closed && $this->keys()->mode() === 'test',
             'closed' => $closed,
         ]);
         return $this->doc(self::COPY['title'], $body, false, $status);

@@ -15,3 +15,12 @@
 .cst-switch-row { margin: 0; font-size: 14px; }
 .cst-switch-state { margin: 4px 0 0; }
 .cst-switch-state.cst-on { color: var(--fg); font-weight: 700; }
+/* The mode (Austin 2026-12-07): Live in a warning tone on the panel's head, the mode box and the supports list. */
+.cst-mode.cst-live { background: var(--cx-danger, #c8553d); color: #fff; }
+.cst-modebox.cst-live { border-color: var(--cx-danger, #c8553d); border-width: 2px; }
+.cst-modebox.cst-live .cst-modeline { color: var(--cx-danger, #c8553d); }
+.cst-modeline { margin: 0 0 6px; }
+.cst-modes { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.cst-set { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--border); }
+.cst-set-live .cst-sub { color: var(--cx-danger, #c8553d); }
+.cst-table .cst-live-cell { color: var(--cx-danger, #c8553d); font-weight: 700; }
