@@ -64,7 +64,7 @@ final readonly class HomesPages
     #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]
     public function page(Request $request): Response
     {
-        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::of($this->minn->site));
+        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::shown($this->minn->db, $this->minn->site));
         return $this->document(self::body($snap, false), false)
             ->withHeader('Cache-Control', $this->minn->reader->userId > 0 ? 'private, no-cache' : 'public, max-age=60');
     }
@@ -85,7 +85,7 @@ final readonly class HomesPages
         if (!Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options')) {
             return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
         }
-        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::of($this->minn->site));
+        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::shown($this->minn->db, $this->minn->site));
         return $this->document(self::body($snap, true), true)
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Robots-Tag', 'noindex');

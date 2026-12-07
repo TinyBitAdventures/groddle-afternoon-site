@@ -272,8 +272,8 @@ final readonly class Quarter
         $lots = [];
         $me = (int) $this->minn->reader->userId;
         $kind = self::kindOf($json);
-        // An administrator's occasion banner on a held treehouse (LotBanners, 2026-12-07): the game paints it on the plank.
-        $banners = $kind === self::KIND_TREEHOUSE ? LotBanners::of($this->minn->site) : [];
+        // An occasion banner on a treehouse an administrator holds (LotBanners, 2026-12-07): the game paints it on the plank.
+        $banners = $kind === self::KIND_TREEHOUSE ? LotBanners::shown($db, $this->minn->site) : [];
         foreach ($rows as $r) {
             $id = (int) $r['user_id'];
             if (!isset($names[$id])) {

@@ -13,9 +13,13 @@ namespace Groddle\Minn;
  *
  * The Homes page (HomesPages::treehouseLot) draws the words as a ribbon across the lot's card in place of the owner's
  * name, and the block answer (Quarter::block) carries them as the lot's `banner`, which the game paints on the
- * treehouse's plank in place of the owner's name. Only a held treehouse lot shows one; the owner's name stays as
- * its show_name says (a hidden one stays hidden). No option, or a key that is not a held treehouse: nothing changes.
- * Delete the option (or the key) to take a banner down.
+ * treehouse's plank in place of the owner's name. The owner's name stays as its show_name says (a hidden one stays
+ * hidden). No option, or a key that is not a held treehouse: nothing changes.
+ *
+ * A banner shows only while an administrator holds the lot (Austin 2026-12-07: the hold is temporary; he deletes
+ * the row and the player buys it from the day's listing): its holder must be on the team (Team, manage_options, as
+ * the Staff plaque decides it). The moment the lot is free or anyone else holds it, the banner is gone by itself,
+ * with no option edit (shown()). Delete the option (or the key) to tidy up afterwards.
  */
 final class LotBanners
 {
@@ -74,10 +78,52 @@ final class LotBanners
         return trim(mb_substr($words, 0, self::MAX, 'UTF-8'));
     }
 
-    /** The site's banners (its option). @return array<string, string> */
+    /** The site's banners (its option), whoever holds the lots. @return array<string, string> */
     public static function of(\Minn\Content\Site $site): array
     {
         return self::parse($site->option(self::OPTION));
+    }
+
+    /**
+     * The banners that show now: the option's, kept only for a treehouse lot an administrator holds (Team). One query
+     * for the holders; none when the option is empty.
+     *
+     * @return array<string, string>
+     */
+    public static function shown(\Minn\Db $db, \Minn\Content\Site $site): array
+    {
+        $banners = self::of($site);
+        if ($banners === []) {
+            return [];
+        }
+        $streets = array_values(array_unique(array_map(static fn (string $k): string => explode(':', $k)[0], array_keys($banners))));
+        $holders = [];
+        foreach ($db->rows('SELECT street, lot, user_id FROM ' . $db->table(Quarter::TABLE) . ' WHERE kind = ? AND street IN (?)', [Quarter::KIND_TREEHOUSE, $streets]) as $r) {
+            $key = $r['street'] . ':' . (int) $r['lot'];
+            if (isset($banners[$key])) {
+                $holders[$key] = (int) $r['user_id'];
+            }
+        }
+        return self::heldByTeam($banners, $holders, Team::of($db, array_values($holders)));
+    }
+
+    /**
+     * PURE: the banners whose lot is held (`holders`: key => user id) by one of `team`.
+     *
+     * @param array<string, string> $banners
+     * @param array<string, int> $holders
+     * @param list<int> $team
+     * @return array<string, string>
+     */
+    public static function heldByTeam(array $banners, array $holders, array $team): array
+    {
+        $out = [];
+        foreach ($banners as $key => $words) {
+            if (isset($holders[$key]) && in_array($holders[$key], $team, true)) {
+                $out[$key] = $words;
+            }
+        }
+        return $out;
     }
 
     /** A lot's banner, '' for none. @param array<string, string> $banners */
