@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.91",
+  "version": "0.5.92",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -851,6 +851,7 @@
       "created_at datetime NOT NULL",
       "public tinyint(1) unsigned NOT NULL DEFAULT 0",
       "meteor tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "place varchar(80) NOT NULL DEFAULT ''",
       "hidden tinyint(1) unsigned NOT NULL DEFAULT 0",
       "hidden_by bigint(20) unsigned NOT NULL DEFAULT 0",
       "hidden_at datetime DEFAULT NULL",

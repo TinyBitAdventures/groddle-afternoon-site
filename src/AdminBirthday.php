@@ -25,6 +25,8 @@ use Minn\RestError;
  *   (409 while one runs; one at a time). The name and message are plain text (markup characters dropped, as the server and
  *   the game drop them); the gifts default to the game's BDAY_GIFTS and must be tradeable classes.
  * - POST groddle/v1/admin/birthday/end: end it now (everyone goes back).
+ * - POST groddle/v1/ledger/event-cake (signed by the realtime server): a guest's one slice of the
+ *   cake, one CAKE_CLASS (lane bdayfun, Austin 2026-12-07), idempotent by its op (birthday.go bdayCakeOp).
  * - GET  groddle/v1/admin/birthday: what is running (the server's answer: time left, who is inside).
  * - POST groddle/v1/ledger/event-gift (the realtime server's, signed): one gift from the table to
  *   one player, a settled trade from nobody under the op the server made from the event, the
@@ -37,6 +39,12 @@ final readonly class AdminBirthday
 {
     public const OPTION = 'groddle_birthday_event';
     public const GIFT_ROUTE = '/groddle/v1/ledger/event-gift';
+    public const CAKE_ROUTE = '/groddle/v1/ledger/event-cake';
+    /**
+     * A slice of the party's cake: one Pumpkin Pie (Tiny Speck's own food: Glitch had no cake to eat;
+     * birthday.go bdayCakeClass, the game's BDAY_CAKE.c).
+     */
+    public const CAKE_CLASS = 'pumpkin_pie';
     public const NAME_MAX = 32;
     public const MESSAGE_MAX = 140;
     public const GIFTS_MAX = 12;
@@ -102,9 +110,12 @@ final readonly class AdminBirthday
             throw new RestError('groddle_birthday_down', 'The realtime server is not answering, so no party started.', 503);
         }
         // What ledger/event-gift checks a take against: this event, its list, its end.
+        // The name names a Snap taken in the room (Snaps::place: "Flask's birthday party"); the cake's class its slices.
         $this->minn->site->setOption(self::OPTION, (string) json_encode([
             'id' => $event['id'],
+            'name' => $name,
             'gifts' => $gifts,
+            'cake' => self::CAKE_CLASS,
             'until' => time() + $minutes * 60 + 300,
         ], JSON_UNESCAPED_SLASHES), 'off');
         $captured = (int) ($answer['captured'] ?? 0);
@@ -161,6 +172,54 @@ final readonly class AdminBirthday
         $project = new LedgerProject($this->minn);
         $out = Ledger::atomically($this->minn->db, fn () => $project->settle($op, $user, ['items' => [], 'currants' => 0], ['items' => [$c => $n], 'currants' => 0], time()));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * A guest's slice of the cake (birthday.go slice): signed by the realtime server, one per event and
+     * player (its op), one CAKE_CLASS, while the event the console started is going.
+     */
+    #[Route(Method::Post, self::CAKE_ROUTE, policy: new Policy(Access::Public))]
+    public function cake(Request $request): Response
+    {
+        $secret = (new RealtimeTicket($this->minn))->secret();
+        if ($secret === null || !ServiceCall::verify($request->header(ServiceCall::HEADER), 'POST', self::CAKE_ROUTE, $request->body, $secret, time())) {
+            throw new RestError('groddle_service_unsigned', 'Not signed.', 401);
+        }
+        $body = json_decode($request->body, true);
+        $op = is_array($body) ? ($body['op'] ?? null) : null;
+        $user = is_array($body) ? ($body['id'] ?? null) : null;
+        $eventId = is_array($body) ? ($body['event'] ?? null) : null;
+        $c = is_array($body) ? ($body['c'] ?? null) : null;
+        if (!is_string($op) || !is_int($user) || $user <= 0 || !is_string($eventId) || $c !== self::CAKE_CLASS || $op !== self::cakeOp($eventId, $user)) {
+            throw new RestError('groddle_ledger_invalid', 'Not a slice of birthday cake.', 400);
+        }
+        $event = json_decode((string) ($this->minn->site->option(self::OPTION) ?? ''), true);
+        if (!is_array($event) || ($event['id'] ?? null) !== $eventId || (int) ($event['until'] ?? 0) < time() || !Economy::shared()->tradeable(self::CAKE_CLASS)) {
+            return Response::json(['status' => 'refused'], 409);
+        }
+        $project = new LedgerProject($this->minn);
+        $out = Ledger::atomically($this->minn->db, fn () => $project->settle($op, $user, ['items' => [], 'currants' => 0], ['items' => [self::CAKE_CLASS => 1], 'currants' => 0], time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** birthday.go bdayCakeOp: one slice per event and player. */
+    public static function cakeOp(string $event, int $user): string
+    {
+        return AdminConsole::GIVE_PREFIX . substr(hash('sha256', "groddle-birthday-cake/1|{$event}|{$user}"), 0, 16);
+    }
+
+    /**
+     * Where a Snap taken in the party room was (Snaps::place): "<name>'s birthday party" while the
+     * event the console started is going (and its few minutes' grace), else ''.
+     */
+    public static function placeName(Seams $minn): string
+    {
+        $event = json_decode((string) ($minn->site->option(self::OPTION) ?? ''), true);
+        if (!is_array($event) || (int) ($event['until'] ?? 0) < time()) {
+            return '';
+        }
+        $name = self::clean(is_string($event['name'] ?? null) ? $event['name'] : '', self::NAME_MAX);
+        return $name === '' ? '' : "{$name}'s birthday party";
     }
 
     /** birthday.go bdayGiftOp: one op per event, player and class. */

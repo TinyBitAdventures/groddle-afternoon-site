@@ -949,7 +949,7 @@ final readonly class PlayerPages
         $w = (int) $row['width'];
         $h = (int) $row['height'];
         $caption = trim((string) $row['caption']);
-        $where = BuddiesOnline::where((string) $row['street'], $who['streets'])['street'];
+        $where = Snaps::where($row, $who['streets'])['street'];
         $at = strtotime(((string) $row['created_at']) . ' UTC');
         $size = $w > 0 && $h > 0 ? " width=\"{$w}\" height=\"{$h}\"" : '';
         $small = Snaps::url($who['id'], $id, 'small');
@@ -967,7 +967,7 @@ final readonly class PlayerPages
     /** A Snap's line, its page's and the pop-up's: the street and its region, the date, by whom. */
     private static function snapLine(array $who, array $row): string
     {
-        $place = BuddiesOnline::where((string) $row['street'], $who['streets']);
+        $place = Snaps::where($row, $who['streets']);
         $where = implode(', ', array_filter([$place['street'], $place['hub']]));
         $at = strtotime(((string) $row['created_at']) . ' UTC');
         return implode(' · ', array_filter([$where, $at ? gmdate('F j, Y', $at) : '', 'by ' . $who['name']]));
@@ -1044,7 +1044,7 @@ final readonly class PlayerPages
         $w = (int) $row['width'];
         $h = (int) $row['height'];
         $caption = trim((string) $row['caption']);
-        $place = BuddiesOnline::where((string) $row['street'], $who['streets']);
+        $place = Snaps::where($row, $who['streets']);
         $where = implode(', ', array_filter([$place['street'], $place['hub']]));
         $at = strtotime(((string) $row['created_at']) . ' UTC');
         $hidden = Snaps::isHidden($row);

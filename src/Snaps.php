@@ -122,9 +122,10 @@ final readonly class Snaps
     }
 
     /**
-     * Saves a Snap: {image, caption, street, x, y, whole?, meteor?} (whole: a whole-home Snap, G1284;
+     * Saves a Snap: {image, caption, street, x, y, whole?, meteor?, place?} (whole: a whole-home Snap, G1284;
      * meteor: a shooting star was in the sky as it was taken, the game's js/meteor-shower.js, ours:
-     * its page shows a "Shooting star" tag).
+     * its page shows a "Shooting star" tag; place: 'birthday', taken in the birthday party's room,
+     * lane bdayfun: the site names it from the event it is running, never from the game's words).
      */
     #[Route(Method::Post, '/groddle/v1/snaps', policy: new Policy(Access::SignedIn))]
     public function save(Request $request): Response
@@ -137,6 +138,7 @@ final readonly class Snaps
         $x = self::coordinate($body['x'] ?? 0);
         $y = self::coordinate($body['y'] ?? 0);
         $meteor = self::meteor($body['meteor'] ?? false);
+        $place = $street === '' ? self::place($this->minn, $body['place'] ?? null) : '';
         $this->mayStart($me);
         $this->withinLimits($me);
         // G1284: a whole-home Snap (every floor stacked) is taller; only a literal true asks for its limits.
@@ -161,8 +163,8 @@ final readonly class Snaps
         $db = $this->minn->db;
         // Private: `public` is left to its default, 0 (Austin 2026-11-24).
         $db->execute(
-            'INSERT INTO ' . $db->table(self::TABLE) . ' (user_id, file, street, x, y, caption, width, height, bytes, created_at, meteor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$me, $file, $street, $x, $y, $caption, $image['width'], $image['height'], strlen($image['bytes']), gmdate('Y-m-d H:i:s'), $meteor ? 1 : 0]
+            'INSERT INTO ' . $db->table(self::TABLE) . ' (user_id, file, street, x, y, caption, width, height, bytes, created_at, meteor, place) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$me, $file, $street, $x, $y, $caption, $image['width'], $image['height'], strlen($image['bytes']), gmdate('Y-m-d H:i:s'), $meteor ? 1 : 0, $place]
         );
         $id = $db->insertId();
         return Response::json($this->withSnap($me, $id), 201);
@@ -248,7 +250,7 @@ final readonly class Snaps
         }
         $offset = random_int(0, $count - 1);
         $row = $db->row(
-            "SELECT s.id, s.user_id, s.file, s.street, s.x, s.y, s.caption, s.width, s.height, s.created_at, s.public, s.meteor, p.name FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where} ORDER BY s.id LIMIT 1 OFFSET {$offset}",
+            "SELECT s.id, s.user_id, s.file, s.street, s.x, s.y, s.caption, s.width, s.height, s.created_at, s.public, s.meteor, s.place, p.name FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where} ORDER BY s.id LIMIT 1 OFFSET {$offset}",
             $params
         );
         if (!is_array($row)) {
@@ -305,7 +307,7 @@ final readonly class Snaps
     private function album(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
+        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
         $slug = Profiles::slugs($db)[$me] ?? null;
         return [
             'snaps' => array_map(static fn (array $row): array => self::shape($row, $slug), $rows),
@@ -340,6 +342,8 @@ final readonly class Snaps
             'public' => $public,
             'page' => $public && !self::isHidden($row) && $slug !== null ? self::page($slug, $id) : null,
             'meteor' => (int) ($row['meteor'] ?? 0) === 1,
+            // A private place the site named (place()): "Flask's birthday party"; '' for a street or anywhere else.
+            'place' => (string) ($row['place'] ?? ''),
             // Hidden by moderators (SnapModeration): only its owner reads this album.
             'hidden' => self::isHidden($row),
         ];
@@ -352,6 +356,31 @@ final readonly class Snaps
     public static function meteor(mixed $v): bool
     {
         return $v === true;
+    }
+
+    /**
+     * The place a Snap off the streets records (lane bdayfun): only the word 'birthday', named by the
+     * site from the party the console is running (AdminBirthday::placeName), so no player's words land
+     * here; anything else is ''. It never leads anywhere (street stays '').
+     */
+    public static function place(Seams $minn, mixed $v): string
+    {
+        return $v === 'birthday' ? AdminBirthday::placeName($minn) : '';
+    }
+
+    /**
+     * Where a Snap was, as its card, page and file name say it: its street and region from the game's
+     * street index, else the private place the site named (a birthday party), with no region.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $index
+     * @return array{street: string, hub: string}
+     */
+    public static function where(array $row, array $index): array
+    {
+        $at = BuddiesOnline::where((string) ($row['street'] ?? ''), $index);
+        $place = trim((string) ($row['place'] ?? ''));
+        return $at['street'] === '' && $place !== '' ? ['street' => $place, 'hub' => ''] : $at;
     }
 
     /** Where a Snap's picture is served (PlayerPages::snapPicture): 'picture', 'small' or 'download'. */
@@ -450,7 +479,7 @@ final readonly class Snaps
      */
     public static function find(\Minn\Db $db, int $owner, int $id): ?array
     {
-        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, hidden, hidden_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
+        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, hidden_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
     }
 
     /**
@@ -505,7 +534,7 @@ final readonly class Snaps
         if (self::blocked($db, $reader, $owner)) {
             return [];
         }
-        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
+        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
     }
 
     /**
@@ -536,7 +565,7 @@ final readonly class Snaps
      */
     public static function fileName(array $row, array $index): string
     {
-        $where = BuddiesOnline::where((string) $row['street'], $index)['street'];
+        $where = self::where($row, $index)['street'];
         $where = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/[^A-Za-z0-9 \'().,-]+/', ' ', $where)));
         $at = strtotime(((string) $row['created_at']) . ' UTC');
         $date = $at ? gmdate('Y-m-d', $at) : '';
