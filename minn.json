@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.87",
+  "version": "0.5.88",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -632,6 +632,7 @@
       "loose tinyint(1) NOT NULL DEFAULT 0",
       "assembler bigint(20) unsigned NULL",
       "disassembler bigint(20) unsigned NULL",
+      "unbacked varchar(255) NULL",
       "created_at datetime NOT NULL",
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (id)",
