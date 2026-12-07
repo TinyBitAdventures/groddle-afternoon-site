@@ -389,6 +389,7 @@ final class LedgerMath
                 foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
                     if (is_array($it)) {
                         $add($it['classTsid'] ?? null, $it['count'] ?? 0);
+                        $add(self::wrappedBox($it), 1);
                         foreach (is_array($it['contents'] ?? null) ? $it['contents'] : [] as $held) {
                             if (is_array($held)) {
                                 $add($held['classTsid'] ?? null, $held['count'] ?? 0);
@@ -471,6 +472,7 @@ final class LedgerMath
                 foreach ((array) $rows as $row) {
                     if (is_array($row)) {
                         $add($row['classTsid'] ?? null, $row['count'] ?? 0);
+                        $add(self::wrappedBox($row), 1);
                         // A dropped bag is the bag and what it holds (js/world-items.js contents;
                         // items/include/takeable.js takeable_drop moves a bag with its contents).
                         foreach (is_array($row['contents'] ?? null) ? $row['contents'] : [] as $it) {
@@ -484,6 +486,17 @@ final class LedgerMath
         }
         ksort($items);
         return ['items' => $items, 'currants' => $currants];
+    }
+
+    /**
+     * #1073: a wrapped Gift Box set down whole (the game's js/gifts.js boxStack: one bag_gift_box_wrapped,
+     * what was wrapped as its contents) is the box and what is in it, as the gifts slice's box is above:
+     * 'bag_gift_box' for such a stack (the contents count as any dropped bag's), else null. So its drop,
+     * its pick up and a Moving Box's packing are moves.
+     */
+    public static function wrappedBox(array $row): ?string
+    {
+        return ($row['classTsid'] ?? null) === 'bag_gift_box_wrapped' && self::count($row['count'] ?? 0) === 1 ? 'bag_gift_box' : null;
     }
 
     /**
