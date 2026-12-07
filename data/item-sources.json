@@ -281,7 +281,7 @@
 "fuel_cell":{"cat":"Resources","src":["made"],"ok":1,"price":380},
 "fuelmaker_case":{"cat":"Machines","src":["sold"],"ok":1,"price":1500},
 "fuelmaker_core":{"cat":"Machines","src":["sold"],"ok":1,"price":1250},
-"fuelmaker_engine":{"cat":"Machines","src":[],"ok":0,"price":2500,"why":"Left out of the remake"},
+"fuelmaker_engine":{"cat":"Machines","src":[],"ok":0,"price":2500,"why":"Retired in Glitch"},
 "furniture_armchair":{"cat":"Furniture and home","src":["made"],"ok":1,"price":1000},
 "furniture_bed":{"cat":"Furniture and home","src":["sold","made"],"ok":1,"price":1700},
 "furniture_bench":{"cat":"Furniture and home","src":["made"],"ok":1,"price":950},
