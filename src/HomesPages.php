@@ -64,7 +64,7 @@ final readonly class HomesPages
     #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]
     public function page(Request $request): Response
     {
-        $snap = (new HomesMap($this->minn, $this->root))->snapshot(time());
+        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::of($this->minn->site));
         return $this->document(self::body($snap, false), false)
             ->withHeader('Cache-Control', $this->minn->reader->userId > 0 ? 'private, no-cache' : 'public, max-age=60');
     }
@@ -85,7 +85,7 @@ final readonly class HomesPages
         if (!Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options')) {
             return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
         }
-        $snap = (new HomesMap($this->minn, $this->root))->snapshot(time());
+        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::of($this->minn->site));
         return $this->document(self::body($snap, true), true)
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Robots-Tag', 'noindex');
@@ -214,7 +214,8 @@ final readonly class HomesPages
     /**
      * One treehouse lot: held, its owner's name and Players page where they show it for their treehouse (HomesMap::door),
      * else "Claimed" with no name and no link; nobody's, a plain lot (data-state "open") with no "For sale" and no price,
-     * since only the day's listing is for sale. @param array<string, mixed> $lot
+     * since only the day's listing is for sale. A held one with an occasion banner (LotBanners, set by an administrator:
+     * `claim.banner`) shows the banner as a ribbon across the card in place of any name. @param array<string, mixed> $lot
      */
     public static function treehouseLot(array $lot, string $assets): string
     {
@@ -223,6 +224,10 @@ final readonly class HomesPages
         $img = $lot['sprite'] !== '' ? '<img class="homes-house" src="' . self::esc($assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp') . '" alt="" loading="lazy" />' : '';
         if ($c === null) {
             return "            <li class=\"homes-lot\" data-state=\"open\"><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"visually-hidden\">, nobody's treehouse</span></li>\n";
+        }
+        $banner = is_string($c['banner'] ?? null) ? $c['banner'] : '';
+        if ($banner !== '') {
+            return "            <li class=\"homes-lot\" data-state=\"claimed\" data-banner><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-banner\">" . self::esc($banner) . "</span></li>\n";
         }
         $who = $c['name'] !== ''
             ? ($c['slug'] !== '' ? '<a href="/players/' . self::esc(rawurlencode($c['slug'])) . '/">' . self::esc($c['name']) . '</a>' : self::esc($c['name']))
