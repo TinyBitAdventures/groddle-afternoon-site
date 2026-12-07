@@ -272,6 +272,8 @@ final readonly class Quarter
         $lots = [];
         $me = (int) $this->minn->reader->userId;
         $kind = self::kindOf($json);
+        // An administrator's occasion banner on a held treehouse (LotBanners, 2026-12-07): the game paints it on the plank.
+        $banners = $kind === self::KIND_TREEHOUSE ? LotBanners::of($this->minn->site) : [];
         foreach ($rows as $r) {
             $id = (int) $r['user_id'];
             if (!isset($names[$id])) {
@@ -282,6 +284,10 @@ final readonly class Quarter
             $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT, $showName, (string) ($r['lot_name'] ?? ''));
             $front = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
+            $banner = LotBanners::for($banners, $street, (int) $r['lot']);
+            if ($banner !== '') {
+                $front['banner'] = $banner;
+            }
             $lots[] = $front;
         }
         // `mine`: the caller's home of this block's kind (one of each); `held`: every kind.
