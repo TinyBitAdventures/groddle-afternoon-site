@@ -90,6 +90,14 @@ final class HomeLayout
      */
     public const HOUSE_STYLES = ['cottage' => 'Groddle Cottage', 'frog' => 'Frog House', 'creepy' => 'Creepy House', 'hominid' => 'Tiny Hominid House', 'firebog' => 'Firebog House', 'whimsy' => 'House of Whimsy', 'orient' => 'House of Orient', 'shipwreck' => 'Shipwreck', 'tipi' => 'Tipi Tent', 'bone' => 'Prehistoric Bone Dwelling'];
 
+    /**
+     * A Quarter lot's own house as the owner's house style (the game's js/home-house.js lot house,
+     * HOUSE_LAYOUT_LOT_STYLES: the kind of house its deco is, lotHouseName). 'lot' is what v0.98.0
+     * sent, before the kind went with it. Lane homecard (Austin 2026-12-07): this site refused a
+     * layout with a lot house, so a profile kept the house picked before and no trees planted since.
+     */
+    public const LOT_HOUSE_STYLES = ['lot_meadow' => 'Meadow House', 'lot_alakol' => 'Alakol House', 'lot' => 'House'];
+
     /** G796: a layout kept from before the ten houses names one of the three first homes; it is named as the house it moved to. */
     public const OLD_HOUSE_STYLES = ['meadow' => 'cottage', 'uralia' => 'hominid'];
 
@@ -113,17 +121,29 @@ final class HomeLayout
     private static array $partSizes = [];
 
     /**
-     * G1283: the name of the house a stored layout shows (its house spot's style, HOUSE_STYLES;
-     * an old layout's first homes named as the house they moved to), or '' when it shows none.
+     * G1283: the name of the house a stored layout shows (its house spot's style, houseName), or ''
+     * when it shows none.
      */
     public static function houseStyleName(mixed $layout): string
     {
         foreach (is_array($layout) && is_array($layout['spots'] ?? null) ? $layout['spots'] : [] as $spot) {
-            if (is_array($spot) && ($spot['k'] ?? null) === 'house' && is_string($spot['s'] ?? null)) {
-                return self::HOUSE_STYLES[self::OLD_HOUSE_STYLES[$spot['s']] ?? $spot['s']] ?? '';
+            if (is_array($spot) && ($spot['k'] ?? null) === 'house') {
+                return self::houseName($spot['s'] ?? null);
             }
         }
         return '';
+    }
+
+    /**
+     * A house's name from its style: one of the ten houses (an old layout's first homes named as the
+     * house they moved to), a lot's house, or "House" for one the layout names no style for.
+     */
+    public static function houseName(mixed $style): string
+    {
+        if (!is_string($style)) {
+            return 'House';
+        }
+        return self::HOUSE_STYLES[self::OLD_HOUSE_STYLES[$style] ?? $style] ?? self::LOT_HOUSE_STYLES[$style] ?? 'House';
     }
 
     /**
@@ -345,11 +365,15 @@ final class HomeLayout
             $out['n'] = self::int($spot['n'], 0, 99, 'n');
         }
         if (isset($spot['s'])) {
-            $style = is_string($spot['s']) ? (self::OLD_HOUSE_STYLES[$spot['s']] ?? $spot['s']) : null;
-            if ($style === null || !isset(self::HOUSE_STYLES[$style])) {
-                throw self::bad('That house style is not one this site knows.');
+            if (!is_string($spot['s']) || preg_match(self::CLASS_ID, $spot['s']) !== 1) {
+                throw self::bad('A house style is lower case letters, digits and _.');
             }
-            $out['s'] = $style;
+            // A style this site does not know yet (a house the game added first) keeps the layout; the house is
+            // just "House" (lane homecard: refusing it left a profile on the house picked before, for good).
+            $style = self::OLD_HOUSE_STYLES[$spot['s']] ?? $spot['s'];
+            if (isset(self::HOUSE_STYLES[$style]) || isset(self::LOT_HOUSE_STYLES[$style])) {
+                $out['s'] = $style;
+            }
         }
         if (isset($spot['p'])) {
             $out['p'] = self::int($spot['p'], 0, 100, 'p');
@@ -451,7 +475,7 @@ final class HomeLayout
         $n = (int) ($spot['n'] ?? 0);
         return match ($spot['k']) {
             'avatar' => $owner,
-            'house' => self::HOUSE_STYLES[self::OLD_HOUSE_STYLES[$spot['s'] ?? ''] ?? ($spot['s'] ?? '')] ?? 'House',
+            'house' => self::houseName($spot['s'] ?? null),
             'door' => 'Door',
             'mailbox' => 'Mailbox',
             'signpost' => 'Signpost' . ($n > 0 ? ' · ' . $n . ($n === 1 ? ' friend' : ' friends') : ''),
