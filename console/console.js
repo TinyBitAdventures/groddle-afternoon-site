@@ -888,6 +888,8 @@ export function logWords(line) {
     case 'close': return `closed ${who}'s report “${d.subject || ''}”`;
     case 'reopen': return `reopened ${who}'s report “${d.subject || ''}”`;
     case 'working': return d.on === false ? `stopped marking ${who}'s report “${d.subject || ''}” working on it` : `marked ${who}'s report “${d.subject || ''}” working on it`;
+    case 'birthday': return `started ${d.name || 'a'}'s birthday party, ${d.minutes || 10} min (${d.captured ?? 0} went in)`;
+    case 'birthday_end': return 'ended the birthday party';
     case 'broadcast': return `messaged everyone online (${d.count ?? 0}): “${d.text || ''}”${d.failed ? ` (${d.failed} did not get it)` : ''}`;
     case 'builder': {
       const title = d.title || d.draft || 'a draft';
@@ -1259,6 +1261,107 @@ function boot() {
       loadLog();
     });
   });
+
+  // == Event: the birthday party (AdminBirthday.php, the realtime server's birthday.go) ==
+  // The server owns the clock, the capture, the no-way-back rule and the return; this only starts,
+  // shows and ends it. Every name is set as text (el's text / textContent), never as markup.
+  const bday = $('[data-console-birthday]');
+  const bdayState = $('[data-console-birthday-state]');
+  const bdayEnd = $('[data-console-birthday-end]');
+  const bdayStart = $('[data-console-birthday-start]');
+  const bdayGifts = $('[data-console-birthday-gifts]');
+  const bdayGuests = $('[data-console-birthday-guests]');
+  const bdayPlayers = $('[data-console-birthday-players]');
+  let bdayLeftAt = 0;
+  let bdayEvent = null;
+  const mmss = (ms) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  function bdayTick() {
+    if (!bdayEvent) return;
+    bdayState.textContent = `${bdayEvent.name}'s party: ${mmss(bdayLeftAt - Date.now())} left.`;
+  }
+  async function loadBirthday() {
+    try {
+      const r = await api.call('admin/birthday');
+      const ev = r.event || null;
+      bdayEvent = ev;
+      if (Array.isArray(r.gifts)) bdayGifts.textContent = `Gifts on the table: ${(ev?.gifts || r.gifts).map((g) => `${g.n > 1 ? `${g.n} ` : ''}${String(g.c).replace(/_/g, ' ')}`).join(', ')}.`;
+      bdayEnd.hidden = !ev;
+      bdayStart.hidden = Boolean(ev);
+      bdayStart.disabled = r.delivery === 'down';
+      for (const f of [bday.name, bday.message, bday.minutes]) f.disabled = Boolean(ev);
+      const guests = Array.isArray(r.guests) ? r.guests.map(String) : [];
+      bdayGuests.hidden = !ev;
+      bdayGuests.textContent = ev ? `Inside (${guests.length}): ${guests.length ? guests.join(', ') : 'nobody yet'}${r.left ? `. Left early: ${r.left}.` : '.'}` : '';
+      if (ev) {
+        bdayLeftAt = Date.now() + (Number(ev.left_ms) || 0);
+        bdayTick();
+      } else {
+        bdayState.textContent = r.delivery === 'down' ? 'The realtime server is not answering.' : 'No event is running.';
+      }
+    } catch (err) { bdayState.textContent = ''; }
+  }
+  // The name list: players online first, then a search as you type (admin/players?q=).
+  let bdaySearch = 0;
+  function bdayNames(list) {
+    const seen = new Set();
+    const opts = [];
+    for (const p of list) {
+      const n = String(p?.name || '');
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      const o = document.createElement('option');
+      o.value = n;
+      opts.push(o);
+      if (opts.length >= 30) break;
+    }
+    bdayPlayers.replaceChildren(...opts);
+  }
+  bday.name.addEventListener('focus', () => bdayNames(state.online));
+  bday.name.addEventListener('input', () => {
+    const q = bday.name.value.trim();
+    const mine = ++bdaySearch;
+    if (q.length < 2) { bdayNames(state.online); return; }
+    setTimeout(async () => {
+      if (mine !== bdaySearch) return;
+      try {
+        const found = (await api.call(`admin/players?q=${encodeURIComponent(q)}`)).players || [];
+        if (mine === bdaySearch) bdayNames([...state.online.filter((p) => String(p.name).toLowerCase().includes(q.toLowerCase())), ...found]);
+      } catch (err) { /* the list is a help only */ }
+    }, 250);
+  });
+  bday.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = bday.name.value.trim();
+    const message = bday.message.value.trim();
+    const minutes = Number(bday.minutes.value) || 10;
+    if (!name) { bday.name.focus(); return; }
+    const n = state.online.length;
+    // Outward-facing: everyone online is moved, so confirm first.
+    dialog(`Start ${name}'s birthday party?`, [
+      el('p', { class: 'console-quote', text: `Happy Birthday, ${name}!` }),
+      ...(message ? [el('p', { class: 'console-quote', text: message })] : []),
+      el('p', { class: 'console-sub', text: `${n === 1 ? '1 player' : `${n} players`} online now go straight into the party room (not those in the tutorial), and so does anyone who signs in in the next ${minutes} minutes.` }),
+    ], 'Start', async () => {
+      const r = await api.call('admin/birthday', { method: 'POST', body: { name, message, minutes } });
+      say(r.text || 'Started.', 'ok');
+      loadBirthday();
+      loadLog();
+    });
+  });
+  bdayEnd.addEventListener('click', () => {
+    dialog('End the birthday party now?', [el('p', { class: 'console-sub', text: 'Everyone in the room goes back where they came from.' })], 'End now', async () => {
+      const r = await api.call('admin/birthday/end', { method: 'POST', body: {} });
+      say(r.text || 'Ended.', 'ok');
+      loadBirthday();
+      loadLog();
+    }, { danger: true });
+  });
+  loadBirthday();
+  setInterval(loadBirthday, 15000);
+  setInterval(bdayTick, 1000);
 
   // == Bans and the log ==
   async function loadBans() {

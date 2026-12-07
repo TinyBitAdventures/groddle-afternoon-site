@@ -316,6 +316,24 @@ HTML
         <div class="console-reply-foot"><span class="console-sub" data-console-broadcast-count role="status" aria-live="polite">Nobody is online to see it.</span><span class="console-sub" data-console-broadcast-len></span><button type="submit" class="console-primary" data-console-broadcast-send disabled>Send</button></div>
       </form>
     </section>
+    <section class="console-panel console-birthday" aria-labelledby="console-birthday-title">
+      <div class="console-panel-head">
+        <h2 id="console-birthday-title">Event: birthday party</h2>
+        <p class="console-hint">Takes everyone online (not new players in the tutorial) into a dark party room, and anyone who signs in while it runs. Each guest may leave at any time and can't come back in; at the end everyone goes back where they were. Each guest may take one of each gift from the table. One event at a time.</p>
+      </div>
+      <form class="console-reply" data-console-birthday>
+        <label for="console-birthday-name">Who is it for?</label>
+        <input id="console-birthday-name" name="name" maxlength="32" required autocomplete="off" list="console-birthday-players" placeholder="Start typing a player's name">
+        <datalist id="console-birthday-players" data-console-birthday-players></datalist>
+        <label for="console-birthday-message">Message on the banner (optional)</label>
+        <input id="console-birthday-message" name="message" maxlength="140" placeholder="From all of us in Ur: have the loveliest day.">
+        <label for="console-birthday-minutes">Length</label>
+        <select id="console-birthday-minutes" name="minutes"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option></select>
+        <p class="console-sub" data-console-birthday-gifts></p>
+        <div class="console-reply-foot"><span class="console-sub" data-console-birthday-state role="status" aria-live="polite"></span><button type="button" class="console-small console-danger" data-console-birthday-end hidden>End now</button><button type="submit" class="console-primary" data-console-birthday-start>Start</button></div>
+        <p class="console-sub" data-console-birthday-guests hidden></p>
+      </form>
+    </section>
     <section class="console-panel console-log" aria-labelledby="console-log-title">
       <div class="console-panel-head"><h2 id="console-log-title">Activity</h2></div>
       <ol class="console-list console-loglist" data-console-log></ol>
