@@ -29,8 +29,6 @@
 .homes-key { display: inline-block; width: 20px; height: 14px; margin-right: 7px; vertical-align: -2px; border-radius: 3px; }
 .homes-key[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); box-shadow: inset 0 -4px 0 var(--moss); }
 .homes-key[data-state="free"] { border: 1.5px dashed var(--muted); }
-/* 2026-12-06: a treehouse nobody holds, a plain lot (not "for sale": only the day's listing is). */
-.homes-key[data-state="open"] { border: 1.5px solid var(--border); }
 
 /* One area: a quarter or a tower. */
 .homes-area { margin-top: 36px; scroll-margin-top: 16px; }
@@ -57,7 +55,6 @@
   border-radius: 6px; text-align: center; font-size: 12px; line-height: 1.25;
 }
 .homes-lot[data-state="free"] { border: 1.5px dashed var(--muted); background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--muted); }
-.homes-lot[data-state="open"] { border: 1.5px solid var(--border); color: var(--muted); }
 .homes-lot[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); color: var(--fg); box-shadow: inset 0 -4px 0 var(--moss); }
 .homes-lot-no { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .homes-house { --hh: 42px; display: block; width: 100%; max-width: 64px; height: var(--hh); object-fit: contain; object-position: center bottom; }
@@ -65,7 +62,7 @@
 .homes-house-own { position: relative; }
 .homes-house-own i { position: absolute; bottom: 0; left: 50%; width: min(100%, calc(var(--hh) * var(--ar))); aspect-ratio: var(--ar); transform: translateX(-50%); }
 .homes-house-own img { position: absolute; display: block; max-width: none; }
-.homes-lot[data-state="free"] .homes-house, .homes-lot[data-state="open"] .homes-house { opacity: 0.32; filter: grayscale(1); }
+.homes-lot[data-state="free"] .homes-house { opacity: 0.32; filter: grayscale(1); }
 .homes-lot-who, .homes-lot-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .homes-lot-who { font-weight: 700; }
 .homes-lot[data-state="free"] .homes-lot-who { font-weight: 400; font-style: italic; }

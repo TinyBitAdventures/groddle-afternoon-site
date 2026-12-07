@@ -80,8 +80,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses). */
-    public const FORMAT = 6;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price). */
+    public const FORMAT = 7;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -216,9 +216,9 @@ final readonly class HomesMap
                     continue;
                 }
                 $sprite = is_string($spot['sprite'] ?? null) && preg_match(self::SPRITE, $spot['sprite']) === 1 ? $spot['sprite'] : '';
-                // What it costs, as Quarter charges it (the street JSON's price, Quarter::priceOf); a treehouse none
-                // (only the day's listing is for sale, so the page never prices one).
-                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => $treehouse ? 0 : Quarter::priceOf($street, $lot)];
+                // What it costs, as Quarter charges it (the street JSON's price, Quarter::priceOf). A treehouse too
+                // since every one nobody holds is for sale (Austin 2026-12-07: no daily limit).
+                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => Quarter::priceOf($street, $lot)];
             }
             if ($lots === []) {
                 if ($tower) {
