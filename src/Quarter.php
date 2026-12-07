@@ -80,6 +80,8 @@ use Minn\RestError;
  *        (`mine` is the caller's home of the block's kind; `held` every kind's, as `mine` is)
  *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
  *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque; a treehouse's owner name, 2026-12-06)
+ *        (treeStyle, lane treestyle 2026-12-07: on a treehouse block's lots and `held.treehouse`, the style its owner
+ *        picked, gf01..gf06; absent for the lot's own)
  *
  *   POST groddle/v1/quarter/look            (signed in) #807 (Austin 2026-11-29: "Also should give ability
  *        to list the player's name, name a sign or something."): whether the caller's name shows on
@@ -92,7 +94,9 @@ use Minn\RestError;
  *        name plaque on its door, showName only ({"kind":"apartment","showName":false}; the answer
  *        carries the kind). Austin 2026-12-06: with "kind":"treehouse" whether the caller's name shows
  *        for their treehouse (its block, the Homes page), showName only ({"kind":"treehouse","showName":false}),
- *        apart from the house's and the apartment's. Kept in the lot's row (show_name, lot_name, home_house), so giving
+ *        apart from the house's and the apartment's; and (lane treestyle, 2026-12-07) its style, {"kind":"treehouse",
+ *        "treeStyle":"gf04"} ('' the lot's own; any other word refused; only a treehouse takes one), answered as
+ *        "treeStyle". Kept in the lot's row (show_name, lot_name, home_house, tree_style), so giving
  *        the lot up clears them. The game's js/quarter-lot-look.js checks the same rules first, and
  *        tells the block with an emote word so the other players there read the block again.
  *        House style (Austin 2026-12-05: "It shouldn't be possible to display one thing for the quarter
@@ -149,6 +153,14 @@ final readonly class Quarter
     public const LOT_NAME = "/^[\\p{L}\\p{N}][\\p{L}\\p{N} '.,!&?-]*$/u";
     public const TEXT_LOT_NAME = 'Lot names are up to 24 letters, numbers, spaces and simple punctuation, starting with a letter or number.'; // ours
     public const TEXT_LOOK = 'Not a lot look.'; // ours
+    /**
+     * Lane treestyle (Austin 2026-12-07; ours, the game's inventions treehouse-change-style): the treehouse styles an
+     * owner may pick for their lot (js/treehouse.js TREEHOUSE_PICKS: Glitch's six hanging ones, gf01..gf06), kept in
+     * tree_style ('' the lot's own, its street JSON's quarter.lots[].style). Glitch never let one be changed.
+     */
+    public const TREE_STYLES = ['gf01', 'gf02', 'gf03', 'gf04', 'gf05', 'gf06'];
+    /** The door deco a picked treehouse style draws (inc_data_pols_prod.js gf0N: door_asset_treehouse_0N). */
+    public const TREE_STYLE_SPRITE = 'door_asset_treehouse_';
     /**
      * #854: the kinds of home whose own sign look/look route keeps (the block answer's signKinds; an apartment's name
      * plaque). Austin 2026-12-06: the treehouse's owner name too, hidden apart from the house's and the apartment's.
@@ -235,12 +247,12 @@ final readonly class Quarter
         $this->migrate();
         $t = $db->table(self::TABLE);
         // The Quarter lot's sign and house style, or (#854) the apartment's own name plaque (its show_name only).
-        $row = $db->row("SELECT street, lot, show_name, lot_name, home_house FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
+        $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
         if ($row === null) {
             throw new RestError('groddle_quarter_none', self::text('none', $kind), 409);
         }
-        $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house']];
-        $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ? WHERE user_id = ? AND kind = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $me, $kind]);
+        $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house'], 'tree_style' => self::treeStyle($row['tree_style'] ?? '')];
+        $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ?, tree_style = ? WHERE user_id = ? AND kind = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $next['tree_style'], $me, $kind]);
         $out = [
             'status' => 'saved',
             'kind' => $kind,
@@ -250,6 +262,10 @@ final readonly class Quarter
         // A Quarter lot's own house as the owner's house style (an apartment is a door: none).
         if ($kind === self::KIND_LOT) {
             $out['homeHouse'] = $next['home_house'] === 1;
+        }
+        // Lane treestyle: a treehouse's picked style ('' the lot's own).
+        if ($kind === self::KIND_TREEHOUSE) {
+            $out['treeStyle'] = $next['tree_style'];
         }
         return Response::json($out)->withHeader('Cache-Control', 'private, no-store');
     }
@@ -265,7 +281,7 @@ final readonly class Quarter
         }
         $this->migrate();
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT lot, user_id, show_name, lot_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
+        $rows = $db->rows('SELECT lot, user_id, show_name, lot_name, home_house, tree_style FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         // The Staff plaque (StaffPlaque): the owners whose houses say Staff, told to everyone here.
         $staff = StaffPlaque::of($db, array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
@@ -284,6 +300,11 @@ final readonly class Quarter
             $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT, $showName, (string) ($r['lot_name'] ?? ''));
             $front = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
+            // Lane treestyle: the style a treehouse's owner picked, told to everyone on the block (its look is public).
+            $treeStyle = $kind === self::KIND_TREEHOUSE ? self::treeStyle($r['tree_style'] ?? '') : '';
+            if ($treeStyle !== '') {
+                $front['treeStyle'] = $treeStyle;
+            }
             $banner = LotBanners::for($banners, $street, (int) $r['lot']);
             if ($banner !== '') {
                 $front['banner'] = $banner;
@@ -374,14 +395,30 @@ final readonly class Quarter
         if ($id <= 0) {
             return null;
         }
-        $row = $db->row('SELECT street, lot, paid, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
+        $row = $db->row('SELECT street, lot, paid, home_house, tree_style FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
         if ($row === null) {
             return null;
         }
         $out = ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'paid' => (int) $row['paid']];
         // A Quarter lot's `homeHouse`: whether the owner's house style is the lot's own house, so their game
         // keeps their home street and the lot in step (Austin 2026-12-05; an apartment is a door: none).
+        if ($kind === self::KIND_TREEHOUSE && ($style = self::treeStyle($row['tree_style'] ?? '')) !== '') {
+            // Lane treestyle: the style its owner picked, so their game draws it as the block does.
+            $out['treeStyle'] = $style;
+        }
         return $kind === self::KIND_LOT ? $out + ['homeHouse' => (int) ($row['home_house'] ?? 0) === 1] : $out;
+    }
+
+    /** Lane treestyle: a stored or sent treehouse style, checked: one of TREE_STYLES, else '' (the lot's own). */
+    public static function treeStyle(mixed $style): string
+    {
+        return is_string($style) && in_array($style, self::TREE_STYLES, true) ? $style : '';
+    }
+
+    /** Lane treestyle: the door deco a treehouse style draws (gf05: door_asset_treehouse_05), or '' for none. */
+    public static function treeStyleSprite(string $style): string
+    {
+        return self::treeStyle($style) === '' ? '' : self::TREE_STYLE_SPRITE . substr($style, 2);
     }
 
     /**
@@ -437,7 +474,8 @@ final readonly class Quarter
         }
         $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $row['street'] . '.json';
         $json = preg_match('/^G[A-Z0-9]{12,14}$/', $row['street']) === 1 && is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
-        return ['street' => $row['street'], 'lot' => $row['lot'], 'style' => self::lotStyle($json, $row['lot'])];
+        // Lane treestyle: the style its owner picked, else the lot's own.
+        return ['street' => $row['street'], 'lot' => $row['lot'], 'style' => $row['treeStyle'] ?? self::lotStyle($json, $row['lot'])];
     }
 
     /** A lot's own `style` in its block's street JSON (quarter.lots[].style), checked for shape, or ''. */
@@ -699,6 +737,13 @@ final readonly class Quarter
             }
             $change['home_house'] = $body['homeHouse'] ? 1 : 0;
         }
+        if (array_key_exists('treeStyle', $body)) {
+            // Lane treestyle: a treehouse's style, one of TREE_STYLES or '' for the lot's own (lookRequest: treehouses only).
+            if (!is_string($body['treeStyle']) || ($body['treeStyle'] !== '' && self::treeStyle($body['treeStyle']) === '')) {
+                return $bad;
+            }
+            $change['tree_style'] = $body['treeStyle'];
+        }
         if (array_key_exists('name', $body)) {
             if (!is_string($body['name'])) {
                 return $bad;
@@ -724,6 +769,10 @@ final readonly class Quarter
             return ['kind' => self::KIND_LOT, 'change' => null, 'why' => self::TEXT_LOOK];
         }
         if ($kind !== self::KIND_LOT && (array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
+            return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
+        }
+        // Lane treestyle: only a treehouse has a style to pick.
+        if ($kind !== self::KIND_TREEHOUSE && array_key_exists('treeStyle', $body)) {
             return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
         }
         $read = self::lookChange(is_array($body) ? array_diff_key($body, ['kind' => true]) : $body);
