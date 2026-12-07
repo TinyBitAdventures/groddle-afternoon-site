@@ -120,6 +120,8 @@ use Minn\RestError;
 final readonly class HomeYard
 {
     public const TABLE = 'groddle_home_yard';
+    /** R70: each rock's chunks and node's stock as the site's own acts last left them (stockBacked). */
+    public const STOCK = 'groddle_home_yard_stock';
     public const ROUTE = '/groddle/v1/homes/yard';
 
     /** The home street's tsid in a save (js/features/homes-feature.js HOME_STREET_TSID). */
@@ -296,6 +298,12 @@ final readonly class HomeYard
             HomePool::add($db, $owner, $pool, $day);
             // What the visitor's game will show of the act, as a receipt (credits.go's "take"; LedgerCredits).
             $got = $judged['got'] ?? [];
+            // R70: a rock's or node's yield is credited while the site's own record of it has stock; past
+            // that the act still lands, and the visitor's save carries the yield like any other gain.
+            if ($got !== [] && ($kind === 'rock' || $kind === 'node')
+                && !self::stockBacked($db, $rules, $owner, $at, $kind, $id, $judged, $nowMs, (int) ($help['started'] ?? 0))) {
+                $got = [];
+            }
             if ($got !== []) {
                 $items = array_map(static fn (string $c, int $n): array => ['c' => $c, 'n' => $n], array_keys($got), array_values($got));
                 $ev = LedgerCredits::event(['id' => 'cr-y-' . substr($op, 3), 'user' => $visitor, 'why' => 'take', 'got' => ['items' => $items, 'currants' => 0], 'at' => time()], Economy::shared());
@@ -308,7 +316,7 @@ final readonly class HomeYard
                 'status' => 'settled',
                 'added' => $pool,
                 'today' => $today,
-                'act' => ['id' => $op, 'kind' => $kind, 'target' => $id, 'verb' => $verb, 'took' => $took, 'at' => $nowMs, 'got' => (object) $got] + (isset($judged['left']) ? ['left' => $judged['left']] : []) + (isset($judged['help']) ? ['help' => $judged['help']] : []) + ($planted !== null ? ['what' => $planted] : []),
+                'act' => ['id' => $op, 'kind' => $kind, 'target' => $id, 'verb' => $verb, 'took' => $took, 'at' => $nowMs, 'got' => (object) ($judged['got'] ?? [])] + (isset($judged['left']) ? ['left' => $judged['left']] : []) + (isset($judged['help']) ? ['help' => $judged['help']] : []) + ($planted !== null ? ['what' => $planted] : []),
             ] + ($receipt !== null ? ['receipt' => $receipt] : []);
         });
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
@@ -1054,6 +1062,69 @@ final readonly class HomeYard
             $got[$bonusClass] = ($got[$bonusClass] ?? 0) + $items;
         }
         return ['pool' => 'node:' . $row['cls'], 'took' => 1, 'got' => $got, 'left' => $left] + ($items > 0 ? ['help' => $items] : []);
+    }
+
+    /**
+     * R70: whether the site's own record of a rock or node backs this act's yield, and the record
+     * after it. The owner's stored save says what the act may take (judgeStock); the record is the
+     * stock the site's acts last left (a fresh rock or node before the first), carried forward by
+     * the same rules: a rock comes back respawnMs after it was mined out, a node regrows a unit
+     * every shortest regrow delay, so an owner's own timer is never ahead of it. A crew member's
+     * late swing is backed when the rock was mined out after it started.
+     *
+     * @param array<string, mixed> $judged judgeStock's answer
+     */
+    public static function stockBacked(Db $db, array $rules, int $owner, ?object $at, string $kind, string $id, array $judged, int $nowMs, int $started = 0): bool
+    {
+        $bare = self::bare($id);
+        $row = null;
+        foreach ($kind === 'rock' ? self::homeRocks($rules, $at) : self::homeNodes($rules, $at, $nowMs) as $r) {
+            if ($r['id'] === $bare) {
+                $row = $r;
+            }
+        }
+        if ($row === null) {
+            return false;
+        }
+        $t = $db->table(self::STOCK);
+        $rec = $db->row("SELECT n, due_ms, at_ms FROM {$t} WHERE owner_id = ? AND target = ? FOR UPDATE", [$owner, $id]);
+        $act = [['kind' => $kind, 'target' => $bare, 'took' => (int) ($judged['took'] ?? 1), 'at_ms' => $nowMs]];
+        if ($kind === 'rock') {
+            $rocks = array_fill(0, $row['index'] + 1, null);
+            if ($rec !== null) {
+                $rocks[$row['index']] = (object) ['classId' => $row['classId'], 'rock' => (object) ['chunksRemaining' => max(0, (int) $rec['n']), 'depleted' => (int) $rec['n'] <= 0, 'respawnAt' => (int) $rec['due_ms']]];
+            }
+            $kept = (object) ['world' => (object) ['streets' => (object) [self::STREET => (object) ['rocks' => $rocks]]]];
+            $now = self::rockNow($rules, $kept, [], $row, $nowMs);
+            if ($now['depleted'] || $now['chunksRemaining'] <= 0) {
+                return ($judged['late'] ?? false) === true && $rec !== null && $started > 0 && (int) $rec['at_ms'] >= $started;
+            }
+            if (($judged['late'] ?? false) === true) {
+                return true;
+            }
+            $after = self::rockNow($rules, $kept, $act, $row, $nowMs);
+            $n = $after['depleted'] ? 0 : $after['chunksRemaining'];
+            $due = $after['respawnAt'];
+        } else {
+            $cls = $row['cls'];
+            [$lo, , $step] = array_map('intval', $rules['nodes'][$cls]['regrow']);
+            $fast = $rules;
+            $fast['nodes'][$cls]['regrow'] = [$lo, $lo, $step];
+            $nodes = (object) [];
+            if ($rec !== null) {
+                $nodes->{$row['key']} = (object) ['units' => (int) $rec['n'], 'regrowAt' => (int) $rec['due_ms']];
+            }
+            $kept = (object) ['world' => (object) ['streets' => (object) [self::STREET => (object) ['features' => (object) ['resource-nodes' => (object) ['nodes' => $nodes]]]]]];
+            if (self::nodeNow($fast, $kept, [], $row, $nowMs)['units'] < (int) $rules['nodes'][$cls]['ready']) {
+                return false;
+            }
+            $after = self::nodeNow($fast, $kept, $act, $row, $nowMs);
+            $n = $after['units'];
+            $due = $after['regrowAt'];
+        }
+        $db->execute("INSERT INTO {$t} (owner_id, target, n, due_ms, at_ms) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = VALUES(n), due_ms = VALUES(due_ms), at_ms = VALUES(at_ms)",
+            [$owner, $id, $n, $due, $nowMs]);
+        return true;
     }
 
     /**
