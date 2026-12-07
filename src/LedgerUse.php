@@ -134,6 +134,11 @@ final readonly class LedgerUse
      *     points_capacity 1 (the one pour consumes it); kept as the Trantsformation Fluid
      *     is. A pour puts the cloud, rainbow or sauce on the street for everyone there
      *     (groddle-afternoon-server street_potions.go).
+     *   potion_chris (#1053, the Door Drink): points_capacity 3 (items/potion_chris.js; potion_base
+     *     use(1), the third pour consumes the bottle). Door Drinks stack one to a slot and the one
+     *     being poured is the first, so its pours are one number, js/features/door-drink-feature.js's
+     *     slice {bottleUses}. A pour opens a door in the world's one chain of spacetime portal doors
+     *     (groddle-afternoon-server portals.go).
      */
     public const CLASSES = [
         'fertilidust' => [5, 'powders', 'charges'],
@@ -155,6 +160,7 @@ final readonly class LedgerUse
         'potion_avatar_small' => [5, 'potions', 'uses'],
         'potion_rainbow_juice' => [1, 'potions', 'uses'],
         'potion_alphabet_sauce' => [1, 'potions', 'uses'],
+        'potion_chris' => [3, 'door-drink', 'bottleUses', true],
     ];
 
     private const NONE_JSON = '{"items":[],"currants":0}';
