@@ -68,7 +68,7 @@ export function giftBody({ date, source, amount }) {
 }
 
 /** The words under the gift form: a label of where, never a name. */
-export const NO_NAMES = 'Where it came from, never who: don\'t type a sponsor\'s name, handle or email.';
+export const NO_NAMES = 'Where it came from, never who: don\'t type a supporter\'s name, handle or email.';
 
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
@@ -167,7 +167,7 @@ function boot() {
     if (!t) return;
     const tile = (label, value, cls) => el('div', { class: `ctb-tile${cls ? ` ${cls}` : ''}` }, el('span', { text: label }), el('b', { text: value }));
     totals.append(tile('Money in', money(t.in)), tile('Money out', money(t.out)), tile('Difference', money(t.difference), t.difference < 0 ? 'ctb-neg' : ''),
-      tile('Months', String(t.months)), tile('Gifts', String(t.gifts)));
+      tile('Months', String(t.months)), tile('Payments', String(t.gifts)));
   }
 
   function drawImport() {
@@ -177,7 +177,7 @@ function boot() {
     const seed = state.seed;
     importBox.append(
       el('p', {}, el('b', { text: 'The page reads the game\'s data.json for now. ' }),
-        seed ? `Import its ${seed.costs} costs and ${seed.gifts} gifts once, and the ledger is kept here from then on (data.json stays as the fallback).`
+        seed ? `Import its ${seed.costs} costs and ${seed.gifts} payments once, and the ledger is kept here from then on (data.json stays as the fallback).`
           : 'There is no built data.json to import yet: deploy the game first.'),
       seed ? el('button', { type: 'button', class: 'console-primary', 'data-ctb-do-import': '', onclick: () => run('/import', { method: 'POST' }) }, 'Import the ledger') : null);
   }
@@ -189,7 +189,7 @@ function boot() {
     const form = el('form', { class: 'ctb-form', 'data-ctb-gift-form': g ? String(g.id) : 'new' },
       field('Day', date), field('From', source, 'ctb-wide'), field('Amount ($)', amount),
       el('div', { class: 'ctb-buttons' },
-        el('button', { type: 'submit', class: 'console-primary' }, g ? 'Save' : 'Add gift'),
+        el('button', { type: 'submit', class: 'console-primary' }, g ? 'Save' : 'Add payment'),
         g ? el('button', { type: 'button', onclick: () => { editing = 0; draw(); } }, 'Cancel') : null),
       g ? null : el('p', { class: 'console-hint ctb-warn', 'data-ctb-no-names': '' }, NO_NAMES));
     form.addEventListener('submit', async (e) => {
@@ -216,7 +216,7 @@ function boot() {
       const acts = state.imported ? el('td', { class: 'console-act' },
         el('button', { type: 'button', class: 'console-small', 'data-ctb-gift-edit': String(g.id), onclick: () => { editing = g.id; draw(); } }, 'Edit'), ' ',
         el('button', { type: 'button', class: 'console-small console-danger', 'data-ctb-gift-delete': String(g.id), onclick: () => {
-          if (window.confirm(`Delete the gift of ${money(g.cents)} from ${g.source} on ${dayWords(g.date)}?`)) run(`/gifts/${g.id}`, { method: 'DELETE' });
+          if (window.confirm(`Delete the payment of ${money(g.cents)} from ${g.source} on ${dayWords(g.date)}?`)) run(`/gifts/${g.id}`, { method: 'DELETE' });
         } }, 'Delete')) : el('td');
       body.append(el('tr', { 'data-ctb-gift': String(g.id) },
         el('td', { text: dayWords(g.date) }), el('td', { text: g.source }), el('td', { class: 'console-num', text: money(g.cents) }), acts));

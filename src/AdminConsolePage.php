@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-23';
+    public const ASSET_KEY = 'skin-24';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -102,7 +102,10 @@ final readonly class AdminConsolePage
     public const LEDGER_ASSET_KEY = 'ledger-3';
 
     /** Bumped when console/contribute.js or console/contribute.css changes (the Contribute tab, AdminContribute). */
-    public const CONTRIBUTE_ASSET_KEY = 'contribute-1';
+    public const CONTRIBUTE_ASSET_KEY = 'contribute-2';
+
+    /** Bumped when console/stripe.js or console/stripe.css changes (the Contribute tab's Stripe panel, AdminStripe). */
+    public const STRIPE_ASSET_KEY = 'stripe-5';
 
     /** Bumped when console/sky.js changes (the Players tab's Night sky panel, AdminSky). */
     public const SKY_ASSET_KEY = 'sky-3';
@@ -238,6 +241,9 @@ final readonly class AdminConsolePage
             // The Contribute tab (console/contribute.js, AdminContribute): the Contribute page's gifts and costs.
             . "<link rel=\"stylesheet\" href=\"{$a}contribute.css?v=" . self::CONTRIBUTE_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}contribute.js?v=" . self::CONTRIBUTE_ASSET_KEY . "\"></script>\n"
+            // The Contribute tab's Stripe panel (console/stripe.js, AdminStripe): test keys and recent supports, after the ledger.
+            . "<link rel=\"stylesheet\" href=\"{$a}stripe.css?v=" . self::STRIPE_ASSET_KEY . "\" />\n"
+            . "<script type=\"module\" src=\"{$a}stripe.js?v=" . self::STRIPE_ASSET_KEY . "\"></script>\n"
             . ($builder ? "<script type=\"module\" src=\"{$a}builder-keys.js?v={$v}\"></script>\n" : '')
             . "</head>\n<body class=\"notes console-page\">\n"
             // The chat app's header (as /chat/ draws it): full width, the bell, and the Console link marked as the page being read.

@@ -77,9 +77,12 @@ final readonly class AdminContribute
         if (!$done['imported']) {
             return $this->answer(['importedNow' => false, 'text' => 'The ledger is already in the database: nothing was imported.']);
         }
-        return $this->wrote($admin, ['op' => 'import', 'costs' => $done['costs'], 'gifts' => $done['gifts']], [
+        // Stripe payments that came in before the import were owed their gifts (Supports): added now.
+        $stripe = (new Supports($this->minn->db, $this->minn->site, $this->minn->http))->giftsOwed(time());
+        return $this->wrote($admin, ['op' => 'import', 'costs' => $done['costs'], 'gifts' => $done['gifts'], 'stripe' => $stripe], [
             'importedNow' => true,
-            'text' => "Imported {$done['costs']} costs and {$done['gifts']} gifts. The page reads the database now.",
+            'text' => "Imported {$done['costs']} costs and {$done['gifts']} payments. The page reads the database now."
+                . ($stripe === 0 ? '' : ($stripe === 1 ? ' Added 1 Stripe payment that came in before.' : " Added {$stripe} Stripe payments that came in before.")),
         ]);
     }
 
@@ -99,7 +102,7 @@ final readonly class AdminContribute
         $was = $this->gift((int) $id);
         $g = $this->valid(ContributeLedger::gift($request->json(), $this->start(), $this->today()));
         $this->ledger()->editGift($was['id'], $g, time());
-        return $this->wrote($admin, ['op' => 'gift_edit', 'was' => ['date' => $was['date'], 'source' => $was['source'], 'cents' => $was['cents']]] + $g, ['text' => 'Saved the gift of ' . $g['date'] . '.']);
+        return $this->wrote($admin, ['op' => 'gift_edit', 'was' => ['date' => $was['date'], 'source' => $was['source'], 'cents' => $was['cents']]] + $g, ['text' => 'Saved the payment of ' . $g['date'] . '.']);
     }
 
     #[Route(Method::Delete, self::BASE . '/gifts/{id:\d+}', policy: new Policy(Access::Cap, self::ADMIN))]
@@ -108,7 +111,7 @@ final readonly class AdminContribute
         $admin = $this->admin();
         $was = $this->gift((int) $id);
         $this->ledger()->deleteGift($was['id']);
-        return $this->wrote($admin, ['op' => 'gift_delete', 'date' => $was['date'], 'source' => $was['source'], 'cents' => $was['cents']], ['text' => 'Deleted the gift of ' . Contribute::money($was['cents']) . ' on ' . $was['date'] . '.']);
+        return $this->wrote($admin, ['op' => 'gift_delete', 'date' => $was['date'], 'source' => $was['source'], 'cents' => $was['cents']], ['text' => 'Deleted the payment of ' . Contribute::money($was['cents']) . ' on ' . $was['date'] . '.']);
     }
 
     #[Route(Method::Post, self::BASE . '/costs', policy: new Policy(Access::Cap, self::ADMIN))]
@@ -194,7 +197,7 @@ final readonly class AdminContribute
     private function gift(int $id): array
     {
         $this->start();
-        return $this->ledger()->giftRow($id) ?? throw new RestError('groddle_contribute_missing', 'That gift is not in the ledger.', 404);
+        return $this->ledger()->giftRow($id) ?? throw new RestError('groddle_contribute_missing', 'That payment is not in the ledger.', 404);
     }
 
     private function cost(int $id): array
