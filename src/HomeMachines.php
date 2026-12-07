@@ -112,7 +112,10 @@ use Minn\RestError;
  * taken). R70: an assembled machine set down is made of what was recorded
  * for it, once (backing): one picked up whole, what building one in the pack
  * took (the ledger's bank of built things), or its parts in the ledger; what
- * none covers stands as unbacked and comes off for nothing (apart).
+ * none covers stands as unbacked and comes off for nothing (apart). A machine
+ * picked up before that (Austin 2026-12-07, "legacy = once"): the stored saves
+ * as they stood are counted once (snapshotLegacy, bin/machine-legacy.php), and
+ * each machine counted is set down whole and comes apart as before, once.
  *
  *   POST groddle/v1/homes/machines   (the realtime server, signed; home_machines.go)
  *        {"op":"hm-<16 hex>","owner":7,"actor":9,"place":"street|house|house:<1..2>|tower:<0..8>","verb":"place|take|use|collect|refuel|music|check|move|disassemble|disassemble_full|pickup|stand_assemble|add|install|assemble_full",
@@ -1343,9 +1346,20 @@ final readonly class HomeMachines
         } else {
             $c = $db->table(Ledger::CREDITED);
             $left = [];
+            $bank = [];
+            foreach ($need as $part => $n) {
+                $bank[$part] = (int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, LedgerMath::BUILT, 'm:' . $class . '|' . $part]) ?? 0);
+            }
+            $whole = $need !== [] && array_filter($need, static fn (int $n, string $part): bool => $bank[$part] < $n, ARRAY_FILTER_USE_BOTH) === [];
+            $stored = Neighbours::storedState($db, $owner);
+            $inPack = $stored?->inventory?->{$class} ?? 0;
+            if (!$whole && LedgerMath::count($inPack) > 0 && $this->legacyOnce($owner, $class, $now)) {
+                // Picked up before R70 and counted then: set down whole, it comes apart as before, once.
+                $need = [];
+            }
             foreach ($need as $part => $n) {
                 $ref = 'm:' . $class . '|' . $part;
-                $have = (int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, LedgerMath::BUILT, $ref]) ?? 0);
+                $have = $bank[$part];
                 $use = min($n, $have);
                 if ($use > 0) {
                     $db->execute("UPDATE {$c} SET n = ?, at = ? WHERE user_id = ? AND kind = ? AND ref = ?", [$have - $use, gmdate('Y-m-d H:i:s', $now), $owner, LedgerMath::BUILT, $ref]);
@@ -1354,8 +1368,6 @@ final readonly class HomeMachines
                     $left[$part] = $n - $use;
                 }
             }
-            $stored = Neighbours::storedState($db, $owner);
-            $inPack = $stored?->inventory?->{$class} ?? 0;
             $fromLedger = $left !== [] && LedgerMath::count($inPack) === 0;
             foreach ($left as $part => $n) {
                 if (($state['items'][$part] ?? 0) < $n) {
@@ -1373,6 +1385,79 @@ final readonly class HomeMachines
             $fuel = $claim;
         }
         return ['fuel' => $fuel, 'unbacked' => $unbacked];
+    }
+
+    /** The ledger's credited kind that counts each owner's machines from before R70, by class ("*": counted). */
+    public const LEGACY = 'mlegacy';
+
+    /** Austin 2026-12-07: one of this owner's machines counted from before R70, used up now (true), or none left. */
+    private function legacyOnce(int $owner, string $class, int $now): bool
+    {
+        $db = $this->minn->db;
+        $c = $db->table(Ledger::CREDITED);
+        $n = (int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, self::LEGACY, $class]) ?? 0);
+        if ($n <= 0) {
+            return false;
+        }
+        $db->execute("UPDATE {$c} SET n = ?, at = ? WHERE user_id = ? AND kind = ? AND ref = ?", [$n - 1, gmdate('Y-m-d H:i:s', $now), $owner, self::LEGACY, $class]);
+        return true;
+    }
+
+    /**
+     * Austin 2026-12-07 ("legacy = once"): counts, once per player, the assembled machines their
+     * stored save holds that nothing recorded (picked up before R70, when the record of one was
+     * dropped once the save showed it): the save's count of each class less the ones still recorded
+     * as picked up and the whole sets in the bank of built things. Each counted machine is set down
+     * whole once (legacyOnce). A player already counted is skipped, so running it again adds nothing.
+     *
+     * @return array{players: int, counted: int, machines: int, dryRun: bool}
+     */
+    public static function snapshotLegacy(Db $db, bool $dryRun = false): array
+    {
+        $c = $db->table(Ledger::CREDITED);
+        $t = $db->table(self::TABLE);
+        $classes = array_keys(self::rules()['machines'] ?? []);
+        $out = ['players' => 0, 'counted' => 0, 'machines' => 0, 'dryRun' => $dryRun];
+        $stamp = gmdate('Y-m-d H:i:s');
+        foreach ($db->rows('SELECT user_id FROM ' . $db->table(MultiplayerSave::TABLE) . ' ORDER BY user_id') as $r) {
+            $user = (int) $r['user_id'];
+            $out['players']++;
+            if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*'", [$user, self::LEGACY]) !== null) {
+                continue;
+            }
+            $inv = Neighbours::storedState($db, $user)?->inventory ?? null;
+            $count = [];
+            foreach ($classes as $class) {
+                $held = LedgerMath::count(is_object($inv) ? ($inv->{$class} ?? 0) : 0);
+                if ($held <= 0) {
+                    continue;
+                }
+                $taken = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE taker_id = ? AND status = 'taken' AND class_tsid = ?", [$user, $class]);
+                $sets = PHP_INT_MAX;
+                foreach (LedgerMath::machineParts($class) as $part => $n) {
+                    $sets = min($sets, intdiv((int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ?", [$user, LedgerMath::BUILT, 'm:' . $class . '|' . $part]) ?? 0), max(1, $n)));
+                }
+                $n = max(0, $held - $taken - ($sets === PHP_INT_MAX ? 0 : $sets));
+                if ($n > 0) {
+                    $count[$class] = $n;
+                }
+            }
+            $out['counted']++;
+            $out['machines'] += array_sum($count);
+            if ($dryRun) {
+                continue;
+            }
+            Ledger::atomically($db, static function () use ($db, $c, $user, $count, $stamp): void {
+                if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*' FOR UPDATE", [$user, self::LEGACY]) !== null) {
+                    return;
+                }
+                foreach ($count as $class => $n) {
+                    $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)", [$user, self::LEGACY, $class, $n, $stamp]);
+                }
+                $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, '*', 0, ?)", [$user, self::LEGACY, $stamp]);
+            });
+        }
+        return $out;
     }
 
     /** R70: a machine picked up whole and now in the pack: what it was built of joins the bank of built things. */
