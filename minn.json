@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.88",
+  "version": "0.5.89",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -615,6 +615,14 @@
       "KEY owner_id (owner_id,at_ms)",
       "KEY visitor_id (visitor_id)"
     ],
+    "groddle_home_yard_stock": [
+      "owner_id bigint(20) unsigned NOT NULL",
+      "target varchar(24) NOT NULL",
+      "n int(11) NOT NULL DEFAULT 0",
+      "due_ms bigint(20) unsigned NOT NULL DEFAULT 0",
+      "at_ms bigint(20) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (owner_id,target)"
+    ],
     "groddle_home_machines": [
       "id varchar(40) NOT NULL",
       "owner_id bigint(20) unsigned NOT NULL",
@@ -632,6 +640,7 @@
       "loose tinyint(1) NOT NULL DEFAULT 0",
       "assembler bigint(20) unsigned NULL",
       "disassembler bigint(20) unsigned NULL",
+      "unbacked varchar(255) NULL",
       "created_at datetime NOT NULL",
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (id)",

@@ -232,8 +232,75 @@ final readonly class HomeStreet
             return [];
         }
         $now = time();
-        $token = RealtimeTicket::sign(['k' => 'home_tower', 'sub' => $me, 'o' => $owner, 'job' => $row['job'], 'floor' => $row['floor'], 'got' => (object) $row['got'], 'iat' => $now, 'exp' => $now + self::TOKEN_TTL], $secret);
+        // Austin 2026-12-07 ("legacy = once"): a floor already being built before R70 names what the
+        // owner had put in alone then; the realtime server refunds it the old way at its one cancel.
+        $legacy = self::legacyGot($this->minn->db, $owner, $row['job'], $row['got']);
+        $token = RealtimeTicket::sign(['k' => 'home_tower', 'sub' => $me, 'o' => $owner, 'job' => $row['job'], 'floor' => $row['floor'], 'got' => (object) $row['got'], 'iat' => $now, 'exp' => $now + self::TOKEN_TTL]
+            + ($legacy !== [] ? ['lgot' => (object) $legacy] : []), $secret);
         return [['job' => $row['job'], 'floor' => $row['floor'], 'token' => $token]];
+    }
+
+    /** The ledger's credited kind that keeps each owner's Tower floor started before R70 ("<job>|<req>", "*": counted). */
+    public const LEGACY = 'tlegacy';
+
+    /**
+     * Austin 2026-12-07: what the owner had put in alone on this floor before R70, as counted then,
+     * each no more than the save shows now (requirement id => count; [] for a floor started since).
+     *
+     * @param array<string, int> $got
+     * @return array<string, int>
+     */
+    public static function legacyGot(Db $db, int $owner, string $job, array $got): array
+    {
+        $out = [];
+        $c = $db->table(Ledger::CREDITED);
+        foreach ($db->rows("SELECT ref, n FROM {$c} WHERE user_id = ? AND kind = ? AND ref LIKE ?", [$owner, self::LEGACY, $job . '|%']) as $r) {
+            $rid = substr((string) $r['ref'], strlen($job) + 1);
+            $n = min((int) $r['n'], (int) ($got[$rid] ?? 0));
+            if ($n > 0) {
+                $out[$rid] = $n;
+            }
+        }
+        ksort($out);
+        return $out;
+    }
+
+    /**
+     * Austin 2026-12-07 ("legacy = once"): counts, once per player, the Tower floor their stored save
+     * shows being built and what they had put in alone (HomeStreet::tower), so that floor's one cancel
+     * refunds it the old way (the realtime server marks it then). A player already counted is
+     * skipped, so running it again adds nothing.
+     *
+     * @return array{players: int, counted: int, floors: int, dryRun: bool}
+     */
+    public static function snapshotTowerLegacy(Db $db, bool $dryRun = false): array
+    {
+        $c = $db->table(Ledger::CREDITED);
+        $out = ['players' => 0, 'counted' => 0, 'floors' => 0, 'dryRun' => $dryRun];
+        $stamp = gmdate('Y-m-d H:i:s');
+        foreach ($db->rows('SELECT user_id FROM ' . $db->table(MultiplayerSave::TABLE) . ' ORDER BY user_id') as $r) {
+            $user = (int) $r['user_id'];
+            $out['players']++;
+            if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*'", [$user, self::LEGACY]) !== null) {
+                continue;
+            }
+            $row = self::tower($user, Neighbours::storedState($db, $user)?->systems?->features?->{'home-tower'} ?? null);
+            $out['counted']++;
+            $out['floors'] += $row !== null && $row['got'] !== [] ? 1 : 0;
+            if ($dryRun) {
+                continue;
+            }
+            Ledger::atomically($db, static function () use ($db, $c, $user, $row, $stamp): void {
+                if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*' FOR UPDATE", [$user, self::LEGACY]) !== null) {
+                    return;
+                }
+                foreach ($row['got'] ?? [] as $rid => $n) {
+                    $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)", [$user, self::LEGACY, $row['job'] . '|' . $rid, $n, $stamp]);
+                }
+                $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, '*', 0, ?)", [$user, self::LEGACY, $stamp]);
+            });
+        }
+        return $out;
     }
 
     /**

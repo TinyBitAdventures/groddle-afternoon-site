@@ -109,7 +109,13 @@ use Minn\RestError;
  * then on. The machine itself is not a ledger class (no_trade): setting it
  * down and picking it up are applied by the owner's game once each, from
  * this feature's own slice (systems.features['home-machines'] placed and
- * taken).
+ * taken). R70: an assembled machine set down is made of what was recorded
+ * for it, once (backing): one picked up whole, what building one in the pack
+ * took (the ledger's bank of built things), or its parts in the ledger; what
+ * none covers stands as unbacked and comes off for nothing (apart). A machine
+ * picked up before that (Austin 2026-12-07, "legacy = once"): the stored saves
+ * as they stood are counted once (snapshotLegacy, bin/machine-legacy.php), and
+ * each machine counted is set down whole and comes apart as before, once.
  *
  *   POST groddle/v1/homes/machines   (the realtime server, signed; home_machines.go)
  *        {"op":"hm-<16 hex>","owner":7,"actor":9,"place":"street|house|house:<1..2>|tower:<0..8>","verb":"place|take|use|collect|refuel|music|check|move|disassemble|disassemble_full|pickup|stand_assemble|add|install|assemble_full",
@@ -288,8 +294,14 @@ final readonly class HomeMachines
                 });
             }
             $fuel = $start['fuel'];
-            $row = ['id' => $op, 'owner' => $owner, 'class' => $class, 'place' => $place, 'rx' => (int) $b['rx'], 'fuel' => $fuel, 'music' => true, 'job' => null, 'contents' => [], 'status' => 'placed', 'taken_op' => null, 'taker' => null, 'step' => $start['step'], 'loose' => false];
             $spend = $start['spend'];
+            $unbacked = [];
+            if ($class !== self::STAND) {
+                $backing = $this->backing($op, $owner, (string) $class, $b['fuel'] ?? null, $rules);
+                $fuel = $backing['fuel'];
+                $unbacked = $backing['unbacked'];
+            }
+            $row = ['id' => $op, 'owner' => $owner, 'class' => $class, 'place' => $place, 'rx' => (int) $b['rx'], 'fuel' => $fuel, 'music' => true, 'job' => null, 'contents' => [], 'status' => 'placed', 'taken_op' => null, 'taker' => null, 'step' => $start['step'], 'loose' => false, 'unbacked' => $unbacked];
             if ($spend !== []) {
                 // #781 (reopened): the stand leaves the owner's ledger here, once (the op its trade id), as a part put on does (build).
                 $ledger = Ledger::fromSeams($this->minn);
@@ -305,8 +317,8 @@ final readonly class HomeMachines
                 $this->spend($ledger, $op, $owner, $state, $spend, 'home_machine_stand');
             }
             $stamp = gmdate('Y-m-d H:i:s');
-            $db->execute("INSERT INTO {$t} (id, owner_id, class_tsid, place, rx, fuel, music, job, contents, status, step, loose, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, '{}', 'placed', ?, 0, ?, ?)",
-                [$op, $owner, $class, $place, $row['rx'], $fuel, $start['step'], $stamp, $stamp]);
+            $db->execute("INSERT INTO {$t} (id, owner_id, class_tsid, place, rx, fuel, music, job, contents, status, step, loose, unbacked, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, '{}', 'placed', ?, 0, ?, ?, ?)",
+                [$op, $owner, $class, $place, $row['rx'], $fuel, $start['step'], self::unbackedJson($unbacked), $stamp, $stamp]);
             return $answer('settled', ['machine' => self::view($row)] + ($spend !== [] ? ['receipt' => ['op' => $op, 'gave' => self::goods($spend)]] : []));
         }
 
@@ -493,7 +505,11 @@ final readonly class HomeMachines
         $t = $db->table(self::TABLE);
         $applied = self::sliceList(Neighbours::state($db, $me), 'taken');
         if ($applied !== []) {
-            $db->execute("DELETE FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?)", [$me, $applied]);
+            Ledger::atomically($db, function () use ($db, $t, $me, $applied): void {
+                $rows = $db->rows("SELECT class_tsid, unbacked FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?) FOR UPDATE", [$me, $applied]);
+                $this->keepParts($me, $rows);
+                $db->execute("DELETE FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?)", [$me, $applied]);
+            });
         }
         $placed = array_map(static fn (array $r): array => ['id' => (string) $r['id'], 'class' => (string) $r['class_tsid']], $db->rows("SELECT id, class_tsid FROM {$t} WHERE owner_id = ? AND status = 'placed' ORDER BY created_at, id", [$me]));
         $taken = [];
@@ -956,6 +972,11 @@ final readonly class HomeMachines
             return $refuse('state', self::TEXT_GONE, $row);
         }
         [$next, $items] = $step;
+        // R70: a part the machine was set down without (nothing recorded it) comes off for nothing.
+        [$items, $left] = self::backedPart($items, $row['unbacked'] ?? []);
+        if ($next !== null) {
+            $next['unbacked'] = $left;
+        }
         $stamp = gmdate('Y-m-d H:i:s');
         if ($items !== []) {
             $this->credit(Ledger::fromSeams($this->minn), $op, $actor, $items);
@@ -972,9 +993,9 @@ final readonly class HomeMachines
     private function store(string $id, array $next, string $stamp): void
     {
         $t = $this->minn->db->table(self::TABLE);
-        $this->minn->db->execute("UPDATE {$t} SET class_tsid = ?, step = ?, loose = ?, fuel = ?, job = ?, contents = ?, assembler = ?, disassembler = ?, updated_at = ? WHERE id = ?",
+        $this->minn->db->execute("UPDATE {$t} SET class_tsid = ?, step = ?, loose = ?, fuel = ?, job = ?, contents = ?, assembler = ?, disassembler = ?, unbacked = ?, updated_at = ? WHERE id = ?",
             [$next['class'], $next['step'], $next['loose'] ? 1 : 0, $next['fuel'], $next['job'] === null ? null : json_encode($next['job'], JSON_UNESCAPED_SLASHES), self::contentsJson($next['contents']),
-                ($next['assembler'] ?? null) ?: null, ($next['disassembler'] ?? null) ?: null, $stamp, $id]);
+                ($next['assembler'] ?? null) ?: null, ($next['disassembler'] ?? null) ?: null, self::unbackedJson($next['unbacked'] ?? []), $stamp, $id]);
     }
 
     /**
@@ -1227,6 +1248,7 @@ final readonly class HomeMachines
             'loose' => isset($r['loose']) && (int) $r['loose'] === 1,
             'assembler' => isset($r['assembler']) ? (int) $r['assembler'] : null,
             'disassembler' => isset($r['disassembler']) ? (int) $r['disassembler'] : null,
+            'unbacked' => self::unbackedOf($r['unbacked'] ?? null),
         ];
     }
 
@@ -1293,6 +1315,213 @@ final readonly class HomeMachines
     // —— The ledger ——
 
     /** A spend: a settled trade with nobody (LedgerSpend's bookkeeping); the items leave the ledger now. */
+    /**
+     * R70: what an assembled machine set down is made of, recorded once, and the tank it brings. In
+     * order: one this owner picked up whole and has not set down again (its row, with its tank); what
+     * building one in the pack took (the ledger's bank of built things, LedgerMath::built); when the
+     * stored save shows none of the class yet (built since the last write), its parts from the ledger
+     * (a spend, the op its trade id). What none of them covers is set down all the same, as unbacked:
+     * it comes off for nothing (apart). The tank is the recorded one (the row's, else a new machine's
+     * quarter); a fuller tank from the pack is paid from the earning budget, else it stands at that.
+     *
+     * @return array{fuel: int, unbacked: array<string, int>}
+     */
+    private function backing(string $op, int $owner, string $class, mixed $claim, array $rules): array
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $ledger = Ledger::fromSeams($this->minn);
+        $now = time();
+        $state = $ledger->lock($owner, $now);
+        $max = (int) $rules['maxFuel'];
+        $recorded = (int) $rules['fresh'];
+        $claim = is_int($claim) ? max(0, min($max, $claim)) : $recorded;
+        $need = LedgerMath::machineParts($class);
+        $unbacked = [];
+        $taken = $db->row("SELECT id, fuel, unbacked FROM {$t} WHERE taker_id = ? AND status = 'taken' AND class_tsid = ? ORDER BY updated_at, id LIMIT 1 FOR UPDATE", [$owner, $class]);
+        if ($taken !== null) {
+            $db->execute("DELETE FROM {$t} WHERE id = ?", [(string) $taken['id']]);
+            $recorded = max(0, min($max, (int) $taken['fuel']));
+            $unbacked = self::unbackedOf($taken['unbacked'] ?? null);
+        } else {
+            $c = $db->table(Ledger::CREDITED);
+            $left = [];
+            $bank = [];
+            foreach ($need as $part => $n) {
+                $bank[$part] = (int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, LedgerMath::BUILT, 'm:' . $class . '|' . $part]) ?? 0);
+            }
+            $whole = $need !== [] && array_filter($need, static fn (int $n, string $part): bool => $bank[$part] < $n, ARRAY_FILTER_USE_BOTH) === [];
+            $stored = Neighbours::storedState($db, $owner);
+            $inPack = $stored?->inventory?->{$class} ?? 0;
+            if (!$whole && LedgerMath::count($inPack) > 0 && $this->legacyOnce($owner, $class, $now)) {
+                // Picked up before R70 and counted then: set down whole, it comes apart as before, once.
+                $need = [];
+            }
+            foreach ($need as $part => $n) {
+                $ref = 'm:' . $class . '|' . $part;
+                $have = $bank[$part];
+                $use = min($n, $have);
+                if ($use > 0) {
+                    $db->execute("UPDATE {$c} SET n = ?, at = ? WHERE user_id = ? AND kind = ? AND ref = ?", [$have - $use, gmdate('Y-m-d H:i:s', $now), $owner, LedgerMath::BUILT, $ref]);
+                }
+                if ($n > $use) {
+                    $left[$part] = $n - $use;
+                }
+            }
+            $fromLedger = $left !== [] && LedgerMath::count($inPack) === 0;
+            foreach ($left as $part => $n) {
+                if (($state['items'][$part] ?? 0) < $n) {
+                    $fromLedger = false;
+                }
+            }
+            if ($fromLedger) {
+                $this->spend($ledger, $op, $owner, $state, $left, 'home_machine_place');
+            } else {
+                $unbacked = $left;
+            }
+        }
+        $fuel = min($claim, $recorded);
+        if ($claim > $recorded && $ledger->charge($owner, ($claim - $recorded) / max(1, (int) $rules['perCell']) * Economy::shared()->value('fuel_cell'), $now)) {
+            $fuel = $claim;
+        }
+        return ['fuel' => $fuel, 'unbacked' => $unbacked];
+    }
+
+    /** The ledger's credited kind that counts each owner's machines from before R70, by class ("*": counted). */
+    public const LEGACY = 'mlegacy';
+
+    /** Austin 2026-12-07: one of this owner's machines counted from before R70, used up now (true), or none left. */
+    private function legacyOnce(int $owner, string $class, int $now): bool
+    {
+        $db = $this->minn->db;
+        $c = $db->table(Ledger::CREDITED);
+        $n = (int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, self::LEGACY, $class]) ?? 0);
+        if ($n <= 0) {
+            return false;
+        }
+        $db->execute("UPDATE {$c} SET n = ?, at = ? WHERE user_id = ? AND kind = ? AND ref = ?", [$n - 1, gmdate('Y-m-d H:i:s', $now), $owner, self::LEGACY, $class]);
+        return true;
+    }
+
+    /**
+     * Austin 2026-12-07 ("legacy = once"): counts, once per player, the assembled machines their
+     * stored save holds that nothing recorded (picked up before R70, when the record of one was
+     * dropped once the save showed it): the save's count of each class less the ones still recorded
+     * as picked up and the whole sets in the bank of built things. Each counted machine is set down
+     * whole once (legacyOnce). A player already counted is skipped, so running it again adds nothing.
+     *
+     * @return array{players: int, counted: int, machines: int, dryRun: bool}
+     */
+    public static function snapshotLegacy(Db $db, bool $dryRun = false): array
+    {
+        $c = $db->table(Ledger::CREDITED);
+        $t = $db->table(self::TABLE);
+        $classes = array_keys(self::rules()['machines'] ?? []);
+        $out = ['players' => 0, 'counted' => 0, 'machines' => 0, 'dryRun' => $dryRun];
+        $stamp = gmdate('Y-m-d H:i:s');
+        foreach ($db->rows('SELECT user_id FROM ' . $db->table(MultiplayerSave::TABLE) . ' ORDER BY user_id') as $r) {
+            $user = (int) $r['user_id'];
+            $out['players']++;
+            if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*'", [$user, self::LEGACY]) !== null) {
+                continue;
+            }
+            $inv = Neighbours::storedState($db, $user)?->inventory ?? null;
+            $count = [];
+            foreach ($classes as $class) {
+                $held = LedgerMath::count(is_object($inv) ? ($inv->{$class} ?? 0) : 0);
+                if ($held <= 0) {
+                    continue;
+                }
+                $taken = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE taker_id = ? AND status = 'taken' AND class_tsid = ?", [$user, $class]);
+                $sets = PHP_INT_MAX;
+                foreach (LedgerMath::machineParts($class) as $part => $n) {
+                    $sets = min($sets, intdiv((int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ?", [$user, LedgerMath::BUILT, 'm:' . $class . '|' . $part]) ?? 0), max(1, $n)));
+                }
+                $n = max(0, $held - $taken - ($sets === PHP_INT_MAX ? 0 : $sets));
+                if ($n > 0) {
+                    $count[$class] = $n;
+                }
+            }
+            $out['counted']++;
+            $out['machines'] += array_sum($count);
+            if ($dryRun) {
+                continue;
+            }
+            Ledger::atomically($db, static function () use ($db, $c, $user, $count, $stamp): void {
+                if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*' FOR UPDATE", [$user, self::LEGACY]) !== null) {
+                    return;
+                }
+                foreach ($count as $class => $n) {
+                    $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)", [$user, self::LEGACY, $class, $n, $stamp]);
+                }
+                $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, '*', 0, ?)", [$user, self::LEGACY, $stamp]);
+            });
+        }
+        return $out;
+    }
+
+    /** R70: a machine picked up whole and now in the pack: what it was built of joins the bank of built things. */
+    private function keepParts(int $user, array $rows): void
+    {
+        $db = $this->minn->db;
+        $c = $db->table(Ledger::CREDITED);
+        $stamp = gmdate('Y-m-d H:i:s');
+        foreach ($rows as $r) {
+            $class = (string) $r['class_tsid'];
+            $unbacked = self::unbackedOf($r['unbacked'] ?? null);
+            foreach (LedgerMath::machineParts($class) as $part => $n) {
+                $n -= (int) ($unbacked[$part] ?? 0);
+                if ($n > 0) {
+                    $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = n + VALUES(n), at = VALUES(at)", [$user, LedgerMath::BUILT, 'm:' . $class . '|' . $part, $n, $stamp]);
+                }
+            }
+        }
+    }
+
+    /**
+     * R70: of the parts an act takes off, those the machine was set down with (credited) and what stays
+     * unbacked on it.
+     *
+     * @param array<string, int> $items
+     * @param array<string, int> $unbacked
+     * @return array{0: array<string, int>, 1: array<string, int>}
+     */
+    public static function backedPart(array $items, array $unbacked): array
+    {
+        foreach ($items as $c => $n) {
+            $none = min((int) $n, (int) ($unbacked[$c] ?? 0));
+            if ($none > 0) {
+                $unbacked[$c] -= $none;
+                $items[$c] -= $none;
+                if ($unbacked[$c] <= 0) {
+                    unset($unbacked[$c]);
+                }
+                if ($items[$c] <= 0) {
+                    unset($items[$c]);
+                }
+            }
+        }
+        return [$items, $unbacked];
+    }
+
+    /** @return array<string, int> */
+    public static function unbackedOf(mixed $json): array
+    {
+        $v = is_string($json) && $json !== '' ? json_decode($json, true) : null;
+        $out = [];
+        foreach (is_array($v) ? $v : [] as $c => $n) {
+            if (is_string($c) && is_int($n) && $n > 0) {
+                $out[$c] = $n;
+            }
+        }
+        return $out;
+    }
+
+    private static function unbackedJson(array $unbacked): ?string
+    {
+        return $unbacked === [] ? null : (string) json_encode($unbacked, JSON_UNESCAPED_SLASHES);
+    }
+
     private function spend(Ledger $ledger, string $op, int $id, array $state, array $items, string $why): void
     {
         $db = $this->minn->db;

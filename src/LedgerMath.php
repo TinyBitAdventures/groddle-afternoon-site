@@ -559,6 +559,35 @@ final class LedgerMath
     }
 
     /**
+     * R70: a settled give left the ledger once, when it settled. view() adds its goods back while the
+     * save has not listed it as applied (a save written before it applied the give still holds them);
+     * a save that no longer holds them has applied it, so that part is taken out of the view again:
+     * it is no loss of the write's and pays for none of its gains. What the save lacks beyond the
+     * give is a loss as before.
+     */
+    public static function givenOnce(array $view, array $holdings, array $pending): array
+    {
+        $gave = ['items' => [], 'currants' => 0];
+        foreach ($pending as $p) {
+            foreach ($p['gave']['items'] as $c => $n) {
+                $gave['items'][$c] = ($gave['items'][$c] ?? 0) + (int) $n;
+            }
+            $gave['currants'] += (int) $p['gave']['currants'];
+        }
+        foreach ($gave['items'] as $c => $n) {
+            $short = ($view['items'][$c] ?? 0) - ($holdings['items'][$c] ?? 0);
+            if ($short > 0 && $n > 0) {
+                $view['items'][$c] -= min($short, $n);
+            }
+        }
+        $short = $view['currants'] - $holdings['currants'];
+        if ($short > 0 && $gave['currants'] > 0) {
+            $view['currants'] -= min($short, $gave['currants']);
+        }
+        return $view;
+    }
+
+    /**
      * Compares a save's holdings with the expected view and decides what the
      * write keeps. Losses always stand. Gains a transform explains from the
      * write's own losses stand outside the budget (explain), and the losses
@@ -890,8 +919,8 @@ final class LedgerMath
         $now = $now > 0 ? $now : time();
         $credits = self::credits($entries, $credited, $economy);
         $owed = self::add($ledger, $credits['goods']);
-        $view = self::view($owed, $pending);
         $holdings = self::holdings($entries, $economy);
+        $view = self::givenOnce(self::view($owed, $pending), $holdings, $pending);
         $allowed = self::covered($view, $holdings, $receipts ?? ['items' => [], 'currants' => 0]);
         $owed = self::add($owed, $allowed);
         foreach ($allowed['items'] as $c => $n) {
