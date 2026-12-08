@@ -782,7 +782,7 @@ final readonly class HallSocial
                 [bin2hex(random_bytes(8)), $user, $user, LedgerMail::HALL_LEFT_TEXT, $currants, $stamp, $stamp]);
             $letters++;
         }
-        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
+        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
         $op = 'hbl-' . bin2hex(random_bytes(8));
         $out = ['op' => $op, 'items' => $back, 'currants' => $currants, 'boxes' => $uids, 'letters' => $letters, 'job' => $hall['job']];
         self::record($db, $op, $gid, $user, 'left', '', array_sum($back), $currants, $out, $now);
@@ -824,7 +824,7 @@ final readonly class HallSocial
     /** A box with neither stock nor takings left is free again: no stocker, no price. */
     private static function freeIfDone(Db $db, int $gid, int $uid, string $stamp): void
     {
-        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, class_tsid = '', updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, class_tsid = '', pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
     }
 
     /**
@@ -996,7 +996,7 @@ final readonly class HallSocial
         if ($count <= 0) {
             return $refuse('zero', LedgerBoxes::TEXT_ZERO);
         }
-        $box = $db->row("SELECT class_tsid, stock, price FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $box = $db->row("SELECT class_tsid, stock, price, stocked_by, pays_to FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
         $stock = (int) ($box['stock'] ?? 0);
         $class = (string) ($box['class_tsid'] ?? '');
         if ($box === null || $stock <= 0 || $class === '' || (int) $box['price'] <= 0 || !$economy->tradeable($class)) {
@@ -1017,11 +1017,16 @@ final readonly class HallSocial
         LedgerBoxes::move($db, $buyer, $state['currants'] - $total, $items, $state['items'], $now);
         LedgerBoxes::trade($db, $op, $buyer, LedgerBoxes::goods([], $total), LedgerBoxes::goods([$class => $n], 0), $stamp);
         $left = $stock - $n;
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $total, $stamp, $gid, $uid]);
+        // Stage 3 (HallExtras): a box its stocker set to pay the group's bank puts the takings there.
+        $banked = HallExtras::shopTakings($db, $gid, (int) $box['stocked_by'], (string) ($box['pays_to'] ?? 'stocker'), $total, $economy->label($class, $n), $now);
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $banked === null ? $total : 0, $stamp, $gid, $uid]);
+        if ($banked !== null) {
+            self::freeIfDone($db, $gid, $uid, $stamp);
+        }
         $ledger->log($buyer, 'hall', ['hall_sdb' => $op, 'group' => $gid, 'gave' => ['currants' => $total], 'got' => [$class => $n]], $now);
         $who = (new Characters($db))->namesOf([$buyer])[$buyer] ?? Groups::UNNAMED_PLAYER;
         $out = ['status' => 'settled', 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => $price, 'total' => $total,
-            'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants.'];
+            'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants' . ($banked === null ? '.' : ", into the group's bank.")];
         self::record($db, $op, $gid, $buyer, 'buy', $class, $n, $total, $out, $now);
         return $out + ['stock' => $left];
     }
@@ -1096,7 +1101,7 @@ final readonly class HallSocial
      */
     public static function boxes(Db $db, int $gid, int $me): array
     {
-        $rows = $db->rows('SELECT uid, class_tsid, stock, price, income, stocked_by FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
+        $rows = $db->rows('SELECT uid, class_tsid, stock, price, income, stocked_by, pays_to FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
         $by = [];
         $ids = [];
         foreach ($rows as $r) {
@@ -1114,6 +1119,10 @@ final readonly class HallSocial
                 'stocker' => $owner > 0 ? ['id' => $owner, 'name' => $names[$owner] ?? Groups::UNNAMED_PLAYER] : null, 'mine' => $owner > 0 && $owner === $me];
             if ($box['mine']) {
                 $box['income'] = (int) $r['income'];
+            }
+            // Stage 3 (HallExtras): where the box's takings go, stocker (stage 1's rule) or the group's bank.
+            if (HallExtras::on()) {
+                $box['pays'] = ($r['pays_to'] ?? 'stocker') === 'bank' ? 'bank' : 'stocker';
             }
             $out[] = $box;
         }
