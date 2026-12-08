@@ -218,6 +218,12 @@ final readonly class LedgerHall
         }
         $to = (int) $row['last_member'];
         $sent = HallSocial::release($db, (int) $row['group_id'], (string) $row['job_id'], $to, $now);
+        // The hall's books: one letter each, with their words (HallLibrary::release).
+        $books = HallLibrary::release($db, (int) $row['group_id'], (string) $row['job_id'], $to, self::RELEASED_TEXT, gmdate('Y-m-d H:i:s', $now));
+        if ($books > 0) {
+            $sent['items']['book'] = $books;
+            $sent['letters'] += $books;
+        }
         $db->execute("UPDATE {$halls} SET status = 'released' WHERE claim_id = ?", [$id]);
         $db->execute('INSERT IGNORE INTO ' . $db->table(self::REFUNDS) . ' (refund_id, op, job_id, back, letters, created_at) VALUES (?, ?, ?, ?, ?, ?)',
             [$id, 'release', (string) $row['job_id'], (string) json_encode([['user' => $to, 'items' => (object) $sent['items'], 'currants' => $sent['currants']]], JSON_UNESCAPED_SLASHES), $sent['letters'], gmdate('Y-m-d H:i:s', $now)]);

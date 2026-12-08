@@ -556,6 +556,52 @@ final readonly class HallLibrary
         return $out;
     }
 
+    /**
+     * A hall with no members, released (lane hallrules, Austin 2026-12-08): every book on its bookcase goes
+     * to its last member by mail, one letter a book carrying its words as a Book copy keeps them (the
+     * game's js/books.js bookFromSite; a letter's "t", which the game's mail collect gives the copy), and is
+     * marked taken out by them, so it keeps its key and may go back on a bookcase as any book taken out.
+     * Runs inside Ledger::atomically, under LedgerHall's row lock. Returns how many books went.
+     */
+    public static function release(Db $db, int $gid, string $job, int $to, string $text, string $stamp): int
+    {
+        if ($to <= 0) {
+            return 0;
+        }
+        $books = $db->table(self::BOOKS);
+        $rows = $db->rows("SELECT * FROM {$books} WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at ASC, book_key ASC FOR UPDATE", [$gid, $job]);
+        if ($rows === []) {
+            return 0;
+        }
+        $ids = [];
+        foreach ($rows as $r) {
+            foreach (self::rowIds($r) as $id) {
+                $ids[] = $id;
+            }
+        }
+        $ids = array_values(array_unique(array_filter($ids, static fn (int $i): bool => $i > 0)));
+        $names = $ids === [] ? [] : (new Characters($db))->namesOf($ids);
+        $mail = $db->table(LedgerMail::TABLE);
+        $log = $db->table(self::LOG);
+        foreach ($rows as $r) {
+            $site = self::full($r, $names);
+            $pages = array_map(static function (array $p) use ($to): array {
+                $id = (int) ($p['author']['id'] ?? 0);
+                $page = ['title' => $p['title'], 'body' => $p['body'], 'by' => $id > 0 ? ($id === $to ? 'player' : "player:{$id}") : ''];
+                if ($id > 0 && $id !== $to) {
+                    $page['name'] = (string) ($p['author']['name'] ?? 'Someone');
+                }
+                return $page;
+            }, $site['pages']);
+            $tag = json_encode(['title' => $site['title'], 'pages' => $pages, 'key' => $site['key']], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $db->execute("INSERT INTO {$mail} (id, from_id, to_id, deliver_to, text, class_tsid, count, tag, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, ?, 1, ?, 0, 0, 'sent', ?, ?)",
+                [bin2hex(random_bytes(8)), $to, $to, $text, 'book', $tag, $stamp, $stamp]);
+            $db->execute("UPDATE {$books} SET status = 'taken', taker_id = ?, taken_at = ? WHERE book_key = ?", [$to, $stamp, (string) $r['book_key']]);
+            $db->execute("INSERT INTO {$log} (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (NULL, ?, ?, ?, ?, ?, 'took', ?)", [$gid, $job, (string) $r['book_key'], (string) $r['title'], $to, $stamp]);
+        }
+        return count($rows);
+    }
+
     private static function refused(string $why, string $text): array
     {
         return ['status' => 'refused', 'why' => $why, 'text' => $text];

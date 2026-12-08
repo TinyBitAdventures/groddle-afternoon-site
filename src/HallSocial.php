@@ -819,7 +819,8 @@ final readonly class HallSocial
      * mailed to the last member"): everything in it goes to $to by mail, letters from nobody delivered at
      * once (LedgerHall::mail): the room's placed furniture and what it holds and the hall's storage
      * (holdings()), less the hall's own starter pieces (HALL_KIT, never anyone's), the group cabinet, the
-     * shop boxes' stock and takings, the hopper (its fuel as whole Fuel Cells) and the group bank. The
+     * shop boxes' stock and takings, the hopper (its fuel as Fuel Cells, a part cell rounded up) and the
+     * group bank (the bookcase's books are HallLibrary::release's). The
      * rows are emptied. Returns {items, currants, letters}. Runs inside Ledger::atomically, under
      * LedgerHall's row lock (LedgerHall::release, once per claim).
      *
@@ -862,7 +863,9 @@ final readonly class HallSocial
                 $add((string) $p['class_tsid'], (int) $p['n']);
             }
         }
-        $add(HallExtras::FUEL_CELL, intdiv($fuel, max(1, (int) HomeMachines::rules()['perCell'])));
+        // Whole Fuel Cells, a part cell rounded up so no fuel is lost.
+        $per = max(1, (int) HomeMachines::rules()['perCell']);
+        $add(HallExtras::FUEL_CELL, intdiv($fuel + $per - 1, $per));
         $extras = $db->table(HallExtras::TABLE);
         $bank = (int) ($db->value("SELECT balance FROM {$extras} WHERE group_id = ? FOR UPDATE", [$gid]) ?? 0);
         $currants += $bank;
