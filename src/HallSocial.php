@@ -116,6 +116,7 @@ final readonly class HallSocial
     public const TEXT_NO_BOX = 'There is no such box.';
     public const TEXT_OTHER = 'That box holds something else.';
     public const TEXT_BOX_TOOL = "Tools can't go in the hall's boxes.";
+    public const TEXT_BOX_NO_SALE = "That can't be sold, so it stays out of the shop.";
     public const TEXT_BOX_EMPTY = 'That box is empty.';
     public const TEXT_BOX_FULL = 'That box is full.';
     public const TEXT_MEMBER = "Only the group's members can use its cabinet.";
@@ -125,6 +126,7 @@ final readonly class HallSocial
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
     public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden or mining.';
+    public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
     public const TEXT_UPGRADE_OFFLINE = "The hall can't be reached right now. Try again in a moment.";
 
     /** The hall's upgrades, in the order they are built (the game's js/group-hall-upgrades.js HALL_UPGRADES). */
@@ -500,7 +502,11 @@ final readonly class HallSocial
         }
         // "already": an officer or the founder started it first (the realtime server's hall_up_start).
         if ((int) ($answer['http'] ?? 200) >= 400 || !in_array($answer['status'] ?? '', ['started', 'already'], true)) {
-            $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : self::TEXT_WRONG;
+            // hallux: a refusal without words says what it means: the realtime server's 400 is an upgrade this
+            // hall's board does not offer, its 503 that it is starting up (group_hall_upgrades.go).
+            $http = (int) ($answer['http'] ?? 200);
+            $fallback = $http === 400 ? self::TEXT_UPGRADE_UNKNOWN : ($http >= 500 ? self::TEXT_UPGRADE_OFFLINE : self::TEXT_WRONG);
+            $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : $fallback;
             return Response::json(['status' => 'refused', 'why' => is_string($answer['why'] ?? null) ? $answer['why'] : 'server', 'text' => $text], 409);
         }
         return Response::json(['status' => 'started', 'key' => $key]);
@@ -632,6 +638,11 @@ final readonly class HallSocial
         }
         if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false) {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
+        }
+        // hallux: a shop box sells, and GSJS sells no no_vendor class (inc_stores.js:497: the Giants'
+        // emblems and icons, the Million Currant Trophy, ...; flag v in data/pack-slots.json).
+        if (str_contains($flags, 'v')) {
+            return $refuse('no_sale', self::TEXT_BOX_NO_SALE);
         }
         $t = $db->table(self::BOXES_TABLE);
         $box = self::boxRow($db, $gid, $uid);
@@ -1143,11 +1154,14 @@ final readonly class HallSocial
         return $out;
     }
 
-    /** The decor stored, or a room nobody has decorated yet ({placed: []}). */
+    /**
+     * The decor stored, or a room nobody has decorated yet ({placed: [], fresh: true}: hallux, the game
+     * stands the kit out on its floor for a fresh room, js/group-hall-social.js hallRoomDecor).
+     */
     private static function decorOf(?array $row): array
     {
         $d = self::json($row['decor'] ?? null);
-        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT];
+        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT, 'fresh' => true];
     }
 
     /** Unix seconds the hall is open until, or null when it is shut. */

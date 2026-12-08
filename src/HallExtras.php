@@ -45,7 +45,7 @@ use Minn\RestError;
  * - The rule, said in the game: "What the hopper makes is shared by what went into it: each member's
  *   share is the currant value of their things the batch used." The output is split by largest
  *   remainder (whole items; a tie goes to who put in first), and each share arrives by mail from the
- *   Post. The founder or an officer may set the hopper to put batches in the group cabinet instead.
+ *   Post. The administrator or an officer may set the hopper to put batches in the group cabinet instead.
  *
  * The crest (flask: "group ID cards, crests"): a shield shape, a symbol and two colours from one
  * palette (the shield's face and its rim), set by the founder or an officer, read by anyone (it is on
@@ -97,9 +97,9 @@ final readonly class HallExtras
     public const TEXT_OFF = 'No route was found matching the URL and request method.';
     public const TEXT_MEMBER = "Only the group's members can use its bank.";
     public const TEXT_MEMBER_POOL = "Only the group's members can use its hopper.";
-    public const TEXT_LEAD = "Only the group's founder and officers can take currants out of the bank.";
-    public const TEXT_LEAD_CREST = "Only the group's founder and officers can change the crest.";
-    public const TEXT_LEAD_POOL = "Only the group's founder and officers can choose where the hopper's batches go.";
+    public const TEXT_LEAD = "Only the group's administrator and officers can take currants out of the bank.";
+    public const TEXT_LEAD_CREST = "Only the group's administrator and officers can change the crest.";
+    public const TEXT_LEAD_POOL = "Only the group's administrator and officers can choose where the hopper's batches go.";
     public const TEXT_AFFORD = "You don't have that many currants.";
     public const TEXT_BALANCE = "The bank doesn't have that many currants.";
     public const TEXT_FULL = 'The bank is full.';
@@ -206,7 +206,7 @@ final readonly class HallExtras
         return [
             'id' => $me,
             'name' => $name,
-            'title' => is_string($title) && $title !== '' ? $title : ['admin' => 'Founder', 'officer' => 'Officer'][$role] ?? 'Member',
+            'title' => is_string($title) && $title !== '' ? $title : ['admin' => 'Administrator', 'officer' => 'Officer'][$role] ?? 'Member',
             'role' => $role,
             'since' => SaveShape::time(is_string($joined) ? $joined : null),
         ];
@@ -341,7 +341,7 @@ final readonly class HallExtras
         return $out + ['note' => self::name($db, $me) . ' put ' . number_format($n) . " currants in the group's bank."];
     }
 
-    /** The founder or an officer takes currants out, saying why, once per op; never more than the balance. */
+    /** The administrator or an officer takes currants out, saying why, once per op; never more than the balance. */
     public static function withdraw(Db $db, Ledger $ledger, string $op, int $gid, int $me, mixed $n, string $why, int $now): array
     {
         $again = self::again($db, $op, $me, 'bank_out');
