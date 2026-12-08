@@ -31,6 +31,7 @@ use Minn\RestError;
  *   POST groddle/v1/ledger/spend       {"op":"party-<16 hex>","id":7,"gave":Goods,"why":"party_pack"|"party_atm"}
  *                                      {"op":"gtele-<16 hex>","id":7,"gave":{"items":[],"currants":50},"why":"game_teleporter"}
  *                                      {"op":"fdon-<16 hex>","id":7,"gave":{"items":[{"c":"sparkly","n":189}],"currants":0},"why":"feat_donation"}
+ *                                      {"op":"hreq-<16 hex>","id":7,"gave":{"items":[{"c":"plank","n":10}],"currants":0},"why":"hall_request"}   a group hall's Giant's Request (lane hallgoals)
  *        200 {"status":"settled"} | 409 {"status":"refused","short":{"id":7,"c":"party_pack_toxic_moon"}|{"id":7,"currants":true}}
  *        | 200 {"status":"void"} (given back, or voided before it came)
  *   POST groddle/v1/ledger/spend/void  {"op":"party-…","id":7}
@@ -66,7 +67,13 @@ final readonly class LedgerSpend
     public const REFUND = '/groddle/v1/ledger/spend/refund';
 
     /** What the realtime server may spend on, and what each takes. */
-    private const WHY = ['party_pack', 'party_atm', 'game_teleporter', 'feat_donation'];
+    private const WHY = ['party_pack', 'party_atm', 'game_teleporter', 'feat_donation', 'hall_request'];
+
+    /**
+     * Lane hallgoals: a group hall's Giant's Request takes what a member brings (the realtime server's
+     * hall_goals.go checks it is the week's class); one class, at most this many, a class the ledger trades.
+     */
+    public const HALL_REQUEST_MAX = 500;
 
     /** G786: the classes a donation Feat counts (the game's feats-mp.js MP_DONATIONS; inc_data_feats_prod.js donate_sparkly). */
     public const DONATIONS = ['sparkly'];
@@ -136,6 +143,14 @@ final readonly class LedgerSpend
         }
         if ($why === 'game_teleporter') {
             return $gave['items'] === [] && $gave['currants'] === self::TELEPORTER_PRICE;
+        }
+        if ($why === 'hall_request') {
+            if ($gave['currants'] !== 0 || count($gave['items']) !== 1) {
+                return false;
+            }
+            $class = (string) array_key_first($gave['items']);
+            $n = $gave['items'][$class];
+            return $n >= 1 && $n <= self::HALL_REQUEST_MAX && preg_match('/^[a-z0-9_]{1,64}$/', $class) === 1 && Economy::shared()->tradeable($class);
         }
         if ($why === 'party_atm') {
             return $gave['items'] === [] && $gave['currants'] > 0;
@@ -279,16 +294,16 @@ final readonly class LedgerSpend
         }
     }
 
-    /** party_spaces.go newSpend: party- and 16 hex; crowns_teleporter.go: gtele- and 16 hex. */
+    /** party_spaces.go newSpend: party- and 16 hex; crowns_teleporter.go: gtele- and 16 hex; hall_goals.go: hreq- and 16 hex. */
     private static function opId(mixed $op): bool
     {
-        return is_string($op) && preg_match('/^(party|gtele|fdon)-[0-9a-f]{16}$/', $op) === 1;
+        return is_string($op) && preg_match('/^(party|gtele|fdon|hreq)-[0-9a-f]{16}$/', $op) === 1;
     }
 
     /** A teleporter spend carries its own prefix, a donation its own, a party's its own. */
     private static function opFor(string $op, string $why): bool
     {
-        return str_starts_with($op, match ($why) { 'game_teleporter' => 'gtele-', 'feat_donation' => 'fdon-', default => 'party-' });
+        return str_starts_with($op, match ($why) { 'game_teleporter' => 'gtele-', 'feat_donation' => 'fdon-', 'hall_request' => 'hreq-', default => 'party-' });
     }
 
     /** Whether a spend would be taken: its why and goods (for tests). */
