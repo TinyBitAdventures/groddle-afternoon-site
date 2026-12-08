@@ -316,6 +316,7 @@ final class LedgerMath
         };
         $state = self::decode($entries['playerState'] ?? null);
         $currants = 0;
+        $kept = [];
         if (is_array($state)) {
             foreach ((array) ($state['inventory'] ?? []) as $class => $n) {
                 $add($class, $n);
@@ -333,6 +334,9 @@ final class LedgerMath
             foreach (is_array($boxes) ? $boxes : [] as $box) {
                 if (!is_array($box)) {
                     continue;
+                }
+                if (is_string($box['id'] ?? null) && $box['id'] !== '') {
+                    $kept[$box['id']] = true;
                 }
                 $add('bag_gift_box', 1);
                 foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
@@ -389,7 +393,7 @@ final class LedgerMath
                 foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
                     if (is_array($it)) {
                         $add($it['classTsid'] ?? null, $it['count'] ?? 0);
-                        $add(self::wrappedBox($it), 1);
+                        $add(self::wrappedBox($it, $kept), 1);
                         foreach (is_array($it['contents'] ?? null) ? $it['contents'] : [] as $held) {
                             if (is_array($held)) {
                                 $add($held['classTsid'] ?? null, $held['count'] ?? 0);
@@ -472,7 +476,7 @@ final class LedgerMath
                 foreach ((array) $rows as $row) {
                     if (is_array($row)) {
                         $add($row['classTsid'] ?? null, $row['count'] ?? 0);
-                        $add(self::wrappedBox($row), 1);
+                        $add(self::wrappedBox($row, $kept), 1);
                         // A dropped bag is the bag and what it holds (js/world-items.js contents;
                         // items/include/takeable.js takeable_drop moves a bag with its contents).
                         foreach (is_array($row['contents'] ?? null) ? $row['contents'] : [] as $it) {
@@ -494,9 +498,20 @@ final class LedgerMath
      * 'bag_gift_box' for such a stack (the contents count as any dropped bag's), else null. So its drop,
      * its pick up and a Moving Box's packing are moves.
      */
-    public static function wrappedBox(array $row): ?string
+    public static function wrappedBox(array $row, array $kept = []): ?string
     {
-        return ($row['classTsid'] ?? null) === 'bag_gift_box_wrapped' && self::count($row['count'] ?? 0) === 1 ? 'bag_gift_box' : null;
+        if (($row['classTsid'] ?? null) !== 'bag_gift_box_wrapped' || self::count($row['count'] ?? 0) !== 1) {
+            return null;
+        }
+        // #1094: a box set down or packed by its id only (from a cabinet, say) stays in the gifts slice,
+        // which counts it already.
+        foreach (is_array($row['tags'] ?? null) ? $row['tags'] : [] as $tag) {
+            $id = is_array($tag) ? ($tag['gift']['id'] ?? null) : null;
+            if (is_string($id) && isset($kept[$id])) {
+                return null;
+            }
+        }
+        return 'bag_gift_box';
     }
 
     /**

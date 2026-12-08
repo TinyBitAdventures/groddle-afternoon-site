@@ -75,8 +75,8 @@ final readonly class LedgerGift
     public const NOTE_TITLE = 150;
     public const NOTE_BODY = 1000;
 
-    /** A wrapped box the gifts slice keeps (js/gifts.js BOX_KEEP). */
-    public const BOX_KEEP = 40;
+    /** Wrapped boxes the gifts slice keeps (js/gifts.js BOX_KEEP, where a wrap past it is refused). */
+    public const BOX_KEEP = 400;
 
     public const TEXT_BLOCKED_BY = 'You are blocked by that player and cannot give them anything.';
     public const TEXT_BLOCKING = 'You are blocking that player and cannot give them anything.';
