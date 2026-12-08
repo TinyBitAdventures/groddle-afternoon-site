@@ -691,7 +691,7 @@
 "spriggase":{"cat":"Alchemy","src":["made"],"ok":1,"price":9.2},
 "still":{"cat":"Tools","src":["sold"],"ok":1,"price":2000},
 "stock_sauce":{"cat":"Food","src":["made"],"ok":1,"price":34},
-"stoot_barfield_pullstring_doll":{"cat":"Toys and games","src":["other"],"ok":1,"price":1333100,"rare":1},
+"stoot_barfield_pullstring_doll":{"cat":"Toys and games","src":["sold"],"ok":1,"price":1333100,"rare":1},
 "strawberry":{"cat":"Food","src":["made"],"ok":1,"price":4},
 "string":{"cat":"Resources","src":["made"],"ok":1,"price":53},
 "super_scraper":{"cat":"Tools","src":["made"],"ok":1,"price":2000},
