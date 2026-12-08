@@ -333,15 +333,26 @@ final readonly class Groups
         $gid = (int) $id;
         $db = $this->minn->db;
         $members = $db->table(self::MEMBERS);
-        if ($db->execute("DELETE FROM {$members} WHERE group_id = ? AND user_id = ?", [$gid, $this->me()]) === 0) {
+        $me = $this->me();
+        if ($db->execute("DELETE FROM {$members} WHERE group_id = ? AND user_id = ?", [$gid, $me]) === 0) {
             throw new RestError('groddle_group_not_member', 'You are not in that group.', 404);
+        }
+        // Their boxes in the hall's shop are not left locked to someone outside the group: what is
+        // unsold and their takings come back to them by mail, the boxes free (HallSocial::memberLeft).
+        $back = Ledger::atomically($db, fn () => HallSocial::memberLeft($db, $gid, $me, time()));
+        if ($back !== null) {
+            $name = (new Characters($db))->namesOf([$me])[$me] ?? self::UNNAMED_PLAYER;
+            try {
+                (new RealtimeCall($this->minn))->post('hall_note', ['group' => $gid, 'job' => $back['job'], 'kind' => 'shop', 'uid' => $back['boxes'][0], 'text' => HallSocial::leftText($name)]);
+            } catch (\Throwable) {
+            }
         }
         // group.js:931-936: the last member leaving ends the group.
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
         }
-        return Response::json($this->answer() + ['left' => $gid]);
+        return Response::json($this->answer() + ['left' => $gid] + ($back !== null ? ['shop' => ['items' => $back['items'], 'currants' => $back['currants']]] : []));
     }
 
     /** A member invites another player (group.js:1180-1235 admin_invite, invite). */

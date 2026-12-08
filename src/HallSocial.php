@@ -24,21 +24,30 @@ use Minn\RestError;
  *
  * - The room's decor: the same state as a house room (the game's
  *   js/home-decor.js: placed pieces, swatches), changed by a member who may
- *   decorate. What the pieces hold leaves the decorator's ledger when they
- *   put it in the hall and comes back to whoever takes it out: each change is
- *   the difference between the old and new layout's holdings (holdings()),
- *   one settled trade the decorator's save applies once (classes the ledger does not
- *   carry, such as much furniture and the trophies, in the trade row only).
+ *   decorate. What is placed in the hall belongs to the hall (Austin
+ *   2026-12-07: "This stays in the hall"): a piece picked up goes to the
+ *   hall's own storage (the house decor's `storage` {class: n}, with its
+ *   `styles`), never back to a pack, and is placed again from there. So a
+ *   change may keep or raise the hall's holdings (holdings(): placed pieces,
+ *   what they hold, and storage) but never lower
+ *   them; what it raises leaves the decorator's ledger, one settled trade the
+ *   decorator's save applies once (classes the ledger does not carry, such as
+ *   much furniture and the trophies, in the trade row only).
  * - The group cabinet (bag_furniture_cabinet's 4 x 8 slots, LedgerBoxes'
  *   slot rules): any member puts in or takes out, through the realtime
  *   server, which checks they stand in the hall's room.
  * - The members' shop: BOXES Storage Display Boxes at the hall's front,
- *   stocked, priced and emptied by the decorators, bought from by anyone at
- *   the hall's front (through the realtime server), with bag_furniture_sdb.js
- *   sellItem's rules and words; the takings wait on the box until a decorator
- *   collects them.
+ *   bought from by anyone at the hall's front (through the realtime server),
+ *   with bag_furniture_sdb.js sellItem's rules and words. A free box is
+ *   stocked by a member who may decorate, and from then it is that member's
+ *   (stocked_by; Austin 2026-12-07: a box's currants go to the member who
+ *   stocked it): only they add more, reprice, take out and collect its
+ *   takings, which wait on the box for them. It is free again once its stock
+ *   and takings are both gone.
  * - Open house: the administrator or an officer opens the hall to everyone
  *   for OPEN_SECONDS; Global hears it at most once in ANNOUNCE_EVERY.
+ * - Upgrades: the administrator or an officer starts the hall's next upgrade
+ *   (the realtime server's hall_up_start; the members then build it).
  *
  * Every move settles once per op id (groddle_hall_ops) under the group's
  * hall row lock, the ledger rows moved as LedgerBoxes::move does, and a
@@ -50,6 +59,7 @@ use Minn\RestError;
  *   GET    groddle/v1/halls/{gid}
  *   PUT    groddle/v1/halls/{gid}/decor             {op:"hd-<16 hex>", rev, decor}
  *   POST   groddle/v1/halls/{gid}/open              DELETE the same: close
+ *   POST   groddle/v1/halls/{gid}/upgrade           {key:"garden"|"mining"} (administrator, officers)
  *   PUT    groddle/v1/halls/{gid}/boxes/{uid}       {price}
  *   POST   groddle/v1/halls/{gid}/boxes/{uid}/stock {op:"hb-<16 hex>", class, n}
  *   POST   groddle/v1/halls/{gid}/boxes/{uid}/take  {op:"hb-<16 hex>", n}
@@ -69,7 +79,7 @@ final readonly class HallSocial
     public const ROUTE_SDB = '/groddle/v1/ledger/hall-sdb';
 
     /** The halls with a street (the game's OPEN_HALL_STREETS; tests compare them). */
-    public const STREETS = ['692', '697'];
+    public const STREETS = ['689', '690', '691', '692', '693', '694', '695', '696', '697', '698'];
 
     /** The shop's boxes, uids 1..BOXES. */
     public const BOXES = 4;
@@ -111,6 +121,31 @@ final readonly class HallSocial
     public const TEXT_MEMBER = "Only the group's members can use its cabinet.";
     public const TEXT_CAB_TOOL = 'Tools stay out of the group cabinet.';
     public const TEXT_WRONG = 'That did not work. Try again in a moment.';
+    public const TEXT_THEIRS = "That box is another member's.";
+    public const TEXT_HALLS_OWN = 'That belongs to the hall.';
+    public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
+    public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden or mining.';
+    public const TEXT_UPGRADE_OFFLINE = "The hall can't be reached right now. Try again in a moment.";
+
+    /** The hall's upgrades, in the order they are built (the game's js/group-hall-upgrades.js HALL_UPGRADES). */
+    public const UPGRADES = ['garden', 'mining'];
+
+    /**
+     * What a new hall's room keeps in its own storage before anyone decorates it: one of each of the
+     * hall's own pieces of furniture (ours; the game's js/group-hall-furniture.js HALL_FURNITURE_KIT,
+     * as a house's starter kit). They are the hall's, so they cost nothing and never leave it.
+     */
+    public const HALL_KIT = [
+        'hall_furniture_banner' => 1,
+        'hall_furniture_bench' => 1,
+        'hall_furniture_coat_stand' => 1,
+        'hall_furniture_lectern' => 1,
+        'hall_furniture_plinth' => 1,
+        'hall_furniture_table' => 1,
+    ];
+
+    /** The most of one class the hall keeps in its storage (ours). */
+    public const STORED_MAX = 999;
 
     public function __construct(private Seams $minn)
     {
@@ -149,12 +184,13 @@ final readonly class HallSocial
             'member' => $member,
             'role' => $place['role'] ?? null,
             'decorate' => $decorate,
+            'lead' => $member && $place['role'] !== 'member',
             'open' => $open !== null ? ['until' => $open * 1000] : null,
             'nextAnnounce' => $member ? self::nextAnnounce($row, $now) : null,
             'decor' => $member || $open !== null ? self::decorOf($row) : null,
             'rev' => (int) ($row['rev'] ?? 0),
             'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
-            'boxes' => self::boxes($db, $gid, $decorate),
+            'boxes' => self::boxes($db, $gid, $me),
         ];
         return $out;
     }
@@ -187,8 +223,8 @@ final readonly class HallSocial
 
     /**
      * A decor change in the caller's transaction: the group's hall row locked, the op settled once,
-     * the rev the caller saw still the hall's, then the holdings' difference moved between the
-     * caller's ledger and the hall.
+     * the rev the caller saw still the hall's, the hall's holdings not lowered (what is in the hall
+     * is the hall's), then what the change adds moved from the caller's ledger into the hall.
      */
     public static function decorate(Db $db, Ledger $ledger, Economy $economy, string $op, int $gid, int $me, int $rev, array $decor, int $now): array
     {
@@ -220,6 +256,10 @@ final readonly class HallSocial
             } elseif ($d < 0) {
                 $got[$c] = -$d;
             }
+        }
+        if ($got !== []) {
+            $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'halls'], $now);
+            return ['status' => 'refused', 'why' => 'halls', 'text' => self::TEXT_HALLS_OWN, 'job' => $hall['job']];
         }
         foreach ($gave as $c => $n) {
             if ($c === 'contraband') {
@@ -264,7 +304,8 @@ final readonly class HallSocial
      * Everything a layout holds, by class (the game's js/home-decor.js rows, as LedgerMath::holdings
      * counts a house's): each placed piece (1), a display box's display ({classTsid, count}), a
      * cabinet's slots ({classTsid, count}, and a bag stored whole: its own contents), and a trophy
-     * case's trophies (class names, 1 each; js/old-house-storage.js normalizeCaseTrophies).
+     * case's trophies (class names, 1 each; js/old-house-storage.js normalizeCaseTrophies), and the
+     * hall's own storage ({class: n}: its pieces picked up, not standing in the room).
      *
      * @return array<string, int>
      */
@@ -299,18 +340,58 @@ final readonly class HallSocial
                 $add($t, 1);
             }
         }
+        foreach (is_array($decor['storage'] ?? null) ? $decor['storage'] : [] as $c => $n) {
+            $add($c, $n);
+        }
         ksort($out);
         return $out;
     }
 
-    /** A layout as sent: an object with a list of at most DECOR_MAX_PIECES pieces; its furniture storage left out. */
+    /**
+     * A layout as sent: an object with a list of at most DECOR_MAX_PIECES pieces, and the hall's
+     * own storage as a house room keeps it (storage {class: n}, each 0 to STORED_MAX, at most
+     * DECOR_MAX_PIECES classes; styles {class: style}, the same classes' upgraded styles).
+     */
     public static function cleanDecor(mixed $raw): array
     {
         if (!is_array($raw) || array_is_list($raw) && $raw !== []) {
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
         }
-        // The hall keeps no furniture bag of its own: what is not placed stays with the decorator.
-        unset($raw['storage']);
+        // The hall's own pieces not standing in the room (picked up): a house room's storage.
+        $storage = $raw['storage'] ?? [];
+        if ($storage === [] || $storage === null) {
+            $storage = [];
+        } elseif (!is_array($storage) || array_is_list($storage) || count($storage) > self::DECOR_MAX_PIECES) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
+        $kept = [];
+        foreach ($storage as $c => $n) {
+            if (!is_string($c) || preg_match('/^[a-z0-9_]{1,64}$/', $c) !== 1 || !is_int($n) || $n < 0) {
+                throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+            }
+            if ($n > 0) {
+                $kept[$c] = min(self::STORED_MAX, $n);
+            }
+        }
+        ksort($kept);
+        $styles = $raw['styles'] ?? [];
+        if ($styles === [] || $styles === null) {
+            $styles = [];
+        } elseif (!is_array($styles) || array_is_list($styles) || count($styles) > self::DECOR_MAX_PIECES) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
+        foreach ($styles as $c => $v) {
+            if (!is_string($c) || preg_match('/^[a-z0-9_]{1,64}$/', $c) !== 1 || !(is_string($v) || is_array($v))) {
+                throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+            }
+        }
+        unset($raw['storage'], $raw['styles'], $raw['stored']);
+        if ($kept !== []) {
+            $raw['storage'] = $kept;
+        }
+        if ($styles !== []) {
+            $raw['styles'] = $styles;
+        }
         $placed = $raw['placed'] ?? [];
         if (!is_array($placed) || !array_is_list($placed)) {
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
@@ -386,6 +467,59 @@ final readonly class HallSocial
         return ['job' => $hall['job'], 'name' => $hall['name']];
     }
 
+    // —— Upgrades ——
+
+    /**
+     * The administrator or an officer starts the hall's next upgrade (Austin 2026-12-07: the founder
+     * and officers decide). The realtime server keeps the hall's projects, so it decides whether this
+     * one may start now (the hall owned, the one before it finished); the members then build it.
+     * The service call is hall_up_start {job, key, group, by} (RealtimeCall names are at most 16
+     * characters); the server answers {status: "started" | "already"} or {status: "refused", why, text}.
+     * {status: "started", key} or {status: "refused", why, text} (409; 503 when it does not answer).
+     */
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/upgrade', policy: new Policy(Access::SignedIn))]
+    public function upgradeRoute(Request $request, string $id): Response
+    {
+        HallFeatures::guard();
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $key = $request->json()['key'] ?? null;
+        if (!is_string($key) || !in_array($key, self::UPGRADES, true)) {
+            throw new RestError('groddle_hall_upgrade', self::TEXT_UPGRADE_BAD, 400);
+        }
+        $db = $this->minn->db;
+        $gid = (int) $id;
+        $hall = Ledger::atomically($db, fn () => self::upgrader($db, $gid, $me, time()));
+        $answer = null;
+        try {
+            $answer = (new RealtimeCall($this->minn))->post('hall_up_start', ['job' => $hall['job'], 'key' => $key, 'group' => $gid, 'by' => $this->nameOf($me)]);
+        } catch (\Throwable) {
+        }
+        if ($answer === null) {
+            return Response::json(['status' => 'refused', 'why' => 'offline', 'text' => self::TEXT_UPGRADE_OFFLINE], 503);
+        }
+        // "already": an officer or the founder started it first (the realtime server's hall_up_start).
+        if ((int) ($answer['http'] ?? 200) >= 400 || !in_array($answer['status'] ?? '', ['started', 'already'], true)) {
+            $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : self::TEXT_WRONG;
+            return Response::json(['status' => 'refused', 'why' => is_string($answer['why'] ?? null) ? $answer['why'] : 'server', 'text' => $text], 409);
+        }
+        return Response::json(['status' => 'started', 'key' => $key]);
+    }
+
+    /** The hall, for its administrator or an officer to start an upgrade. */
+    public static function upgrader(Db $db, int $gid, int $me, int $now): array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null || $place['role'] === 'member') {
+            throw new RestError('groddle_hall_upgrade_role', self::TEXT_UPGRADE_ROLE, 403);
+        }
+        return $hall;
+    }
+
     /** The hall and its locked row, for its administrator or an officer. */
     private static function officer(Db $db, int $gid, int $me, int $now): array
     {
@@ -421,14 +555,14 @@ final readonly class HallSocial
             $this->tell('hall_note', ['group' => $gid, 'job' => $box['job'], 'kind' => 'shop', 'uid' => (int) $uid,
                 'text' => $price > 0 ? "{$who} priced the hall's {$name} at " . number_format($price) . ' currants each.' : "{$who} stopped selling the hall's {$name}."]);
         }
-        return Response::json(['boxes' => self::boxes($db, $gid, true)]);
+        return Response::json(['boxes' => self::boxes($db, $gid, $me)]);
     }
 
+    /** The box's stocker reprices it (a free box: a member who may decorate). */
     public static function price(Db $db, int $gid, int $me, int $uid, int $price, int $now): array
     {
-        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        [$hall, $box] = self::boxFor($db, $gid, $me, $uid, $now, true);
         $t = $db->table(self::BOXES_TABLE);
-        $box = $db->row("SELECT class_tsid FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
         $db->execute("UPDATE {$t} SET price = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$price, gmdate('Y-m-d H:i:s', $now), $gid, $uid]);
         return ['class' => (string) ($box['class_tsid'] ?? ''), 'job' => $hall['job']];
     }
@@ -479,10 +613,14 @@ final readonly class HallSocial
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
-    /** A decorator's things into a box: the box empty (any class it may hold) or holding that class. */
+    /**
+     * A member's things into a box: a free box (any class it may hold; a member who may decorate,
+     * and the box is theirs from then), or their own box holding that class.
+     */
     public static function stock(Db $db, Ledger $ledger, Economy $economy, array $pack, string $op, int $gid, int $me, int $uid, string $class, int $n, int $now): array
     {
-        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $hall = self::hallFor($db, $gid, $uid);
+        self::lock($db, $gid, $hall['job'], $now);
         $again = self::again($db, $op, $me, 'stock');
         if ($again !== null) {
             return $again + ['job' => $hall['job']];
@@ -496,8 +634,16 @@ final readonly class HallSocial
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
         }
         $t = $db->table(self::BOXES_TABLE);
-        $box = $db->row("SELECT class_tsid, stock FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
-        $stock = (int) ($box['stock'] ?? 0);
+        $box = self::boxRow($db, $gid, $uid);
+        if (self::boxOwner($box) === 0) {
+            $place = Groups::memberOf($db, $gid, $me);
+            if ($place === null || !$place['decorate']) {
+                throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
+            }
+        } elseif (self::boxOwner($box) !== $me) {
+            return $refuse('theirs', self::TEXT_THEIRS);
+        }
+        $stock = (int) $box['stock'];
         if ($stock > 0 && (string) $box['class_tsid'] !== $class) {
             return $refuse('other', self::TEXT_OTHER);
         }
@@ -514,23 +660,27 @@ final readonly class HallSocial
         $stamp = gmdate('Y-m-d H:i:s', $now);
         LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
         LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([$class => $n], 0), LedgerBoxes::goods([], 0), $stamp);
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$class, $stock + $n, $stamp, $gid, $uid]);
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, stocked_by = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$class, $stock + $n, $me, $stamp, $gid, $uid]);
         $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'gave' => [$class => $n]], $now);
         $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $stock + $n];
         self::record($db, $op, $gid, $me, 'stock', $class, $n, 0, $out, $now);
         return $out + ['job' => $hall['job']];
     }
 
-    /** A decorator takes things back out of a box; an emptied box forgets its class. */
+    /** The box's stocker takes things back out; an emptied box forgets its class, and with no takings waiting is free again. */
     public static function take(Db $db, Ledger $ledger, string $op, int $gid, int $me, int $uid, int $n, int $now): array
     {
-        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $hall = self::hallFor($db, $gid, $uid);
+        self::lock($db, $gid, $hall['job'], $now);
         $again = self::again($db, $op, $me, 'take');
         if ($again !== null) {
             return $again + ['job' => $hall['job']];
         }
         $t = $db->table(self::BOXES_TABLE);
-        $box = $db->row("SELECT class_tsid, stock FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $box = self::boxRow($db, $gid, $uid);
+        if (self::boxOwner($box) !== 0 && self::boxOwner($box) !== $me) {
+            return ['status' => 'refused', 'why' => 'theirs', 'text' => self::TEXT_THEIRS, 'job' => $hall['job']];
+        }
         $stock = (int) ($box['stock'] ?? 0);
         $class = (string) ($box['class_tsid'] ?? '');
         $n = min($n, $stock);
@@ -545,6 +695,7 @@ final readonly class HallSocial
         LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), LedgerBoxes::goods([$class => $n], 0), $stamp);
         $left = $stock - $n;
         $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $stamp, $gid, $uid]);
+        self::freeIfDone($db, $gid, $uid, $stamp);
         $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'got' => [$class => $n]], $now);
         $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $left];
         self::record($db, $op, $gid, $me, 'take', $class, $n, 0, $out, $now);
@@ -576,45 +727,139 @@ final readonly class HallSocial
         return Response::json($out);
     }
 
-    /** A box's takings into the collecting decorator's purse, once per op. Null: nothing to collect. */
+    /** A box's takings into its stocker's purse, once per op. Null: nothing to collect. */
     public static function collect(Db $db, Ledger $ledger, string $op, int $gid, int $me, int $uid, int $now): ?array
     {
-        [$hall] = self::decorator($db, $gid, $me, $uid, $now);
+        $hall = self::hallFor($db, $gid, $uid);
+        self::lock($db, $gid, $hall['job'], $now);
         $again = self::again($db, $op, $me, 'collect');
         if ($again !== null) {
             return $again['status'] === 'collected' ? $again + ['job' => $hall['job']] : null;
         }
         $t = $db->table(self::BOXES_TABLE);
-        $income = (int) ($db->value("SELECT income FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]) ?? 0);
+        $box = self::boxRow($db, $gid, $uid);
+        $income = (int) $box['income'];
         if ($income <= 0) {
             return null;
+        }
+        if (self::boxOwner($box) !== $me) {
+            throw new RestError('groddle_hall_box_theirs', self::TEXT_THEIRS, 403);
         }
         $state = $ledger->lock($me, $now);
         $stamp = gmdate('Y-m-d H:i:s', $now);
         LedgerBoxes::move($db, $me, $state['currants'] + $income, $state['items'], $state['items'], $now);
         LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), LedgerBoxes::goods([], $income), $stamp);
         $db->execute("UPDATE {$t} SET income = 0, updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
+        self::freeIfDone($db, $gid, $uid, $stamp);
         $ledger->log($me, 'hall', ['collected' => $income, 'group' => $gid, 'box' => $uid, 'op' => $op], $now);
         $out = ['status' => 'collected', 'op' => $op, 'currants' => $income];
         self::record($db, $op, $gid, $me, 'collect', '', 0, $income, $out, $now);
         return $out + ['job' => $hall['job']];
     }
 
-    /** The hall and its locked row, for a member who may decorate, and a box that exists. */
-    private static function decorator(Db $db, int $gid, int $me, int $uid, int $now): array
+    /**
+     * A member who leaves the group takes their part of the shop with them (stage 1 follow-up,
+     * 2026-12-07: no box stays locked to someone outside the group): every box they stocked sends
+     * its unsold stock and its takings back as letters from the Post (from nobody, delivered at
+     * once: GardenPayout::mail, the way returned things come back), and is free again. Returns
+     * {op, items: {class: n}, currants, boxes: [uid], letters, job}, or null when they had nothing
+     * in the shop. Runs inside Ledger::atomically.
+     */
+    public static function memberLeft(Db $db, int $gid, int $user, int $now): ?array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null || $user <= 0) {
+            return null;
+        }
+        self::lock($db, $gid, $hall['job'], $now);
+        $t = $db->table(self::BOXES_TABLE);
+        $rows = $db->rows("SELECT uid, class_tsid, stock, income FROM {$t} WHERE group_id = ? AND stocked_by = ? AND (stock > 0 OR income > 0) ORDER BY uid FOR UPDATE", [$gid, $user]);
+        if ($rows === []) {
+            return null;
+        }
+        $back = [];
+        $currants = 0;
+        $uids = [];
+        foreach ($rows as $r) {
+            $class = (string) $r['class_tsid'];
+            $n = (int) $r['stock'];
+            if ($class !== '' && $n > 0) {
+                $back[$class] = ($back[$class] ?? 0) + $n;
+            }
+            $currants += (int) $r['income'];
+            $uids[] = (int) $r['uid'];
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $letters = GardenPayout::mail($db, $user, $back, LedgerMail::HALL_LEFT_TEXT, $stamp);
+        if ($currants > 0) {
+            $db->execute('INSERT INTO ' . $db->table(LedgerMail::TABLE) . " (id, from_id, to_id, deliver_to, text, class_tsid, count, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, '', 0, ?, 0, 'sent', ?, ?)",
+                [bin2hex(random_bytes(8)), $user, $user, LedgerMail::HALL_LEFT_TEXT, $currants, $stamp, $stamp]);
+            $letters++;
+        }
+        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
+        $op = 'hbl-' . bin2hex(random_bytes(8));
+        $out = ['op' => $op, 'items' => $back, 'currants' => $currants, 'boxes' => $uids, 'letters' => $letters, 'job' => $hall['job']];
+        self::record($db, $op, $gid, $user, 'left', '', array_sum($back), $currants, $out, $now);
+        return $out;
+    }
+
+    /** The hall's activity line for a member's shop going back to them as they leave. */
+    public static function leftText(string $name): string
+    {
+        return "{$name} left the group, and what they had in the hall's shop went back to them by mail.";
+    }
+
+    /** The group's hall, for a box that exists. */
+    private static function hallFor(Db $db, int $gid, int $uid): array
     {
         $hall = self::hallOf($db, $gid);
         if ($hall === null) {
             throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
         }
-        $place = Groups::memberOf($db, $gid, $me);
-        if ($place === null || !$place['decorate']) {
-            throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
-        }
         if ($uid < 1 || $uid > self::BOXES) {
             throw new RestError('groddle_hall_box', self::TEXT_NO_BOX, 404);
         }
-        return [$hall, self::lock($db, $gid, $hall['job'], $now)];
+        return $hall;
+    }
+
+    /** A box's row, locked: {class_tsid, stock, price, income, stocked_by}. */
+    private static function boxRow(Db $db, int $gid, int $uid): array
+    {
+        $row = $db->row('SELECT class_tsid, stock, price, income, stocked_by FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? AND uid = ? FOR UPDATE', [$gid, $uid]);
+        return $row ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'income' => 0, 'stocked_by' => 0];
+    }
+
+    /** Whose box this is: its stocker while it holds stock or takings, else 0 (free). */
+    private static function boxOwner(array $box): int
+    {
+        return (int) $box['stock'] > 0 || (int) $box['income'] > 0 ? (int) $box['stocked_by'] : 0;
+    }
+
+    /** A box with neither stock nor takings left is free again: no stocker, no price. */
+    private static function freeIfDone(Db $db, int $gid, int $uid, string $stamp): void
+    {
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, class_tsid = '', pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
+    }
+
+    /**
+     * The hall, its locked row and a box for `me` to change: their own box, or a free one when they
+     * may decorate (`free`: a free box is allowed at all).
+     */
+    private static function boxFor(Db $db, int $gid, int $me, int $uid, int $now, bool $free): array
+    {
+        $hall = self::hallFor($db, $gid, $uid);
+        self::lock($db, $gid, $hall['job'], $now);
+        $box = self::boxRow($db, $gid, $uid);
+        $owner = self::boxOwner($box);
+        if ($owner === 0) {
+            $place = Groups::memberOf($db, $gid, $me);
+            if (!$free || $place === null || !$place['decorate']) {
+                throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
+            }
+        } elseif ($owner !== $me) {
+            throw new RestError('groddle_hall_box_theirs', self::TEXT_THEIRS, 403);
+        }
+        return [$hall, $box];
     }
 
     // —— The realtime server ——
@@ -765,7 +1010,7 @@ final readonly class HallSocial
         if ($count <= 0) {
             return $refuse('zero', LedgerBoxes::TEXT_ZERO);
         }
-        $box = $db->row("SELECT class_tsid, stock, price FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
+        $box = $db->row("SELECT class_tsid, stock, price, stocked_by, pays_to FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]);
         $stock = (int) ($box['stock'] ?? 0);
         $class = (string) ($box['class_tsid'] ?? '');
         if ($box === null || $stock <= 0 || $class === '' || (int) $box['price'] <= 0 || !$economy->tradeable($class)) {
@@ -786,11 +1031,16 @@ final readonly class HallSocial
         LedgerBoxes::move($db, $buyer, $state['currants'] - $total, $items, $state['items'], $now);
         LedgerBoxes::trade($db, $op, $buyer, LedgerBoxes::goods([], $total), LedgerBoxes::goods([$class => $n], 0), $stamp);
         $left = $stock - $n;
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $total, $stamp, $gid, $uid]);
+        // Stage 3 (HallExtras): a box its stocker set to pay the group's bank puts the takings there.
+        $banked = HallExtras::shopTakings($db, $gid, (int) $box['stocked_by'], (string) ($box['pays_to'] ?? 'stocker'), $total, $economy->label($class, $n), $now);
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $banked === null ? $total : 0, $stamp, $gid, $uid]);
+        if ($banked !== null) {
+            self::freeIfDone($db, $gid, $uid, $stamp);
+        }
         $ledger->log($buyer, 'hall', ['hall_sdb' => $op, 'group' => $gid, 'gave' => ['currants' => $total], 'got' => [$class => $n]], $now);
         $who = (new Characters($db))->namesOf([$buyer])[$buyer] ?? Groups::UNNAMED_PLAYER;
         $out = ['status' => 'settled', 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => $price, 'total' => $total,
-            'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants.'];
+            'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants' . ($banked === null ? '.' : ", into the group's bank.")];
         self::record($db, $op, $gid, $buyer, 'buy', $class, $n, $total, $out, $now);
         return $out + ['stock' => $left];
     }
@@ -859,20 +1109,34 @@ final readonly class HallSocial
         $db->execute('INSERT INTO ' . $db->table(self::OPS) . ' (op, group_id, actor_id, kind, class_tsid, n, total, answer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [$op, $gid, $actor, $kind, $class, $n, $total, self::encode($answer), gmdate('Y-m-d H:i:s', $now)]);
     }
 
-    /** The shop's boxes: [{uid, class, stock, price, selling, income (decorators)}]. */
-    public static function boxes(Db $db, int $gid, bool $decorate): array
+    /**
+     * The shop's boxes as `me` sees them: [{uid, class, stock, price, selling, stocker: {id, name} or
+     * null, mine, income (their own box only)}].
+     */
+    public static function boxes(Db $db, int $gid, int $me): array
     {
-        $rows = $db->rows('SELECT uid, class_tsid, stock, price, income FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
+        $rows = $db->rows('SELECT uid, class_tsid, stock, price, income, stocked_by, pays_to FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
         $by = [];
+        $ids = [];
         foreach ($rows as $r) {
             $by[(int) $r['uid']] = $r;
+            if (self::boxOwner($r) > 0) {
+                $ids[] = self::boxOwner($r);
+            }
         }
+        $names = $ids === [] ? [] : (new Characters($db))->namesOf(array_values(array_unique($ids)));
         $out = [];
         for ($uid = 1; $uid <= self::BOXES; $uid++) {
-            $r = $by[$uid] ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'income' => 0];
-            $box = ['uid' => $uid, 'class' => (string) $r['class_tsid'], 'stock' => (int) $r['stock'], 'price' => (int) $r['price'], 'selling' => (int) $r['price'] > 0 && (int) $r['stock'] > 0];
-            if ($decorate) {
+            $r = $by[$uid] ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'income' => 0, 'stocked_by' => 0];
+            $owner = self::boxOwner($r);
+            $box = ['uid' => $uid, 'class' => (string) $r['class_tsid'], 'stock' => (int) $r['stock'], 'price' => (int) $r['price'], 'selling' => (int) $r['price'] > 0 && (int) $r['stock'] > 0,
+                'stocker' => $owner > 0 ? ['id' => $owner, 'name' => $names[$owner] ?? Groups::UNNAMED_PLAYER] : null, 'mine' => $owner > 0 && $owner === $me];
+            if ($box['mine']) {
                 $box['income'] = (int) $r['income'];
+            }
+            // Stage 3 (HallExtras): where the box's takings go, stocker (stage 1's rule) or the group's bank.
+            if (HallExtras::on()) {
+                $box['pays'] = ($r['pays_to'] ?? 'stocker') === 'bank' ? 'bank' : 'stocker';
             }
             $out[] = $box;
         }
@@ -883,7 +1147,7 @@ final readonly class HallSocial
     private static function decorOf(?array $row): array
     {
         $d = self::json($row['decor'] ?? null);
-        return is_array($d) && !array_is_list($d) ? $d : ['placed' => []];
+        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT];
     }
 
     /** Unix seconds the hall is open until, or null when it is shut. */

@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.92",
+  "version": "0.5.94",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -333,7 +333,9 @@
       "stock int(10) unsigned NOT NULL DEFAULT 0",
       "price int(10) unsigned NOT NULL DEFAULT 0",
       "income bigint(20) unsigned NOT NULL DEFAULT 0",
+      "stocked_by bigint(20) unsigned NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
+      "pays_to varchar(8) NOT NULL DEFAULT 'stocker'",
       "PRIMARY KEY  (group_id,uid)"
     ],
     "groddle_hall_ops": [
@@ -349,6 +351,52 @@
       "PRIMARY KEY  (op)",
       "KEY group_id (group_id)",
       "KEY actor_id (actor_id)"
+    ],
+    "groddle_group_extras": [
+      "group_id bigint(20) unsigned NOT NULL",
+      "balance bigint(20) unsigned NOT NULL DEFAULT 0",
+      "pool_mode varchar(8) NOT NULL DEFAULT 'split'",
+      "crest varchar(64) NOT NULL DEFAULT ''",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (group_id)"
+    ],
+    "groddle_group_bank_log": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "group_id bigint(20) unsigned NOT NULL",
+      "actor_id bigint(20) unsigned NOT NULL",
+      "kind varchar(12) NOT NULL",
+      "amount bigint(20) unsigned NOT NULL DEFAULT 0",
+      "balance bigint(20) unsigned NOT NULL DEFAULT 0",
+      "why varchar(120) NOT NULL DEFAULT ''",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY group_id (group_id)"
+    ],
+    "groddle_hall_pool": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "group_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "class_tsid varchar(64) NOT NULL",
+      "n int(10) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY group_class (group_id,class_tsid)",
+      "KEY user_id (user_id)"
+    ],
+    "groddle_hall_pool_runs": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "op varchar(40) NOT NULL",
+      "group_id bigint(20) unsigned NOT NULL",
+      "actor_id bigint(20) unsigned NOT NULL",
+      "machine varchar(16) NOT NULL",
+      "recipe varchar(64) NOT NULL",
+      "qty int(10) unsigned NOT NULL DEFAULT 0",
+      "made text NULL",
+      "shares text NULL",
+      "mode varchar(8) NOT NULL DEFAULT 'split'",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY group_id (group_id)"
     ],
     "groddle_group_halls": [
       "claim_id varchar(40) NOT NULL",
