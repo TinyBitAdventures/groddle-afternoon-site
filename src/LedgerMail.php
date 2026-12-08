@@ -151,6 +151,8 @@ final readonly class LedgerMail
             LedgerRefund::TEXT, LedgerRefund::TEXT_G895 => LedgerRefund::SUBJECT,
             LedgerRefund::TEXT_G905 => LedgerRefund::SUBJECT,
             self::HALL_LEFT_TEXT => self::HALL_LEFT_SUBJECT,
+            LedgerHall::BACK_TEXT => LedgerHall::BACK_SUBJECT,
+            LedgerHall::RELEASED_TEXT => LedgerHall::RELEASED_SUBJECT,
             default => PatchPayout::subject($text),
         };
     }
