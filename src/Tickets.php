@@ -27,15 +27,20 @@ use Minn\RestError;
  *                                some (#744, the game's Older reports); unread: every report's, not the page's
  *   GET  tickets/unread          {"unread":n}                          the bug icon's badge (polled)
  *   GET  tickets/{id}            {"ticket":Summary,"messages":[Message],"picture":{"url","width","height"}|null,"editable":bool}  and marks it read
- *   POST tickets                 {"message","context","pictures"?,"picture"?} 201 {"status":"sent","id","ticket"}   a new report;
- *                                pictures: up to ReportPicture::MAX_PER_MESSAGE base64 JPEGs (the first is the report's
- *                                own picture, the rest its first message's); "picture" alone is one (older games);
- *                                any refused, none is kept: a groddle_report_picture* code
+ *   POST tickets                 {"message","context","pictures"?,"picture"?} 201 {"status":"sent","id","ticket","message"}   a new report;
+ *                                pictures: up to ReportPicture::PER_REQUEST base64 JPEGs (the first is the report's
+ *                                own picture, the rest its first message's, whose id is "message"); "picture" alone is
+ *                                one (older games); any refused, none is kept: a groddle_report_picture* code
  *   POST tickets/{id}/messages   {"message","context"?,"pictures"?,"picture"?}  {"ticket","messages"}    a reply; opens a closed ticket again;
  *                                context: what the game knew as the player wrote it (a new report's keys, BugReports::context),
  *                                kept with the message for the administrators (TicketStore, #1000 follow-up);
  *                                pictures (G791, several since 2026-11-15): as a new report's, all the reply's; refused
- *                                with a groddle_report_picture* code, so the game sends the words again without them
+ *                                with a groddle_report_picture* code, so the game sends the words again without them;
+ *                                the answer's "message" is the new reply's id
+ *   POST tickets/{id}/messages/{message}/pictures  {"pictures"}  {"ticket","messages","message"}   more pictures for
+ *                                a message of your own (2026-12-07: a list longer than PER_REQUEST comes in several
+ *                                requests), after the ones it has, within ReportPicture::APPEND_SECONDS of it (else 409
+ *                                groddle_report_picture_late); the picture rate and checks as any other's
  *   POST tickets/{id}/close      {"ticket","messages"}               withdrawn: closed_by player (the console's Row closedBy)
  *   POST tickets/{id}/edit       {"message"}  {"ticket","messages"}    new words for the report's first message, until an
  *                                administrator has read it (TicketStore::editable); after that 409 groddle_ticket_read
@@ -79,11 +84,16 @@ final readonly class Tickets
     public const REPLY_PER_DAY = 60;
     /**
      * Pictures kept with messages (a reply's, a new report's after its first), in WINDOW seconds and a
-     * day; each is up to ReportPicture::MAX_BYTES. G791's 5 and 30 for one a reply, scaled for four a
-     * message (Austin 2026-11-15): at most 6 MB in ten minutes, 18 MB a day, from one player.
+     * day, by count and by bytes (each is up to ReportPicture::MAX_BYTES). 20 and 60 while a message
+     * carried four (2026-11-15); since a message carries 30 (Austin 2026-12-07: players send many region
+     * maps at once) two full messages of full-size pictures (60, 18 MB) fit in ten minutes, while a flood
+     * stops at 20 MB in ten minutes and 60 MB a day (the old 6 and 18 MB, times about three); the counts
+     * stop a flood of tiny ones (a 64 px picture is about 1 KB).
      */
-    public const PICTURES_PER_WINDOW = 20;
-    public const PICTURES_PER_DAY = 60;
+    public const PICTURES_PER_WINDOW = 60;
+    public const PICTURES_PER_DAY = 200;
+    public const PICTURE_BYTES_PER_WINDOW = 20_971_520;
+    public const PICTURE_BYTES_PER_DAY = 62_914_560;
     /** Text files kept with messages (the website's, ReportFile), in WINDOW seconds and a day: at most 2.5 MB in ten minutes. */
     public const FILES_PER_WINDOW = 10;
     public const FILES_PER_DAY = 30;
@@ -128,7 +138,9 @@ final readonly class Tickets
         $body = $request->json();
         $context = BugReports::context(is_array($body['context'] ?? null) ? $body['context'] : []);
         $id = $this->openFor($me, $body['message'] ?? null, $context, static fn (): array => ReportPicture::fromBody($body));
-        return Response::json(['status' => 'sent', 'id' => $id, 'ticket' => TicketStore::summary((array) $this->store()->find($id), TicketStore::PLAYER)], 201);
+        $store = $this->store();
+        // The first message's id: where the game adds the rest of a long list of pictures (addPictures).
+        return Response::json(['status' => 'sent', 'id' => $id, 'ticket' => TicketStore::summary((array) $store->find($id), TicketStore::PLAYER), 'message' => (int) ($store->first($id)['id'] ?? 0)], 201);
     }
 
     /**
@@ -171,7 +183,7 @@ final readonly class Tickets
         // #1000 follow-up: the device and graphics line as the player wrote this reply, kept with it.
         $context = is_array($body['context'] ?? null) ? BugReports::context($body['context']) : [];
         $this->replyFor($me, (int) $row['id'], $body['message'] ?? null, static fn (): array => ReportPicture::fromBody($body), null, $context);
-        return $this->thread((int) $row['id'], $me->id);
+        return $this->thread((int) $row['id'], $me->id, $this->store()->lastPlayerMessage((int) $row['id'], $me->id));
     }
 
     /**
@@ -201,6 +213,43 @@ final readonly class Tickets
         $texts = $this->filesWithin($store, $me->id, $files === null ? [] : $files(), $now);
         $store->add((int) $row['id'], $me->id, TicketStore::PLAYER, $message, $now, $list, $texts, $context);
         return (int) $row['id'];
+    }
+
+    /**
+     * More pictures for a message of the caller's own (2026-12-07): the rest of a list longer than
+     * ReportPicture::PER_REQUEST, sent right after the message. Only the message's writer, only within
+     * ReportPicture::APPEND_SECONDS of it, and within the picture rate and MAX_PER_MESSAGE; each picture
+     * checked as any other's. The thread, with "message".
+     */
+    #[Route(Method::Post, '/groddle/v1/tickets/{id:\d+}/messages/{message:\d+}/pictures', policy: new Policy(Access::SignedIn))]
+    public function addPictures(Request $request, string $id, string $message): Response
+    {
+        $me = $this->me();
+        $row = $this->mine($me, (int) $id);
+        $store = $this->store();
+        $msg = $store->playerMessage((int) $row['id'], (int) $message, $me->id);
+        if ($msg === null) {
+            throw new RestError('groddle_ticket_missing', 'That message is not one of yours.', 404);
+        }
+        $now = time();
+        if (!self::stillAdding((string) $msg['created_at'], $now)) {
+            throw new RestError(ReportPicture::CODE . '_late', 'Those pictures came too long after the message. Send them with a new reply.', 409);
+        }
+        $body = $request->json();
+        $list = ReportPicture::fromBody(['pictures' => $body['pictures'] ?? null]);
+        if ($list !== []) {
+            $list = $this->picturesWithin($store, $me->id, $list, $now, 0);
+            if (!$store->appendPictures((int) $row['id'], (int) $msg['id'], $me->id, $list, $now)) {
+                throw new RestError(ReportPicture::CODE . '_count', 'A message holds at most ' . ReportPicture::MAX_PER_MESSAGE . ' pictures. Send the rest with a new reply.', 400);
+            }
+        }
+        return $this->thread((int) $row['id'], $me->id, (int) $msg['id']);
+    }
+
+    /** PURE: whether a message written at $createdAt (the table's UTC stamp) still takes pictures at $now. */
+    public static function stillAdding(string $createdAt, int $now): bool
+    {
+        return $createdAt !== '' && $createdAt >= TicketStore::stamp($now - ReportPicture::APPEND_SECONDS);
     }
 
     #[Route(Method::Post, '/groddle/v1/tickets/{id:\d+}/close', policy: new Policy(Access::SignedIn))]
@@ -292,7 +341,7 @@ final readonly class Tickets
      * A message's pictures (already checked: ReportPicture::fromBody or acceptUpload): none kept
      * unless every one passes. At most ReportPicture::MAX_PER_MESSAGE; the ones the picture limit
      * counts ($free: a new report's own picture has the report's limits) must fit in what
-     * PICTURES_PER_WINDOW and PICTURES_PER_DAY leave.
+     * PICTURES_PER_WINDOW, PICTURES_PER_DAY and the byte budgets beside them leave.
      *
      * @param list<array{bytes: string, width: int, height: int}> $pictures
      * @return list<array{bytes: string, width: int, height: int}>
@@ -303,7 +352,15 @@ final readonly class Tickets
             throw new RestError(ReportPicture::CODE . '_count', 'A message carries at most ' . ReportPicture::MAX_PER_MESSAGE . ' pictures.', 400);
         }
         $counted = max(0, count($pictures) - $free);
-        if ($counted > 0 && !self::picturesFit($counted, $store->picturesSince($player, BugReports::WINDOW, $now), $store->picturesSince($player, 86400, $now))) {
+        $bytes = array_sum(array_map(static fn (array $p): int => strlen($p['bytes']), array_slice($pictures, $free)));
+        if ($counted > 0 && !self::picturesFit(
+            $counted,
+            $store->picturesSince($player, BugReports::WINDOW, $now),
+            $store->picturesSince($player, 86400, $now),
+            $bytes,
+            $store->pictureBytesSince($player, BugReports::WINDOW, $now),
+            $store->pictureBytesSince($player, 86400, $now),
+        )) {
             throw new RestError(ReportPicture::CODE . '_slow', 'You have sent a lot of pictures just now. Try again in a little while.', 429);
         }
         return $pictures;
@@ -331,17 +388,22 @@ final readonly class Tickets
         return $files;
     }
 
-    /** PURE: whether $adding more pictures fit the limits, with $window sent in WINDOW seconds and $day in a day. */
-    public static function picturesFit(int $adding, int $window, int $day): bool
+    /**
+     * PURE: whether $adding more pictures ($addingBytes together) fit the limits, with $window sent in
+     * WINDOW seconds and $day in a day ($windowBytes and $dayBytes of them).
+     */
+    public static function picturesFit(int $adding, int $window, int $day, int $addingBytes = 0, int $windowBytes = 0, int $dayBytes = 0): bool
     {
-        return $window + $adding <= self::PICTURES_PER_WINDOW && $day + $adding <= self::PICTURES_PER_DAY;
+        return $window + $adding <= self::PICTURES_PER_WINDOW && $day + $adding <= self::PICTURES_PER_DAY
+            && $windowBytes + $addingBytes <= self::PICTURE_BYTES_PER_WINDOW && $dayBytes + $addingBytes <= self::PICTURE_BYTES_PER_DAY;
     }
 
-    private function thread(int $id, int $player): Response
+    /** $message: the message just written or added to (reply, addPictures), sent back as "message". */
+    private function thread(int $id, int $player, ?int $message = null): Response
     {
         $store = $this->store();
         $row = (array) $store->find($id);
-        return Response::json([
+        return Response::json(($message !== null ? ['message' => $message] : []) + [
             'ticket' => TicketStore::summary($row, TicketStore::PLAYER),
             'messages' => (new TicketReactions($this->minn->db))->attach($id, TicketStore::messagesOut($store->messages($id), null, $store->messagePictures($id), $store->messageFiles($id)), $player),
             'picture' => $store->pictureOut($id),

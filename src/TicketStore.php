@@ -38,7 +38,9 @@ use Minn\Db;
  * message in MESSAGE_PICTURES, written with the message, the same checks and
  * limits (ReportPicture), and shown to the same two people (TicketPictures).
  * Since 2026-11-15 (Austin: any picture, several a message) a message carries
- * up to ReportPicture::MAX_PER_MESSAGE: a reply's all in MESSAGE_PICTURES, a
+ * up to ReportPicture::MAX_PER_MESSAGE (4, then 30 since 2026-12-07; a long
+ * list comes in several requests, the later ones added by appendPictures): a
+ * reply's all in MESSAGE_PICTURES, a
  * new report's first in PICTURES (the report's own, as before) and the rest in
  * MESSAGE_PICTURES under its first message. Each row has its place in its
  * message (position, from 0), and one address (/report-pictures/<ticket>/
@@ -83,7 +85,7 @@ final readonly class TicketStore
     public const REVISIONS = 'groddle_ticket_message_revisions';
     /** A report's picture of the game, one row a ticket (ReportPicture, served by TicketPictures). */
     public const PICTURES = 'groddle_ticket_pictures';
-    /** A message's pictures, up to ReportPicture::MAX_PER_MESSAGE, by position (ReportPicture, served by TicketPictures). */
+    /** A message's pictures by position (ReportPicture, served by TicketPictures), at most ReportPicture::MAX_PER_MESSAGE. */
     public const MESSAGE_PICTURES = 'groddle_message_pictures';
     /** A message's plain-text files from the website (ReportFile, served by TicketFiles), by position. */
     public const FILES = 'groddle_ticket_files';
@@ -355,16 +357,59 @@ final readonly class TicketStore
      * A message's pictures, in order from position 0, written in the message's transaction (open, add).
      * As open() writes a report's picture: base64 through FROM_BASE64.
      *
+     * $from: the first one's position (appendPictures: after the ones the message has).
+     *
      * @param list<array{bytes: string, width: int, height: int}> $pictures
      */
-    private function writePictures(int $ticket, int $message, int $player, array $pictures, string $at): void
+    private function writePictures(int $ticket, int $message, int $player, array $pictures, string $at, int $from = 0): void
     {
         foreach (array_values($pictures) as $i => $p) {
-            if ($i >= ReportPicture::MAX_PER_MESSAGE) {
+            if ($from + $i >= ReportPicture::MAX_PER_MESSAGE) {
                 break;
             }
-            $this->db->execute('INSERT INTO ' . $this->db->table(self::MESSAGE_PICTURES) . ' (message_id, position, ticket_id, player_user_id, picture, width, height, bytes, created_at) VALUES (?, ?, ?, ?, FROM_BASE64(?), ?, ?, ?, ?)', [$message, $i, $ticket, $player, base64_encode($p['bytes']), $p['width'], $p['height'], strlen($p['bytes']), $at]);
+            $this->db->execute('INSERT INTO ' . $this->db->table(self::MESSAGE_PICTURES) . ' (message_id, position, ticket_id, player_user_id, picture, width, height, bytes, created_at) VALUES (?, ?, ?, ?, FROM_BASE64(?), ?, ?, ?, ?)', [$message, $from + $i, $ticket, $player, base64_encode($p['bytes']), $p['width'], $p['height'], strlen($p['bytes']), $at]);
         }
+    }
+
+    /**
+     * A player's own message in their ticket (id, ticket_id, author_user_id, author_role, created_at), or
+     * null: another's message, an administrator's, or one not in that ticket.
+     */
+    public function playerMessage(int $ticket, int $message, int $player): ?array
+    {
+        if ($ticket <= 0 || $message <= 0 || $player <= 0) {
+            return null;
+        }
+        return $this->db->row('SELECT id, ticket_id, author_user_id, author_role, created_at FROM ' . $this->db->table(self::MESSAGES) . ' WHERE id = ? AND ticket_id = ? AND author_user_id = ? AND author_role = ?', [$message, $ticket, $player, self::PLAYER]);
+    }
+
+    /** The id of a player's newest message in their ticket (the reply just written), else 0. */
+    public function lastPlayerMessage(int $ticket, int $player): int
+    {
+        return (int) ($this->db->value('SELECT MAX(id) FROM ' . $this->db->table(self::MESSAGES) . ' WHERE ticket_id = ? AND author_user_id = ? AND author_role = ?', [$ticket, $player, self::PLAYER]) ?? 0);
+    }
+
+    /**
+     * More pictures for a message already written (Tickets::addPictures: the rest of a list too long for
+     * one request), after the ones it has, in order. False, and nothing kept, when they would take it
+     * past ReportPicture::MAX_PER_MESSAGE. The message's row is locked, so two at once take turns.
+     *
+     * @param list<array{bytes: string, width: int, height: int}> $pictures
+     */
+    public function appendPictures(int $ticket, int $message, int $player, array $pictures, int $now): bool
+    {
+        if ($pictures === []) {
+            return true;
+        }
+        return Ledger::atomically($this->db, function () use ($ticket, $message, $player, $pictures, $now): bool {
+            $this->db->value('SELECT id FROM ' . $this->db->table(self::MESSAGES) . ' WHERE id = ? AND ticket_id = ? FOR UPDATE', [$message, $ticket]);
+            $next = (int) $this->db->value('SELECT COALESCE(MAX(position) + 1, 0) FROM ' . $this->db->table(self::MESSAGE_PICTURES) . ' WHERE message_id = ?', [$message]);
+            if ($next + count($pictures) > ReportPicture::MAX_PER_MESSAGE) {
+                return false;
+            }
+            $this->writePictures($ticket, $message, $player, $pictures, self::stamp($now), $next);
+            return true;
+        });
     }
 
     /**
@@ -488,6 +533,12 @@ final readonly class TicketStore
     public function picturesSince(int $player, int $seconds, int $now): int
     {
         return (int) $this->db->value('SELECT COUNT(*) FROM ' . $this->db->table(self::MESSAGE_PICTURES) . ' WHERE player_user_id = ? AND created_at >= ?', [$player, self::stamp($now - $seconds)]);
+    }
+
+    /** The bytes of those pictures (Tickets PICTURE_BYTES_PER_WINDOW, PICTURE_BYTES_PER_DAY). */
+    public function pictureBytesSince(int $player, int $seconds, int $now): int
+    {
+        return (int) $this->db->value('SELECT COALESCE(SUM(bytes), 0) FROM ' . $this->db->table(self::MESSAGE_PICTURES) . ' WHERE player_user_id = ? AND created_at >= ?', [$player, self::stamp($now - $seconds)]);
     }
 
     /** A ticket's first message (the report itself), or null. */
@@ -782,7 +833,7 @@ final readonly class TicketStore
                 'at' => SaveShape::time((string) $m['created_at']),
                 // When the player last changed its words (ticket 49), or null.
                 'edited' => ($m['edited_at'] ?? null) ? SaveShape::time((string) $m['edited_at']) : null,
-                // Up to four pictures ({url, width, height}) in order; the first again as "picture" (G791), or null.
+                // The message's pictures ({url, width, height}) in order; the first again as "picture" (G791), or null.
                 'pictures' => $pictures[(int) $m['id']] ?? [],
                 'picture' => self::firstPicture($pictures[(int) $m['id']] ?? []),
                 // Text files added on the website ({url, name, bytes}, messageFiles), in order; empty for most.

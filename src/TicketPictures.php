@@ -25,7 +25,7 @@ use Minn\Http\RouteMiss;
  * The path has no .jpg: Kinsta's nginx answers a missing picture file itself.
  *
  * GET /report-pictures/{ticket}/{message}/{n}: a message's nth picture (n
- * from 1; up to four a message since 2026-11-15, TicketStore::MESSAGE_PICTURES),
+ * from 1; several a message since 2026-11-15, up to ReportPicture::MAX_PER_MESSAGE, TicketStore::MESSAGE_PICTURES),
  * to the same two people, the same way; a message that is not in that ticket
  * is missing. /report-pictures/{ticket}/{message} (G791) is its first.
  */
@@ -61,7 +61,7 @@ final readonly class TicketPictures
     }
 
     /** A message's nth picture (from 1), the same two people only. */
-    #[Route(Method::Get, '/report-pictures/{id:\d+}/{message:\d+}/{n:\d}', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/report-pictures/{id:\d+}/{message:\d+}/{n:\d{1,3}}', policy: new Policy(Access::Public))]
     public function messagePictureN(Request $request, string $id, string $message, string $n): Response
     {
         $user = $this->minn->user();

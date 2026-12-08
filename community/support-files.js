@@ -24,7 +24,7 @@
 
 /** The server's limits (SupportPages, ReportPicture, ReportFile). */
 export const LIMITS = Object.freeze({
-  pictures: 4, // ReportPicture::MAX_PER_MESSAGE
+  pictures: 4, // SupportPages::MAX_PICTURES (one form post; the game's messages carry 30)
   texts: 2, // ReportFile::MAX_PER_MESSAGE
   pictureBytes: 10_485_760, // ReportPicture::UPLOAD_MAX_BYTES (10 MB)
   textBytes: 262_144, // ReportFile::MAX_BYTES (256 KB)
