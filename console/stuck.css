@@ -1,0 +1,22 @@
+/* The console's Stuck tab (console/stuck.js, src/StuckPresses.php, I390). The range buttons are the Server tab's
+   (server.css .hz-ranges); this adds the tab's glyph, a block a spot with its presses, and each press's picture and
+   facts, light and dark from community.css's tokens. Its own key (AdminConsolePage::STUCK_ASSET_KEY). */
+
+.console-tabs [data-console-tab="stuck"] { --tab-hue: var(--cx-hue-6); --tab-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fffdf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z'/%3E%3Ccircle cx='12' cy='10' r='2.2'/%3E%3C/svg%3E"); }
+
+.stuck-list { display: grid; gap: 10px; }
+.stuck-spot { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); min-width: 0; }
+.stuck-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 9px 12px; cursor: pointer; }
+.stuck-street { color: var(--fg); font-weight: 800; }
+.stuck-presses { list-style: none; margin: 0; padding: 0 12px 10px; display: grid; gap: 12px; }
+.stuck-press { border-top: 1px solid var(--border); padding-top: 10px; display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 6px 14px; align-items: start; }
+.stuck-press-head { grid-column: 1 / -1; margin: 0; }
+.stuck-pic { display: block; }
+.stuck-pic img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border); }
+.stuck-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; font-size: 13px; }
+.stuck-facts dt { color: var(--muted); font-weight: 700; }
+.stuck-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 720px) {
+  .stuck-press { grid-template-columns: minmax(0, 1fr); }
+}

@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-24';
+    public const ASSET_KEY = 'skin-25';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -114,6 +114,9 @@ final readonly class AdminConsolePage
 
     /** Bumped when console/greeters.js changes (the Players tab's Greeters panel, AdminGreeters). */
     public const GREETERS_ASSET_KEY = 'greeters-1';
+
+    /** Bumped when console/stuck.js or console/stuck.css changes (the Stuck tab, StuckPresses, I390). */
+    public const STUCK_ASSET_KEY = 'stuck-1';
 
     public function __construct(private Seams $minn)
     {
@@ -153,7 +156,7 @@ final readonly class AdminConsolePage
      * (AdminBuilderPage owns /console/builder/). All of them serve the one page; console/console.js reads the
      * address (consoleRoute) and writes it as tabs change (consolePath), and turns the old #hash links into these.
      */
-    public const TABS = 'reports|chat|credits|boards|community|moderation|server|analytics|ledger|contribute|drafts';
+    public const TABS = 'reports|stuck|chat|credits|boards|community|moderation|server|analytics|ledger|contribute|drafts';
 
     #[Route(Method::Get, self::PATH . '{tab:' . self::TABS . '}', policy: new Policy(Access::Public))]
     public function bareTab(Request $request): Response
@@ -229,6 +232,9 @@ final readonly class AdminConsolePage
             . "<script type=\"module\" src=\"{$a}glitchmas-tree.js?v=" . self::XMAS_ASSET_KEY . "\"></script>\n"
             // The Players tab's Greeters panel (console/greeters.js, AdminGreeters): graduate, revoke, clear a bar.
             . "<script type=\"module\" src=\"{$a}greeters.js?v=" . self::GREETERS_ASSET_KEY . "\"></script>\n"
+            // The Stuck tab (console/stuck.js, StuckPresses): where players pressed I'm stuck, by street and spot.
+            . "<link rel=\"stylesheet\" href=\"{$a}stuck.css?v=" . self::STUCK_ASSET_KEY . "\" />\n"
+            . "<script type=\"module\" src=\"{$a}stuck.js?v=" . self::STUCK_ASSET_KEY . "\"></script>\n"
             // The Server tab (console/server.js, AdminConsole::health): its own files and key, so a change there leaves console.js's cache alone.
             . "<link rel=\"stylesheet\" href=\"{$a}server.css?v=" . self::SERVER_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}server.js?v=" . self::SERVER_ASSET_KEY . "\"></script>\n"
@@ -257,6 +263,7 @@ final readonly class AdminConsolePage
   <div class="console-tabs" role="tablist" aria-labelledby="console-rail-title" aria-orientation="vertical" data-console-tabs>
     <button type="button" role="tab" id="console-tab-players" aria-controls="console-players" aria-selected="true" data-console-tab="players">Players</button>
     <button type="button" role="tab" id="console-tab-reports" aria-controls="console-reports" aria-selected="false" tabindex="-1" data-console-tab="reports">Reports <span class="console-count console-count-unread" data-console-reports-unread></span></button>
+    <button type="button" role="tab" id="console-tab-stuck" aria-controls="console-stuck" aria-selected="false" tabindex="-1" data-console-tab="stuck">Stuck</button>
     <button type="button" role="tab" id="console-tab-chat" aria-controls="console-chat" aria-selected="false" tabindex="-1" data-console-tab="chat">Chat log</button>
     <button type="button" role="tab" id="console-tab-credits" aria-controls="console-credits" aria-selected="false" tabindex="-1" data-console-tab="credits">Credits <span class="console-count" data-console-credits-unscored></span></button>
     <button type="button" role="tab" id="console-tab-boards" aria-controls="console-boards" aria-selected="false" tabindex="-1" data-console-tab="boards">Boards <span class="console-count console-count-unread" data-console-boards-reported></span></button>
@@ -561,6 +568,7 @@ HTML
   <div class="console-community" id="console-moderation" role="tabpanel" aria-labelledby="console-tab-moderation" data-console-tabpanel="moderation" hidden></div>
   <div class="console-health" id="console-server" role="tabpanel" aria-labelledby="console-tab-server" data-console-tabpanel="server" hidden></div>
   <div class="console-health console-analytics" id="console-analytics" role="tabpanel" aria-labelledby="console-tab-analytics" data-console-tabpanel="analytics" hidden></div>
+  <div class="console-health console-stuck" id="console-stuck" role="tabpanel" aria-labelledby="console-tab-stuck" data-console-tabpanel="stuck" hidden></div>
   <div class="console-health console-ledger" id="console-ledger" role="tabpanel" aria-labelledby="console-tab-ledger" data-console-tabpanel="ledger" hidden></div>
   <div class="console-health console-contribute" id="console-contribute" role="tabpanel" aria-labelledby="console-tab-contribute" data-console-tabpanel="contribute" hidden></div>
 HTML
