@@ -1235,6 +1235,26 @@
       "KEY pair_at (a_id,b_id,at_ms)",
       "KEY from_id (from_id)"
     ],
+    "groddle_stuck_presses": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "player_user_id bigint(20) unsigned NOT NULL",
+      "street varchar(32) NOT NULL DEFAULT ''",
+      "street_name varchar(80) NOT NULL DEFAULT ''",
+      "x int(11) NOT NULL DEFAULT 0",
+      "y int(11) NOT NULL DEFAULT 0",
+      "spot_x int(11) NOT NULL DEFAULT 0",
+      "spot_y int(11) NOT NULL DEFAULT 0",
+      "plan varchar(12) NOT NULL DEFAULT ''",
+      "context mediumtext NULL",
+      "picture mediumblob NULL",
+      "width smallint(5) unsigned NOT NULL DEFAULT 0",
+      "height smallint(5) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY player_at (player_user_id,created_at)",
+      "KEY spot (street,spot_x,spot_y)",
+      "KEY created_at (created_at)"
+    ],
     "groddle_mod_reports": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
       "kind varchar(8) NOT NULL",

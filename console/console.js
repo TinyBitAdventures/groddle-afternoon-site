@@ -505,7 +505,7 @@ export function reportsHashQuery(hash) {
  * tab's word in it (src/AdminConsolePage.php TABS, which serves them). Players is /console/ itself; Builder is
  * /console/drafts/, since the level builder's page owns /console/builder/.
  */
-export const TAB_PATHS = Object.freeze({ reports: 'reports', chat: 'chat', credits: 'credits', boards: 'boards', community: 'community', moderation: 'moderation', server: 'server', analytics: 'analytics', ledger: 'ledger', contribute: 'contribute', builder: 'drafts' });
+export const TAB_PATHS = Object.freeze({ reports: 'reports', stuck: 'stuck', chat: 'chat', credits: 'credits', boards: 'boards', community: 'community', moderation: 'moderation', server: 'server', analytics: 'analytics', ledger: 'ledger', contribute: 'contribute', builder: 'drafts' });
 
 /**
  * PURE: a route's address: /console/, /console/<tab>/, /console/reports/<id>/ (one report), /console/chat/<player>/
