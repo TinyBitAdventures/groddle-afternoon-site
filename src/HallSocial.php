@@ -130,6 +130,20 @@ final readonly class HallSocial
     /** The hall's upgrades, in the order they are built (the game's js/group-hall-upgrades.js HALL_UPGRADES). */
     public const UPGRADES = ['garden', 'mining'];
 
+    /**
+     * What a new hall's room keeps in its own storage before anyone decorates it: one of each of the
+     * hall's own pieces of furniture (ours; the game's js/group-hall-furniture.js HALL_FURNITURE_KIT,
+     * as a house's starter kit). They are the hall's, so they cost nothing and never leave it.
+     */
+    public const HALL_KIT = [
+        'hall_furniture_banner' => 1,
+        'hall_furniture_bench' => 1,
+        'hall_furniture_coat_stand' => 1,
+        'hall_furniture_lectern' => 1,
+        'hall_furniture_plinth' => 1,
+        'hall_furniture_table' => 1,
+    ];
+
     /** The most of one class the hall keeps in its storage (ours). */
     public const STORED_MAX = 999;
 
@@ -1133,7 +1147,7 @@ final readonly class HallSocial
     private static function decorOf(?array $row): array
     {
         $d = self::json($row['decor'] ?? null);
-        return is_array($d) && !array_is_list($d) ? $d : ['placed' => []];
+        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT];
     }
 
     /** Unix seconds the hall is open until, or null when it is shut. */
