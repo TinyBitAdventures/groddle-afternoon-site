@@ -31,11 +31,12 @@ use Minn\RestError;
  * inviter must be in the group; 1237-1260 accepting joins; 1262-1292
  * declining). A player is in at most MAX_GROUPS groups (config_prod.js:39
  * max_groups; inc_groups.js:261 and group.js:267 report it). Leaving is
- * leaving (group.js:886-939); when the administrator leaves, the member who
- * joined first takes over (get_promote_candidate 826-884), and when the
- * last member leaves the group is gone (group.js:931-936 doDelete). Here the
- * new administrator is worked out when the list is read, so only the
- * caller's own membership row is ever written. The administrator may
+ * leaving (group.js:886-939); when the administrator leaves, the
+ * longest-standing officer, else the longest-standing member, takes over
+ * (get_promote_candidate 826-884: the next level down, earliest joined), and
+ * when the last member leaves the group is gone (group.js:931-936 doDelete).
+ * The promotion is written at leave() and also worked out when the list is
+ * read (a group left without an administrator by older code). The administrator may
  * rename the group and change its description (group.js:494-499
  * admin_edit set label and desc); a new name is told to the realtime
  * server (RealtimeCall group_rename, groddle-afternoon-server
@@ -334,8 +335,14 @@ final readonly class Groups
         $db = $this->minn->db;
         $members = $db->table(self::MEMBERS);
         $me = $this->me();
+        $heir = self::heirOf($db, $gid, $me);
         if ($db->execute("DELETE FROM {$members} WHERE group_id = ? AND user_id = ?", [$gid, $me]) === 0) {
             throw new RestError('groddle_group_not_member', 'You are not in that group.', 404);
+        }
+        // group.js leave: the administrator going promotes the longest-standing officer, else member.
+        $promoted = null;
+        if ($heir !== null && $db->execute("UPDATE {$members} SET role = 'admin' WHERE group_id = ? AND user_id = ?", [$gid, $heir]) > 0) {
+            $promoted = ['id' => $heir, 'name' => (new Characters($db))->namesOf([$heir])[$heir] ?? self::UNNAMED_PLAYER];
         }
         // Their boxes in the hall's shop are not left locked to someone outside the group: what is
         // unsold and their takings come back to them by mail, the boxes free (HallSocial::memberLeft).
@@ -351,8 +358,19 @@ final readonly class Groups
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
+            self::hallAfterGroupEnds($db, $gid);
         }
-        return Response::json($this->answer() + ['left' => $gid] + ($back !== null ? ['shop' => ['items' => $back['items'], 'currants' => $back['currants']]] : []));
+        return Response::json($this->answer() + ['left' => $gid] + ($promoted !== null ? ['promoted' => $promoted] : []) + ($back !== null ? ['shop' => ['items' => $back['items'], 'currants' => $back['currants']]] : []));
+    }
+
+    /**
+     * What becomes of a group's hall when its last member leaves (hallux #2). Today the hall row stays
+     * 'built' and its lot keeps the group's name, with nobody able to go in; releasing the lot (at once,
+     * or after a grace period with a "no members" sign) is Austin's call, and goes here only: the
+     * LedgerHall row, and a RealtimeCall so the server frees the lot.
+     */
+    private static function hallAfterGroupEnds(Db $db, int $gid): void
+    {
     }
 
     /** A member invites another player (group.js:1180-1235 admin_invite, invite). */
@@ -575,7 +593,7 @@ final readonly class Groups
         $rows = $db->rows('SELECT user_id, role, decorate, joined_at FROM ' . $db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
         $out = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => in_array($r['role'], self::ROLES, true) ? (string) $r['role'] : 'member', 'decorate' => (int) $r['decorate'] === 1, 'joined_at' => (string) $r['joined_at']], $rows);
         if ($out !== [] && !in_array('admin', array_column($out, 'role'), true)) {
-            $out[0]['role'] = 'admin';
+            $out[self::heirIndex($out)]['role'] = 'admin';
         }
         foreach ($out as &$m) {
             if ($m['role'] !== 'member') {
@@ -586,6 +604,45 @@ final readonly class Groups
         $rank = static fn (string $role): int => (int) array_search($role, self::ROLES, true);
         usort($out, static fn (array $a, array $b): int => [$rank($a['role']), $a['joined_at'], $a['id']] <=> [$rank($b['role']), $b['joined_at'], $b['id']]);
         return $out;
+    }
+
+    /**
+     * Who takes over when the administrator goes (group.js:826-884 get_promote_candidate): the
+     * longest-standing member of the next role down, so an officer before a member, the earliest
+     * joined first. $rows are membersOf's shape in joining order; answers an index into them.
+     *
+     * @param list<array{id: int, role: string, joined_at: string}> $rows
+     */
+    private static function heirIndex(array $rows): int
+    {
+        $best = 0;
+        foreach ($rows as $i => $m) {
+            $rank = static fn (array $r): array => [$r['role'] === 'officer' ? 0 : 1, $r['joined_at'], $r['id']];
+            if ($rank($m) < $rank($rows[$best])) {
+                $best = $i;
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * The member who would become the group's administrator if $leaving left now (group.js leave:
+     * only an administrator leaving promotes anyone, and only when no other administrator stays),
+     * or null: nobody would be promoted.
+     */
+    public static function heirOf(Db $db, int $gid, int $leaving): ?int
+    {
+        $rows = $db->rows('SELECT user_id, role, joined_at FROM ' . $db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
+        $rows = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => in_array($r['role'], self::ROLES, true) ? (string) $r['role'] : 'member', 'joined_at' => (string) $r['joined_at']], $rows);
+        $mine = self::memberOf($db, $gid, $leaving);
+        if ($mine === null || $mine['role'] !== 'admin') {
+            return null;
+        }
+        $rest = array_values(array_filter($rows, static fn (array $r): bool => $r['id'] !== $leaving));
+        if ($rest === [] || in_array('admin', array_column($rest, 'role'), true)) {
+            return null;
+        }
+        return $rest[self::heirIndex($rest)]['id'];
     }
 
     /** One player's place in a group ({role, decorate}), or null when they are not in it. */
@@ -670,7 +727,10 @@ final readonly class Groups
         foreach ($mine as $r) {
             $place = self::memberOf($db, (int) $r['id'], $me) ?? ['role' => 'member', 'decorate' => false];
             // founder: the player who made the group (doCreate's creator), whatever their role now.
-            $out['groups'][] = self::card($r, $halls) + ['role' => $place['role'], 'decorate' => $place['decorate'], 'founder' => (int) $r['created_by'] === $me, 'joinedAt' => SaveShape::time((string) $r['joined_at'])];
+            // heir: who becomes the administrator if the caller leaves (the leave confirm names them).
+            $heir = $place['role'] === 'admin' ? self::heirOf($db, (int) $r['id'], $me) : null;
+            $out['groups'][] = self::card($r, $halls) + ['role' => $place['role'], 'decorate' => $place['decorate'], 'founder' => (int) $r['created_by'] === $me, 'joinedAt' => SaveShape::time((string) $r['joined_at'])]
+                + ($heir !== null ? ['heir' => ['id' => $heir, 'name' => (new Characters($db))->namesOf([$heir])[$heir] ?? self::UNNAMED_PLAYER]] : []);
         }
         foreach ($asked as $r) {
             $by = (int) $r['invited_by'];
