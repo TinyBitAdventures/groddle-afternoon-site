@@ -126,6 +126,8 @@ final readonly class HomeYard
 
     /** The home street's tsid in a save (js/features/homes-feature.js HOME_STREET_TSID). */
     public const STREET = 'RH_HOME_EXT';
+    /** Lane treeyard: the treehouse and its yard (js/homes.js HOME_TREEHOUSE_TSID). */
+    public const TREEHOUSE = 'RH_HOME_TREE';
     /** G1018: the house and its back yard (js/homes.js HOME_INTERIOR_TSID). */
     public const INTERIOR = 'RH_HOME_INT';
     /** G1018: what names a thing in the back yard. */
@@ -1404,6 +1406,34 @@ final readonly class HomeYard
     {
         $done = array_flip(self::applied($state));
         return array_values(array_filter($rows, static fn (array $r): bool => !isset($done[(string) $r['id']])));
+    }
+
+    /**
+     * Lane treeyard (Austin 2026-12-07: a visitor sees the treehouse yard's garden and Patches, and
+     * what grows in them, as a house's back yard): each of the treehouse yard's live Patches
+     * (homes.treehouse.yard, keyed as the game's soilKeyMap) as it stands now (plotNow: its regrowth
+     * and a Seedling's growing, no waiting acts: nobody but the owner works them), from the owner's
+     * save (the patches slot of RH_HOME_TREE). To look at only: a visit has no verbs on them.
+     *
+     * @return array<string, object> plot key => plot
+     */
+    public static function treeYardPlots(?object $state, int $nowMs): array
+    {
+        $yard = $state?->systems?->features?->homes?->treehouse?->yard ?? null;
+        if (!is_object($yard)) {
+            return [];
+        }
+        $keys = self::patchItems((object) ['systems' => (object) ['features' => (object) ['homes' => (object) ['cult' => $yard]]]]);
+        $stored = $state?->world?->streets?->{self::TREEHOUSE}?->features?->patches?->plots ?? null;
+        $rules = self::rules();
+        $out = [];
+        foreach (array_slice(array_keys($keys), 0, 24) as $key) {
+            $plot = is_object($stored) && is_object($stored->{$key} ?? null) ? self::plotNow($stored->{$key}, $key, [], $nowMs, $rules) : null;
+            if ($plot !== null) {
+                $out[$key] = $plot;
+            }
+        }
+        return $out;
     }
 
     /** cultivation_get_available / js/homes-feature.js soilKeyMap: the home street's Patches as plot keys => their x from the house. */

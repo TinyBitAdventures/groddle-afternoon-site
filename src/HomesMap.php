@@ -80,8 +80,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price). */
-    public const FORMAT = 7;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style). */
+    public const FORMAT = 8;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -125,7 +125,7 @@ final readonly class HomesMap
         $l = $db->table(Logins::TABLE);
         $barred = AdminConsole::bannedSql($db, 'q.user_id');
         $rows = $db->rows(
-            "SELECT q.street, q.lot, q.kind, q.user_id, q.claimed_at, q.home_house, q.show_name, q.lot_name, c.name, {$barred} AS barred,"
+            "SELECT q.street, q.lot, q.kind, q.user_id, q.claimed_at, q.home_house, q.show_name, q.lot_name, q.tree_style, c.name, {$barred} AS barred,"
             . ' (s.level >= ' . Profiles::LISTED_LEVEL . " AND l.retired_at IS NULL AND NOT {$barred}) AS listed"
             . " FROM {$q} q LEFT JOIN {$c} c ON c.user_id = q.user_id LEFT JOIN {$s} s ON s.user_id = q.user_id LEFT JOIN {$l} l ON l.user_id = q.user_id"
             . ' ORDER BY q.street, q.lot LIMIT ' . Quarter::ROWS_MAX
@@ -160,6 +160,7 @@ final readonly class HomesMap
                 'slug' => $slugs[(int) $r['user_id']] ?? '',
                 'house' => $house,
                 'style' => $style,
+                'tree_style' => Quarter::treeStyle($r['tree_style'] ?? ''),
             ];
         }
         return $out;
@@ -301,7 +302,9 @@ final readonly class HomesMap
                         }
                         $claim = $tower || $area['kind'] === 'treehouse' ? self::door($r) : self::shown($r);
                     }
-                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim];
+                    // Lane treestyle: a held treehouse shows the style its owner picked (the lot's own with none).
+                    $sprite = $r !== null && $area['kind'] === 'treehouse' ? Quarter::treeStyleSprite((string) ($r['tree_style'] ?? '')) : '';
+                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $sprite !== '' ? $sprite : $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim];
                 }
                 $a['claimed'] += $p['claimed'];
                 $a['total'] += $p['total'];

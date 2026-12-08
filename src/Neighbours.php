@@ -1145,7 +1145,14 @@ final readonly class Neighbours
         // The owner's treehouse (the game's js/treehouse.js, homes-feature `treehouse`; ours): a room of the
         // house's as the apartment is, for who may enter it (forVisitor: the house's keys or its own let-in).
         if ($furniture && is_object($homes->treehouse ?? null)) {
-            $out->treehouse = self::withoutCabinets($homes->treehouse);
+            $out->treehouse = clone self::withoutCabinets($homes->treehouse);
+            // Lane treeyard: its yard's Patches as they stand now (HomeYard::treeYardPlots), so a visitor sees what grows there.
+            $plots = is_object($homes->treehouse->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000)) : [];
+            if ($plots !== []) {
+                $out->treehouse->plots = (object) $plots;
+            } else {
+                unset($out->treehouse->plots);
+            }
         }
         foreach (['streetStyle', 'yardStyle'] as $key) {
             $value = $homes->{$key} ?? null;

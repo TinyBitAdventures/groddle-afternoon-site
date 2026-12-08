@@ -54,7 +54,11 @@ use Minn\RestError;
  * house key is no key to them, nor an apartment key to the back yard's. Being let
  * in (a knock answered) tends neither, as in Glitch (no key, "Nacho garden!").
  *
- *   POST groddle/v1/homes/{owner}/tend  {"acts":[{"yard":"street"|"back"|"balcony","garden":"<item id>","plot":"1-2","act":"water|plant|clear|harvest|guano","seed":"seed_carrot"}]}
+ * The treehouse's yard (lane treeyard, 2026-12-07: homes slice treehouse.yard, yard "tree"): its
+ * garden is tended by the owner and the house's key-holders, as the treehouse's door and cabinets
+ * are opened (Neighbours::PLACE_TREEHOUSE, its keys the house's); a let-in tends nothing.
+ *
+ *   POST groddle/v1/homes/{owner}/tend  {"acts":[{"yard":"street"|"back"|"balcony"|"tree","garden":"<item id>","plot":"1-2","act":"water|plant|clear|harvest|guano","seed":"seed_carrot"}]}
  *        200 {"acts":[{"id":"tend-…","ok":true,…}|{"ok":false,"text":"…","plot":Plot}],"tell":"<proof>"}
  *   GET  groddle/v1/homes/tending        the signed-in owner's waiting acts, oldest first
  *
@@ -308,7 +312,8 @@ final readonly class HomeTending
     /**
      * Whether a visitor may tend a garden in that yard (G777): the home street's are public
      * (include/garden.js isPublic 1244-1247, main.js doGardenAction 6513-6518), the back
-     * yard's need the house's key, the apartment balcony's the apartment's.
+     * yard's need the house's key, the apartment balcony's the apartment's, the treehouse yard's
+     * ("tree") the house's (its keys are the house's).
      */
     public static function mayTend(string $yard, bool $key, bool $aptKey = false): bool
     {
@@ -447,7 +452,7 @@ final readonly class HomeTending
         if (!is_array($raw)) {
             return null;
         }
-        $yard = in_array($raw['yard'] ?? 'street', ['back', 'balcony'], true) ? $raw['yard'] : 'street';
+        $yard = in_array($raw['yard'] ?? 'street', ['back', 'balcony', 'tree'], true) ? $raw['yard'] : 'street';
         $garden = $raw['garden'] ?? null;
         $plot = $raw['plot'] ?? null;
         $act = $raw['act'] ?? null;
@@ -465,12 +470,13 @@ final readonly class HomeTending
         return is_object($homes) ? $homes : null;
     }
 
-    /** The garden's plots: the home street's cultivations (cult), the back yard's, or the apartment balcony's. */
+    /** The garden's plots: the home street's cultivations (cult), the back yard's, the apartment balcony's, or the treehouse yard's. */
     private static function garden(?object $homes, string $yard, string $id): ?object
     {
         $where = match ($yard) {
             'back' => $homes?->backYard ?? null,
             'balcony' => $homes?->apartment?->balcony ?? null,
+            'tree' => $homes?->treehouse?->yard ?? null,
             default => $homes?->cult ?? null,
         };
         $garden = is_object($where?->gardens ?? null) ? ($where->gardens->{$id} ?? null) : null;
