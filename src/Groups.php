@@ -389,6 +389,8 @@ final readonly class Groups
             return [];
         }
         $db->execute("UPDATE {$t} SET orphan_at = ?, last_member = ? WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL", [gmdate('Y-m-d H:i:s', $now), $last, $gid]);
+        // Its open house ends with the group (the realtime server closes its own on hall_orphan).
+        $db->execute('UPDATE ' . $db->table(HallSocial::TABLE) . ' SET open_until = NULL, updated_at = ? WHERE group_id = ?', [gmdate('Y-m-d H:i:s', $now), $gid]);
         return array_map(static fn (array $r): array => ['job' => (string) $r['job_id'], 'claim' => (string) $r['claim_id']], $rows);
     }
 
