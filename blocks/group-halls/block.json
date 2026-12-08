@@ -1,0 +1,74 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "groddle/group-halls",
+	"title": "Group Halls figures",
+	"category": "widgets",
+	"description": "One part of the Group Halls page drawn from the game's hall data: the figures, the ten lots, a lot's phase, the build stages, the buildings, the upgrades, the shrine's perks, or a step's Glitch and new parts.",
+	"attributes": {
+		"part": {
+			"type": "string",
+			"enum": [
+				"facts",
+				"lots",
+				"phase",
+				"stages",
+				"buildings",
+				"upgrades",
+				"shrine",
+				"origins"
+			],
+			"default": "facts"
+		},
+		"step": {
+			"type": "string",
+			"enum": [
+				"",
+				"group",
+				"lots",
+				"claim",
+				"phase1",
+				"phase2",
+				"built",
+				"hall",
+				"upgrades",
+				"together"
+			],
+			"default": ""
+		},
+		"lot": {
+			"type": "string",
+			"enum": [
+				"689",
+				"690",
+				"691",
+				"692",
+				"693",
+				"694",
+				"695",
+				"696",
+				"697",
+				"698"
+			],
+			"default": "694"
+		},
+		"phase": {
+			"type": "number",
+			"enum": [
+				1,
+				2
+			],
+			"default": 1
+		}
+	},
+	"supports": {
+		"html": false,
+		"className": false,
+		"customClassName": false
+	},
+	"textdomain": "groddle",
+	"keywords": [
+		"group",
+		"hall"
+	]
+}

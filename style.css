@@ -1517,3 +1517,76 @@ a.cc-name:focus { outline: none; }
   .lost-glitch-sheet { animation: none; background-position: -188px -142px; }
   .lost-arm, .lost-btn { transition: none; }
 }
+
+/* The Group Halls page (groddle-afternoon tools/group-halls-page/to-minn.mjs; its blocks are src/GroupHallsPage.php, drawn from public/group-halls/data.json). Glitch's parts are marked in sky, ours in moss; both are border colours, the words stay in --fg so they read in both themes. */
+.gh-shot { margin: 0; }
+.gh-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); box-shadow: 0 6px 22px var(--lift-shadow); background: var(--surface); }
+.gh-shot a { display: block; border-radius: var(--radius-lg, 14px); }
+.gh-shot a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.masthead .gh-shot { margin-top: 26px; }
+.gh-fig { margin: 0 0 26px; }
+.gh-fig .gh-cap { margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.gh-wait { display: flex; flex-direction: column; gap: 6px; justify-content: center; aspect-ratio: 16 / 10; padding: 22px; border: 2px dashed var(--accent); border-radius: var(--radius-lg, 14px); background: var(--chip-bg); color: var(--fg); font-size: 15px; }
+.gh-wait strong { font-size: 18px; }
+.gh-wait-for { color: var(--muted); font-size: 13px; font-family: var(--font-mono); }
+.gh-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; align-items: start; }
+.gh-feature h3 { margin: 0 0 6px; }
+.gh-feature > p { margin: 0 0 12px; max-width: 40em; }
+.gh-facts { list-style: none; margin: 22px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.gh-fact { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); }
+.gh-fact-num { font-family: var(--font-display); font-size: 30px; line-height: 1; color: var(--moss); font-weight: 600; }
+.gh-fact-words { font-size: 14px; line-height: 1.4; color: var(--muted); }
+.gh-origins { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 8px 0 0; }
+.gh-origin { padding: 12px 16px 10px; background: var(--surface); border: 1px solid var(--border); border-left: 5px solid var(--sky); border-radius: var(--radius, 10px); }
+.gh-origin.gh-from-ours { border-left-color: var(--moss); }
+.gh-origin-h { margin: 0 0 6px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg); }
+.gh-origin ul { margin: 0; padding-left: 1.1em; font-size: 15px; line-height: 1.45; }
+.gh-origin li + li { margin-top: 3px; }
+.gh-regions { display: grid; gap: 22px; }
+.gh-region-head { display: flex; align-items: flex-end; gap: 14px; margin-bottom: 10px; }
+.gh-region-art { width: 110px; height: auto; }
+.gh-region-h { margin: 0; }
+.gh-count { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.gh-lots { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gh-lot details { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); }
+.gh-lot summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 12px 16px; cursor: pointer; }
+.gh-lot summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: var(--radius, 10px); }
+.gh-lot-name { font-weight: 700; min-width: 11em; }
+.gh-lot-skills-label { font-size: 13px; color: var(--muted); }
+.gh-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.gh-chips li { padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--chip-solid); font-size: 13px; }
+.gh-lot-body { padding: 0 16px 12px; border-top: 1px solid var(--row-line); }
+.gh-lot-link { margin: 10px 0 0; font-size: 14px; }
+.gh-lot-phase-h { margin: 14px 0 6px; font-size: 16px; }
+.gh-when { font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 6px; }
+.gh-note { margin: 14px 0 0; font-size: 14px; color: var(--muted); max-width: 44em; }
+.gh-asks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 24px; }
+.gh-ask-h { margin: 6px 0 4px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.gh-ask-list { list-style: none; margin: 0; padding: 0; font-size: 15px; line-height: 1.5; }
+.gh-num { display: inline-block; min-width: 2.2em; font-family: var(--font-mono); font-size: 14px; color: var(--moss); font-weight: 700; }
+.gh-phase { margin: 0 0 26px; padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); }
+.gh-phase-head { margin: 0 0 4px; }
+.gh-stages, .gh-buildings { display: grid; gap: 16px; margin: 0 0 26px; }
+.gh-row-h { margin: 0 0 6px; font-size: 15px; }
+.gh-stage-cells, .gh-building-cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.gh-stage, .gh-building { margin: 0; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius, 10px); text-align: center; }
+.gh-stage-img, .gh-building-img { display: block; width: 100%; height: auto; max-width: 240px; margin: 0 auto; }
+.gh-building-img { aspect-ratio: auto; }
+.gh-stage figcaption, .gh-building figcaption { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.gh-building-row { padding-left: 12px; border-left: 5px solid var(--moss); }
+.gh-building-row.gh-from-glitch { border-left-color: var(--sky); }
+.gh-upgrades { list-style: none; margin: 0 0 26px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.gh-upgrade { padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); }
+.gh-upgrade-h { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.gh-upgrade-n { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--moss); color: var(--surface); font-size: 15px; flex: none; }
+.gh-upgrade p { margin: 0 0 8px; }
+.gh-perks { list-style: none; margin: 0 0 26px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.gh-perks li { padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; font-size: 15px; }
+.gh-start { margin: 0 0 16px; padding-left: 1.3em; max-width: 44em; font-size: 17px; }
+.gh-start li + li { margin-top: 6px; }
+@media (max-width: 640px) {
+  .gh-stage-cells, .gh-building-cells { gap: 6px; }
+  .gh-stage, .gh-building { padding: 6px; }
+  .gh-fact-num { font-size: 24px; }
+  .gh-lot-name { min-width: 0; width: 100%; }
+}

@@ -1,0 +1,25 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "groddle/group-halls-picture",
+	"title": "Group Halls picture",
+	"category": "media",
+	"description": "One of the Group Halls page's pictures, at a phone's and a laptop's width, from the game build's public/group-halls/img/; a marked placeholder until its shot is taken.",
+	"attributes": {
+		"slot": {
+			"type": "string",
+			"default": "hero"
+		}
+	},
+	"supports": {
+		"html": false,
+		"className": false,
+		"customClassName": false
+	},
+	"textdomain": "groddle",
+	"keywords": [
+		"group",
+		"hall",
+		"picture"
+	]
+}

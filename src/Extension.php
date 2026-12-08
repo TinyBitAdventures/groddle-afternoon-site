@@ -123,6 +123,8 @@ final class Extension implements MinnExtension
         RestorationMaps::register($minn, $root);
         Musicblocks::register($minn, $root);
         StreetMusic::register($minn, $root);
+        // The Group Halls page's figures, lists and pictures (public/group-halls/data.json).
+        GroupHallsPage::register($minn, $root);
         MapMakerPage::register($minn);
         Codebase::register($minn, $root);
         Contribute::register($minn, $root);
