@@ -871,7 +871,22 @@ final readonly class PlayerPages
      * layout, else the picture it uploaded (players whose game has not sent a
      * layout yet), else a note. null when there is no usable layout.
      */
-    private function homeDiorama(array $who): ?string
+    private function homeDiorama(array $who, array $ctx = []): ?string
+    {
+        $layout = self::storedLayout($who);
+        if ($layout === null) {
+            return null;
+        }
+        $avatarAt = $who['profile']['avatar_at'] ?? null;
+        return HomeLayout::render($layout, $ctx + [
+            'owner' => $who['name'],
+            'root' => $this->root->dir,
+            'avatar' => is_string($avatarAt) && $avatarAt !== '' ? Profiles::imageUrl($who['id'], 'avatar', $avatarAt) : null,
+        ]);
+    }
+
+    /** The home street's stored layout when it is whole (and ?home=picture does not ask for the picture), else null. */
+    private static function storedLayout(array $who): ?array
     {
         $stored = $who['profile']['home_layout'] ?? null;
         if (!is_string($stored) || $stored === '' || $who['homePicture']) {
@@ -880,32 +895,63 @@ final readonly class PlayerPages
         $layout = Json::decode($stored, or: null);
         $v = is_array($layout) ? ($layout['v'] ?? null) : null;
         $whole = $v === HomeLayout::VERSION ? isset($layout['draw']) : ($v === HomeLayout::STREET_VERSION && isset($layout['layers'], $layout['sw'], $layout['cx']));
-        if (!$whole || !isset($layout['w'], $layout['h'], $layout['art'], $layout['spots'])) {
-            return null;
-        }
-        $avatarAt = $who['profile']['avatar_at'] ?? null;
-        return HomeLayout::render($layout, [
-            'owner' => $who['name'],
-            'root' => $this->root->dir,
-            'avatar' => is_string($avatarAt) && $avatarAt !== '' ? Profiles::imageUrl($who['id'], 'avatar', $avatarAt) : null,
-        ]);
+        return $whole && isset($layout['w'], $layout['h'], $layout['art'], $layout['spots']) ? $layout : null;
     }
 
-    /** The profile: the home street, then the newest badges and skills and some buddies, each with a way to the rest. */
-    private function overview(array $who): string
+    /**
+     * Lane homecard (Austin 2026-12-07): the homes section (PlayerHomes), the home street first, then
+     * the Tower as it stands on it, then each Quarter home they show (a lot, an apartment, a treehouse).
+     */
+    private function homesSection(array $who): string
     {
         ['id' => $id, 'name' => $name, 'profile' => $profile] = $who;
         $nameHtml = Html::esc($name);
         $homeAt = is_string($profile['home_at'] ?? null) && $profile['home_at'] !== '' ? $profile['home_at'] : null;
         $diorama = $this->homeDiorama($who);
-        return "    <section class=\"profile-section\" aria-labelledby=\"profile-home\">\n      <h2 id=\"profile-home\">{$nameHtml}'s home street</h2>\n"
-            . ($diorama !== null
-                ? "    {$diorama}\n"
-                : ($homeAt === null
-                ? "      <p class=\"profile-empty\">No picture of {$nameHtml}'s home yet. It appears after they visit their home street in multiplayer.</p>\n"
-                : '      <figure class="profile-home">' . self::homeImg($id, $name, $homeAt, $profile) . "</figure>\n"))
-            . self::visitLinks($who)
-            . "    </section>\n"
+        $house = $diorama !== null
+            ? "    {$diorama}"
+            : ($homeAt === null
+            ? "      <p class=\"profile-empty\">No picture of {$nameHtml}'s home yet. It appears after they visit their home street in multiplayer.</p>"
+            : '      <figure class="profile-home">' . self::homeImg($id, $name, $homeAt, $profile) . '</figure>');
+        $layout = self::storedLayout($who);
+        // The Tower's outside: the same street through a narrower view, centred on it (a whole-street layout only).
+        $towerAt = $layout !== null ? HomeLayout::spotOf($layout, ['tower', 'scaffolding']) : null;
+        $tower = null;
+        $towerName = '';
+        if ($towerAt !== null && ($layout['v'] ?? null) === HomeLayout::STREET_VERSION) {
+            $towerName = HomeLayout::label($layout['spots'][$towerAt], HomeLayout::itemNames($this->root->dir), $name);
+            $tower = $this->homeDiorama($who, [
+                'focus' => $towerAt, 'hintId' => 'hd-hint-tower', 'class' => 'ph-tower-view',
+                'label' => "{$name}'s Tower", 'caption' => "{$name}'s Tower as it stands on their home street, drawn from the game's own art.",
+            ]);
+        }
+        $db = $this->minn->db;
+        $homes = PlayerHomes::found((new HomesMap($this->minn, $this->root))->places(), PlayerHomes::claims($db, $id), $who['own']);
+        foreach ($homes as $i => $home) {
+            // A lot draws its owner's own house (the Homes page's rule) unless their house style is the lot's own.
+            if ($home['kind'] === Quarter::KIND_LOT && !$home['homeHouse']) {
+                $state = Neighbours::storedState($db, $id);
+                $norm = HouseArt::normalize(Neighbours::homeHouse($state), Neighbours::homeStyle($state));
+                $homes[$i]['pic'] = $norm !== null ? HouseArt::picture($norm) : null;
+            }
+        }
+        return PlayerHomes::section([
+            'name' => $name,
+            'own' => $who['own'],
+            'house' => $house,
+            'houseName' => $layout !== null ? HomeLayout::houseStyleName($layout) : '',
+            'tower' => $tower !== null ? "    {$tower}" : null,
+            'towerName' => $towerName,
+            'homes' => $homes,
+            'links' => self::visitLinks($who),
+            'root' => $this->root->dir,
+        ]);
+    }
+
+    /** The profile: their homes, then the newest badges and skills and some buddies, each with a way to the rest. */
+    private function overview(array $who): string
+    {
+        return $this->homesSection($who)
             . self::snapsSection($who, self::SNAPS_SHOWN)
             . self::badgesSection($who, self::LATEST)
             . self::skillsSection($who, self::LATEST)

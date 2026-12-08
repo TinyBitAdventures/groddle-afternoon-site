@@ -90,6 +90,14 @@ final class HomeLayout
      */
     public const HOUSE_STYLES = ['cottage' => 'Groddle Cottage', 'frog' => 'Frog House', 'creepy' => 'Creepy House', 'hominid' => 'Tiny Hominid House', 'firebog' => 'Firebog House', 'whimsy' => 'House of Whimsy', 'orient' => 'House of Orient', 'shipwreck' => 'Shipwreck', 'tipi' => 'Tipi Tent', 'bone' => 'Prehistoric Bone Dwelling'];
 
+    /**
+     * A Quarter lot's own house as the owner's house style (the game's js/home-house.js lot house,
+     * HOUSE_LAYOUT_LOT_STYLES: the kind of house its deco is, lotHouseName). 'lot' is what v0.98.0
+     * sent, before the kind went with it. Lane homecard (Austin 2026-12-07): this site refused a
+     * layout with a lot house, so a profile kept the house picked before and no trees planted since.
+     */
+    public const LOT_HOUSE_STYLES = ['lot_meadow' => 'Meadow House', 'lot_alakol' => 'Alakol House', 'lot' => 'House'];
+
     /** G796: a layout kept from before the ten houses names one of the three first homes; it is named as the house it moved to. */
     public const OLD_HOUSE_STYLES = ['meadow' => 'cottage', 'uralia' => 'hominid'];
 
@@ -113,17 +121,29 @@ final class HomeLayout
     private static array $partSizes = [];
 
     /**
-     * G1283: the name of the house a stored layout shows (its house spot's style, HOUSE_STYLES;
-     * an old layout's first homes named as the house they moved to), or '' when it shows none.
+     * G1283: the name of the house a stored layout shows (its house spot's style, houseName), or ''
+     * when it shows none.
      */
     public static function houseStyleName(mixed $layout): string
     {
         foreach (is_array($layout) && is_array($layout['spots'] ?? null) ? $layout['spots'] : [] as $spot) {
-            if (is_array($spot) && ($spot['k'] ?? null) === 'house' && is_string($spot['s'] ?? null)) {
-                return self::HOUSE_STYLES[self::OLD_HOUSE_STYLES[$spot['s']] ?? $spot['s']] ?? '';
+            if (is_array($spot) && ($spot['k'] ?? null) === 'house') {
+                return self::houseName($spot['s'] ?? null);
             }
         }
         return '';
+    }
+
+    /**
+     * A house's name from its style: one of the ten houses (an old layout's first homes named as the
+     * house they moved to), a lot's house, or "House" for one the layout names no style for.
+     */
+    public static function houseName(mixed $style): string
+    {
+        if (!is_string($style)) {
+            return 'House';
+        }
+        return self::HOUSE_STYLES[self::OLD_HOUSE_STYLES[$style] ?? $style] ?? self::LOT_HOUSE_STYLES[$style] ?? 'House';
     }
 
     /**
@@ -345,11 +365,15 @@ final class HomeLayout
             $out['n'] = self::int($spot['n'], 0, 99, 'n');
         }
         if (isset($spot['s'])) {
-            $style = is_string($spot['s']) ? (self::OLD_HOUSE_STYLES[$spot['s']] ?? $spot['s']) : null;
-            if ($style === null || !isset(self::HOUSE_STYLES[$style])) {
-                throw self::bad('That house style is not one this site knows.');
+            if (!is_string($spot['s']) || preg_match(self::CLASS_ID, $spot['s']) !== 1) {
+                throw self::bad('A house style is lower case letters, digits and _.');
             }
-            $out['s'] = $style;
+            // A style this site does not know yet (a house the game added first) keeps the layout; the house is
+            // just "House" (lane homecard: refusing it left a profile on the house picked before, for good).
+            $style = self::OLD_HOUSE_STYLES[$spot['s']] ?? $spot['s'];
+            if (isset(self::HOUSE_STYLES[$style]) || isset(self::LOT_HOUSE_STYLES[$style])) {
+                $out['s'] = $style;
+            }
         }
         if (isset($spot['p'])) {
             $out['p'] = self::int($spot['p'], 0, 100, 'p');
@@ -451,7 +475,7 @@ final class HomeLayout
         $n = (int) ($spot['n'] ?? 0);
         return match ($spot['k']) {
             'avatar' => $owner,
-            'house' => self::HOUSE_STYLES[self::OLD_HOUSE_STYLES[$spot['s'] ?? ''] ?? ($spot['s'] ?? '')] ?? 'House',
+            'house' => self::houseName($spot['s'] ?? null),
             'door' => 'Door',
             'mailbox' => 'Mailbox',
             'signpost' => 'Signpost' . ($n > 0 ? ' · ' . $n . ($n === 1 ? ' friend' : ' friends') : ''),
@@ -476,6 +500,10 @@ final class HomeLayout
     public static function render(array $layout, array $ctx): string
     {
         $layout = self::framed($layout);
+        // Lane homecard: a card's narrower view of the street, centred on one thing (the Tower).
+        if (isset($ctx['focus'])) {
+            $layout = self::focused($layout, (int) $ctx['focus'], (int) ($ctx['focusW'] ?? self::FOCUS_W)) ?? $layout;
+        }
         if (($layout['v'] ?? null) === self::STREET_VERSION) {
             return self::renderStreet($layout, $ctx);
         }
@@ -563,6 +591,44 @@ final class HomeLayout
         return $layout;
     }
 
+    /** Lane homecard: how wide a card's view of one thing on the street is at the least (view px). */
+    public const FOCUS_W = 760;
+
+    /**
+     * The index of the first spot of one of `kinds` in a stored layout (a Tower: tower, scaffolding),
+     * or null when the street shows none.
+     *
+     * @param list<string> $kinds
+     */
+    public static function spotOf(array $layout, array $kinds): ?int
+    {
+        foreach (is_array($layout['spots'] ?? null) ? $layout['spots'] : [] as $i => $spot) {
+            if (is_array($spot) && in_array($spot['k'] ?? null, $kinds, true)) {
+                return (int) $i;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Lane homecard (Austin 2026-12-07: a card per home, the Tower's outside as it stands on the home
+     * street): a version 2 layout seen through a narrower view, at least `w` wide and wide enough for
+     * the spot with a margin either side, its camera centred on the spot, so the card pans the same
+     * street. Null for version 1 (only its view was kept) or a spot it does not have.
+     */
+    public static function focused(array $layout, int $spot, int $w = self::FOCUS_W): ?array
+    {
+        $box = $layout['spots'][$spot]['b'] ?? null;
+        if (($layout['v'] ?? null) !== self::STREET_VERSION || !is_array($box)) {
+            return null;
+        }
+        $SW = (int) $layout['sw'];
+        $view = min($SW, (int) $layout['w'], max($w, (int) round($box[2] * 1.6)));
+        $layout['w'] = $view;
+        $layout['cx'] = max(0, min($SW - $view, (int) round($box[0] + $box[2] / 2 - $view / 2)));
+        return $layout;
+    }
+
     /**
      * Version 2: the whole street, its layers each a stage-wide box moved by
      * the camera times its parallax factor (style.css .hd-pan .hd-layer, from
@@ -623,13 +689,17 @@ final class HomeLayout
         }
         $owner = Html::esc($ctx['owner']);
         $things = self::things($spots);
-        return '<figure class="profile-home home-diorama hd-pan">'
-            . "\n      " . '<div class="hd-stage" tabindex="0" role="group" aria-label="' . Html::attr($ctx['owner'] . "'s home street") . '" aria-describedby="hd-hint"'
+        // Lane homecard: a second view of the street on the page (a card) brings its own hint id, name and words.
+        $hint = Html::attr((string) ($ctx['hintId'] ?? 'hd-hint'));
+        $label = (string) ($ctx['label'] ?? $ctx['owner'] . "'s home street");
+        $words = isset($ctx['caption']) ? Html::esc((string) $ctx['caption']) : "{$owner}'s home street, drawn from the game's own art. Point at anything to see what it is.{$things}";
+        return '<figure class="profile-home home-diorama hd-pan' . (isset($ctx['class']) ? ' ' . Html::attr((string) $ctx['class']) : '') . '">'
+            . "\n      " . '<div class="hd-stage" tabindex="0" role="group" aria-label="' . Html::attr($label) . '" aria-describedby="' . $hint . '"'
             . ' data-w="' . $W . '" data-sw="' . $SW . '" data-cx="' . $CX . '"'
             . ' style="aspect-ratio:' . $W . ' / ' . $H . ';--w:' . $W . ';--cam:' . $CX . '">'
             . self::filtersSvg($filters) . $body
             . "\n      </div>"
-            . "\n      <figcaption class=\"hd-caption\"><span class=\"hd-hint\" id=\"hd-hint\" hidden>Use the arrows, your arrow keys or drag to look around. </span>{$owner}'s home street, drawn from the game's own art. Point at anything to see what it is.{$things}</figcaption>"
+            . "\n      <figcaption class=\"hd-caption\"><span class=\"hd-hint\" id=\"{$hint}\" hidden>Use the arrows, your arrow keys or drag to look around. </span>{$words}</figcaption>"
             . "\n    </figure>";
     }
 
