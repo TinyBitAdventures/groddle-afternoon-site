@@ -358,19 +358,38 @@ final readonly class Groups
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
-            self::hallAfterGroupEnds($db, $gid);
+            $now = time();
+            foreach (Ledger::atomically($db, fn () => self::hallAfterGroupEnds($db, $gid, $me, $now)) as $hall) {
+                try {
+                    (new RealtimeCall($this->minn))->post('hall_orphan', ['job' => $hall['job'], 'claim' => $hall['claim'], 'at' => $now]);
+                } catch (\Throwable) {
+                    // A starting realtime server asks (LedgerHall check), so a lost call is caught then.
+                }
+            }
         }
         return Response::json($this->answer() + ['left' => $gid] + ($promoted !== null ? ['promoted' => $promoted] : []) + ($back !== null ? ['shop' => ['items' => $back['items'], 'currants' => $back['currants']]] : []));
     }
 
     /**
-     * What becomes of a group's hall when its last member leaves (hallux #2). Today the hall row stays
-     * 'built' and its lot keeps the group's name, with nobody able to go in; releasing the lot (at once,
-     * or after a grace period with a "no members" sign) is Austin's call, and goes here only: the
-     * LedgerHall row, and a RealtimeCall so the server frees the lot.
+     * What becomes of a group's hall when its last member leaves (hallux #2; Austin 2026-12-08, lane
+     * hallrules): the hall row (built, or claimed and still being built) is marked with no members
+     * (orphan_at) and who was last ($last). The grace is the row's, not the group's: the group is gone, and
+     * a group made later never takes the hall back (every "the group's hall" read skips orphan_at). The
+     * realtime server keeps the 7 days' clock (group_hall_rules.go): its lot says "This hall has no
+     * members", then it asks LedgerHall release, which mails what is in the hall to $last and frees the
+     * lot. Returns [{job, claim}] for the caller to tell the realtime server.
+     *
+     * @return list<array{job: string, claim: string}>
      */
-    private static function hallAfterGroupEnds(Db $db, int $gid): void
+    public static function hallAfterGroupEnds(Db $db, int $gid, int $last, int $now): array
     {
+        $t = $db->table(LedgerHall::TABLE);
+        $rows = $db->rows("SELECT claim_id, job_id FROM {$t} WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL FOR UPDATE", [$gid]);
+        if ($rows === []) {
+            return [];
+        }
+        $db->execute("UPDATE {$t} SET orphan_at = ?, last_member = ? WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL", [gmdate('Y-m-d H:i:s', $now), $last, $gid]);
+        return array_map(static fn (array $r): array => ['job' => (string) $r['job_id'], 'claim' => (string) $r['claim_id']], $rows);
     }
 
     /**
@@ -737,7 +756,7 @@ final readonly class Groups
             return [];
         }
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT group_id, job_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE status = 'built' AND group_id IN (" . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY built_at ASC, claim_id ASC', $ids);
+        $rows = $db->rows('SELECT group_id, job_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE status = 'built' AND orphan_at IS NULL AND group_id IN (" . implode(', ', array_fill(0, count($ids), '?')) . ') ORDER BY built_at ASC, claim_id ASC', $ids);
         $out = [];
         foreach ($rows as $r) {
             $out[(int) $r['group_id']] ??= ['job' => (string) $r['job_id']];

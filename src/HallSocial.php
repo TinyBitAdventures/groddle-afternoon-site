@@ -814,6 +814,71 @@ final readonly class HallSocial
         return $out;
     }
 
+    /**
+     * A hall with no members, released (lane hallrules, Austin 2026-12-08: "Anything inside the hall is
+     * mailed to the last member"): everything in it goes to $to by mail, letters from nobody delivered at
+     * once (LedgerHall::mail): the room's placed furniture and what it holds and the hall's storage
+     * (holdings()), less the hall's own starter pieces (HALL_KIT, never anyone's), the group cabinet, the
+     * shop boxes' stock and takings, the hopper (its fuel as whole Fuel Cells) and the group bank. The
+     * rows are emptied. Returns {items, currants, letters}. Runs inside Ledger::atomically, under
+     * LedgerHall's row lock (LedgerHall::release, once per claim).
+     *
+     * @return array{items: array<string,int>, currants: int, letters: int}
+     */
+    public static function release(Db $db, int $gid, string $job, int $to, int $now): array
+    {
+        $items = [];
+        $currants = 0;
+        $add = static function (string $c, int $n) use (&$items): void {
+            if ($n > 0 && preg_match('/^[a-z0-9_]{1,64}$/', $c) === 1) {
+                $items[$c] = ($items[$c] ?? 0) + $n;
+            }
+        };
+        $t = $db->table(self::TABLE);
+        $row = $db->row("SELECT decor, cabinet FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]);
+        if ($row !== null) {
+            $kit = self::HALL_KIT;
+            foreach (self::holdings(self::decorOf($row)) as $c => $n) {
+                $keep = min($n, $kit[$c] ?? 0);
+                $add((string) $c, $n - $keep);
+            }
+            foreach (LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) as $slot) {
+                if ($slot !== null) {
+                    $add((string) $slot['classTsid'], (int) $slot['count']);
+                }
+            }
+        }
+        $boxes = $db->table(self::BOXES_TABLE);
+        foreach ($db->rows("SELECT class_tsid, stock, income FROM {$boxes} WHERE group_id = ? FOR UPDATE", [$gid]) as $b) {
+            $add((string) $b['class_tsid'], (int) $b['stock']);
+            $currants += (int) $b['income'];
+        }
+        $pool = $db->table(HallExtras::POOL);
+        $fuel = 0;
+        foreach ($db->rows("SELECT class_tsid, n FROM {$pool} WHERE group_id = ? FOR UPDATE", [$gid]) as $p) {
+            if ((string) $p['class_tsid'] === HallExtras::FUEL) {
+                $fuel += (int) $p['n'];
+            } else {
+                $add((string) $p['class_tsid'], (int) $p['n']);
+            }
+        }
+        $add(HallExtras::FUEL_CELL, intdiv($fuel, max(1, (int) HomeMachines::rules()['perCell'])));
+        $extras = $db->table(HallExtras::TABLE);
+        $bank = (int) ($db->value("SELECT balance FROM {$extras} WHERE group_id = ? FOR UPDATE", [$gid]) ?? 0);
+        $currants += $bank;
+        ksort($items);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $letters = LedgerHall::mail($db, $to, $items, $currants, LedgerHall::RELEASED_TEXT, $stamp);
+        $db->execute("DELETE FROM {$t} WHERE group_id = ?", [$gid]);
+        $db->execute("DELETE FROM {$boxes} WHERE group_id = ?", [$gid]);
+        $db->execute("DELETE FROM {$pool} WHERE group_id = ?", [$gid]);
+        if ($bank > 0) {
+            $db->execute("UPDATE {$extras} SET balance = 0, updated_at = ? WHERE group_id = ?", [$stamp, $gid]);
+            $db->execute('INSERT INTO ' . $db->table(HallExtras::BANK_LOG) . ' (group_id, actor_id, kind, amount, balance, why, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [$gid, $to, 'released', $bank, 0, 'The hall was released: mailed to its last member.', $stamp]);
+        }
+        return ['items' => $items, 'currants' => $currants, 'letters' => $letters];
+    }
+
     /** The hall's activity line for a member's shop going back to them as they leave. */
     public static function leftText(string $name): string
     {
@@ -1071,7 +1136,7 @@ final readonly class HallSocial
         if ($group === null) {
             return null;
         }
-        $job = $db->value('SELECT job_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE group_id = ? AND status = 'built' ORDER BY built_at ASC, claim_id ASC LIMIT 1", [$gid]);
+        $job = $db->value('SELECT job_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE group_id = ? AND status = 'built' AND orphan_at IS NULL ORDER BY built_at ASC, claim_id ASC LIMIT 1", [$gid]);
         if (!is_string($job) || !in_array($job, self::STREETS, true)) {
             return null;
         }

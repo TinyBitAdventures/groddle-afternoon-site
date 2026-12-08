@@ -405,7 +405,7 @@ final readonly class HallLibrary
         ], $members);
         // As Groups lists them: the administrators first, then by joining.
         usort($list, static fn (array $a, array $b): int => [$a['role'] !== 'admin', $a['joined'], $a['id']] <=> [$b['role'] !== 'admin', $b['joined'], $b['id']]);
-        $built = $db->value('SELECT built_at FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND group_id = ? AND status = 'built' ORDER BY built_at ASC LIMIT 1", [$job, $hall['group']]);
+        $built = $db->value('SELECT built_at FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND group_id = ? AND status = 'built' AND orphan_at IS NULL ORDER BY built_at ASC LIMIT 1", [$job, $hall['group']]);
         return [
             'job' => $job,
             'group' => [
@@ -460,7 +460,7 @@ final readonly class HallLibrary
     private function memberHall(string $job): array
     {
         $db = $this->minn->db;
-        $gid = $db->value('SELECT group_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND status = 'built' ORDER BY built_at ASC LIMIT 1", [$job]);
+        $gid = $db->value('SELECT group_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND status = 'built' AND orphan_at IS NULL ORDER BY built_at ASC LIMIT 1", [$job]);
         if ($gid === null) {
             throw new RestError('groddle_hall_unbuilt', self::TEXT_NO_HALL, 404);
         }
