@@ -79,7 +79,7 @@ final readonly class HallSocial
     public const ROUTE_SDB = '/groddle/v1/ledger/hall-sdb';
 
     /** The halls with a street (the game's OPEN_HALL_STREETS; tests compare them). */
-    public const STREETS = ['692', '697'];
+    public const STREETS = ['689', '690', '691', '692', '693', '694', '695', '696', '697', '698'];
 
     /** The shop's boxes, uids 1..BOXES. */
     public const BOXES = 4;
