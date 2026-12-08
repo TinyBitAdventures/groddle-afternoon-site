@@ -743,6 +743,58 @@ final readonly class HallSocial
         return $out + ['job' => $hall['job']];
     }
 
+    /**
+     * A member who leaves the group takes their part of the shop with them (stage 1 follow-up,
+     * 2026-12-07: no box stays locked to someone outside the group): every box they stocked sends
+     * its unsold stock and its takings back as letters from the Post (from nobody, delivered at
+     * once: GardenPayout::mail, the way returned things come back), and is free again. Returns
+     * {op, items: {class: n}, currants, boxes: [uid], letters, job}, or null when they had nothing
+     * in the shop. Runs inside Ledger::atomically.
+     */
+    public static function memberLeft(Db $db, int $gid, int $user, int $now): ?array
+    {
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null || $user <= 0) {
+            return null;
+        }
+        self::lock($db, $gid, $hall['job'], $now);
+        $t = $db->table(self::BOXES_TABLE);
+        $rows = $db->rows("SELECT uid, class_tsid, stock, income FROM {$t} WHERE group_id = ? AND stocked_by = ? AND (stock > 0 OR income > 0) ORDER BY uid FOR UPDATE", [$gid, $user]);
+        if ($rows === []) {
+            return null;
+        }
+        $back = [];
+        $currants = 0;
+        $uids = [];
+        foreach ($rows as $r) {
+            $class = (string) $r['class_tsid'];
+            $n = (int) $r['stock'];
+            if ($class !== '' && $n > 0) {
+                $back[$class] = ($back[$class] ?? 0) + $n;
+            }
+            $currants += (int) $r['income'];
+            $uids[] = (int) $r['uid'];
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $letters = GardenPayout::mail($db, $user, $back, LedgerMail::HALL_LEFT_TEXT, $stamp);
+        if ($currants > 0) {
+            $db->execute('INSERT INTO ' . $db->table(LedgerMail::TABLE) . " (id, from_id, to_id, deliver_to, text, class_tsid, count, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, '', 0, ?, 0, 'sent', ?, ?)",
+                [bin2hex(random_bytes(8)), $user, $user, LedgerMail::HALL_LEFT_TEXT, $currants, $stamp, $stamp]);
+            $letters++;
+        }
+        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
+        $op = 'hbl-' . bin2hex(random_bytes(8));
+        $out = ['op' => $op, 'items' => $back, 'currants' => $currants, 'boxes' => $uids, 'letters' => $letters, 'job' => $hall['job']];
+        self::record($db, $op, $gid, $user, 'left', '', array_sum($back), $currants, $out, $now);
+        return $out;
+    }
+
+    /** The hall's activity line for a member's shop going back to them as they leave. */
+    public static function leftText(string $name): string
+    {
+        return "{$name} left the group, and what they had in the hall's shop went back to them by mail.";
+    }
+
     /** The group's hall, for a box that exists. */
     private static function hallFor(Db $db, int $gid, int $uid): array
     {
