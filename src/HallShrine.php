@@ -42,7 +42,7 @@ final readonly class HallShrine
     public const GIANTS = ['alph', 'cosma', 'friendly', 'grendaline', 'humbaba', 'lem', 'mab', 'pot', 'spriggan', 'ti', 'zille'];
 
     public const TEXT_MEMBER = "Only the group's members can see its shrine.";
-    public const TEXT_LEAD = "Only the group's founder and officers can open a vote for its Giant.";
+    public const TEXT_LEAD = "Only the group's administrator and officers can open a vote for its Giant.";
     public const TEXT_GIANT = 'Name one of the Giants.';
     public const TEXT_OFFLINE = "The hall's shrine can't be reached right now. Try again in a moment.";
     public const TEXT_WRONG = 'That did not work. Try again in a moment.';
