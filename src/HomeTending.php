@@ -250,6 +250,25 @@ final readonly class HomeTending
             : (int) ($seeds['legacyWaterMs'] ?? 43200000);
     }
 
+    /**
+     * Whether the plot takes water now (js/garden.js plotNeedsWater, #1093): a dry plot, or a wet one
+     * once rewaterMs (one source hour, config_prod.js 41 garden_water_threshold) of its watering is
+     * gone, as Glitch's client offered it (GardenView.as 540-543); never when a new watering would
+     * leave it less than it has (a watering poured on the old 12-hour clock).
+     */
+    public static function needsWater(object $plot, int $now, array $seeds): bool
+    {
+        if (($plot->wet ?? false) !== true) {
+            return true;
+        }
+        $water = self::waterMs($plot, $seeds);
+        $full = (int) ($seeds['waterMs'] ?? 4320000);
+        $rewater = (int) ($seeds['rewaterMs'] ?? intdiv($full, 12));
+        $wetAt = is_numeric($plot->wetAt ?? null) ? (int) $plot->wetAt : $now;
+        $left = max(0, $wetAt + $water - $now);
+        return $left < min($water, $full) - $rewater;
+    }
+
     /** One stage of the plot's crop, with its grow modifier (js/garden.js plotStageMs). */
     public static function stageMs(object $plot, string $state, array $seeds): int
     {
@@ -354,7 +373,7 @@ final readonly class HomeTending
         switch ($act['act']) {
             case 'water':
                 // G537: any dry plot takes water, an empty or picked one too (the game's plotNeedsWater).
-                return ($plot->wet ?? false) === true ? self::TEXT_WET : null;
+                return self::needsWater($plot, $now, $seeds) ? null : self::TEXT_WET;
             case 'plant':
                 if ($state !== 'clean') {
                     return self::TEXT_NOT_READY;
