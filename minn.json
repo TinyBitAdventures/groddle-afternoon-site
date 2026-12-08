@@ -333,6 +333,7 @@
       "stock int(10) unsigned NOT NULL DEFAULT 0",
       "price int(10) unsigned NOT NULL DEFAULT 0",
       "income bigint(20) unsigned NOT NULL DEFAULT 0",
+      "stocked_by bigint(20) unsigned NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (group_id,uid)"
     ],

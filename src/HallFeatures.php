@@ -7,23 +7,22 @@ namespace Groddle\Minn;
 use Minn\RestError;
 
 /**
- * The group hall work landed for v0.91.0 and held back (Austin 2026-12-02: more feedback on the
- * Ideas board first): a hall's room, its decorating, cabinet, members' shop and open house
- * (HallSocial), the Officer role (Groups setMember), and Books, the Bookcase and the charter wall
- * (HallLibrary). While it is off their routes answer as a route that does not exist, so the site
- * is as v0.66.0 was for players; their tables may still be made (harmless). On when
- * GRODDLE_HALL_FEATURES is defined true (wp-config for local QA, the game's test fixtures). The
- * game (js/group-hall-lot.js HALL_FEATURES) and the realtime server (hall_features.go) keep their
- * own switch, all three off.
+ * The group hall work's kill switch (stage 1, Austin 2026-12-07: "go", every hall feature on).
+ * Landed for v0.91.0 and held back until then: a hall's room, its decorating, cabinet, members'
+ * shop, open house and upgrades (HallSocial), the Officer role (Groups setMember), and Books, the
+ * Bookcase and the charter wall (HallLibrary). On by default; defining GRODDLE_HALL_FEATURES as
+ * false (wp-config) turns it all off again without a release: their routes then answer as a route
+ * that does not exist, and their tables stay as they are. The realtime server keeps its own kill
+ * switch (hall_features.go, GRODDLE_HALL_FEATURES=0) and tells the game (hello's "halls").
  */
 final class HallFeatures
 {
     public static function on(): bool
     {
-        return defined('GRODDLE_HALL_FEATURES') && constant('GRODDLE_HALL_FEATURES') === true;
+        return !defined('GRODDLE_HALL_FEATURES') || constant('GRODDLE_HALL_FEATURES') !== false;
     }
 
-    /** Refuses as a missing route while the hall work is off. */
+    /** Refuses as a missing route while the hall work is switched off. */
     public static function guard(): void
     {
         if (!self::on()) {
