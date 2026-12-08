@@ -1520,13 +1520,13 @@ a.cc-name:focus { outline: none; }
 
 /* The Group Halls page (groddle-afternoon tools/group-halls-page/to-minn.mjs; its blocks are src/GroupHallsPage.php, drawn from public/group-halls/data.json). Glitch's parts are marked in sky, ours in moss; both are border colours, the words stay in --fg so they read in both themes. */
 .gh-shot { margin: 0; }
-.gh-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); box-shadow: 0 6px 22px var(--lift-shadow); background: var(--surface); }
+.gh-shot img { display: block; width: auto; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); box-shadow: 0 6px 22px var(--lift-shadow); background: var(--surface); }
 .gh-shot a { display: block; border-radius: var(--radius-lg, 14px); }
 .gh-shot a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .masthead .gh-shot { margin-top: 26px; }
 .gh-fig { margin: 0 0 26px; }
 .gh-fig .gh-cap { margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
-.gh-wait { display: flex; flex-direction: column; gap: 6px; justify-content: center; aspect-ratio: 16 / 10; padding: 22px; border: 2px dashed var(--accent); border-radius: var(--radius-lg, 14px); background: var(--chip-bg); color: var(--fg); font-size: 15px; }
+.gh-wait { display: flex; flex-direction: column; gap: 6px; justify-content: center; max-width: 640px; aspect-ratio: 16 / 9; padding: 22px; border: 2px dashed var(--accent); border-radius: var(--radius-lg, 14px); background: var(--chip-bg); color: var(--fg); font-size: 15px; }
 .gh-wait strong { font-size: 18px; }
 .gh-wait-for { color: var(--muted); font-size: 13px; font-family: var(--font-mono); }
 .gh-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; align-items: start; }

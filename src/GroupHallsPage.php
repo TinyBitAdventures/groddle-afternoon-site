@@ -284,10 +284,14 @@ final class GroupHallsPage
         if (!empty($pic['placeholder']) || ($pic['files'] ?? []) === []) {
             return '<figure class="gh-shot gh-shot-wait" data-slot="' . Html::attr($slot) . '"><div class="gh-wait" role="img" aria-label="' . Html::attr($alt) . '"><strong>Picture to come</strong><span>' . Html::esc($alt) . '</span><span class="gh-wait-for">' . Html::esc('Waits for ' . (string) ($pic['waits'] ?? 'a new shot')) . '</span></div></figure>';
         }
-        $files = $pic['files'];
+        // One file per width; a crop narrower than the phone width has one, drawn at its own size (never stretched).
+        $files = [];
+        foreach ($pic['files'] as $f) {
+            $files[(int) $f['w']] ??= $f;
+        }
         $big = end($files);
-        $srcset = implode(', ', array_map(static fn (array $f): string => $f['url'] . ' ' . (int) $f['w'] . 'w', $files));
+        $srcset = count($files) > 1 ? ' srcset="' . Html::attr(implode(', ', array_map(static fn (array $f): string => $f['url'] . ' ' . (int) $f['w'] . 'w', $files))) . '" sizes="(max-width: 760px) 100vw, ' . min(960, (int) $big['w']) . 'px"' : '';
         $eager = $slot === 'hero';
-        return '<figure class="gh-shot" data-slot="' . Html::attr($slot) . '"><a href="' . Html::attr((string) $big['url']) . '"><img src="' . Html::attr((string) $big['url']) . '" srcset="' . Html::attr($srcset) . '" sizes="(max-width: 760px) 100vw, 960px" alt="' . Html::attr($alt) . '" width="' . (int) $big['w'] . '" height="' . (int) $big['h'] . '"' . ($eager ? ' fetchpriority="high"' : ' loading="lazy"') . ' decoding="async"></a></figure>';
+        return '<figure class="gh-shot" data-slot="' . Html::attr($slot) . '"><a href="' . Html::attr((string) $big['url']) . '"><img src="' . Html::attr((string) $big['url']) . '"' . $srcset . ' alt="' . Html::attr($alt) . '" width="' . (int) $big['w'] . '" height="' . (int) $big['h'] . '"' . ($eager ? ' fetchpriority="high"' : ' loading="lazy"') . ' decoding="async"></a></figure>';
     }
 }
