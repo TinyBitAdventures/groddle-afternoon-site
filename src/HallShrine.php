@@ -123,7 +123,12 @@ final readonly class HallShrine
             $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : self::TEXT_WRONG;
             return Response::json(['status' => 'refused', 'why' => is_string($answer['why'] ?? null) ? $answer['why'] : 'server', 'text' => $text], 409);
         }
-        return Response::json(['status' => $ok, 'shrine' => $answer['shrine']]);
+        $shrine = $answer['shrine'];
+        // The tally is an object of Giants; an empty one decodes to [] here and goes back out as {}.
+        if (is_array($shrine['vote'] ?? null) && ($shrine['vote']['tally'] ?? null) === []) {
+            $shrine['vote']['tally'] = new \stdClass();
+        }
+        return Response::json(['status' => $ok, 'shrine' => $shrine]);
     }
 
     private function nameOf(int $id): string
