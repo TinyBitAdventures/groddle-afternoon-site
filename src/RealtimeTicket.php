@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Auth\Capabilities;
 use Minn\Db;
 use Minn\Extension\Seams;
 use Minn\Http\Access;
@@ -106,6 +107,11 @@ final readonly class RealtimeTicket
         }
         // The level the ledger has credited (lvl): the server holds a reported quoin multiplier to what that level could have bought.
         $payload['lvl'] = self::ledgerLevel($this->minn->db, $user->id);
+        // A site administrator (the character's own user or its login): the birthday party's radio lock (birthday.go mayLock).
+        $caps = Capabilities::fromDb($this->minn->db);
+        if ($caps->can($user->id, 'manage_options') || ($payload['acct'] !== $user->id && $caps->can((int) $payload['acct'], 'manage_options'))) {
+            $payload['adm'] = true;
+        }
         $answer = ['ticket' => self::sign($payload, $secret), 'expiresIn' => self::TTL, 'path' => '/ws'];
         $url = self::socketUrl();
         if ($url !== null) {
