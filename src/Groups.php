@@ -373,6 +373,43 @@ final readonly class Groups
     {
     }
 
+    /**
+     * GET groddle/v1/groups/{id}/skills (hallux, the hall claim window): which of the group's members
+     * are playing now (the realtime server's online list, as BuddiesOnline asks it, and the caller), and
+     * which skills at least one of them knows (their multiplayer saves, Profiles::fromSave). The game
+     * marks the hall's tool work no online member can do. Members only. {"live": bool, "online": n,
+     * "skills": [ids]}; live false when the realtime server did not answer (then only the caller counts).
+     */
+    #[Route(Method::Get, '/groddle/v1/groups/{id:\d+}/skills', policy: new Policy(Access::SignedIn))]
+    public function skills(Request $request, string $id): Response
+    {
+        $gid = (int) $id;
+        $db = $this->minn->db;
+        $me = $this->me();
+        if (self::memberOf($db, $gid, $me) === null) {
+            throw new RestError('groddle_group_not_member', 'You are not in that group.', 404);
+        }
+        $members = array_map(static fn (array $m): int => $m['id'], self::membersOf($db, $gid));
+        $answer = (new RealtimeCall($this->minn))->post('online', []);
+        $live = is_array($answer['players'] ?? null);
+        $on = [$me => true];
+        foreach ($live ? $answer['players'] : [] as $p) {
+            $pid = is_array($p) && is_int($p['id'] ?? null) ? $p['id'] : 0;
+            if ($pid > 0 && in_array($pid, $members, true)) {
+                $on[$pid] = true;
+            }
+        }
+        $known = [];
+        foreach (array_keys($on) as $pid) {
+            foreach (Profiles::fromSave($db, $pid)['skills'] as $skill) {
+                $known[$skill] = true;
+            }
+        }
+        $skills = array_keys($known);
+        sort($skills);
+        return Response::json(['live' => $live, 'online' => count($on), 'skills' => $skills])->withHeader('Cache-Control', 'no-store');
+    }
+
     /** A member invites another player (group.js:1180-1235 admin_invite, invite). */
     #[Route(Method::Post, '/groddle/v1/groups/{id:\d+}/invites', policy: new Policy(Access::SignedIn))]
     public function inviteSomeone(Request $request, string $id): Response

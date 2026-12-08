@@ -13,6 +13,11 @@ use Minn\Extension\Seams;
  * route /realtime/v1/<name>. Where the server is: TeleportPlace::serviceUrl
  * (option groddle_realtime_service_url, else the socket's host, else this
  * host's 127.0.0.1:8793). The URL must be in minn.json needs.http.
+ *
+ * QA override (lane hallux): a lane's own realtime server on 127.0.0.1:8890 can take the site's calls
+ * (hall_open, hall_note, group_invite...) for a two-player check: `wp option update
+ * groddle_realtime_service_url http://127.0.0.1:8890/ws` on groddle.localhost, and delete the option
+ * afterwards (every lane's site calls go there while it is set). 8890 is the one QA port needs.http grants.
  */
 final readonly class RealtimeCall
 {
