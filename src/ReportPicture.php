@@ -31,7 +31,11 @@ use Minn\RestError;
  *
  * Several a message (Austin 2026-11-15): a new report or a reply carries up to
  * MAX_PER_MESSAGE pictures ("pictures", a list; "picture" alone is one, as
- * before). The game turns any picture the browser can open (a PNG, a phone
+ * before): 4 until 2026-12-07, then 30 (Austin: players send many region maps
+ * and had to split them over several reports). One request carries at most
+ * PER_REQUEST, sized to the live PHP's 8 MB body, and the game sends a longer
+ * list in several, the rest added to the same message (Tickets::addPictures,
+ * within APPEND_SECONDS of it). The game turns any picture the browser can open (a PNG, a phone
  * photo, a screenshot pasted or dropped in) into a JPEG within these limits
  * before it sends it, so every one arrives as the game's own picture does and
  * meets the same checks here, each written again by GD. A new report's first
@@ -54,12 +58,27 @@ final class ReportPicture
     /** Every refusal's code starts with this, so the game can send the report again without it. */
     public const CODE = 'groddle_report_picture';
 
-    /** The most pictures one message carries (a new report counts its own picture among them). */
-    public const MAX_PER_MESSAGE = 4;
+    /**
+     * The most pictures one message holds, all its requests together (a new report counts its own
+     * picture among them): 4 until 2026-12-07, 30 since (Austin). Positions are a tinyint
+     * (groddle_message_pictures), so it stays under 256.
+     */
+    public const MAX_PER_MESSAGE = 30;
+
+    /**
+     * The most pictures one request carries. The live site's PHP takes at most 8 MB a body
+     * (post_max_size 8M, PlayerMaps::MAX_ART_BODY keeps 7 MB): 16 pictures at MAX_BYTES are
+     * 16 x 409,608 base64 characters, about 6.6 MB, with the message's 4,000 characters beside them.
+     * The game sends a longer list in several requests (js/reports.js REPORT_SEND.perRequest).
+     */
+    public const PER_REQUEST = 16;
+
+    /** How long after a message its writer may still add pictures to it (Tickets::addPictures), in seconds. */
+    public const APPEND_SECONDS = 900;
 
     /**
      * The pictures a request body carries, each checked and written again (accept), in the
-     * order sent: "pictures" (a list of at most MAX_PER_MESSAGE) when it is there, else
+     * order sent: "pictures" (a list of at most PER_REQUEST) when it is there, else
      * "picture" (one, the older games' field), else none. Empty entries are skipped.
      *
      * @param array<string, mixed> $body
@@ -72,8 +91,8 @@ final class ReportPicture
             throw new RestError(self::CODE, 'Send the pictures as a list of base64 JPEGs.', 400);
         }
         $raw = array_values(array_filter($raw, static fn (mixed $v): bool => $v !== null && $v !== '' && $v !== false));
-        if (count($raw) > self::MAX_PER_MESSAGE) {
-            throw new RestError(self::CODE . '_count', 'A message carries at most ' . self::MAX_PER_MESSAGE . ' pictures.', 400);
+        if (count($raw) > self::PER_REQUEST) {
+            throw new RestError(self::CODE . '_count', 'Send at most ' . self::PER_REQUEST . ' pictures at a time; the game sends more in several.', 400);
         }
         return array_map(static fn (mixed $v): array => self::accept($v), $raw);
     }

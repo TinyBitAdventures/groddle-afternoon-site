@@ -48,7 +48,7 @@ use Minn\RestError;
  *                                  closedBy: who closed it, the player (withdrew it) or an administrator; null while it is
  *                                  not closed, and for reports closed before 2026-11-11 (unknown)
  *   Message: Tickets' Message; "edited" is when the player changed the report's words before it was read;
- *                                "pictures" the message's own pictures in order ([{"url","width","height"}], up to four;
+ *                                "pictures" the message's own pictures in order ([{"url","width","height"}], up to ReportPicture::MAX_PER_MESSAGE;
  *                                a new report's own picture is the thread's "picture"), and "picture" the first of them
  *                                for older readers (G791), or null; "reactions" as Tickets' Message, "you" the
  *                                administrator asking; "files" the text files the player added on the website

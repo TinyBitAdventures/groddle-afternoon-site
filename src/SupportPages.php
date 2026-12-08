@@ -48,8 +48,9 @@ use Minn\RestError;
  *
  * Uploads (one file field, several files): pictures by their name's ending
  * (.jpg, .jpeg, .png, .webp), each read from its bytes and drawn again as a
- * JPEG (ReportPicture::acceptUpload), up to ReportPicture::MAX_PER_MESSAGE a
- * message; text files (.txt, .log) as text (ReportFile), up to
+ * JPEG (ReportPicture::acceptUpload), up to MAX_PICTURES a message (the game's
+ * 30 do not apply here: one form post carries every file, within PHP's 8 MB
+ * and its max_file_uploads); text files (.txt, .log) as text (ReportFile), up to
  * ReportFile::MAX_PER_MESSAGE. Anything else is refused, and a refused file
  * keeps the whole message back, its words still in the box.
  *
@@ -67,6 +68,12 @@ final readonly class SupportPages
     public const BASE = '/chat/support/';
     /** Reports a page of the list shows. */
     public const PER_PAGE = 20;
+    /**
+     * Pictures one message from these pages carries. The game's messages carry up to
+     * ReportPicture::MAX_PER_MESSAGE (30 since 2026-12-07), sent in several requests; a form here is
+     * one post (Kinsta: post_max_size 8M, max_file_uploads 20), so it keeps the 4 it had.
+     */
+    public const MAX_PICTURES = 4;
 
     /** The status filters, in the game's Reports tabs' order and words (js/reports.js REPORT_TABS, STATUS_WORDS). */
     public const FILTERS = ['all' => 'All', TicketStore::OPEN => 'Open', TicketStore::ANSWERED => 'Answered', TicketStore::WORKING => 'Working on it', TicketStore::CLOSED => 'Closed'];
@@ -701,8 +708,8 @@ final readonly class SupportPages
                 throw new RestError(ReportFile::CODE . '_type', 'Only pictures (JPEG, PNG or WebP) and text files (.txt or .log) can be added.', 415);
             }
         }
-        if (count($pictures) > ReportPicture::MAX_PER_MESSAGE) {
-            throw new RestError(ReportPicture::CODE . '_count', 'A message carries at most ' . ReportPicture::MAX_PER_MESSAGE . ' pictures.', 400);
+        if (count($pictures) > self::MAX_PICTURES) {
+            throw new RestError(ReportPicture::CODE . '_count', 'A message carries at most ' . self::MAX_PICTURES . ' pictures.', 400);
         }
         if (count($files) > ReportFile::MAX_PER_MESSAGE) {
             throw new RestError(ReportFile::CODE . '_count', 'A message carries at most ' . ReportFile::MAX_PER_MESSAGE . ' text files.', 400);

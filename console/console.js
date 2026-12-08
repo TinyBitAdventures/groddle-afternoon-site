@@ -147,10 +147,10 @@ export function replyFormWords(noEmail) {
 /** A report's picture address from the site (src/TicketPictures.php), or a message's (G791: /<ticket>/<message>, then /<n>), or '' for anything else. */
 export function pictureSrc(picture) {
   const url = typeof picture?.url === 'string' ? picture.url : '';
-  return /^\/report-pictures\/\d{1,12}(?:\/\d{1,12}(?:\/[1-9])?)?$/.test(url) ? url : '';
+  return /^\/report-pictures\/\d{1,12}(?:\/\d{1,12}(?:\/[1-9]\d{0,2})?)?$/.test(url) ? url : '';
 }
 
-/** A message's pictures from the site: its list (up to four since 2026-11-15), else G791's one picture. */
+/** A message's pictures from the site: its list (several since 2026-11-15, up to 30 since 2026-12-07), else G791's one picture. */
 export function messagePictures(m) {
   const list = Array.isArray(m?.pictures) ? m.pictures : m?.picture ? [m.picture] : [];
   return list.filter((p) => pictureSrc(p));
@@ -2230,7 +2230,7 @@ function boot() {
       snap.page ? el('a', { href: snap.page, target: '_blank', rel: 'noopener', text: 'Its page' }) : null,
       act ? el('button', { type: 'button', class: act.hidden ? 'console-small console-danger' : 'console-small', 'data-console-snap-act': String(snap.id), text: act.label, onclick: () => setSnapHidden({ ...snap, owner: { id: rep.reported?.id, name: owner } }, act.hidden, () => openTicket(tickets.open, false)) }) : null);
   }
-  /** The pictures a player's message carries (G791; up to four), under its words; a click opens one in the popup, Cmd-click in a tab. */
+  /** The pictures a player's message carries (G791; up to 30, wrapping in rows), under its words; a click opens one in the popup, Cmd-click in a tab. */
   function replyPictures(m) {
     const list = messagePictures(m);
     if (!list.length) return null;
