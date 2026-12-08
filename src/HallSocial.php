@@ -1154,11 +1154,14 @@ final readonly class HallSocial
         return $out;
     }
 
-    /** The decor stored, or a room nobody has decorated yet ({placed: []}). */
+    /**
+     * The decor stored, or a room nobody has decorated yet ({placed: [], fresh: true}: hallux, the game
+     * stands the kit out on its floor for a fresh room, js/group-hall-social.js hallRoomDecor).
+     */
     private static function decorOf(?array $row): array
     {
         $d = self::json($row['decor'] ?? null);
-        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT];
+        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT, 'fresh' => true];
     }
 
     /** Unix seconds the hall is open until, or null when it is shut. */
