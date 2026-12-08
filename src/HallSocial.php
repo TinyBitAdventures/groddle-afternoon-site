@@ -460,7 +460,7 @@ final readonly class HallSocial
      * and officers decide). The realtime server keeps the hall's projects, so it decides whether this
      * one may start now (the hall owned, the one before it finished); the members then build it.
      * The service call is hall_up_start {job, key, group, by} (RealtimeCall names are at most 16
-     * characters); the server answers {status: "started"} or {status: "refused", why, text}.
+     * characters); the server answers {status: "started" | "already"} or {status: "refused", why, text}.
      * {status: "started", key} or {status: "refused", why, text} (409; 503 when it does not answer).
      */
     #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/upgrade', policy: new Policy(Access::SignedIn))]
@@ -484,7 +484,8 @@ final readonly class HallSocial
         if ($answer === null) {
             return Response::json(['status' => 'refused', 'why' => 'offline', 'text' => self::TEXT_UPGRADE_OFFLINE], 503);
         }
-        if ((int) ($answer['http'] ?? 200) >= 400 || ($answer['status'] ?? '') !== 'started') {
+        // "already": an officer or the founder started it first (the realtime server's hall_up_start).
+        if ((int) ($answer['http'] ?? 200) >= 400 || !in_array($answer['status'] ?? '', ['started', 'already'], true)) {
             $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : self::TEXT_WRONG;
             return Response::json(['status' => 'refused', 'why' => is_string($answer['why'] ?? null) ? $answer['why'] : 'server', 'text' => $text], 409);
         }
