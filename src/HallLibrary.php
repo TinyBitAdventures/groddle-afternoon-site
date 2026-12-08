@@ -417,6 +417,8 @@ final readonly class HallLibrary
             'builtAt' => is_string($built) ? SaveShape::time($built) : null,
             // The hall's finished upgrades, {id, label, at}, as the realtime server keeps them (hall_upgrades).
             'upgrades' => self::upgradesFrom((new RealtimeCall($this->minn))->post('hall_upgrades', ['job' => $job], self::UPGRADES_TIMEOUT), is_string($built) ? $built : null),
+            // Lane hallgoals: the Giant's Requests the hall has fulfilled (HallGoals; null while they are off).
+            'requests' => HallGoals::fulfilled($this->minn, (int) $hall['group']),
             'members' => array_map(static function (array $m): array {
                 unset($m['joined']);
                 return $m;

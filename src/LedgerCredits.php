@@ -89,7 +89,8 @@ final readonly class LedgerCredits
 
     // charades: a Charades guess's 250 currants (main.js:1782; the server's verbs.go); online: connected time (no goods);
     // garden: crops owed by mail from plots on a bed the shared gardens' layout no longer has (G940, below).
-    public const WHY = ['quoin', 'shard', 'race', 'take', 'charades', 'online', 'garden'];
+    // hall_goal: a group hall's Giant's Request reward or a share of its mystery seed's harvest, by mail (lane hallgoals, HallGoals).
+    public const WHY = ['quoin', 'shard', 'race', 'take', 'charades', 'online', 'garden', 'hall_goal'];
 
     /** The longest interval one online event may carry (seconds; credits.go sends one each minute). */
     public const ONLINE_MOST = 3600;
@@ -244,6 +245,13 @@ final readonly class LedgerCredits
                 $db->execute("INSERT IGNORE INTO {$t} (event_id, user_id, why, got, unused, created_at) VALUES (?, ?, 'online', ?, '', ?)",
                     [$ev['id'], $user, (string) json_encode(['from' => $ev['from'], 'to' => $ev['to'], 'secs' => $o['secs']]), $stamp]);
                 $why['online'] = ($why['online'] ?? 0) + 1;
+                continue;
+            }
+            if ($ev['why'] === 'hall_goal') {
+                $letters = GardenPayout::mail($db, $user, $ev['got']['items'], HallGoals::mailText($ev['id']), $stamp);
+                $db->execute("INSERT IGNORE INTO {$t} (event_id, user_id, why, got, unused, created_at) VALUES (?, ?, 'hall_goal', ?, '', ?)",
+                    [$ev['id'], $user, self::json($ev['got']), $stamp]);
+                $ledger->log($user, 'hall_goal', ['mailed' => (object) $ev['got']['items'], 'letters' => $letters, 'event' => $ev['id']], $now);
                 continue;
             }
             if ($ev['why'] === 'garden') {
