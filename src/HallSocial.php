@@ -116,6 +116,7 @@ final readonly class HallSocial
     public const TEXT_NO_BOX = 'There is no such box.';
     public const TEXT_OTHER = 'That box holds something else.';
     public const TEXT_BOX_TOOL = "Tools can't go in the hall's boxes.";
+    public const TEXT_BOX_NO_SALE = "That can't be sold, so it stays out of the shop.";
     public const TEXT_BOX_EMPTY = 'That box is empty.';
     public const TEXT_BOX_FULL = 'That box is full.';
     public const TEXT_MEMBER = "Only the group's members can use its cabinet.";
@@ -632,6 +633,11 @@ final readonly class HallSocial
         }
         if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false) {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
+        }
+        // hallux: a shop box sells, and GSJS sells no no_vendor class (inc_stores.js:497: the Giants'
+        // emblems and icons, the Million Currant Trophy, ...; flag v in data/pack-slots.json).
+        if (str_contains($flags, 'v')) {
+            return $refuse('no_sale', self::TEXT_BOX_NO_SALE);
         }
         $t = $db->table(self::BOXES_TABLE);
         $box = self::boxRow($db, $gid, $uid);
