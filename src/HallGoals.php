@@ -27,9 +27,10 @@ use Minn\RestError;
  * Two more places use it: LedgerSpend takes a request's things (why hall_request), and LedgerCredits
  * mails the rewards' items and a harvest's shares (why hall_goal, mailText).
  *
- * Off by default (Austin: in development with previews): on only with the hall work on (HallFeatures)
- * and the option groddle_hall_goals set to 1 (`wp option update groddle_hall_goals 1`); the realtime
- * server keeps its own switch (GRODDLE_HALL_GOALS=1).
+ * On by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release) while the
+ * hall work is on (HallFeatures); the option groddle_hall_goals set to 0 turns it off
+ * (`wp option update groddle_hall_goals 0`); the realtime server keeps its own switch
+ * (GRODDLE_HALL_GOALS=0 turns it off there).
  */
 final readonly class HallGoals
 {
@@ -49,7 +50,7 @@ final readonly class HallGoals
     /** Whether the hall goals are on here. */
     public static function on(Seams $minn): bool
     {
-        return HallFeatures::on() && in_array(strtolower(trim((string) ($minn->site->option(self::OPTION) ?? ''))), ['1', 'yes', 'true', 'on'], true);
+        return HallFeatures::on() && !in_array(strtolower(trim((string) ($minn->site->option(self::OPTION) ?? ''))), ['0', 'no', 'false', 'off'], true);
     }
 
     #[Route(Method::Get, '/groddle/v1/groups/{id:\d+}/goals', policy: new Policy(Access::SignedIn))]

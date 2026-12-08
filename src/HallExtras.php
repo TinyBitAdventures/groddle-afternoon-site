@@ -17,8 +17,8 @@ use Minn\RestError;
 /**
  * Group halls stage 3 (lane hallident, Austin 2026-12-08; ideas from compostghost, Friendly I346 and
  * flask): a group's bank, the machine room's shared hopper, and the group's crest. Behind its own
- * switch, OFF by default (Austin: in development with previews): GRODDLE_HALL_EXTRAS defined true in
- * wp-config turns it on; off, every route here answers as a route that does not exist and a shop box
+ * switch, on by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release):
+ * GRODDLE_HALL_EXTRAS defined false in wp-config turns it off; off, every route here answers as a route that does not exist and a shop box
  * always pays its stocker (stage 1's rule).
  *
  * The bank (Glitch's organization balance: GameServerJS groups/organization.js 40-110 get_balance,
@@ -128,10 +128,10 @@ final readonly class HallExtras
     {
     }
 
-    /** Stage 3's switch: off unless wp-config defines GRODDLE_HALL_EXTRAS as true. */
+    /** Stage 3's switch: on unless wp-config defines GRODDLE_HALL_EXTRAS as false. */
     public static function on(): bool
     {
-        return defined('GRODDLE_HALL_EXTRAS') && constant('GRODDLE_HALL_EXTRAS') === true;
+        return !defined('GRODDLE_HALL_EXTRAS') || constant('GRODDLE_HALL_EXTRAS') !== false;
     }
 
     public static function guard(): void
