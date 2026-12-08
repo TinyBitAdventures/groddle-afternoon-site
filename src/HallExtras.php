@@ -47,10 +47,11 @@ use Minn\RestError;
  *   remainder (whole items; a tie goes to who put in first), and each share arrives by mail from the
  *   Post. The founder or an officer may set the hopper to put batches in the group cabinet instead.
  *
- * The crest (flask: "group ID cards, crests"): a shield shape, a symbol (one of the Giants' shrine
- * symbols, Tiny Speck's CC0 vectors) and two colours from one palette, set by the founder or an
- * officer, read by anyone (it is on the hall's sign). Grok Bot job 14 draws the real shields and
- * symbols; until then the game draws placeholders from these keys.
+ * The crest (flask: "group ID cards, crests"): a shield shape, a symbol and two colours from one
+ * palette (the shield's face and its rim), set by the founder or an officer, read by anyone (it is on
+ * the hall's sign). The art is Grok Bot's job 14 (three shields, twelve symbols), drawn by the game
+ * from these keys. A crest kept before the art (a kite outline, a Giant's shrine symbol) reads as the
+ * shield and no symbol (LEGACY_SHAPES, LEGACY_SYMBOLS), as the game reads it.
  *
  *   GET  groddle/v1/groups/{gid}/extras                      bank, hopper, crest and my ID card
  *   POST groddle/v1/groups/{gid}/bank/deposit  {op:"hbk-<16 hex>", n}
@@ -86,8 +87,11 @@ final readonly class HallExtras
     public const MACHINES = ['fuelmaker', 'blockmaker', 'metalmaker', 'woodworker'];
 
     /** The crest's keys (the game's js/hall-extras.js CREST_*; tests compare them). */
-    public const SHAPES = ['heater', 'round', 'kite', 'banner'];
-    public const SYMBOLS = ['', 'alph', 'cosma', 'friendly', 'grendaline', 'humbaba', 'lem', 'mab', 'pot', 'spriggan', 'ti', 'zille'];
+    public const SHAPES = ['heater', 'round', 'banner'];
+    public const SYMBOLS = ['', 'leaf', 'pickaxe', 'book', 'teapot', 'star', 'mushroom', 'fish', 'hammer', 'note', 'butterfly', 'cog', 'heart'];
+    /** Keys a crest could hold before job 14's art, and what they read as now. */
+    public const LEGACY_SHAPES = ['kite' => 'heater'];
+    public const LEGACY_SYMBOLS = ['alph', 'cosma', 'friendly', 'grendaline', 'humbaba', 'lem', 'mab', 'pot', 'spriggan', 'ti', 'zille'];
     public const COLOURS = ['cream', 'gold', 'orange', 'red', 'plum', 'purple', 'blue', 'teal', 'green', 'brown', 'slate', 'ink'];
 
     public const TEXT_OFF = 'No route was found matching the URL and request method.';
@@ -798,7 +802,12 @@ final readonly class HallExtras
     public static function crestFrom(mixed $s): ?array
     {
         $p = explode(':', is_string($s) ? $s : '');
-        return count($p) === 4 ? self::crestOf(['shape' => $p[0], 'symbol' => $p[1], 'field' => $p[2], 'charge' => $p[3]]) : null;
+        if (count($p) !== 4) {
+            return null;
+        }
+        $shape = self::LEGACY_SHAPES[$p[0]] ?? $p[0];
+        $symbol = in_array($p[1], self::LEGACY_SYMBOLS, true) ? '' : $p[1];
+        return self::crestOf(['shape' => $shape, 'symbol' => $symbol, 'field' => $p[2], 'charge' => $p[3]]);
     }
 
     /**
