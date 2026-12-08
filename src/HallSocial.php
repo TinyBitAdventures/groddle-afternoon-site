@@ -126,6 +126,7 @@ final readonly class HallSocial
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
     public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden or mining.';
+    public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
     public const TEXT_UPGRADE_OFFLINE = "The hall can't be reached right now. Try again in a moment.";
 
     /** The hall's upgrades, in the order they are built (the game's js/group-hall-upgrades.js HALL_UPGRADES). */
@@ -501,7 +502,11 @@ final readonly class HallSocial
         }
         // "already": an officer or the founder started it first (the realtime server's hall_up_start).
         if ((int) ($answer['http'] ?? 200) >= 400 || !in_array($answer['status'] ?? '', ['started', 'already'], true)) {
-            $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : self::TEXT_WRONG;
+            // hallux: a refusal without words says what it means: the realtime server's 400 is an upgrade this
+            // hall's board does not offer, its 503 that it is starting up (group_hall_upgrades.go).
+            $http = (int) ($answer['http'] ?? 200);
+            $fallback = $http === 400 ? self::TEXT_UPGRADE_UNKNOWN : ($http >= 500 ? self::TEXT_UPGRADE_OFFLINE : self::TEXT_WRONG);
+            $text = is_string($answer['text'] ?? null) && $answer['text'] !== '' ? $answer['text'] : $fallback;
             return Response::json(['status' => 'refused', 'why' => is_string($answer['why'] ?? null) ? $answer['why'] : 'server', 'text' => $text], 409);
         }
         return Response::json(['status' => 'started', 'key' => $key]);
