@@ -77,6 +77,11 @@ use Minn\RestError;
  *     Hatchet, a scraper, a shovel, a watering can), nothing used:
  *       POST groddle/v1/ledger/has  {"id":7,"c":["pick","fancy_pick",…]}
  *            200 {"status":"settled","has":["pick"]}
+ *     With "currants" (Austin 2026-12-09, the realtime server's rare_stock.go: the world's 99
+ *     Imitation Grichmas Yetis are held for a buyer only while the ledger holds the price), also
+ *     whether the ledger holds at least that many currants; "c" may then be empty:
+ *       POST groddle/v1/ledger/has  {"id":7,"c":[],"currants":3000000}
+ *            200 {"status":"settled","has":[],"currants":true}
  */
 final readonly class LedgerUse
 {
@@ -221,7 +226,11 @@ final readonly class LedgerUse
         $body = json_decode($request->body, true);
         $id = is_array($body) ? ($body['id'] ?? null) : null;
         $classes = is_array($body) ? ($body['c'] ?? null) : null;
-        if (!is_int($id) || $id <= 0 || !is_array($classes) || $classes === [] || count($classes) > self::HAS_MAX) {
+        $currants = is_array($body) ? ($body['currants'] ?? null) : null;
+        if ($currants !== null && (!is_int($currants) || $currants < 1)) {
+            throw new RestError('groddle_ledger_invalid', 'Not a question.', 400);
+        }
+        if (!is_int($id) || $id <= 0 || !is_array($classes) || ($classes === [] && $currants === null) || count($classes) > self::HAS_MAX) {
             throw new RestError('groddle_ledger_invalid', 'Not a question.', 400);
         }
         foreach ($classes as $c) {
@@ -231,7 +240,11 @@ final readonly class LedgerUse
         }
         $now = time();
         $state = Ledger::atomically($this->minn->db, fn () => Ledger::fromSeams($this->minn)->lock($id, $now));
-        return Response::json(['status' => 'settled', 'has' => self::held($state['items'] ?? [], $classes)]);
+        $out = ['status' => 'settled', 'has' => self::held($state['items'] ?? [], $classes)];
+        if ($currants !== null) {
+            $out['currants'] = (int) ($state['currants'] ?? 0) >= $currants;
+        }
+        return Response::json($out);
     }
 
     /**
