@@ -156,6 +156,9 @@
 .homes-days-axis { display: flex; justify-content: space-between; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
 .homes-admin-small { margin: 8px 0 0; }
 
+/* Austin 2026-12-09: a treehouse quarter reached from a street project (HomesPages::roadNote). */
+.homes-road-note { margin: 4px 0 12px; color: var(--muted); font-size: 15px; max-width: 46em; }
+
 .homes-empty, .homes-foot { color: var(--muted); }
 .homes-foot { margin: 36px 0 0; font-size: 15px; max-width: 46em; }
 

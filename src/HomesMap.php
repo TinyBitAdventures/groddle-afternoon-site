@@ -80,8 +80,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style). */
-    public const FORMAT = 8;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a treehouse quarter's road still a street project). */
+    public const FORMAT = 9;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -247,6 +247,14 @@ final readonly class HomesMap
             $name = is_string($q['label'] ?? null) && $q['label'] !== '' ? $q['label'] : $m[1];
             $id = self::slug($name);
             $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : ($treehouse ? 'treehouse' : 'quarter'), 'name' => $name, 'parts' => []];
+            // Austin 2026-12-09: a treehouse quarter whose parent street is a street project (the block's
+            // quarter.project: Fairgower Lane, job 43) is closed with its road until the project is built; the page
+            // cannot ask the world, so it names the street (HomesPages::treehouses says so).
+            $parent = is_string($q['parent'] ?? null) ? $q['parent'] : '';
+            $road = $index[$parent]['label'] ?? null;
+            if ($treehouse && is_string($q['project'] ?? null) && $q['project'] !== '' && is_string($road) && $road !== '') {
+                $areas[$id]['road'] = $road;
+            }
             $y = is_int($q['block']['y'] ?? null) ? $q['block']['y'] : 1;
             $x = is_int($q['block']['x'] ?? null) ? $q['block']['x'] : 1;
             $areas[$id]['parts'][] = [
@@ -299,6 +307,9 @@ final readonly class HomesMap
         foreach ($places['areas'] ?? [] as $area) {
             $tower = $area['kind'] === 'tower';
             $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []];
+            if (is_string($area['road'] ?? null)) {
+                $a['road'] = $area['road'];
+            }
             foreach ($area['parts'] as $part) {
                 $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []];
                 foreach ($part['lots'] as $spot) {
