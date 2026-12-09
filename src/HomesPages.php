@@ -197,11 +197,7 @@ final readonly class HomesPages
      */
     public static function treehouses(array $area, bool $admin, string $assets): string
     {
-        $out = self::areaHead($area, $admin, 'treehouses held');
-        if (is_string($area['road'] ?? null) && $area['road'] !== '') {
-            $out .= '      <p class="homes-road-note">' . self::esc(self::roadNote($area['road'])) . "</p>\n";
-        }
-        $out .= "      <div class=\"homes-map\">\n";
+        $out = self::areaHead($area, $admin, 'treehouses held') . "      <div class=\"homes-map\">\n";
         foreach ($area['parts'] as $part) {
             $out .= '        <div class="homes-block">' . "\n"
                 . '          <h3 class="homes-block-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></h3>\n"
@@ -212,12 +208,6 @@ final readonly class HomesPages
             $out .= "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n";
         }
         return $out . "      </div>\n    </section>\n";
-    }
-
-    /** Austin 2026-12-09: a treehouse quarter reached from a street project (Fairgower Lane, job 43). */
-    public static function roadNote(string $street): string
-    {
-        return $street . ' is a street project: until its road is built, these treehouses are closed and none of them is for sale.';
     }
 
     /**
