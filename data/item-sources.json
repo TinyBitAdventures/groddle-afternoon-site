@@ -552,7 +552,7 @@
 "party_pack_taster_winter_wingding":{"cat":"Bags","src":["harvest"],"ok":1,"price":200},
 "party_pack_toxic_moon":{"cat":"Bags","src":["sold"],"ok":1,"price":1000},
 "party_pack_val_holla":{"cat":"Bags","src":["sold"],"ok":1,"price":1000},
-"party_pack_winter_wingding":{"cat":"Bags","src":[],"ok":0,"price":1000,"why":"Never finished in Glitch"},
+"party_pack_winter_wingding":{"cat":"Bags","src":["other"],"ok":1,"price":1000},
 "peat":{"cat":"Resources","src":["harvest"],"ok":1,"price":12},
 "pepitas":{"cat":"Food","src":["made"],"ok":1,"price":5},
 "pi":{"cat":"Food","src":["made"],"ok":1,"price":314},
