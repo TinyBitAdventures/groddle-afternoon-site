@@ -15,8 +15,8 @@ use Minn\Http\Route;
 use Minn\RestError;
 
 /**
- * Group halls stage 3 (lane hallident, Austin 2026-12-08; ideas from compostghost, Friendly I346 and
- * flask): a group's bank, the machine room's shared hopper, and the group's crest. Behind its own
+ * Group halls stage 3 (lane hallident, Austin 2026-12-08; players' ideas, I346 among
+ * them): a group's bank, the machine room's shared hopper, and the group's crest. Behind its own
  * switch, on by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release):
  * GRODDLE_HALL_EXTRAS defined false in wp-config turns it off; off, every route here answers as a route that does not exist and a shop box
  * always pays its stocker (stage 1's rule).
@@ -47,7 +47,7 @@ use Minn\RestError;
  *   remainder (whole items; a tie goes to who put in first), and each share arrives by mail from the
  *   Post. The administrator or an officer may set the hopper to put batches in the group cabinet instead.
  *
- * The crest (flask: "group ID cards, crests"): a shield shape, a symbol and two colours from one
+ * The crest (a player's idea): a shield shape, a symbol and two colours from one
  * palette (the shield's face and its rim), set by the founder or an officer, read by anyone (it is on
  * the hall's sign). The art is Grok Bot's job 14 (three shields, twelve symbols), drawn by the game
  * from these keys. A crest kept before the art (a kite outline, a Giant's shrine symbol) reads as the
