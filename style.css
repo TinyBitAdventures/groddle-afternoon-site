@@ -980,12 +980,12 @@ a.cc-name:focus { outline: none; }
 .gaps-plain li::before { content: ''; position: absolute; left: 12px; top: 17px; width: 10px; height: 10px; border-radius: 50%; background: var(--tone, var(--stone)); }
 .gaps-plain b { margin-right: 4px; }
 @media (max-width: 640px) { .gaps-total b { font-size: 28px; } .gaps-area { padding: 14px 14px 4px; } }
-/* The restoration report's Made for Groddle band (src/RestorationMade.php, groddle-afternoon tools/made-art): a card per piece of art made for the remake, the Tiny Speck original beside it at the same display size (its pixels kept sharp, so the difference is honest), then the words. A one-row walk sheet steps through its frames where motion is welcome; everything reads without JavaScript. */
+/* The restoration report's Made for Groddle band (src/RestorationMade.php, groddle-afternoon tools/made-art): a card per piece of art made for the remake, the Tiny Speck original beside it at the same display size (its pixels kept sharp, so the difference is honest), then the words. A one-row walk sheet steps through its frames where motion is welcome; everything reads without JavaScript. Austin 2026-12-10: the pictures span the card, the words under them. The pair grows with the card up to --pairmax (src/RestorationMade.php: the pictures' own pixels, at most 500 px tall), each picture to its --wmax at the same height, then centres, so small art keeps its own size rather than being blown up; on a wide card the words run in two columns (name, date and caption; then the facts). */
 .made-list { display: grid; gap: 22px; margin-top: 22px; }
-.made-piece { display: grid; grid-template-columns: minmax(0, calc(var(--pair) * 1px + 14px)) minmax(0, 1fr); gap: 18px 28px; align-items: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px 22px; }
-.made-pair { display: flex; gap: 14px; max-width: calc(var(--pair) * 1px + 14px); align-items: flex-start; }
-.made-fig { margin: 0; min-width: 0; flex: var(--w) 1 0%; }
-.made-frame { position: relative; display: block; overflow: hidden; width: min(100%, calc(var(--w) * 1px)); aspect-ratio: var(--w) / var(--h); background: var(--track); border-radius: var(--radius); }
+.made-piece { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px 22px; }
+.made-pair { display: flex; gap: 14px; justify-content: center; align-items: flex-start; width: 100%; max-width: calc(var(--pairmax, var(--pair)) * 1px); margin: 0 auto; }
+.made-fig { margin: 0; min-width: 0; flex: var(--w) 1 0%; max-width: calc(var(--wmax, var(--w)) * 1px); }
+.made-frame { position: relative; display: block; overflow: hidden; width: 100%; aspect-ratio: var(--w) / var(--h); background: var(--track); border-radius: var(--radius); }
 .made-frame img { position: absolute; left: 0; top: 0; width: calc(var(--cols, 1) * 100%); height: calc(var(--rows, 1) * 100%); max-width: none; }
 .made-frame img.made-px { image-rendering: pixelated; }
 .made-fig figcaption { margin-top: 6px; font-size: 13px; line-height: 1.4; color: var(--muted); }
@@ -994,19 +994,24 @@ a.cc-name:focus { outline: none; }
 @media (prefers-reduced-motion: no-preference) {
   .made-walk img { animation: made-walk calc(var(--frames) / var(--fps) * 1s) steps(var(--frames)) infinite; }
 }
+.made-words { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 36px; align-items: start; }
+.made-words-main > :last-child { margin-bottom: 0; }
 .made-words h3 { margin: 0; }
 .made-when { margin: 2px 0 8px; font-size: 14px; color: var(--muted); }
-.made-caption { margin: 0 0 12px; font-size: 16px; line-height: 1.55; max-width: 40em; }
+.made-caption { margin: 0 0 12px; font-size: 16px; line-height: 1.55; max-width: 44em; }
 .made-facts { margin: 0; display: grid; gap: 8px; max-width: 44em; }
 .made-facts > div { padding-top: 8px; border-top: 1px solid var(--row-line); }
 .made-facts dt { font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--lead); }
 .made-facts dd { margin: 2px 0 0; font-size: 15px; line-height: 1.5; }
 .made-piece-feature .made-pair { flex-wrap: wrap; } /* A new way to play (made.json ours kind "feature", lane promo1202): its In Glitch words stand where a Tiny Speck picture would, then the game's picture; on a narrow card the picture takes its own row under the words. */
-.made-piece-feature .made-fig-glitch { flex: 1 1 180px; }
-.made-piece-feature .made-fig-made { flex: 0 1 calc(var(--w) * 1px); }
+.made-piece-feature .made-fig-glitch { flex: 1 1 200px; }
+.made-piece-feature .made-fig-made { flex: 0 1 calc(var(--wmax) * 1px); }
+.made-piece-feature .made-fig-before + .made-fig-made { flex: var(--w) 1 0%; } /* Two pictures of ours (a room by day, then at night): a pair like any other, the In Glitch words opening the words under them. */
+.made-glitch-words { margin: 0 0 12px; }
+.made-glitch-label { margin: 0 0 4px; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--lead); }
 .made-glitch { margin: 0; padding: 14px 16px; background: var(--track); border-radius: var(--radius); border-left: 4px solid var(--border); font-size: 15px; line-height: 1.5; color: var(--fg); }
 .made-glitch p { margin: 0; }
-@media (max-width: 860px) { .made-piece { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) { .made-words { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .made-piece { padding: 14px; } .made-pair { gap: 10px; } }
 /* The Maps page (/restoration/maps/, src/RestorationMaps.php, restoration/maps.js): a card per map, the picture before beside the picture in the game now. Restored regions and the World map's charts are wide cards (the pair beside the words); the regions painted from a thumbnail are a grid, the painting first and Tiny Speck's thumbnail at its own size under it. With the script each pair becomes one box to flip or wipe, with the compare tools above it and a larger preview. Colours are restoration.css tokens, so it reads in both themes. */
 .maps-summary { margin-bottom: 0; }

@@ -85,65 +85,106 @@ final class RestorationMade
         return preg_match('#^/assets/[A-Za-z0-9_@./-]+\.(?:webp|png|jpe?g|svg)$#', $src) === 1 && !str_contains($src, '..') ? $src : null;
     }
 
+    /**
+     * Austin 2026-12-10: the pictures span the card, the words under them. The pair may grow past its
+     * display size up to the pictures' own pixels (a pixelated original grows with its partner, its pixels
+     * kept sharp), never taller than this, and centres in the card when it stops growing.
+     */
+    private const PAIR_MAX_H = 500;
+    /** How far a pair whose every picture is pixelated may grow past its display size. */
+    private const PIXEL_GROW = 3;
+    /** The gap between two pictures of a pair (style.css .made-pair). */
+    private const PAIR_GAP = 14;
+
     private static function piece(array $p): string
     {
         $anchor = preg_replace('/[^a-z0-9-]/', '', (string) ($p['anchor'] ?? '')) ?: 'made-piece';
         $height = max(1, (int) ($p['display']['h'] ?? 150));
         $figures = [];
+        $glitch = null;
         if (is_array($p['original'] ?? null)) {
             $figures[] = self::figure($p['original'], $height, 'made-fig-' . (($p['original']['kind'] ?? '') === 'guide' ? 'guide' : 'original'));
+        } elseif (is_array($p['inGlitch'] ?? null) && is_array($p['before'] ?? null)) {
+            // A new way to play shown by two pictures of ours (made.json `ours` `before`, lane madeshow: a room
+            // by day, then at night): both pictures span the card and the In Glitch words open the words.
+            $figures[] = self::figure($p['before'], $height, 'made-fig-before');
+            $glitch = self::inGlitch($p['inGlitch'], false);
         } elseif (is_array($p['inGlitch'] ?? null)) {
             $figures[] = self::inGlitch($p['inGlitch']);
         }
         if (is_array($p['image'] ?? null)) {
             $figures[] = self::figure($p['image'], $height, 'made-fig-made');
         }
-        $figures = array_filter($figures);
+        $figures = array_values(array_filter($figures));
         $pairWidth = array_sum(array_map(static fn (array $f): int => $f[1], $figures));
+        // How far the pair may grow: to the smallest picture's own pixels, no taller than PAIR_MAX_H.
+        $grows = array_filter(array_map(static fn (array $f): ?float => $f[2], $figures), static fn (?float $g): bool => $g !== null);
+        $pictures = count(array_filter($figures, static fn (array $f): bool => $f[3]));
+        $grow = $grows === [] ? ($pictures > 0 ? (float) self::PIXEL_GROW : 1.0) : min($grows);
+        $grow = max(1.0, min($grow, self::PAIR_MAX_H / $height));
+        $html = '';
+        $pairMax = self::PAIR_GAP * max(0, count($figures) - 1);
+        foreach ($figures as $f) {
+            $max = $f[3] ? (int) round($f[1] * $grow) : self::GLITCH_MAX;
+            $pairMax += $max;
+            // The figure's style closes at its first '">'; its widest goes last.
+            $at = (int) strpos($f[0], '">');
+            $html .= substr($f[0], 0, $at) . ';--wmax:' . $max . substr($f[0], $at);
+        }
         $facts = '';
         foreach ($p['facts'] ?? [] as $fact) {
             $facts .= '<div><dt>' . self::esc($fact['label'] ?? '') . '</dt><dd>' . self::esc($fact['text'] ?? '') . '</dd></div>';
         }
         $feature = !is_array($p['original'] ?? null) && is_array($p['inGlitch'] ?? null);
-        return '<article class="made-piece' . ($feature ? ' made-piece-feature' : '') . '" id="' . $anchor . '" aria-labelledby="' . $anchor . '-h" style="--pair:' . $pairWidth . '">'
-            . '<div class="made-pair">'
-            . implode('', array_map(static fn (array $f): string => $f[0], $figures)) . '</div>'
-            . '<div class="made-words">'
+        return '<article class="made-piece' . ($feature ? ' made-piece-feature' : '') . '" id="' . $anchor . '" aria-labelledby="' . $anchor . '-h" style="--pair:' . $pairWidth . ';--pairmax:' . $pairMax . '">'
+            . '<div class="made-pair">' . $html . '</div>'
+            . '<div class="made-words"><div class="made-words-main">'
             . '<h3 id="' . $anchor . '-h">' . self::esc($p['name'] ?? '') . '</h3>'
             . (!empty($p['when']) ? '<p class="made-when">' . self::esc($p['when']) . '</p>' : (empty($p['madeLabel']) ? '' : '<p class="made-when">Made ' . self::esc($p['madeLabel']) . '</p>'))
-            . '<p class="made-caption">' . self::esc($p['caption'] ?? '') . '</p>'
+            . ($glitch === null ? '' : $glitch[0])
+            . '<p class="made-caption">' . self::esc($p['caption'] ?? '') . '</p></div>'
             . ($facts === '' ? '' : '<dl class="made-facts">' . $facts . '</dl>')
             . '</div></article>';
     }
 
     /** How wide the In Glitch words stand beside a new way to play's picture (style.css .made-fig-glitch). */
     private const GLITCH_WIDTH = 200;
+    /** The widest the In Glitch words grow beside a picture that spans the card. */
+    private const GLITCH_MAX = 320;
 
     /**
      * A new way to play's In Glitch words (made.json `ours` kind "feature", lane promo1202): a short
      * text where a Tiny Speck picture would stand, so the card still reads Glitch first, then Groddle.
+     * With two pictures of ours (`$figure` false) the words open the card's words instead.
      *
-     * @return array{0: string, 1: int}|null
+     * @return array{0: string, 1: int, 2: null, 3: false}|null
      */
-    private static function inGlitch(array $g): ?array
+    private static function inGlitch(array $g, bool $figure = true): ?array
     {
         $text = trim((string) ($g['text'] ?? ''));
         if ($text === '') {
             return null;
         }
+        if (!$figure) {
+            return ['<div class="made-glitch-words"><p class="made-glitch-label">' . self::esc($g['label'] ?? 'In Glitch') . '</p><blockquote class="made-glitch"><p>' . self::esc($text) . '</p></blockquote></div>', 0, null, false];
+        }
         return [
             '<figure class="made-fig made-fig-glitch" style="--w:' . self::GLITCH_WIDTH . '"><blockquote class="made-glitch"><p>' . self::esc($text) . '</p></blockquote>'
                 . '<figcaption>' . self::esc($g['label'] ?? 'In Glitch') . '</figcaption></figure>',
             self::GLITCH_WIDTH,
+            null,
+            false,
         ];
     }
 
     /**
-     * One picture at the piece's display height: [html, display width], or null
-     * when its address is not one of the game's images. A sheet shows its first
-     * frame; a one-row sheet with a frame rate also walks (style.css).
+     * One picture at the piece's display height: [html, display width, how far
+     * it may grow before passing its own pixels (null when pixelated: its pixels
+     * are kept sharp at any size), true], or null when its address is not one of
+     * the game's images. A sheet shows its first frame; a one-row sheet with a
+     * frame rate also walks (style.css).
      *
-     * @return array{0: string, 1: int}|null
+     * @return array{0: string, 1: int, 2: ?float, 3: true}|null
      */
     private static function figure(array $img, int $height, string $class): ?array
     {
@@ -167,6 +208,8 @@ final class RestorationMade
         return [
             '<figure class="made-fig ' . $class . '" style="' . $style . '">' . $frame . '<figcaption>' . self::esc($img['label'] ?? '') . '</figcaption></figure>',
             $width,
+            empty($img['pixelated']) ? $w / $width : null,
+            true,
         ];
     }
 }
