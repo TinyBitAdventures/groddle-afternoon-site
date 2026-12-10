@@ -138,7 +138,7 @@
 "bunch_of_grapes":{"cat":"Food","src":["made"],"ok":1,"price":4},
 "butterfly_butter":{"cat":"Food","src":["made","other"],"ok":1,"price":10},
 "butterfly_egg":{"cat":"Animals","src":["made","harvest"],"ok":1,"price":400},
-"butterfly_lotion":{"cat":"Tools","src":["sold"],"ok":1,"price":10},
+"butterfly_lotion":{"cat":"Tools","src":["sold","other"],"ok":1,"price":10},
 "butterfly_milker":{"cat":"Animals","src":["sold","made"],"ok":1,"price":400},
 "cabbage":{"cat":"Food","src":["sold","made"],"ok":1,"price":7},
 "camera":{"cat":"Tools","src":["multiplayer"],"ok":1,"price":1000},
