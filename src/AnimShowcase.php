@@ -17,8 +17,8 @@ use Minn\Html;
  * Everything is drawn here, server-side, so the page reads without JavaScript. Each card's
  * picture is the Encyclopedia's own preview (figure.cat-anim, the JSON its item pages carry),
  * which the game's encyclopedia/items/anim-preview.js plays: nothing loads until a card nears
- * the screen, a card plays only while on screen and the tab is shown, and under reduced motion
- * it draws a still. The script goes in the footer only on a page that draws a card.
+ * the screen, a card plays only while on screen and the tab is shown, under reduced motion it
+ * draws a still, and on a phone it shows its still and plays on a tap. The script goes in the footer only on a page that draws a card.
  *
  * groddle/anim-showcase `part`:
  * - facts: the counts in a row of tiles;
@@ -121,8 +121,10 @@ final class AnimShowcase
     {
         $cfg = (array) ($c['cfg'] ?? []);
         $cfg['src'] = self::rel((string) ($cfg['src'] ?? ''), $keys);
-        if (isset($cfg['sheets'])) {
-            $cfg['sheets'] = array_map(static fn ($s): ?string => is_string($s) ? self::rel($s, $keys) : null, (array) $cfg['sheets']);
+        foreach (['sheets', 'poster'] as $list) {
+            if (isset($cfg[$list])) {
+                $cfg[$list] = array_map(static fn ($s): ?string => is_string($s) ? self::rel($s, $keys) : null, (array) $cfg[$list]);
+            }
         }
         $w = max(1, (int) ($c['w'] ?? 1));
         $h = max(1, (int) ($c['h'] ?? 1));
