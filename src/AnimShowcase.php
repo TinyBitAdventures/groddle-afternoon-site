@@ -121,10 +121,11 @@ final class AnimShowcase
     {
         $cfg = (array) ($c['cfg'] ?? []);
         $cfg['src'] = self::rel((string) ($cfg['src'] ?? ''), $keys);
-        foreach (['sheets', 'poster'] as $list) {
-            if (isset($cfg[$list])) {
-                $cfg[$list] = array_map(static fn ($s): ?string => is_string($s) ? self::rel($s, $keys) : null, (array) $cfg[$list]);
-            }
+        if (isset($cfg['sheets'])) {
+            $cfg['sheets'] = array_map(static fn ($s): ?string => is_string($s) ? self::rel($s, $keys) : null, (array) $cfg['sheets']);
+        }
+        if (is_string($cfg['poster'] ?? null)) {
+            $cfg['poster'] = self::rel($cfg['poster'], $keys);
         }
         $w = max(1, (int) ($c['w'] ?? 1));
         $h = max(1, (int) ($c['h'] ?? 1));

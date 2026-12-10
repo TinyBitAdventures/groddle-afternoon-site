@@ -1602,7 +1602,7 @@ a.cc-name:focus { outline: none; }
 .as-pic:not(.cat-anim-ready) .cat-anim-pic { visibility: hidden; }
 .as-icon { width: 96px; height: auto; }
 /* A phone's play button (anim-preview.js adds it; the Encyclopedia's anim.css has the same). */
-.as-pic .cat-anim-tap { position: absolute; right: 8px; bottom: 8px; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; font-size: 15px; line-height: 1; color: var(--bg); background: var(--accent); cursor: pointer; }
+.as-pic .cat-anim-tap { position: absolute; left: 8px; top: 8px; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; font-size: 15px; line-height: 1; color: var(--bg); background: var(--accent); cursor: pointer; }
 .as-pic .cat-anim-tap[aria-pressed="true"] span { font-size: 0; }
 .as-pic .cat-anim-tap[aria-pressed="true"] span::before { content: "\275A\275A"; font-size: 11px; letter-spacing: -2px; }
 .as-pic .cat-anim-tap:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
