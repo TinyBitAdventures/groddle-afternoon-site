@@ -45,6 +45,8 @@ final readonly class GroupPages
 {
     /** The address under /chat/ (never a board's slug: CommunityText::BOARDS). */
     public const SLUG = 'groups';
+    /** The rail's mark: the group's row is current, but no chat opens over the page (chat-app opens one only for 'chan'). */
+    public const ACTIVE = 'group';
     public const BASE = '/chat/groups/';
 
     public const COPY = [
@@ -300,6 +302,6 @@ final readonly class GroupPages
     /** The whole page in the Community app's frame and rail (CommunityPages::appPage), never indexed. @param array<string, mixed> $viewer */
     private function page(string $title, Community $community, array $viewer, string $main, int $status, string $channel): Response
     {
-        return (new CommunityPages($this->minn))->appPage($community, $viewer, 'chan', $main, $title, self::COPY['lead'], $status, $channel);
+        return (new CommunityPages($this->minn))->appPage($community, $viewer, self::ACTIVE, $main, $title, self::COPY['lead'], $status, $channel);
     }
 }

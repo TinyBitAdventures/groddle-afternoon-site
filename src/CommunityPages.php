@@ -644,7 +644,7 @@ final readonly class CommunityPages
             if ($chans !== '') {
                 $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-channels"><h2 class="cx-sec-title" id="cx-sec-channels">Channels</h2><ul class="cx-list">' . $chans . '</ul></section>';
             }
-            $rail .= $this->groupsRail($groups, (int) $viewer['id'], $active === 'chan' && $groupMarked ? $channel : '');
+            $rail .= $this->groupsRail($groups, (int) $viewer['id'], ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '');
             $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul></section>';
         }
         $boards = '';
