@@ -35,8 +35,11 @@ use Minn\RestError;
  * longest-standing officer, else the longest-standing member, takes over
  * (get_promote_candidate 826-884: the next level down, earliest joined), and
  * when the last member leaves the group is gone (group.js:931-936 doDelete).
- * The promotion is written at leave() and also worked out when the list is
- * read (a group left without an administrator by older code). The administrator may
+ * The promotion is written at leave(); a group left without an administrator by
+ * older code has its heir written as administrator the first time it is read
+ * (membersOf), never worked out again on each read. The administrator may hand
+ * the role to another member, stepping down to officer (setMember, role admin;
+ * groupadmin). The administrator may
  * rename the group and change its description (group.js:494-499
  * admin_edit set label and desc); a new name is told to the realtime
  * server (RealtimeCall group_rename, groddle-afternoon-server
@@ -132,6 +135,23 @@ final readonly class Groups
 
     /** Roles, highest first: Glitch's level 1 and 2 (group.js:46-50), and the officer between them (ours). */
     public const ROLES = ['admin', 'officer', 'member'];
+
+    /** The roles' names (group.js:46-50 label_single; Officer ours), as the game's js/group-hall-social.js ROLE_TEXT. */
+    public const ROLE_TEXT = ['admin' => 'Administrator', 'officer' => 'Officer', 'member' => 'Member'];
+
+    /**
+     * What an officer may do, said where Make officer is offered (the game's GROUP_TEXT.officerLine says the
+     * same): every check that refuses a member and lets an officer by (HallExtras withdraw, crest and hopper
+     * output; HallSocial open house and upgrades; HallShrine the Giant's vote; setMember decorate) and what
+     * stays the administrator's (edit, setMember role, HallLibrary titles).
+     */
+    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, and choose who decorates. Only the administrator renames the group and names officers.";
+
+    /** The hand-over's question, naming the person (the game's GROUP_TEXT.handOverAsk). */
+    public static function handOverAsk(string $name, bool $officers = true): string
+    {
+        return "Make {$name} the group's administrator? You'll become " . ($officers ? 'an officer.' : 'a member.');
+    }
 
     public function __construct(private Seams $minn)
     {
@@ -484,12 +504,27 @@ final readonly class Groups
      * names officers (or makes one a member again), as group.js admin_set_member_role let level 1
      * move a member between roles; the administrator and officers choose which members decorate.
      * An administrator stays one (the source moved the role when they left, group.js:886-939).
-     * Body {role?: "officer"|"member", decorate?: bool}; answers as show() does.
+     *
+     * Hand over (groupadmin, Austin 2026-12-10: "make it easier for folks to do that themselves"):
+     * {role: "admin"} from the administrator makes that member the group's administrator and steps the
+     * caller down to officer (a member while the hall work is switched off, which has no officers), in one
+     * transaction, so a group always has one administrator, as the remake keeps it. Glitch let level 1 set
+     * another member to level 1 and kept several (group.js:796-840 admin_set_member_role); one is ours.
+     * The game and the website ask first, naming the person. Answers as show() does, with
+     * `handedOver: {id, name}`.
+     *
+     * Body {role?: "admin"|"officer"|"member", decorate?: bool}; answers as show() does.
      */
     #[Route(Method::Put, '/groddle/v1/groups/{id:\d+}/members/{uid:\d+}', policy: new Policy(Access::SignedIn))]
     public function setMember(Request $request, string $id, string $uid): Response
     {
-        HallFeatures::guard();
+        $body = $request->json();
+        $role = $body['role'] ?? null;
+        $decorate = $body['decorate'] ?? null;
+        // The officer role and choosing who decorates are the hall work's; handing over is the group's own.
+        if ($role !== 'admin' || $decorate !== null) {
+            HallFeatures::guard();
+        }
         $me = $this->me();
         Logins::guard($request, $me);
         $group = $this->group((int) $id);
@@ -504,11 +539,12 @@ final readonly class Groups
         if ($theirs === null) {
             throw new RestError('groddle_group_not_member', 'They are not in the group.', 404);
         }
-        $body = $request->json();
-        $role = $body['role'] ?? null;
-        $decorate = $body['decorate'] ?? null;
-        if (($role !== null && !in_array($role, ['officer', 'member'], true)) || ($decorate !== null && !is_bool($decorate)) || ($role === null && $decorate === null)) {
-            throw new RestError('groddle_group_invalid', 'Name a role (officer or member) or whether they decorate.', 400);
+        if (($role !== null && !in_array($role, self::ROLES, true)) || ($decorate !== null && !is_bool($decorate)) || ($role === null && $decorate === null) || ($role === 'admin' && $decorate !== null)) {
+            throw new RestError('groddle_group_invalid', 'Name a role (administrator, officer or member) or whether they decorate.', 400);
+        }
+        if ($role === 'admin') {
+            $handed = $this->handOver($gid, $me, $who);
+            return Response::json($this->shown($this->group($gid)) + ['handedOver' => $handed]);
         }
         $members = $db->table(self::MEMBERS);
         if ($role !== null) {
@@ -529,6 +565,36 @@ final readonly class Groups
             $db->execute("UPDATE {$members} SET decorate = ? WHERE group_id = ? AND user_id = ?", [$decorate ? 1 : 0, $gid, $who]);
         }
         return Response::json($this->shown($this->group($gid)));
+    }
+
+    /**
+     * setMember's hand-over: $to becomes the administrator and $from (the administrator) an officer, both
+     * rows locked and checked again inside the transaction, so two hand-overs at once leave one
+     * administrator. Answers {id, name} of the new administrator.
+     *
+     * @return array{id: int, name: string}
+     */
+    private function handOver(int $gid, int $from, int $to): array
+    {
+        if ($to === $from) {
+            throw new RestError('groddle_group_role', 'You are the administrator already.', 400);
+        }
+        $db = $this->minn->db;
+        $members = $db->table(self::MEMBERS);
+        $stepDown = HallFeatures::on() ? 'officer' : 'member';
+        Ledger::atomically($db, static function () use ($db, $members, $gid, $from, $to, $stepDown): void {
+            $rows = $db->rows("SELECT user_id, role FROM {$members} WHERE group_id = ? AND user_id IN (?, ?) FOR UPDATE", [$gid, $from, $to]);
+            $roles = array_column($rows, 'role', 'user_id');
+            if (($roles[$from] ?? null) !== 'admin') {
+                throw new RestError('groddle_group_not_admin', "Only the group's administrator can hand the role over.", 403);
+            }
+            if (!isset($roles[$to])) {
+                throw new RestError('groddle_group_not_member', 'They are not in the group.', 404);
+            }
+            $db->execute("UPDATE {$members} SET role = 'admin' WHERE group_id = ? AND user_id = ?", [$gid, $to]);
+            $db->execute("UPDATE {$members} SET role = ? WHERE group_id = ? AND user_id = ?", [$stepDown, $gid, $from]);
+        });
+        return ['id' => $to, 'name' => (new Characters($db))->namesOf([$to])[$to] ?? self::UNNAMED_PLAYER];
     }
 
     private function me(): int
@@ -628,9 +694,9 @@ final readonly class Groups
     }
 
     /**
-     * A group's members, the administrators first then by joining, with the
-     * administrator worked out as get_promote_candidate does when none is
-     * left (group.js:826-884: the member who joined first).
+     * A group's members, the administrators first then by joining; a group with
+     * no administrator stored gets one written, as get_promote_candidate picks
+     * (group.js:826-884; membersOf).
      *
      * @return list<array{id: int, role: string, joined_at: string}>
      */
@@ -651,7 +717,14 @@ final readonly class Groups
         $rows = $db->rows('SELECT user_id, role, decorate, joined_at FROM ' . $db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
         $out = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => in_array($r['role'], self::ROLES, true) ? (string) $r['role'] : 'member', 'decorate' => (int) $r['decorate'] === 1, 'joined_at' => (string) $r['joined_at']], $rows);
         if ($out !== [] && !in_array('admin', array_column($out, 'role'), true)) {
-            $out[self::heirIndex($out)]['role'] = 'admin';
+            // groupadmin (2026-12-10): a group with no administrator stored (one left before leave() promoted
+            // anyone) has its heir written as administrator here, once. Working it out on every read instead let
+            // the role move: naming an officer made that officer the heir, so the administrator on the next read.
+            // Written, the role stays where it is until a hand-over or a leave moves it. The heir is the same for
+            // the same rows, so two first reads at once write the same player.
+            $heir = self::heirIndex($out);
+            $db->execute('UPDATE ' . $db->table(self::MEMBERS) . " SET role = 'admin' WHERE group_id = ? AND user_id = ?", [$gid, $out[$heir]['id']]);
+            $out[$heir]['role'] = 'admin';
         }
         foreach ($out as &$m) {
             if ($m['role'] !== 'member') {
@@ -690,12 +763,13 @@ final readonly class Groups
      */
     public static function heirOf(Db $db, int $gid, int $leaving): ?int
     {
-        $rows = $db->rows('SELECT user_id, role, joined_at FROM ' . $db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
-        $rows = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => in_array($r['role'], self::ROLES, true) ? (string) $r['role'] : 'member', 'joined_at' => (string) $r['joined_at']], $rows);
+        // memberOf first: it stores an administrator for a group that has none, so the rows read next have one.
         $mine = self::memberOf($db, $gid, $leaving);
         if ($mine === null || $mine['role'] !== 'admin') {
             return null;
         }
+        $rows = $db->rows('SELECT user_id, role, joined_at FROM ' . $db->table(self::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC', [$gid]);
+        $rows = array_map(static fn (array $r): array => ['id' => (int) $r['user_id'], 'role' => in_array($r['role'], self::ROLES, true) ? (string) $r['role'] : 'member', 'joined_at' => (string) $r['joined_at']], $rows);
         $rest = array_values(array_filter($rows, static fn (array $r): bool => $r['id'] !== $leaving));
         if ($rest === [] || in_array('admin', array_column($rest, 'role'), true)) {
             return null;
