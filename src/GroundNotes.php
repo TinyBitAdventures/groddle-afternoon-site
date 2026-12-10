@@ -25,8 +25,14 @@ use Minn\RestError;
  * tag), so a note can't be duplicated (one row, one take) or blanked (the words are stored with the
  * stack, not sent by a picker's game):
  *
- *   stored tag:  {"title":"…","body":"…","author":7,"remake"?:true}     author 0: nobody
- *   sent out:    {"title":"…","body":"…","author":{"id":7,"name":"Ada"}|null,"remake"?:true}
+ *   stored tag:  {"title":"…","body":"…","author":7,"copier"?:9,"remake"?:true}     author 0: nobody
+ *   sent out:    {"title":"…","body":"…","author":{"id":7,"name":"Ada"}|null,"copier"?:{"id":9,"name":"Bo"},"remake"?:true}
+ *
+ * A copy (I202, the game's Copy verb on a note it can read): the game says so ("copied", and "copier"
+ * when another player made it). The site never takes that word for the writer: a copy of Ada's note
+ * keeps Ada as its writer only when Ada's very words are in the site's own records of notes left in
+ * the open (NoteTrail::published: a note on the ground, a board's), and its copier is the dropper,
+ * or the copier the game names when that copier's own copy is on record; else the dropper wrote it.
  *
  * The words: LedgerGift::text (no tags or control characters, 150 / 1000 characters, note.js 246-247,
  * the word filter) after the realtime server's own filter. A filtered word shows as chat shows one.
@@ -71,7 +77,7 @@ final readonly class GroundNotes
      * A note's words as the realtime server sends them with a drop, checked: title, body and the writer
      * the game names (0: the dropper), and whether they are the remake's own (the server's say).
      *
-     * @return array{title: string, body: string, author: int, remake: bool}
+     * @return array{title: string, body: string, author: int, remake: bool, copied?: true, copier?: int}
      */
     public static function claim(mixed $t): array
     {
@@ -80,12 +86,22 @@ final readonly class GroundNotes
         if (is_array($author)) {
             $author = $author['id'] ?? 0;
         }
-        return [
+        $copier = $t['copier'] ?? 0;
+        if (is_array($copier)) {
+            $copier = $copier['id'] ?? 0;
+        }
+        $out = [
             'title' => LedgerGift::text($t['title'] ?? '', LedgerBoard::TITLE, false),
             'body' => LedgerGift::text($t['body'] ?? '', LedgerBoard::BODY, true),
             'author' => is_int($author) && $author > 0 ? $author : 0,
             'remake' => ($t['remake'] ?? false) === true,
         ];
+        // I202: the game's word that this is a copy, and who made it (checked in copier(), never believed alone).
+        if (($t['copied'] ?? false) === true) {
+            $out['copied'] = true;
+            $out['copier'] = is_int($copier) && $copier > 0 ? $copier : 0;
+        }
+        return $out;
     }
 
     /**
@@ -100,10 +116,13 @@ final readonly class GroundNotes
         return LedgerBoard::writer($dropper, $claim['author'], $claim['remake'], $reached);
     }
 
-    /** The tag a note's row keeps (JSON). */
-    public static function stored(string $title, string $body, int $author, bool $remake): string
+    /** The tag a note's row keeps (JSON). $copier: who copied it (I202), only on a note somebody wrote. */
+    public static function stored(string $title, string $body, int $author, bool $remake, int $copier = 0): string
     {
         $out = ['title' => $title, 'body' => $body, 'author' => $remake ? 0 : max(0, $author)];
+        if (!$remake && $author > 0 && $copier > 0 && $copier !== $author) {
+            $out['copier'] = $copier;
+        }
         if ($remake) {
             $out['remake'] = true;
         }
@@ -130,6 +149,10 @@ final readonly class GroundNotes
         $id = !$remake && is_int($author) && $author > 0 ? $author : 0;
         $out = ['title' => is_string($t['title'] ?? null) ? $t['title'] : '', 'body' => is_string($t['body'] ?? null) ? $t['body'] : '',
             'author' => $id > 0 ? ['id' => $id, 'name' => $names[$id] ?? 'Someone'] : null];
+        $copier = $id > 0 ? self::copierOf($t) : 0;
+        if ($copier > 0) {
+            $out['copier'] = ['id' => $copier, 'name' => $names[$copier] ?? 'Someone'];
+        }
         if ($remake) {
             $out['remake'] = true;
         }
@@ -147,11 +170,28 @@ final readonly class GroundNotes
         return is_array($t) && ($t['remake'] ?? false) !== true && is_int($a) && $a > 0 ? $a : 0;
     }
 
-    /** A stored tag as it goes out, with its writer's name looked up. */
+    /** Who copied a note (I202), as a stored tag names them (0: it is no copy). */
+    public static function copierOf(mixed $tag): int
+    {
+        $t = is_string($tag) ? json_decode($tag, true) : $tag;
+        $c = is_array($t) ? ($t['copier'] ?? 0) : 0;
+        if (is_array($c)) {
+            $c = $c['id'] ?? 0;
+        }
+        return self::authorOf($t) > 0 && is_int($c) && $c > 0 ? $c : 0;
+    }
+
+    /** The players a stored tag names (its writer and its copier), for a names lookup. @return list<int> */
+    public static function peopleOf(mixed $tag): array
+    {
+        return array_values(array_filter([self::authorOf($tag), self::copierOf($tag)]));
+    }
+
+    /** A stored tag as it goes out, with its writer's (and copier's) name looked up. */
     public static function outOne(Db $db, mixed $tag): ?array
     {
-        $a = self::authorOf($tag);
-        return self::out($tag, $a > 0 ? (new Characters($db))->namesOf([$a]) : []);
+        $ids = self::peopleOf($tag);
+        return self::out($tag, $ids !== [] ? (new Characters($db))->namesOf($ids) : []);
     }
 
     /**
@@ -181,12 +221,31 @@ final readonly class GroundNotes
 
     /**
      * A note's drop settles (LedgerDrop::settle, the row about to be written): its stored tag, the
-     * writer found. $claim is the server's (claim()).
+     * writer found. $claim is the server's (claim()). $copies: keep who copied it (I202; the ground,
+     * where the stack shows it to everyone there).
      */
-    public static function settledTag(Db $db, int $dropper, array $claim): string
+    public static function settledTag(Db $db, int $dropper, array $claim, bool $copies = false): string
     {
         $reached = $claim['author'] > 0 && $claim['author'] !== $dropper && LedgerBoard::reachedBy($db, $dropper, $claim['author'], $claim['title'], $claim['body']);
-        return self::stored($claim['title'], $claim['body'], self::writer($dropper, $claim, $reached), $claim['remake']);
+        $writer = self::writer($dropper, $claim, $reached);
+        return self::stored($claim['title'], $claim['body'], $writer, $claim['remake'], $copies ? self::copier($db, $dropper, $writer, $claim) : 0);
+    }
+
+    /**
+     * I202: who copied a note being dropped: none unless the game says it is a copy of a note the site
+     * credits to somebody else; then the copier the game names when that copier's own copy of these
+     * very words is on record (NoteTrail::published), else the dropper.
+     */
+    public static function copier(Db $db, int $dropper, int $writer, array $claim): int
+    {
+        if (!($claim['copied'] ?? false) || $writer <= 0 || $writer === $dropper) {
+            return 0;
+        }
+        $named = (int) ($claim['copier'] ?? 0);
+        if ($named > 0 && $named !== $writer && $named !== $dropper && NoteTrail::published($db, $writer, $claim['title'], $claim['body'], $named)) {
+            return $named;
+        }
+        return $dropper;
     }
 
     // —— Write on ——
@@ -366,7 +425,7 @@ final readonly class GroundNotes
         $ids = [];
         foreach ($rows as $row) {
             $ids[] = (int) $row['dropper_id'];
-            $ids[] = self::authorOf($row['tag'] ?? null);
+            array_push($ids, ...self::peopleOf($row['tag'] ?? null));
             if (preg_match('/^(?:HOME|HOUSE|TOWER)-([1-9][0-9]{0,17})/', (string) $row['street'], $m) === 1) {
                 $ids[] = (int) $m[1];
             }

@@ -393,7 +393,7 @@ final readonly class LedgerDrop
         $who = array_map(static fn (array $r): int => (int) $r['dropper_id'], $rows);
         foreach ($rows as $r) {
             if ($r['class_tsid'] === self::NOTE) {
-                $who[] = GroundNotes::authorOf($r['tag'] ?? null);
+                array_push($who, ...GroundNotes::peopleOf($r['tag'] ?? null));
             }
         }
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter($who))));
@@ -583,7 +583,7 @@ final readonly class LedgerDrop
         $rest = $drop['n'] - $joined;
         if (isset($drop['note'])) {
             // #891: the note's words and the writer found (GroundNotes::settledTag).
-            $drop['t'] = GroundNotes::settledTag($db, $drop['id'], $drop['note']);
+            $drop['t'] = GroundNotes::settledTag($db, $drop['id'], $drop['note'], true);
         }
         $db->execute("INSERT INTO {$drops} (id, dropper_id, street, x, y, class_tsid, count, points, tag, status, created_at, taken_at, why, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], $drop['c'], $rest, $drop['r'], $drop['t'] ?? null,
