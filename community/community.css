@@ -609,6 +609,7 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cx .cgroup-role[data-role="admin"] { border-color: var(--accent); background: var(--cx-soft); }
 .cx .cgroup-role[data-role="officer"] { border-color: var(--sun); }
 .cgroup-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.cx .cgroup-acts .cx-chip { font-size: 13px; font-weight: 700; }
 .cgroup-act { display: contents; }
 .cx .cgroup-danger { border-color: var(--cx-danger); color: var(--cx-danger); }
 .cgroup-ask { border-color: var(--accent); }
