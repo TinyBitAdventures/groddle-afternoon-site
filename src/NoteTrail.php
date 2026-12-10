@@ -78,6 +78,33 @@ final class NoteTrail
         return false;
     }
 
+    /**
+     * I202: whether $writer's very words were left in the open, on the site's own record: a note of theirs
+     * on the ground (groddle_drops, lying or since taken) or on a board (groddle_board_notes). A copy is
+     * made from a note anyone there could read, so this is how a copy keeps its first writer without the
+     * copier's game being believed: words the writer never left anywhere are nobody's but the copier's.
+     * With $copier, only a copy that copier made of those words counts (a copy handed on keeps its copier).
+     */
+    public static function published(Db $db, int $writer, string $title, string $body, int $copier = 0): bool
+    {
+        if ($writer <= 0 || ($title === '' && $body === '')) {
+            return false;
+        }
+        $drops = $db->table(LedgerDrop::TABLE);
+        $max = self::LOOK_BACK;
+        $ok = static fn (array $rows): bool => array_reduce($rows, static fn (bool $hit, array $r): bool => $hit
+            || (self::same($r['tag'] ?? null, $writer, $title, $body) && ($copier === 0 || GroundNotes::copierOf($r['tag'] ?? null) === $copier)), false);
+        // Most often the one who left it is its writer (or, for a copy handed on, its copier): by that index first.
+        if ($ok($db->rows("SELECT tag FROM {$drops} WHERE dropper_id = ? AND class_tsid = ? ORDER BY created_at DESC LIMIT {$max}", [$copier > 0 ? $copier : $writer, GroundNotes::CLASS_ID]))) {
+            return true;
+        }
+        if ($copier === 0 && $db->value('SELECT 1 FROM ' . $db->table(LedgerBoard::TABLE) . ' WHERE author_id = ? AND remake = 0 AND title = ? AND body = ? LIMIT 1', [$writer, $title, $body]) !== null) {
+            return true;
+        }
+        // A note somebody else picked up and left again names its writer in its tag.
+        return $ok($db->rows("SELECT tag FROM {$drops} WHERE class_tsid = ? AND tag LIKE ? ORDER BY created_at DESC LIMIT {$max}", [GroundNotes::CLASS_ID, '%"author":' . $writer . '%']));
+    }
+
     /** PURE: whether a stored note tag (JSON or decoded) is $writer's, with these very words. */
     public static function same(mixed $tag, int $writer, string $title, string $body): bool
     {

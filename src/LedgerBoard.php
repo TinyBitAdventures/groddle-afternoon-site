@@ -255,7 +255,9 @@ final readonly class LedgerBoard
     /**
      * Whether $writer's very words reached $poster unchanged: a take of their note off a board, a pickup
      * of their note off the ground (#891, GroundNotes), or any other hand the site recorded with the
-     * writer it found (notes2, NoteTrail: a gift, a trade, a letter, an auction, a Butler parcel).
+     * writer it found (notes2, NoteTrail: a gift, a trade, a letter, an auction, a Butler parcel), or, on
+     * a copy (I202: the Copy verb on a note anyone could read), the writer's very words left in the open
+     * on the site's own record (NoteTrail::published).
      */
     public static function reachedBy(Db $db, int $poster, int $writer, string $title, string $body): bool
     {
@@ -266,7 +268,7 @@ final readonly class LedgerBoard
         if ($took !== null) {
             return true;
         }
-        return NoteTrail::handedOn($db, $poster, $writer, $title, $body);
+        return NoteTrail::handedOn($db, $poster, $writer, $title, $body) || NoteTrail::published($db, $writer, $title, $body);
     }
 
     /** @return array{status: string, op?: string, note?: array, why?: string, by?: int} */
