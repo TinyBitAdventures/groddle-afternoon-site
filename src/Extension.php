@@ -85,6 +85,8 @@ final class Extension implements MinnExtension
         $minn->routes(new HomesPages($minn, $root));
         // Support (/chat/support/): a player's own bug reports in the Community app, before the boards so a report's address is never a board's.
         $minn->routes(new SupportPages($minn));
+        // Managing a group (/chat/groups/<id>/, groupadmin): its members, roles and the administrator's controls, before the boards too.
+        $minn->routes(new GroupPages($minn));
         // The Community boards (/chat/; their data is Community's REST routes).
         $minn->routes(new CommunityPages($minn));
         // The administrators' console page (/console/; its data is AdminConsole's REST routes).

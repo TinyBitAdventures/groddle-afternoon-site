@@ -302,6 +302,8 @@ function convSection(c) {
   txt.append(el('small', { class: 'cx-note' }, group ? 'Group' : c.kind === 'chan' ? 'Everyone' : isBuddy ? 'Buddy' : 'Player'));
   const acts = el('div', { class: 'cx-head-acts' });
   if (aroundBox) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-around-open': '', 'aria-controls': 'cx-around', 'aria-expanded': String(main.dataset.cxAround !== 'off') }, 'Who\'s around'));
+  // groupadmin: a group's chat has Manage beside Who's around (src/GroupPages.php).
+  if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/groups/${groupOf(c.key)}/`, 'data-cx-manage': '' }, 'Manage'));
   head.append(back, avatar(c.label, 'cx-av-md'), txt, acts);
   if (c.kind === 'chan' && !group) $('.cx-av', head).textContent = c.id === 'help' ? '?' : '#';
   const log = el('div', { class: 'cx-log', 'data-cx-log': '' });
