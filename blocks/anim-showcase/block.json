@@ -1,0 +1,33 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "groddle/anim-showcase",
+	"title": "Restored animations",
+	"category": "widgets",
+	"description": "One part of the Restored animations page, drawn from the game's data: the counts, one group of animated items each playing its preview, or the styles that stay still.",
+	"attributes": {
+		"part": {
+			"type": "string",
+			"enum": [
+				"facts",
+				"styles",
+				"pieces",
+				"tools",
+				"potions",
+				"powders",
+				"still"
+			],
+			"default": "facts"
+		}
+	},
+	"supports": {
+		"html": false,
+		"className": false,
+		"customClassName": false
+	},
+	"textdomain": "groddle",
+	"keywords": [
+		"animation",
+		"restoration"
+	]
+}

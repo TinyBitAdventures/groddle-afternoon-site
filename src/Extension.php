@@ -13,7 +13,7 @@ use Minn\Extension\Seams;
  * while Groddle is the theme. The templates draw notes, pages and posts in
  * the site's look; this adds what templates cannot: the site's stylesheets,
  * the note blocks (Blocks), the restoration report's data sections
- * (Restoration) and its section menu (ReportMenu), the Known gaps list (RestorationGaps), the report's Made for Groddle art (RestorationMade), the Maps page (RestorationMaps), the Musicblocks and Street music pages' players
+ * (Restoration) and its section menu (ReportMenu), the Known gaps list (RestorationGaps), the report's Made for Groddle art (RestorationMade), the Maps page (RestorationMaps), the Restored animations page (AnimShowcase), the Musicblocks and Street music pages' players
  * (Musicblocks, StreetMusic), the Contribute page's shrine and open ledger
  * (Contribute; the ledger kept in the database, ContributeLedger, and managed in the console's Contribute tab, AdminContribute; support through Stripe Checkout, DonatePages over Supports, with its keys in the console's Stripe panel, AdminStripe and StripeKeys, and Stripe's webhook, StripeWebhook) and its board of testers whose reports led to a change (ContributeCredits), the page-not-found street (Lost), the header's menu (SiteNav), and the built game
  * and generated pages served beside the content, with the old addresses of the
@@ -116,11 +116,13 @@ final class Extension implements MinnExtension
         HouseFileUploads::register();
         Blocks::register($minn);
         Restoration::register($minn, $root);
-        // The report's section menu, drawn over its rendered content (nothing is written to the page); the Maps page has one too.
-        $minn->filterContent(static fn (string $html): string => Restoration::drawn() || RestorationMaps::drawn() ? ReportMenu::insert($html) : $html);
+        // The report's section menu, drawn over its rendered content (nothing is written to the page); the Maps and Restored animations pages have one too.
+        $minn->filterContent(static fn (string $html): string => Restoration::drawn() || RestorationMaps::drawn() || AnimShowcase::drawn() ? ReportMenu::insert($html) : $html);
         RestorationGaps::register($minn, $root);
         RestorationMade::register($minn, $root);
         RestorationMaps::register($minn, $root);
+        // The Restored animations page's cards, each playing the Encyclopedia's preview (public/restoration/animations/data.json).
+        AnimShowcase::register($minn, $root);
         Musicblocks::register($minn, $root);
         StreetMusic::register($minn, $root);
         // The Group Halls page's figures, lists and pictures (public/group-halls/data.json).

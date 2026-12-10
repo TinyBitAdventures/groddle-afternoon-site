@@ -1590,3 +1590,37 @@ a.cc-name:focus { outline: none; }
   .gh-fact-num { font-size: 24px; }
   .gh-lot-name { min-width: 0; width: 100%; }
 }
+
+/* The Restored animations page (/restoration/animations/, src/AnimShowcase.php): a grid of cards, each playing
+   the Encyclopedia's own preview (encyclopedia/items/anim-preview.js) in a box its largest preview fits. */
+.as-facts { margin-bottom: 18px; }
+.as-grid { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.as-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg, 14px); background: var(--surface); min-width: 0; }
+.as-pic { position: relative; margin: 0 0 4px; display: flex; align-items: center; justify-content: center; min-height: 176px; border-radius: var(--radius, 10px); background: var(--bg); overflow: hidden; }
+/* anim-preview.js sets the canvas's CSS width; max-width shrinks it in a narrow card, the height following. */
+.as-pic .cat-anim-pic { display: block; max-width: 100%; height: auto; }
+.as-pic:not(.cat-anim-ready) .cat-anim-pic { visibility: hidden; }
+.as-icon { width: 96px; height: auto; }
+/* A phone's play button (anim-preview.js adds it; the Encyclopedia's anim.css has the same). */
+.as-pic .cat-anim-tap { position: absolute; left: 8px; top: 8px; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; font-size: 15px; line-height: 1; color: var(--bg); background: var(--accent); cursor: pointer; }
+.as-pic .cat-anim-tap[aria-pressed="true"] span { font-size: 0; }
+.as-pic .cat-anim-tap[aria-pressed="true"] span::before { content: "\275A\275A"; font-size: 11px; letter-spacing: -2px; }
+.as-pic .cat-anim-tap:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+.as-pic.cat-anim-tappable canvas { cursor: pointer; }
+.as-name { margin: 2px 0 0; font-size: 17px; line-height: 1.25; }
+.as-name a { color: var(--fg); text-decoration: none; }
+.as-name a:hover, .as-name a:focus-visible { color: var(--accent); text-decoration: underline; }
+.as-note { margin: 0; font-size: 14px; line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.as-meta { margin: auto 0 0; padding-top: 4px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.as-status { display: inline-block; margin-left: 4px; padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; font-family: inherit; color: var(--fg); }
+.as-still-count { margin: 14px 0 6px; font-weight: 600; }
+.as-still { margin: 0; padding-left: 1.2em; columns: 2 16em; column-gap: 28px; }
+.as-still li { break-inside: avoid; margin: 0 0 4px; }
+.as-still-of { color: var(--muted); font-size: 14px; }
+@media (max-width: 560px) {
+  .as-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .as-card { padding: 10px; }
+  .as-pic { min-height: 132px; padding: 4px 0; }
+  .as-name { font-size: 15px; }
+  .as-note { -webkit-line-clamp: 2; line-clamp: 2; font-size: 13px; }
+}
