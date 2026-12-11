@@ -35,11 +35,12 @@ use Minn\RestError;
  *   POST groddle/v1/hall-library/{job}/take          {"key":"<16 hex>"}
  *        200 {"status":"taken","book":Book} | 409 {"status":"refused","why":"gone","text"}
  *   POST groddle/v1/hall-library/books/{key}/report  {"why"}  201 {"status":"reported","ticket"} | 200 {"status":"already"}
+ *   POST groddle/v1/hall-library/books/{key}/unbind  the taker unbound it: 200 {"status":"ended"} (its record is gone) | 409 {"status":"refused","why":"kept","text"}
  *   GET  groddle/v1/hall-charter/{job}               {job, group: {id, name, founded, founder}, builtAt, upgrades, members: [Member], admin}
  *   PUT  groddle/v1/hall-charter/{job}/titles/{user} {"title"}   the group's administrators only; '' takes it away
  *
  *   Card: {key, title, authors: [{id, name}], pages, shelvedBy: {id, name}, at, cover}
- *   Book: Card + {pages: [{title, body, author: {id, name} | null}]}  (pages is then the list)
+ *   Book: Card + {pages: [{title, body, author: {id, name} | null, copier?: {id, name}}]}  (pages is then the list; copier on a copied page)
  *   Line: {what: shelved|took, key, title, who: {id, name}, at}
  *   Member: {id, name, role: admin|member, title, books: [{key, title}]}
  *
@@ -94,6 +95,7 @@ final readonly class HallLibrary
     public const TEXT_FULL = 'The bookcase is full. Take a book out first.';
     public const TEXT_EMPTY = 'That book has no words in it.';
     public const TEXT_GONE = 'Someone else took that book out.';
+    public const TEXT_KEPT = 'That book is not out with you.';
     public const TEXT_NOT_MEMBER = 'Only its members can use what is in this hall.';
     public const TEXT_NO_HALL = 'This group hall isn\'t built yet.';
     public const TEXT_NOT_ADMIN = 'Only the group\'s administrators can give titles.';
@@ -177,6 +179,36 @@ final readonly class HallLibrary
         }
         $out = Ledger::atomically($this->minn->db, fn () => $this->take($hall, $job, $key, $this->me(), time()));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * A Book taken out and then unbound in the game (lane callfixes, Austin 2026-12-11; the game's
+     * js/features/hall-books-feature.js unbindHeldBook): the book is no more, so its record ends and the
+     * library keeps no entry marked taken for good. Only its taker ends it; a book on a shelf, or out with
+     * someone else, stays. The log keeps its lines (who shelved and took it, as happened). A record already
+     * gone answers as ended, so a retry is safe. No membership asked: the taker may have left the group.
+     */
+    #[Route(Method::Post, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}/unbind', policy: new Policy(Access::SignedIn))]
+    public function unbindRoute(Request $request, string $key): Response
+    {
+        HallFeatures::guard();
+        $out = Ledger::atomically($this->minn->db, fn () => self::unbound($this->minn->db, $key, $this->me()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** @return array{status: string, why?: string, text?: string} */
+    public static function unbound(Db $db, string $key, int $me): array
+    {
+        $books = $db->table(self::BOOKS);
+        $row = $db->row("SELECT status, taker_id FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]);
+        if ($row === null) {
+            return ['status' => 'ended'];
+        }
+        if ($row['status'] !== 'taken' || (int) $row['taker_id'] !== $me) {
+            return self::refused('kept', self::TEXT_KEPT);
+        }
+        $db->execute("DELETE FROM {$books} WHERE book_key = ?", [$key]);
+        return ['status' => 'ended'];
     }
 
     #[Route(Method::Post, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}/report', policy: new Policy(Access::SignedIn))]
@@ -267,7 +299,11 @@ final readonly class HallLibrary
             }
             $pages = [];
             foreach ($words['pages'] as $p) {
-                $pages[] = ['title' => $p['title'], 'body' => $p['body'], 'author' => $this->writer($me, $p)];
+                $page = ['title' => $p['title'], 'body' => $p['body'], 'author' => $this->writer($me, $p)];
+                if (array_key_exists('copier', $p)) {
+                    $page['copier'] = $this->writer($me, ['author' => $p['copier']] + $p);
+                }
+                $pages[] = $page;
             }
             $key = bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
@@ -316,10 +352,10 @@ final readonly class HallLibrary
 
     /**
      * PURE: a book as the game sends it, cleaned as notes are (LedgerGift::text, the word filter):
-     * {title, pages: [{title, body, author}], cover}, at most PAGES pages with words, or null with none.
-     * A book with no title takes its first page's; a cover not in COVERS is blue.
+     * {title, pages: [{title, body, author, copier?}], cover}, at most PAGES pages with words, or null with none.
+     * A book with no title takes its first page's; a cover not in COVERS is blue. copier: a copied page's.
      *
-     * @return array{title: string, pages: list<array{title: string, body: string, author: int}>, cover: string}|null
+     * @return array{title: string, pages: list<array{title: string, body: string, author: int, copier?: int}>, cover: string}|null
      */
     public static function words(array $sent): ?array
     {
@@ -334,7 +370,13 @@ final readonly class HallLibrary
                 continue;
             }
             $author = $p['author'] ?? 0;
-            $pages[] = ['title' => $title, 'body' => $body, 'author' => is_int($author) && $author > 0 && $author < 1e15 ? $author : 0];
+            $page = ['title' => $title, 'body' => $body, 'author' => is_int($author) && $author > 0 && $author < 1e15 ? $author : 0];
+            // A copied page (lane callfixes): its copier as the game names it, 0 for the one shelving it.
+            if (array_key_exists('copier', $p)) {
+                $copier = $p['copier'];
+                $page['copier'] = is_int($copier) && $copier > 0 && $copier < 1e15 ? $copier : 0;
+            }
+            $pages[] = $page;
         }
         if ($pages === []) {
             return null;
@@ -531,7 +573,9 @@ final readonly class HallLibrary
     /** @return list<int> */
     private static function rowIds(array $row): array
     {
-        return [(int) $row['poster_id'], ...self::authorIds((string) $row['authors'])];
+        $pages = json_decode((string) ($row['pages'] ?? ''), true);
+        $copiers = is_array($pages) ? array_map(static fn (mixed $p): int => is_array($p) ? (int) ($p['copier'] ?? 0) : 0, $pages) : [];
+        return [(int) $row['poster_id'], ...self::authorIds((string) $row['authors']), ...$copiers];
     }
 
     private static function person(int $id, array $names): ?array
@@ -560,7 +604,7 @@ final readonly class HallLibrary
             'title' => (string) ($p['title'] ?? ''),
             'body' => (string) ($p['body'] ?? ''),
             'author' => self::person((int) ($p['author'] ?? 0), $names),
-        ], is_array($pages) ? array_values(array_filter($pages, 'is_array')) : []);
+        ] + (((int) ($p['copier'] ?? 0)) > 0 ? ['copier' => self::person((int) $p['copier'], $names)] : []), is_array($pages) ? array_values(array_filter($pages, 'is_array')) : []);
         return $out;
     }
 
@@ -598,6 +642,13 @@ final readonly class HallLibrary
                 $page = ['title' => $p['title'], 'body' => $p['body'], 'by' => $id > 0 ? ($id === $to ? 'player' : "player:{$id}") : ''];
                 if ($id > 0 && $id !== $to) {
                     $page['name'] = (string) ($p['author']['name'] ?? 'Someone');
+                }
+                $copier = (int) ($p['copier']['id'] ?? 0);
+                if ($copier > 0) {
+                    $page['copiedBy'] = $copier === $to ? 'player' : "player:{$copier}";
+                    if ($copier !== $to) {
+                        $page['copierName'] = (string) ($p['copier']['name'] ?? 'Someone');
+                    }
                 }
                 return $page;
             }, $site['pages']);
