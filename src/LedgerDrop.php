@@ -397,6 +397,18 @@ final readonly class LedgerDrop
             }
         }
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter($who))));
+        return Response::json(['stacks' => self::stacksOut($rows, $names)]);
+    }
+
+    /**
+     * Ground rows as the lists carry them (ground, homeFloors): { id, by, name, street, x, y, c, n, at, r?, t? }.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param array<int, string> $names
+     * @return list<array<string, mixed>>
+     */
+    public static function stacksOut(array $rows, array $names): array
+    {
         $out = [];
         foreach ($rows as $r) {
             $by = (int) $r['dropper_id'];
@@ -411,7 +423,7 @@ final readonly class LedgerDrop
             }
             $out[] = $row;
         }
-        return Response::json(['stacks' => $out]);
+        return $out;
     }
 
     /**
@@ -912,6 +924,51 @@ final readonly class LedgerDrop
     }
 
     // —— The player ——
+
+    /**
+     * #846: what lies on the ground on every floor of my own house and Tower (homeFloorStreets), for my
+     * home's pictures (the Tower picture on my player page, the camera's whole-house snap): the game draws
+     * the floors I am not standing on, and the realtime server tells it only the floor I am on. Glitch drew
+     * everything in the location (TSFrontController.as saveHomeImg). Only the owner's own home.
+     */
+    #[Route(Method::Get, '/groddle/v1/homes/drops', policy: new Policy(Access::SignedIn))]
+    public function homeFloors(Request $request): Response
+    {
+        $db = $this->minn->db;
+        $me = $this->minn->reader->userId;
+        $streets = self::homeFloorStreets($me);
+        if ($streets === []) {
+            return Response::json(['stacks' => []]);
+        }
+        $in = implode(', ', array_fill(0, count($streets), '?'));
+        $rows = $db->rows('SELECT id, dropper_id, street, x, y, class_tsid, count, points, tag, created_at FROM ' . $db->table(self::TABLE) . " WHERE status = 'ground' AND street IN ({$in}) ORDER BY created_at, id LIMIT " . self::LIST_MAX, $streets);
+        $who = array_map(static fn (array $r): int => (int) $r['dropper_id'], $rows);
+        foreach ($rows as $r) {
+            if ($r['class_tsid'] === self::NOTE) {
+                array_push($who, ...GroundNotes::peopleOf($r['tag'] ?? null));
+            }
+        }
+        $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter($who))));
+        return Response::json(['stacks' => self::stacksOut($rows, $names)]);
+    }
+
+    /**
+     * #846: the ledger's streets for every floor of `owner`'s house and Tower, as floorOwner reads them:
+     * HOUSE-<owner> and its upper floors HOUSE-<owner>-1 and -2 (R5, G1313), TOWER-<owner>-0 to -9.
+     *
+     * @return list<string>
+     */
+    public static function homeFloorStreets(int $owner): array
+    {
+        if ($owner <= 0) {
+            return [];
+        }
+        $out = ["HOUSE-{$owner}", "HOUSE-{$owner}-1", "HOUSE-{$owner}-2"];
+        for ($f = 0; $f <= 9; $f++) {
+            $out[] = "TOWER-{$owner}-{$f}";
+        }
+        return $out;
+    }
 
     /** The signed-in player's drops and takes their save has not applied, oldest first (a missed answer). */
     #[Route(Method::Get, '/groddle/v1/drops', policy: new Policy(Access::SignedIn))]
