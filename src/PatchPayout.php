@@ -52,6 +52,19 @@ use Minn\RestError;
  *     (as GardenPayout): an open page is asked before it writes its old copy back. The game drops these
  *     streets' old plots itself once the server shares them (js/features/shared-patches-feature.js).
  * "dry" reports what it would do and changes nothing; "users" limits the changes to those characters.
+ *
+ * The trees round (#1175, Austin 2026-12-11: "shared Patches everywhere"; the safest default, his call):
+ *   POST groddle/v1/admin/patches/payout  {"round": "trees", "dry": true}
+ * Since the realtime server shares the plot a dead street tree leaves (tree:<i>) on every street with
+ * shared trees (data/patch-streets.json lists them all; before, only the 100 with soil), a Seedling or
+ * tree a player grew in their own copy of such a plot is handed over the same way: one winner per plot
+ * (the same order), kept for everyone where the shared spot is free (the street's tree died on the server
+ * too and nobody planted there: patches_seed.go plantTreeSeed), its bean and what grew on it sent back
+ * by letter otherwise (the server refunds a winner that can't land). Only tree:<i> plots count and only
+ * they leave the save; the paid mark is its own (ref "payout-trees"), so a player paid in the first
+ * round still has their tree plots handed over, and the first round only ever reads the soil streets.
+ * The game keeps a planted tree:<i> plot in the save, undrawn, until this round runs (js/shared-patches.js
+ * stripSharedPlots), so none vanishes unseen.
  * The release runs it through the game's tools/patches/payout.mjs, which writes "seed" to the file the
  * realtime server reads (-patches-seed).
  */
@@ -60,12 +73,21 @@ final readonly class PatchPayout
     public const ROUTE = '/groddle/v1/admin/patches/payout';
     public const KIND = 'patches';
     public const REF = 'payout';
+    /** #1175: the trees round's paid mark. */
+    public const REF_TREES = 'payout-trees';
+    public const ROUNDS = ['patches', 'trees'];
 
     /** The letters (Claude's drafts, Austin to approve). Plain, at most LedgerMail::TEXT_MAX characters, no em-dashes. */
     public const WIN_START = 'Good news: street Patches are now shared! ';
     public const WIN_TREE = 'Your %s on %s is now a shared Patch tree everyone on the street can tend. It stays right where you planted it. Happy tending!';
     public const WIN_SEEDLING = 'Your %s Seedling on %s is now a shared Seedling everyone on the street can pet, and it will grow into a shared Patch tree. It stays right where you planted it. Happy tending!';
     public const REFUND_TEXT = 'Good news: street Patches are now shared! Everyone on a street now sees and tends the same Patch, so your own copy of a Patch you had planted there was cleared. Here is its bean back, with what was growing on it. Happy planting!';
+    /** #1175, the trees round (Claude's drafts, Austin to approve). */
+    public const WIN_TREES_START = 'Good news: fallen street trees now leave a shared Patch on every street! ';
+    /** The realtime server decides whether the spot is free (patches_seed.go plantTreeSeed), so the letter says both. */
+    public const WIN_TREES = 'Your %s on %s moves into the shared Patch where you planted it. If the street\'s tree still stands there or someone planted it first, its bean comes back to you. Happy tending!';
+    public const REFUND_TREES_TEXT = 'Good news: fallen street trees now leave a shared Patch on every street! Someone else\'s planting won the spot where your own copy grew, so here is its bean back, with what was growing on it. Happy planting!';
+    public const WIN_TREES_SUBJECT = 'Your planting in a fallen tree\'s Patch';
     /** Their subjects in the mailbox (G570). */
     public const WIN_SUBJECT = 'Your Patch tree is shared';
     public const WIN_SEEDLING_SUBJECT = 'Your Patch Seedling is shared';
@@ -73,6 +95,8 @@ final readonly class PatchPayout
 
     /** The plot keys a win can take: the layout's own Patches. */
     public const WIN_KEY = '/^(patch|patch_dark):\d{1,3}$/';
+    /** #1175, the trees round: a dead street tree's plot. */
+    public const TREE_KEY = '/^tree:\d{1,4}$/';
 
     public function __construct(private Seams $minn)
     {
@@ -86,6 +110,11 @@ final readonly class PatchPayout
             throw new RestError('groddle_payout_invalid', 'Not a payout.', 400);
         }
         $dry = ($body['dry'] ?? false) === true;
+        $round = $body['round'] ?? 'patches';
+        if (!in_array($round, self::ROUNDS, true)) {
+            throw new RestError('groddle_payout_invalid', 'The round is "patches" or "trees".', 400);
+        }
+        $ref = self::refOf($round);
         $only = null;
         if (isset($body['users'])) {
             if (!is_array($body['users']) || array_filter($body['users'], static fn ($u) => !is_int($u) || $u <= 0) !== []) {
@@ -100,7 +129,7 @@ final readonly class PatchPayout
         $db = $this->minn->db;
         $saves = $db->table(MultiplayerSave::TABLE);
         $c = $db->table(Ledger::CREDITED);
-        $paid = array_map('intval', array_column($db->rows("SELECT user_id FROM {$c} WHERE kind = ? AND ref = ?", [self::KIND, self::REF]), 'user_id'));
+        $paid = array_map('intval', array_column($db->rows("SELECT user_id FROM {$c} WHERE kind = ? AND ref = ?", [self::KIND, $ref]), 'user_id'));
         // Pass 1: every save, read only, for the winners.
         $all = [];
         foreach ($db->rows("SELECT user_id, data FROM {$saves} ORDER BY user_id") as $row) {
@@ -108,9 +137,9 @@ final readonly class PatchPayout
             if (in_array($user, $paid, true)) {
                 continue;
             }
-            $all[$user] = self::planted(self::stateOf((string) $row['data']), $data);
+            $all[$user] = self::planted(self::stateOf((string) $row['data']), $data, $round);
         }
-        $winners = self::winners($all);
+        $winners = self::winners($all, $round);
         $ids = array_map('intval', array_column($db->rows("SELECT user_id FROM {$saves} ORDER BY user_id"), 'user_id'));
         if ($only !== null) {
             $ids = array_values(array_intersect($ids, $only));
@@ -121,7 +150,7 @@ final readonly class PatchPayout
         $seed = [];
         $now = time();
         foreach ($ids as $user) {
-            $one = Ledger::atomically($db, fn () => self::payOne($this->minn, $user, $data, $winners, $dry, $now));
+            $one = Ledger::atomically($db, fn () => self::payOne($this->minn, $user, $data, $winners, $dry, $now, $round));
             if ($one !== null) {
                 $letters += $one['letters'];
                 array_push($seed, ...$one['seed']);
@@ -134,7 +163,30 @@ final readonly class PatchPayout
             $p['name'] = $names[$p['user']] ?? '';
         }
         unset($p);
-        return Response::json(['dry' => $dry, 'players' => $players, 'letters' => $letters, 'seed' => ['v' => 1, 'plots' => $seed]]);
+        return Response::json(['dry' => $dry, 'round' => $round, 'players' => $players, 'letters' => $letters, 'seed' => ['v' => 1, 'plots' => $seed]]);
+    }
+
+    /** A round's paid mark in groddle_ledger_credited. */
+    public static function refOf(string $round): string
+    {
+        return $round === 'trees' ? self::REF_TREES : self::REF;
+    }
+
+    /**
+     * The streets a round reads: the first round the soil streets (its own 100; the tree streets came
+     * later, #1175), the trees round every shared street.
+     *
+     * @return list<string>
+     */
+    public static function roundStreets(array $data, string $round = 'patches'): array
+    {
+        $out = [];
+        foreach ($data['streets'] ?? [] as $tsid => $row) {
+            if ($round === 'trees' || ($row['plots'] ?? []) !== []) {
+                $out[] = (string) $tsid;
+            }
+        }
+        return $out;
     }
 
     /** data/patch-streets.json. */
@@ -159,24 +211,31 @@ final readonly class PatchPayout
 
     /**
      * One player's planted plots on the shared streets: [{street, key, stage, tree, rank}], and the
-     * shared streets their save keeps a patches slice on (planted or not) under "streets".
+     * shared streets their save keeps a patches slice on (planted or not) under "streets". The trees
+     * round (#1175) reads only tree:<i> plots, and "streets" are those with one.
      *
      * @return array{streets: list<string>, plots: list<array>}
      */
-    public static function planted(mixed $state, array $data): array
+    public static function planted(mixed $state, array $data, string $round = 'patches'): array
     {
         $streets = is_object($state) ? ($state->world->streets ?? null) : null;
         $out = ['streets' => [], 'plots' => []];
         if (!is_object($streets)) {
             return $out;
         }
-        foreach (array_keys($data['streets'] ?? []) as $tsid) {
+        foreach (self::roundStreets($data, $round) as $tsid) {
             $slice = is_object($streets->{$tsid} ?? null) ? ($streets->{$tsid}->features->patches ?? null) : null;
             if (!is_object($slice)) {
                 continue;
             }
-            $out['streets'][] = $tsid;
             $plots = is_object($slice->plots ?? null) ? $slice->plots : (object) [];
+            if ($round === 'trees') {
+                $plots = (object) array_filter((array) $plots, static fn ($key): bool => preg_match(self::TREE_KEY, (string) $key) === 1, ARRAY_FILTER_USE_KEY);
+                if ((array) $plots === []) {
+                    continue;
+                }
+            }
+            $out['streets'][] = $tsid;
             foreach ($plots as $key => $plot) {
                 $p = self::plantedPlot((string) $key, $plot, $data);
                 if ($p !== null) {
@@ -231,17 +290,19 @@ final readonly class PatchPayout
 
     /**
      * The winner of every contested Patch: {"tsid|key": user}. Only the layout's Patches (WIN_KEY) can
-     * be won; the most grown wins, then the one planted first, then the lower id.
+     * be won, in the trees round only dead street trees' plots (TREE_KEY); the most grown wins, then
+     * the one planted first, then the lower id.
      *
      * @param array<int, array{plots: list<array>}> $all
      * @return array<string, int>
      */
-    public static function winners(array $all): array
+    public static function winners(array $all, string $round = 'patches'): array
     {
         $best = [];
+        $can = $round === 'trees' ? self::TREE_KEY : self::WIN_KEY;
         foreach ($all as $user => $one) {
             foreach ($one['plots'] ?? [] as $p) {
-                if (!preg_match(self::WIN_KEY, $p['key'])) {
+                if (!preg_match($can, $p['key'])) {
                     continue;
                 }
                 $id = $p['street'] . '|' . $p['key'];
@@ -296,19 +357,24 @@ final readonly class PatchPayout
     }
 
     /** A winner's letter. */
-    public static function winText(array $p, array $data): string
+    public static function winText(array $p, array $data, string $round = 'patches'): string
     {
         $tree = (string) ($data['labels'][$p['tree']] ?? 'tree');
         $street = (string) ($data['streets'][$p['street']]['name'] ?? 'your street');
-        $text = self::WIN_START . sprintf($p['stage'] === 'seedling' ? self::WIN_SEEDLING : self::WIN_TREE, $tree, $street);
+        $text = $round === 'trees'
+            ? self::WIN_TREES_START . sprintf(self::WIN_TREES, $p['stage'] === 'seedling' ? "{$tree} Seedling" : $tree, $street)
+            : self::WIN_START . sprintf($p['stage'] === 'seedling' ? self::WIN_SEEDLING : self::WIN_TREE, $tree, $street);
         return mb_strlen($text) <= LedgerMail::TEXT_MAX ? $text : mb_substr($text, 0, LedgerMail::TEXT_MAX);
     }
 
     /** A Patch payout letter's subject in the mailbox (LedgerMail::subject), or null. */
     public static function subject(string $text): ?string
     {
-        if ($text === self::REFUND_TEXT) {
+        if ($text === self::REFUND_TEXT || $text === self::REFUND_TREES_TEXT) {
             return self::REFUND_SUBJECT;
+        }
+        if (str_starts_with($text, self::WIN_TREES_START)) {
+            return self::WIN_TREES_SUBJECT;
         }
         if (!str_starts_with($text, self::WIN_START)) {
             return null;
@@ -324,8 +390,9 @@ final readonly class PatchPayout
      * @param array<string, int> $winners
      * @return array{user: int, streets: list<string>, wins: list<array>, items: object, paid: bool, before: bool, letters: int, seed: list<array>}|null
      */
-    public static function payOne(Seams $minn, int $user, array $data, array $winners, bool $dry, int $now): ?array
+    public static function payOne(Seams $minn, int $user, array $data, array $winners, bool $dry, int $now, string $round = 'patches'): ?array
     {
+        $ref = self::refOf($round);
         $db = $minn->db;
         $saves = $db->table(MultiplayerSave::TABLE);
         $row = $db->row("SELECT data, version FROM {$saves} WHERE user_id = ? FOR UPDATE", [$user]);
@@ -335,12 +402,12 @@ final readonly class PatchPayout
         }
         $entries = array_filter((array) $save->entries, 'is_string');
         $state = isset($entries['playerState']) ? json_decode($entries['playerState'], false, 128) : null;
-        $mine = self::planted($state, $data);
+        $mine = self::planted($state, $data, $round);
         if ($mine['streets'] === []) {
             return null;
         }
         $c = $db->table(Ledger::CREDITED);
-        $before = $db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$user, self::KIND, self::REF]) !== null;
+        $before = $db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$user, self::KIND, $ref]) !== null;
         $wins = [];
         $seed = [];
         $texts = [];
@@ -349,7 +416,7 @@ final readonly class PatchPayout
             if (($winners[$p['street'] . '|' . $p['key']] ?? 0) === $user) {
                 $wins[] = ['street' => $p['street'], 'key' => $p['key'], 'tree' => $p['tree'], 'stage' => $p['stage']];
                 $seed[] = self::seedEntry($user, $p);
-                $texts[] = self::winText($p, $data);
+                $texts[] = self::winText($p, $data, $round);
                 continue;
             }
             foreach (self::refund($p, $data) as $class => $n) {
@@ -376,15 +443,29 @@ final readonly class PatchPayout
             }
             foreach ($items as $class => $n) {
                 for ($left = $n; $left > 0; $left -= LedgerMail::COUNT_MAX) {
-                    $send(self::REFUND_TEXT, $class, min($left, LedgerMail::COUNT_MAX));
+                    $send($round === 'trees' ? self::REFUND_TREES_TEXT : self::REFUND_TEXT, $class, min($left, LedgerMail::COUNT_MAX));
                     $out['letters']++;
                 }
             }
-            $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)", [$user, self::KIND, self::REF, array_sum($items) + count($wins), $stamp]);
-            Ledger::fromSeams($minn)->log($user, 'patches', ['payout' => (object) $items, 'wins' => $seed, 'streets' => $mine['streets'], 'letters' => $out['letters']], $now);
+            $db->execute("INSERT INTO {$c} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)", [$user, self::KIND, $ref, array_sum($items) + count($wins), $stamp]);
+            Ledger::fromSeams($minn)->log($user, 'patches', ['payout' => (object) $items, 'wins' => $seed, 'streets' => $mine['streets'], 'letters' => $out['letters'], 'round' => $round], $now);
         }
         foreach ($mine['streets'] as $tsid) {
-            unset($state->world->streets->{$tsid}->features->patches);
+            if ($round !== 'trees') {
+                unset($state->world->streets->{$tsid}->features->patches);
+                continue;
+            }
+            // #1175: only the dead street trees' plots leave; the rest of the slice stays the game's.
+            $slice = $state->world->streets->{$tsid}->features->patches;
+            foreach (['plots', 'adopted'] as $part) {
+                if (is_object($slice->{$part} ?? null)) {
+                    foreach (array_keys((array) $slice->{$part}) as $key) {
+                        if (preg_match(self::TREE_KEY, (string) $key) === 1) {
+                            unset($slice->{$part}->{$key});
+                        }
+                    }
+                }
+            }
         }
         $entries['playerState'] = (string) json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         $json = SaveShape::encode(SaveShape::with($save, $entries));
