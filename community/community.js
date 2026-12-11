@@ -428,6 +428,39 @@ function wirePage() {
     stops.push(() => { gone = true; stopManage?.(); });
   }
 
+  // —— The Mailbox (src/MailPages.php): the rail's count follows the page drawn (a letter opened in place reads it),
+  // Receive is sent once, and the Delete a letter with things in it cannot use says why ——
+
+  const mailbox = document.querySelector('.cmail[data-mail-unread]');
+  if (mailbox) {
+    const n = Math.max(0, Number(mailbox.dataset.mailUnread) || 0);
+    const badge = document.querySelector('[data-cx-mail-unread]');
+    if (badge) {
+      badge.hidden = n === 0;
+      badge.textContent = n > 99 ? '99+' : String(n);
+      badge.title = `${n} unread`;
+    }
+    const receive = mailbox.querySelector('form[data-mail-receive]');
+    const onReceive = () => { const b = receive.querySelector('button'); if (b) b.disabled = true; };
+    receive?.addEventListener('submit', onReceive);
+    const off = mailbox.querySelector('.cmail-delete[aria-disabled="true"]');
+    const onOff = () => {
+      const paper = mailbox.querySelector('.cmail-paper .cmail-acts');
+      if (!paper) return;
+      let line = mailbox.querySelector('[data-mail-why]');
+      if (!line) {
+        line = document.createElement('p');
+        line.className = 'chint cmail-hint';
+        line.dataset.mailWhy = '';
+        line.setAttribute('role', 'status');
+        paper.after(line);
+      }
+      line.textContent = off.dataset.whyOff || '';
+    };
+    off?.addEventListener('click', onOff);
+    stops.push(() => { receive?.removeEventListener('submit', onReceive); off?.removeEventListener('click', onOff); });
+  }
+
   // —— A thread ——
 
   const list = document.querySelector('[data-community-posts]');

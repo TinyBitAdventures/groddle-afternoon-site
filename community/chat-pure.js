@@ -234,6 +234,8 @@ export function chatRoute(href, origin) {
   if (parts.at(-1) !== '' || !BOARD.test(parts[0])) return null;
   if (parts.length === 2) return { ...base, view: 'board', board: parts[0], page: Math.max(1, Number(u.searchParams.get('page')) || 1) };
   if (parts.length === 3 && parts[1] === 'new') return { ...base, view: 'new', board: parts[0] };
+  // A letter in the Mailbox (src/MailPages.php): /chat/mail/<16 hex>/, drawn by the server like a topic.
+  if (parts.length === 3 && parts[0] === 'mail' && /^[0-9a-f]{16}$/.test(parts[1])) return { ...base, view: 'letter', board: 'mail', letter: parts[1] };
   const m = parts.length === 3 ? /^([1-9]\d{0,18})(?:-[a-z0-9-]+)?$/.exec(parts[1]) : null;
   if (m) return { ...base, view: 'thread', board: parts[0], thread: Number(m[1]) };
   return null;

@@ -619,3 +619,86 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 @media (max-width: 440px) {
   .cgroup-acts { flex: 1 1 100%; padding-left: 46px; }
 }
+/* Mailbox (/chat/mail/, src/MailPages.php, Austin 2026-12-05): letters, not a chat log. The list (who from,
+   the subject or first line, when, a chip for each thing enclosed, unread bold with a dot) and a reading
+   pane beside it with the letter on its paper, what it holds and Receive, Delete and Close. 900 px and under
+   they are two views (data-mail-view: list | letter), the letter with Back in its bar, as the console's
+   Reports read on a phone. Colours are the page's tokens only, so both themes follow. */
+.cmail-split { display: grid; flex: 1 1 auto; grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr); min-height: 0; }
+.cmail-listcol { border-right: 1px solid var(--border); padding: 8px 10px; }
+.cmail-folders { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 6px; }
+.cmail-folder[aria-current] { border-color: var(--accent); background: var(--cx-soft); }
+.cmail-n { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cmail-row { align-items: flex-start; }
+.cmail-row .cx-av { margin-top: 2px; }
+.cmail-row .cx-label { font-weight: 600; }
+.cmail-row.is-unread .cx-label { font-weight: 800; }
+.cmail-row.is-unread .cmail-line { color: var(--fg); font-weight: 700; }
+.cmail-to { color: var(--muted); font-weight: 600; }
+.cmail-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.cmail-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 22px; box-sizing: border-box; padding: 0 8px 0 4px; border: 1px solid var(--cx-strong); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 12px; font-weight: 700; line-height: 1; white-space: nowrap; }
+.cmail-chip > span:only-child { padding-left: 4px; }
+.cmail-chip-icon { width: 20px; height: 20px; object-fit: contain; }
+.cmail-chip-done { border-style: dashed; color: var(--muted); padding-left: 8px; }
+.cmail-dot { width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--accent); }
+.cmail-empty { margin: 12px 4px; }
+.cmail-rail-icon { background: var(--accent); color: var(--cx-inverse); }
+.cmail-rail-icon svg { width: 18px; height: 18px; }
+.cmail-reader { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--bg); }
+.cmail-pick { display: grid; flex: 1 1 auto; place-items: center; padding: 24px; color: var(--muted); font-weight: 700; text-align: center; }
+.cmail-pick p { margin: 0; }
+.cmail-letter { display: flex; flex-direction: column; gap: 10px; padding: 12px 18px 18px; }
+.cmail-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.cx .cmail-back { display: none; }
+.cmail-paper { box-sizing: border-box; width: 100%; max-width: 680px; padding: 16px 18px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: 0 10px 24px -20px var(--cx-strong); }
+.cmail-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--row-line); }
+.cmail-head-txt { display: grid; gap: 2px; min-width: 0; }
+.cmail-from, .cmail-when { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.cmail-from b { color: var(--fg); font-weight: 800; }
+.cmail-title { margin: 0; font-family: inherit; font-size: 19px; font-weight: 800; color: var(--fg); overflow-wrap: anywhere; }
+.cmail-said { margin: 10px 0 0; }
+.cmail-said.is-refused { border-color: var(--cx-danger); }
+.cmail-quote { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--cx-strong); border-radius: 8px; background: var(--track); color: var(--lead); font-size: 14px; }
+.cmail-quote cite { display: block; margin-bottom: 2px; font-size: 12px; font-style: normal; font-weight: 800; color: var(--muted); }
+.cmail-quote p { margin: 0; overflow-wrap: anywhere; }
+.cmail-body { margin-top: 12px; font-size: 15px; line-height: 1.5; color: var(--fg); }
+.cmail-body p { margin: 0; overflow-wrap: anywhere; }
+.cmail-returned { margin: 0; font-weight: 700; color: var(--lead); }
+.cmail-enclosed { display: grid; gap: 10px; margin-top: 14px; padding: 12px 14px; border: 1px dashed var(--cx-strong); border-radius: 12px; background: var(--bg); }
+.cmail-enclosed[data-mail-enclosed="collected"] { border-style: solid; border-color: var(--border); }
+.cmail-state { margin: 0; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.cmail-things { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; padding: 0; list-style: none; }
+.cmail-thing { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cmail-thing-icon, .cmail-coin { flex: none; width: 48px; height: 48px; box-sizing: border-box; border-radius: 12px; background: var(--track); }
+.cmail-thing-icon { object-fit: contain; padding: 4px; }
+.cmail-coin { display: grid; place-items: center; background: color-mix(in srgb, var(--sun) 30%, var(--surface)); color: var(--fg); font-size: 22px; font-weight: 800; }
+.cmail-thing-txt { display: grid; gap: 1px; min-width: 0; font-size: 15px; }
+.cmail-thing-link { font-size: 12px; font-weight: 700; color: var(--muted); }
+.cmail-thing-link:hover { color: var(--fg); }
+.cmail-noicon { display: inline-block; flex: none; border-radius: 50%; background: var(--track); }
+.cmail-receive { margin: 0; }
+.cx .cmail-primary { min-height: 36px; padding: 0 20px; border-color: var(--play-bg); background: var(--play-bg); color: var(--play-fg); font-size: 15px; }
+.cx .cmail-primary:hover { border-color: var(--play-hover); background: var(--play-hover); }
+.cmail-hint { font-size: 12px; }
+.cmail-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.cmail-acts form { margin: 0; }
+.cmail-close-foot { margin-left: auto; }
+.cmail-acts + .cmail-hint { margin-top: 8px; }
+.cx .cmail-delete[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+@media (max-width: 900px) {
+  .cmail-split { grid-template-columns: minmax(0, 1fr); }
+  .cmail[data-mail-view="list"] .cmail-reader { display: none; }
+  .cmail[data-mail-view="letter"] .cmail-listcol, .cmail[data-mail-view="letter"] > .cx-head { display: none; }
+  .cmail-listcol { border-right: 0; }
+  .cmail-bar { justify-content: space-between; }
+  .cx .cmail-back { display: inline-flex; }
+  .cmail-bar .cmail-close { display: none; }
+  .cmail-letter { padding: 10px 12px 16px; }
+  .cmail-paper { max-width: none; padding: 14px; }
+}
+/* Touch screens: every button and row a thumb can hit (44 px). */
+@media (pointer: coarse) {
+  .cx .cmail-folder, .cx .cmail-back, .cx .cmail-close, .cx .cmail-primary, .cx .cmail-delete { min-height: 44px; }
+  .cx .cmail-back { padding: 0 14px 0 8px; }
+  .cmail-row { min-height: 44px; }
+}

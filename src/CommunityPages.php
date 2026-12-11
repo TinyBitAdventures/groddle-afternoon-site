@@ -82,7 +82,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-29';
+    public const ASSET_KEY = 'community-30';
 
     /** The words the pages share. */
     public const COPY = [
@@ -279,8 +279,8 @@ final readonly class CommunityPages
     #[Route(Method::Get, '/chat/{board:[a-z-]+}/{thread:\d+(?:-[a-z0-9-]+)?}/', policy: new Policy(Access::Public))]
     public function thread(Request $request, string $board, string $thread): Response
     {
-        // /chat/support/<id>/ is a player's own report (SupportPages): one that is not theirs is missing, never a board's thread.
-        if ($board === SupportPages::SLUG) {
+        // /chat/support/<id>/ is a player's own report (SupportPages), /chat/mail/<id>/ their letter (MailPages): one that is not theirs is missing, never a board's thread.
+        if ($board === SupportPages::SLUG || $board === MailPages::SLUG) {
             throw new RouteMiss();
         }
         $page = $request->query('page');
@@ -646,6 +646,10 @@ final readonly class CommunityPages
             }
             $rail .= $this->groupsRail($groups, (int) $viewer['id'], ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '');
             $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul></section>';
+        }
+        if ($signed && ($viewer['player'] ?? false)) {
+            // The Mailbox (Austin 2026-12-05): the player's letters (MailPages), with how many are unread, beside the chats.
+            $rail .= MailPages::railSection((new LedgerMail($this->minn))->unreadCount((int) $viewer['id']), $active === MailPages::ACTIVE);
         }
         $boards = '';
         foreach ($community->boards() as $b) {
