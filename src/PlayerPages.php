@@ -1199,7 +1199,8 @@ final readonly class PlayerPages
 
     /**
      * A Snap's picture (G1240): 'picture' the kept JPEG, 'small' the cards'
-     * copy, 'download' the kept JPEG as a file named for its street and date.
+     * copy, 'download' the kept JPEG as a file named for its street and date,
+     * 'original' (I342) the picture as taken, for its owner's Darkroom only.
      * Snaps::viewable decides: the owner always, anyone else only a public
      * Snap of a public profile with no block between them; everything else
      * is a 404, the same as no Snap. A public one is never kept without
@@ -1207,11 +1208,15 @@ final readonly class PlayerPages
      * it at once; a private one is never stored at all. The file's own
      * address is never sent anywhere (Snaps).
      */
-    #[Route(Method::Get, '/players/{id:\d+}/snaps/{snap:\d+}/{kind:picture|small|download}', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/players/{id:\d+}/snaps/{snap:\d+}/{kind:picture|small|download|original}', policy: new Policy(Access::Public))]
     public function snapPicture(Request $request, string $id, string $snap, string $kind): Response
     {
         $db = $this->minn->db;
         $row = Snaps::find($db, (int) $id, (int) $snap);
+        // I342: the picture as taken (the Darkroom's start) answers its owner alone, never kept between.
+        if ($kind === 'original' && ($row === null || $this->minn->reader->userId <= 0 || $this->minn->reader->userId !== (int) $row['user_id'])) {
+            return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'], 'Not found');
+        }
         // An administrator also opens the Snaps they moderate, a hidden one too (SnapModeration::adminMay).
         if ($row === null || (!Snaps::viewable($db, $this->minn->reader->userId, $row) && !SnapModeration::adminMay($db, $this->minn->reader->userId, $row))) {
             return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'], 'Not found');
@@ -1220,9 +1225,9 @@ final readonly class PlayerPages
         if ($bytes === null) {
             return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'], 'Not found');
         }
-        // A hidden Snap is never kept by anyone between (its owner and administrators only).
-        $public = (int) $row['public'] === 1 && !Snaps::isHidden($row);
-        $etag = '"snap-' . substr(hash('sha256', $kind . $row['file'] . ($public ? '1' : '0')), 0, 20) . '"';
+        // A hidden Snap is never kept by anyone between (its owner and administrators only); nor the picture as taken (I342).
+        $public = (int) $row['public'] === 1 && !Snaps::isHidden($row) && $kind !== 'original';
+        $etag = '"snap-' . substr(hash('sha256', $kind . $row['file'] . ($kind === 'original' ? (string) ($row['original'] ?? '') : '') . ($public ? '1' : '0')), 0, 20) . '"';
         $headers = [
             'Content-Type' => 'image/jpeg',
             'X-Content-Type-Options' => 'nosniff',

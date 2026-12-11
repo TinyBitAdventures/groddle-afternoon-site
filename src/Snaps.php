@@ -60,6 +60,19 @@ use Minn\RestError;
  * but to its owner, who sees it marked hidden: never on a profile, its page, another player's
  * Camera or a Snap Frame (the frame stays empty; its owner is told why). Players report one with
  * SnapModeration's report route.
+ *
+ * Crop and the Darkroom (idea I342, Austin 2026-12-11; the game's js/snap-darkroom.js, ours): a Snap
+ * saved from now on carries its recipe (`edit` on save: the crop as shares of the picture as taken, the
+ * filter and its strength) and, when the kept picture differs from the picture as taken, that picture
+ * too (`original`, kept as a file of its own, KEEP_ORIGINALS). POST snaps/<id>/edit (the Darkroom)
+ * changes one of your Snaps: a new caption (the word filter), and/or a new picture with its recipe.
+ * The first picture change of a Snap that kept no separate original keeps its untouched picture as the
+ * original. A Snap from before (no recipe) has no original: its picture is simply replaced (the game
+ * crops it smaller or filters it on top). A recipe's filter must come from a filter pack the character
+ * owns (FILTER_PACKS), and the Darkroom needs DARKROOM_UPGRADE. A Snap moderators hid can't be edited
+ * at all (403), so it is never edited back into view; an edit never changes `public` or `hidden`.
+ * An edited Snap's picture addresses carry a version (?v=, url()), so the game draws the new picture.
+ * The picture as taken is served only to its owner (PlayerPages 'original').
  */
 final readonly class Snaps
 {
@@ -85,6 +98,39 @@ final readonly class Snaps
 
     /** Ours: seconds between two Snaps. */
     public const SNAP_GAP = 10;
+
+    /**
+     * I342, a call for Austin (default: kept, and not counted): whether a Snap keeps the picture as taken
+     * beside its edited one (one more file for a cropped or filtered Snap), so the Darkroom filters and
+     * crops it afresh. Originals are not Snaps: they never count against KEEP_MAX, DAY_MAX or anything else.
+     */
+    public const KEEP_ORIGINALS = true;
+
+    /** I342, a call for Austin (default: no new upgrade): the upgrade the Darkroom needs (the game's DARKROOM_UPGRADE). */
+    public const DARKROOM_UPGRADE = self::UPGRADE;
+
+    /** I342: seconds between two Darkroom changes of one Snap. */
+    public const EDIT_GAP = 2;
+
+    /**
+     * I342: each filter and the filter pack card that gives it (the game's js/snap-filters.js
+     * FILTER_PACKS, main.js 6872-6893), so a recipe names only a filter its character owns.
+     */
+    public const FILTER_PACKS = [
+        'boost_filter' => 'snapshottery_basic_filter_pack',
+        'bw_fitler' => 'snapshottery_basic_filter_pack',
+        'historic_filter' => 'snapshottery_basic_filter_pack',
+        'memphis_filter' => 'snapshottery_basic_filter_pack',
+        'piggy_filter' => 'snapshottery_filter_pack_1',
+        'beryl_filter' => 'snapshottery_filter_pack_1',
+        'fire_fly_filter' => 'snapshottery_filter_pack_1',
+        'holga_filter' => 'snapshottery_filter_pack_2',
+        'vintage_filter' => 'snapshottery_filter_pack_2',
+        'ancient_filter' => 'snapshottery_filter_pack_2',
+        'dither_filter' => 'snapshottery_filter_pack_3',
+        'shift_filter' => 'snapshottery_filter_pack_3',
+        'outline_filter' => 'snapshottery_filter_pack_3',
+    ];
 
     /** A street a Snap can lead to: an ordinary street's tsid (assets/streets/index.json), never a private place (an "_" in it). */
     private const STREET = '/^[GL][A-Z0-9]{8,20}$/';
@@ -139,10 +185,18 @@ final readonly class Snaps
         $y = self::coordinate($body['y'] ?? 0);
         $meteor = self::meteor($body['meteor'] ?? false);
         $place = $street === '' ? self::place($this->minn, $body['place'] ?? null) : '';
-        $this->mayStart($me);
+        $owned = $this->mayStart($me);
         $this->withinLimits($me);
         // G1284: a whole-home Snap (every floor stacked) is taller; only a literal true asks for its limits.
         $image = SnapImage::accept($body['image'] ?? null, ($body['whole'] ?? false) === true);
+        $whole = ($body['whole'] ?? false) === true;
+        // I342: its recipe ('{}' when nothing was changed: still a Snap the Darkroom redoes from its picture),
+        // and the picture as taken when the kept one is cropped or filtered.
+        $recipe = array_key_exists('edit', $body) ? self::recipe($body['edit'], $owned) : null;
+        $original = null;
+        if (self::KEEP_ORIGINALS && $recipe !== null && ($recipe['c'] !== null || $recipe['f'] !== '') && isset($body['original'])) {
+            $original = SnapImage::accept($body['original'], $whole);
+        }
 
         $dir = self::dir();
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
@@ -159,12 +213,19 @@ final readonly class Snaps
         if (is_string($image['small'] ?? null) && $image['small'] !== '') {
             self::write($dir, self::smallName($file), $image['small']);
         }
+        $originalFile = '';
+        if ($original !== null) {
+            $originalFile = self::newName();
+            if (!self::write($dir, $originalFile, $original['bytes'])) {
+                $originalFile = '';
+            }
+        }
 
         $db = $this->minn->db;
         // Private: `public` is left to its default, 0 (Austin 2026-11-24).
         $db->execute(
-            'INSERT INTO ' . $db->table(self::TABLE) . ' (user_id, file, street, x, y, caption, width, height, bytes, created_at, meteor, place) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$me, $file, $street, $x, $y, $caption, $image['width'], $image['height'], strlen($image['bytes']), gmdate('Y-m-d H:i:s'), $meteor ? 1 : 0, $place]
+            'INSERT INTO ' . $db->table(self::TABLE) . ' (user_id, file, street, x, y, caption, width, height, bytes, created_at, meteor, place, original, recipe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$me, $file, $street, $x, $y, $caption, $image['width'], $image['height'], strlen($image['bytes']), gmdate('Y-m-d H:i:s'), $meteor ? 1 : 0, $place, $originalFile, $recipe === null ? '' : self::recipeJson($recipe)]
         );
         $id = $db->insertId();
         return Response::json($this->withSnap($me, $id), 201);
@@ -212,14 +273,147 @@ final readonly class Snaps
         $me = $this->character()['id'];
         $db = $this->minn->db;
         $table = $db->table(self::TABLE);
-        $file = $db->value("SELECT file FROM {$table} WHERE id = ? AND user_id = ?", [(int) $id, $me]);
-        if (!is_string($file)) {
+        $row = $db->row("SELECT file, original FROM {$table} WHERE id = ? AND user_id = ?", [(int) $id, $me]);
+        if (!is_array($row) || !is_string($row['file'] ?? null)) {
             throw new RestError('groddle_snap_missing', 'That is not one of your snaps.', 404);
         }
+        $file = (string) $row['file'];
         $db->execute("DELETE FROM {$table} WHERE id = ? AND user_id = ?", [(int) $id, $me]);
         self::unlinkFile($file);
         self::unlinkFile(self::smallName($file));
+        // I342: and the picture as taken.
+        self::unlinkFile((string) ($row['original'] ?? ''));
         return Response::json(['deleted' => (int) $id] + $this->album($me));
+    }
+
+    /**
+     * The Darkroom (I342): changes one of your Snaps. {caption?} a new caption (the word filter, as on
+     * save); {image, edit, whole?} a new picture with its recipe (edit: { c: [x, y, w, h] shares or null,
+     * f: a filter you own or '', a: 0..1 }). Never a Snap moderators hid (403: it stays hidden, and is never
+     * edited back into view); `public` and `hidden` are never changed here. Answers the album with the Snap.
+     */
+    #[Route(Method::Post, '/groddle/v1/snaps/{id:\d+}/edit', policy: new Policy(Access::SignedIn))]
+    public function edit(Request $request, string $id): Response
+    {
+        $me = $this->character()['id'];
+        $db = $this->minn->db;
+        $table = $db->table(self::TABLE);
+        $row = self::find($db, $me, (int) $id);
+        if ($row === null) {
+            throw new RestError('groddle_snap_missing', 'That is not one of your snaps.', 404);
+        }
+        if (self::isHidden($row)) {
+            throw new RestError('groddle_snap_hidden', "Moderators hid this snap, so it can't be edited.", 403);
+        }
+        $owned = $this->mayStart($me, self::DARKROOM_UPGRADE);
+        $body = $request->json();
+        $edited = is_string($row['edited_at'] ?? null) ? (int) strtotime($row['edited_at'] . ' UTC') : 0;
+        if ($edited && time() - $edited < self::EDIT_GAP) {
+            throw new RestError('groddle_snap_wait', 'That change was just saved. Try again in a moment.', 429);
+        }
+        $sets = [];
+        $params = [];
+        if (array_key_exists('caption', $body)) {
+            $sets[] = 'caption = ?';
+            $params[] = self::caption($body['caption']);
+        }
+        if (array_key_exists('image', $body)) {
+            $recipe = self::recipe($body['edit'] ?? null, $owned);
+            $image = SnapImage::accept($body['image'], ($body['whole'] ?? false) === true);
+            $dir = self::dir();
+            $file = self::newName();
+            if (!is_dir($dir) || !self::write($dir, $file, $image['bytes'])) {
+                throw new RestError('groddle_snap_unavailable', 'Snaps cannot be saved on this site right now.', 503);
+            }
+            if (is_string($image['small'] ?? null) && $image['small'] !== '') {
+                self::write($dir, self::smallName($file), $image['small']);
+            }
+            $old = (string) $row['file'];
+            $original = (string) ($row['original'] ?? '');
+            // A Snap of the Darkroom's time (it has a recipe) whose picture was never changed: that picture is
+            // the picture as taken, kept now as its original. An older Snap (no recipe) keeps none.
+            $keepOld = self::KEEP_ORIGINALS && $original === '' && (string) ($row['recipe'] ?? '') !== '';
+            if ($keepOld) {
+                $original = $old;
+            } else {
+                self::unlinkFile($old);
+            }
+            self::unlinkFile(self::smallName($old));
+            array_push($sets, 'file = ?', 'width = ?', 'height = ?', 'bytes = ?', 'original = ?');
+            array_push($params, $file, $image['width'], $image['height'], strlen($image['bytes']), $original);
+            if ((string) ($row['recipe'] ?? '') !== '') {
+                $sets[] = 'recipe = ?';
+                $params[] = self::recipeJson($recipe);
+            }
+        }
+        if ($sets === []) {
+            throw new RestError('groddle_snap_edit', 'Send a caption or a picture to change.', 400);
+        }
+        $sets[] = 'edited_at = ?';
+        $params[] = gmdate('Y-m-d H:i:s');
+        // `hidden = 0` again here: a Snap hidden between the read and this write is left as it is.
+        $db->execute("UPDATE {$table} SET " . implode(', ', $sets) . ' WHERE id = ? AND user_id = ? AND hidden = 0', [...$params, (int) $id, $me]);
+        return Response::json($this->withSnap($me, (int) $id));
+    }
+
+    /**
+     * A recipe as kept (I342): { c: [x, y, w, h] shares of the picture as taken (4 places) or null for the
+     * whole, f: a filter's tsid or '' (none), a: its strength 0..1 }. Its filter must come from a filter
+     * pack in `owned` (the character's imagination upgrades); anything malformed is refused.
+     *
+     * @param list<string> $owned
+     * @return array{c: ?list<float>, f: string, a: float}
+     */
+    public static function recipe(mixed $value, array $owned): array
+    {
+        if ($value === null) {
+            return ['c' => null, 'f' => '', 'a' => 1.0];
+        }
+        if (!is_array($value)) {
+            throw new RestError('groddle_snap_recipe', 'That is not a snap edit.', 400);
+        }
+        $c = null;
+        if (isset($value['c'])) {
+            $box = $value['c'];
+            if (!is_array($box) || count($box) !== 4 || !array_is_list($box)) {
+                throw new RestError('groddle_snap_recipe', 'That is not a snap edit.', 400);
+            }
+            $c = [];
+            foreach ($box as $v) {
+                if (!is_int($v) && !(is_float($v) && is_finite($v))) {
+                    throw new RestError('groddle_snap_recipe', 'That is not a snap edit.', 400);
+                }
+                $c[] = round(max(0.0, min(1.0, (float) $v)), 4);
+            }
+            if ($c[2] <= 0 || $c[3] <= 0 || $c[0] + $c[2] > 1.0001 || $c[1] + $c[3] > 1.0001) {
+                throw new RestError('groddle_snap_recipe', 'That is not a snap edit.', 400);
+            }
+            if ($c === [0.0, 0.0, 1.0, 1.0]) {
+                $c = null;
+            }
+        }
+        $f = $value['f'] ?? '';
+        if (!is_string($f)) {
+            throw new RestError('groddle_snap_recipe', 'That is not a snap edit.', 400);
+        }
+        if ($f !== '') {
+            $pack = self::FILTER_PACKS[$f] ?? null;
+            if ($pack === null) {
+                throw new RestError('groddle_snap_recipe', 'That is not a snap edit.', 400);
+            }
+            if (!in_array($pack, $owned, true)) {
+                throw new RestError('groddle_snap_filter', 'That filter comes from a filter pack you have not got.', 403);
+            }
+        }
+        $a = $value['a'] ?? 1;
+        $a = (is_int($a) || (is_float($a) && is_finite($a))) ? round(max(0.0, min(1.0, (float) $a)), 2) : 1.0;
+        return ['c' => $c, 'f' => $f, 'a' => $f === '' ? 1.0 : $a];
+    }
+
+    /** A recipe as its column keeps it (JSON, short). */
+    private static function recipeJson(array $recipe): string
+    {
+        return (string) json_encode(['c' => $recipe['c'], 'f' => $recipe['f'], 'a' => $recipe['a']], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
     }
 
     /**
@@ -250,7 +444,7 @@ final readonly class Snaps
         }
         $offset = random_int(0, $count - 1);
         $row = $db->row(
-            "SELECT s.id, s.user_id, s.file, s.street, s.x, s.y, s.caption, s.width, s.height, s.created_at, s.public, s.meteor, s.place, p.name FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where} ORDER BY s.id LIMIT 1 OFFSET {$offset}",
+            "SELECT s.id, s.user_id, s.file, s.street, s.x, s.y, s.caption, s.width, s.height, s.created_at, s.public, s.meteor, s.place, s.edited_at, p.name FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where} ORDER BY s.id LIMIT 1 OFFSET {$offset}",
             $params
         );
         if (!is_array($row)) {
@@ -307,10 +501,11 @@ final readonly class Snaps
     private function album(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
+        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, original, recipe, edited_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
         $slug = Profiles::slugs($db)[$me] ?? null;
         return [
-            'snaps' => array_map(static fn (array $row): array => self::shape($row, $slug), $rows),
+            // I342: the owner's album also says where the Darkroom starts (darkroom()).
+            'snaps' => array_map(static fn (array $row): array => self::shape($row, $slug) + self::darkroom($row), $rows),
             'max' => self::KEEP_MAX,
             'captionMax' => self::CAPTION_MAX,
             'profile' => $slug === null ? null : "/players/{$slug}/",
@@ -327,10 +522,12 @@ final readonly class Snaps
         $owner = (int) $row['user_id'];
         $id = (int) $row['id'];
         $public = (int) ($row['public'] ?? 0) === 1;
+        // I342: an edited Snap's pictures carry their version, so nothing keeps showing the old picture.
+        $v = self::version($row);
         return [
             'id' => $id,
-            'url' => self::url($owner, $id),
-            'small' => is_file(self::dir() . '/' . self::smallName((string) $row['file'])) ? self::url($owner, $id, 'small') : self::url($owner, $id),
+            'url' => self::url($owner, $id, 'picture', $v),
+            'small' => is_file(self::dir() . '/' . self::smallName((string) $row['file'])) ? self::url($owner, $id, 'small', $v) : self::url($owner, $id, 'picture', $v),
             'download' => self::url($owner, $id, 'download'),
             'street' => (string) $row['street'],
             'x' => (int) $row['x'],
@@ -383,10 +580,46 @@ final readonly class Snaps
         return $at['street'] === '' && $place !== '' ? ['street' => $place, 'hub' => ''] : $at;
     }
 
-    /** Where a Snap's picture is served (PlayerPages::snapPicture): 'picture', 'small' or 'download'. */
-    public static function url(int $owner, int $id, string $kind = 'picture'): string
+    /**
+     * Where a Snap's picture is served (PlayerPages::snapPicture): 'picture', 'small', 'download' or
+     * 'original' (I342: its owner's only). `v`: the picture's version (version()), '' for none.
+     */
+    public static function url(int $owner, int $id, string $kind = 'picture', string $v = ''): string
     {
-        return "/players/{$owner}/snaps/{$id}/{$kind}";
+        return "/players/{$owner}/snaps/{$id}/{$kind}" . ($v === '' ? '' : "?v={$v}");
+    }
+
+    /**
+     * I342: an edited Snap's picture version: 8 hex digits of a hash of its kept file's name (never the
+     * name itself, which never leaves the site), '' for a Snap never edited (its addresses stay as they were).
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function version(array $row): string
+    {
+        return ($row['edited_at'] ?? null) === null || (string) ($row['edited_at'] ?? '') === '' ? '' : substr(hash('sha256', 'v' . (string) $row['file']), 0, 8);
+    }
+
+    /**
+     * I342: where the Darkroom starts on one of your Snaps (the owner's album only): `original` the picture
+     * as taken (its own file, or the picture itself while a Snap of the Darkroom's time is unchanged), null
+     * for an older Snap; `recipe` how the kept picture was made from it (null for an older Snap).
+     *
+     * @param array<string, mixed> $row
+     * @return array{original: ?string, recipe: ?array}
+     */
+    public static function darkroom(array $row): array
+    {
+        $recipe = (string) ($row['recipe'] ?? '');
+        if ($recipe === '') {
+            return ['original' => null, 'recipe' => null];
+        }
+        $owner = (int) $row['user_id'];
+        $id = (int) $row['id'];
+        $kept = (string) ($row['original'] ?? '');
+        $original = $kept !== '' && is_file(self::dir() . '/' . $kept) ? self::url($owner, $id, 'original', substr(hash('sha256', 'o' . $kept), 0, 8)) : self::url($owner, $id, 'picture', self::version($row));
+        $decoded = json_decode($recipe, true);
+        return ['original' => $original, 'recipe' => is_array($decoded) ? $decoded : ['c' => null, 'f' => '', 'a' => 1.0]];
     }
 
     /** A public Snap's page on its owner's profile. */
@@ -479,7 +712,7 @@ final readonly class Snaps
      */
     public static function find(\Minn\Db $db, int $owner, int $id): ?array
     {
-        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, hidden_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
+        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, hidden_at, original, recipe, edited_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
     }
 
     /**
@@ -534,7 +767,7 @@ final readonly class Snaps
         if (self::blocked($db, $reader, $owner)) {
             return [];
         }
-        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
+        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, edited_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
     }
 
     /**
@@ -546,6 +779,12 @@ final readonly class Snaps
     public static function bytes(array $row, string $kind): ?string
     {
         $file = (string) $row['file'];
+        if ($kind === 'original') {
+            // I342: the picture as taken, its own file (or, unchanged since, the picture itself).
+            $kept = (string) ($row['original'] ?? '');
+            $file = $kept !== '' ? $kept : $file;
+            $kind = 'picture';
+        }
         if (preg_match(self::FILE, $file) !== 1) {
             return null;
         }
@@ -589,8 +828,14 @@ final readonly class Snaps
         return ['id' => $id, 'name' => $name];
     }
 
-    /** The source's conditions, read from the save: the Snapshottery card (and level 5, which the card needs). */
-    private function mayStart(int $me): void
+    /**
+     * The source's conditions, read from the save: the Snapshottery card (and level 5, which the card needs);
+     * I342: `upgrade` the Darkroom's (DARKROOM_UPGRADE). Returns the character's imagination upgrades (the
+     * filter packs a recipe may use).
+     *
+     * @return list<string>
+     */
+    private function mayStart(int $me, string $upgrade = self::UPGRADE): array
     {
         $db = $this->minn->db;
         $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$me]);
@@ -598,13 +843,14 @@ final readonly class Snaps
         $state = is_array($save) && is_string($save['entries']['playerState'] ?? null) ? Json::decode($save['entries']['playerState'], or: null) : null;
         $player = is_array($state) && is_array($state['player'] ?? null) ? $state['player'] : [];
         $owned = is_array($player['imaginationUpgrades'] ?? null) ? $player['imaginationUpgrades'] : [];
-        if (!in_array(self::UPGRADE, $owned, true)) {
+        if (!in_array(self::UPGRADE, $owned, true) || !in_array($upgrade, $owned, true)) {
             throw new RestError('groddle_snap_upgrade', 'Get the Snapshottery upgrade first.', 403);
         }
         $level = $player['level'] ?? 0;
         if (!is_numeric($level) || (int) $level < self::LEVEL) {
             throw new RestError('groddle_snap_upgrade', 'Get the Snapshottery upgrade first.', 403);
         }
+        return array_values(array_filter($owned, 'is_string'));
     }
 
     /** One every SNAP_GAP seconds, DAY_MAX a day, KEEP_MAX kept. */
