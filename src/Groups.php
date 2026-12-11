@@ -145,7 +145,7 @@ final readonly class Groups
      * output; HallSocial open house and upgrades; HallShrine the Giant's vote; setMember decorate) and what
      * stays the administrator's (edit, setMember role, HallLibrary titles).
      */
-    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, and choose who decorates. Only the administrator renames the group and names officers.";
+    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, name the Library's bays, and choose who decorates. Only the administrator renames the group and names officers.";
 
     /** The hand-over's question, naming the person (the game's GROUP_TEXT.handOverAsk). */
     public static function handOverAsk(string $name, bool $officers = true): string

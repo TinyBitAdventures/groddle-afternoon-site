@@ -125,12 +125,12 @@ final readonly class HallSocial
     public const TEXT_THEIRS = "That box is another member's.";
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
-    public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden or mining.';
+    public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden, mining or library.';
     public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
     public const TEXT_UPGRADE_OFFLINE = "The hall can't be reached right now. Try again in a moment.";
 
-    /** The hall's upgrades, in the order they are built (the game's js/group-hall-upgrades.js HALL_UPGRADES). */
-    public const UPGRADES = ['garden', 'mining'];
+    /** The hall's upgrades: the levels', in the order they are built, and the Library beside them (the game's js/group-hall-upgrades.js HALL_UPGRADES, HALL_LIBRARY). */
+    public const UPGRADES = ['garden', 'mining', 'library'];
 
     /**
      * What a new hall's room keeps in its own storage before anyone decorates it: one of each of the
