@@ -28,10 +28,12 @@ use Minn\RestError;
  * The game offers these on the hall's street only (js/features/hall-books-feature.js); the site
  * checks the membership on every call.
  *
- *   GET  groddle/v1/hall-library/{job}               the bookcase: {job, group, admin, capacity, books: [Card], log: [Line]}
+ *   GET  groddle/v1/hall-library/{job}               the bookcase: {job, group, admin, officer, capacity, bays: [Bay], books: [Card], log: [Line]}
  *   GET  groddle/v1/hall-library/books/{key}         one book's words: Book (members of the group whose hall holds or held it)
- *   POST groddle/v1/hall-library/{job}/shelve        {"op":"hb-<16 hex>","book":{"key"?,"title","pages":[{"title","body","author"}],"cover"?}}
- *        200 {"status":"shelved","book":Book} | 409 {"status":"refused","why":"full|empty","text"}
+ *   POST groddle/v1/hall-library/{job}/shelve        {"op":"hb-<16 hex>","bay"?:1-3,"book":{"key"?,"title","pages":[{"title","body","author"}],"cover"?}}
+ *        200 {"status":"shelved","book":Book} | 409 {"status":"refused","why":"full|empty|library","text"} | 503 {"why":"offline"}
+ *   PUT  groddle/v1/hall-library/{job}/bays/{bay}    {"name"}   the Library's bay names: the administrator and officers; '' takes it away
+ *        200 {"bays":[Bay]}
  *   POST groddle/v1/hall-library/{job}/take          {"key":"<16 hex>"}
  *        200 {"status":"taken","book":Book} | 409 {"status":"refused","why":"gone","text"}
  *   POST groddle/v1/hall-library/books/{key}/report  {"why"}  201 {"status":"reported","ticket"} | 200 {"status":"already"}
@@ -39,7 +41,8 @@ use Minn\RestError;
  *   GET  groddle/v1/hall-charter/{job}               {job, group: {id, name, founded, founder}, builtAt, upgrades, members: [Member], admin}
  *   PUT  groddle/v1/hall-charter/{job}/titles/{user} {"title"}   the group's administrators only; '' takes it away
  *
- *   Card: {key, title, authors: [{id, name}], pages, shelvedBy: {id, name}, at, cover}
+ *   Card: {key, title, authors: [{id, name}], pages, shelvedBy: {id, name}, at, cover, bay}
+ *   Bay: {bay, name, count}  (name '' when none was given: the game calls it "Bay 1")
  *   Book: Card + {pages: [{title, body, author: {id, name} | null, copier?: {id, name}}]}  (pages is then the list; copier on a copied page)
  *   Line: {what: shelved|took, key, title, who: {id, name}, at}
  *   Member: {id, name, role: admin|member, title, books: [{key, title}]}
@@ -59,6 +62,14 @@ use Minn\RestError;
  * BOOK_COVERS, Tiny Speck's blue book and eight repainted from it), blue when the game sends none or
  * another word. The cover column is additive (default 'blue'), so books shelved before it read blue.
  *
+ * The Library (lane library408, idea I408, Austin 2026-12-10/11; the game's js/group-hall-library.js): a
+ * hall upgrade the realtime server builds (hall<job>-library). Its reading room has three bays of sixty
+ * Books (BAYS, CAPACITY each), each named by the group's administrator or an officer (groddle_hall_bays).
+ * Every Book on a shelf has a bay (the bay column, 1 by default): the Bookcase on the hall street before
+ * the Library is bay 1, so its Books are the Library's first bay when it is built, with nothing moved.
+ * Bays 2 and 3 take Books only once the realtime server says the Library is built (hall_upgrades); while
+ * it does not answer they are refused with the offline words, never filled past the Bookcase.
+ *
  * The log: every shelving and every taking out, with who and when ("who took what is logged").
  * The publications list on the charter wall: every book of the group's halls whose pages a member
  * wrote, on the shelf or out.
@@ -69,9 +80,16 @@ final readonly class HallLibrary
     public const LOG = 'groddle_hall_book_log';
     public const REPORTS = 'groddle_hall_book_reports';
     public const TITLES = 'groddle_group_titles';
+    public const BAYS_TABLE = 'groddle_hall_bays';
 
-    /** Books one bookcase holds (ours). */
+    /** Books one bookcase holds (ours), and each of the Library's bays (the game's js/group-hall-library.js LIBRARY_BAY_CAPACITY). */
     public const CAPACITY = 60;
+    /** The Library's bays (js/group-hall-library.js LIBRARY_BAYS): the Bookcase's shelf is the first. */
+    public const BAYS = 3;
+    /** A bay's name (js/group-hall-library.js LIBRARY_BAY_NAME_MAX). */
+    public const BAY_NAME = 24;
+    /** The Library's upgrade (the realtime server's hall<job>-library). */
+    public const LIBRARY = 'library';
     /** Pages one book holds (js/books.js BOOK_LIMITS.pages). */
     public const PAGES = 10;
     /** A book's title (js/books.js BOOK_LIMITS.title). */
@@ -87,7 +105,7 @@ final readonly class HallLibrary
     public const WHY_MAX = 500;
 
     /** A hall's upgrades by the realtime server's id (the game's js/group-hall-upgrades.js, ours: lane hall1203). */
-    public const UPGRADE_LABELS = ['garden' => 'Community Garden', 'mining' => 'Mining Area'];
+    public const UPGRADE_LABELS = ['garden' => 'Community Garden', 'mining' => 'Mining Area', 'library' => 'Library'];
 
     /** How long the charter waits for the realtime server's list of upgrades (none listed when it does not answer). */
     public const UPGRADES_TIMEOUT = 1.5;
@@ -99,6 +117,11 @@ final readonly class HallLibrary
     public const TEXT_NOT_MEMBER = 'Only its members can use what is in this hall.';
     public const TEXT_NO_HALL = 'This group hall isn\'t built yet.';
     public const TEXT_NOT_ADMIN = 'Only the group\'s administrators can give titles.';
+    public const TEXT_BAY_FULL = 'That bay is full. Shelve it in another bay, or take a book out first.';
+    public const TEXT_NO_LIBRARY = 'This hall has no Library yet, so its books go in the Bookcase.';
+    public const TEXT_LIBRARY_OFFLINE = 'The Library can\'t be reached right now. Try again in a moment.';
+    public const TEXT_NOT_OFFICER = 'Only the group\'s administrator and officers can name the bays.';
+    public const TEXT_NO_BAY = 'The Library has three bays.';
 
     public function __construct(private Seams $minn)
     {
@@ -112,7 +135,7 @@ final readonly class HallLibrary
         HallFeatures::guard();
         $hall = $this->memberHall($job);
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT book_key, title, authors, page_count, poster_id, shelved_at, cover FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . self::CAPACITY, [$hall['group'], $job]);
+        $rows = $db->rows('SELECT book_key, title, authors, page_count, poster_id, shelved_at, cover, bay FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . (self::CAPACITY * self::BAYS), [$hall['group'], $job]);
         $log = $db->rows('SELECT what, book_key, title, user_id, at FROM ' . $db->table(self::LOG) . ' WHERE group_id = ? AND job_id = ? ORDER BY at DESC, id DESC LIMIT ' . self::LOG_SHOWN, [$hall['group'], $job]);
         $ids = [];
         foreach ($rows as $r) {
@@ -126,7 +149,10 @@ final readonly class HallLibrary
             'job' => $job,
             'group' => ['id' => $hall['group'], 'name' => $hall['name']],
             'admin' => $hall['admin'],
+            // The administrator and officers name the Library's bays (Groups' roles).
+            'officer' => $hall['role'] !== 'member',
             'capacity' => self::CAPACITY,
+            'bays' => self::bays($db, $hall['group'], $job, $rows),
             'books' => array_map(static fn (array $r): array => self::card($r, $names), $rows),
             'log' => array_map(static fn (array $l): array => [
                 'what' => $l['what'] === 'took' ? 'took' : 'shelved',
@@ -164,7 +190,24 @@ final readonly class HallLibrary
         if (!is_string($op) || preg_match('/^hb-[0-9a-f]{16}$/', $op) !== 1 || !is_array($body['book'] ?? null)) {
             throw new RestError('groddle_hall_book_invalid', 'Not a book.', 400);
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->shelve($hall, $job, $op, $body['book'], $this->me(), time()));
+        $bay = self::bay($body['bay'] ?? 1);
+        if ($bay === 0) {
+            throw new RestError('groddle_hall_book_bay', self::TEXT_NO_BAY, 400);
+        }
+        // Bays 2 and 3 are the Library's: built, as the realtime server keeps it.
+        if ($bay > 1) {
+            $built = $this->libraryBuilt($job);
+            if ($built === null) {
+                return Response::json(self::refused('offline', self::TEXT_LIBRARY_OFFLINE), 503);
+            }
+            if (!$built) {
+                return Response::json(self::refused('library', self::TEXT_NO_LIBRARY), 409);
+            }
+        }
+        $out = Ledger::atomically($this->minn->db, fn () => $this->shelve($hall, $job, $op, $body['book'], $this->me(), time(), $bay, array_key_exists('bay', $body)));
+        if ($out['status'] === 'shelved') {
+            $this->tellLibrary($hall, $job);
+        }
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -178,7 +221,104 @@ final readonly class HallLibrary
             throw new RestError('groddle_hall_book_invalid', 'Not a book.', 400);
         }
         $out = Ledger::atomically($this->minn->db, fn () => $this->take($hall, $job, $key, $this->me(), time()));
+        if ($out['status'] === 'taken') {
+            $this->tellLibrary($hall, $job);
+        }
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * The Library's bay names (lane library408): the group's administrator or an officer names a bay; ''
+     * takes its name away. Word-filtered, one short line (BAY_NAME). Answers every bay.
+     */
+    #[Route(Method::Put, '/groddle/v1/hall-library/{job:\d{1,6}}/bays/{bay:\d{1,2}}', policy: new Policy(Access::SignedIn))]
+    public function nameBayRoute(Request $request, string $job, string $bay): Response
+    {
+        HallFeatures::guard();
+        $hall = $this->memberHall($job);
+        if ($hall['role'] === 'member') {
+            throw new RestError('groddle_hall_not_officer', self::TEXT_NOT_OFFICER, 403);
+        }
+        $n = self::bay($bay);
+        if ($n === 0) {
+            throw new RestError('groddle_hall_book_bay', self::TEXT_NO_BAY, 400);
+        }
+        $name = self::bayName($request->json()['name'] ?? '');
+        $db = $this->minn->db;
+        $bays = $db->table(self::BAYS_TABLE);
+        if ($name === '') {
+            $db->execute("DELETE FROM {$bays} WHERE group_id = ? AND job_id = ? AND bay = ?", [$hall['group'], $job, $n]);
+        } else {
+            $db->execute("INSERT INTO {$bays} (group_id, job_id, bay, name, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), set_by = VALUES(set_by), set_at = VALUES(set_at)", [$hall['group'], $job, $n, $name, $this->me(), gmdate('Y-m-d H:i:s')]);
+        }
+        $this->tellLibrary($hall, $job);
+        $rows = $db->rows('SELECT bay FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved'", [$hall['group'], $job]);
+        return Response::json(['bays' => self::bays($db, $hall['group'], $job, $rows)]);
+    }
+
+    /** PURE: a bay number 1..BAYS, else 0. */
+    public static function bay(mixed $n): int
+    {
+        $i = is_int($n) ? $n : (is_string($n) && preg_match('/^\d{1,2}$/', $n) === 1 ? (int) $n : 0);
+        return $i >= 1 && $i <= self::BAYS ? $i : 0;
+    }
+
+    /** PURE: a bay's name as the Library keeps it: one short line, no tags or control characters, the word filter. */
+    public static function bayName(mixed $s): string
+    {
+        return LedgerGift::text($s, self::BAY_NAME, false);
+    }
+
+    /**
+     * Every bay of hall `job`'s Library: [{bay, name, count}], `rows` the shelved Books (their bay). A Book with
+     * no bay of the Library's (none, or one past BAYS) is the first bay's, as the Bookcase's Books are.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array{bay: int, name: string, count: int}>
+     */
+    public static function bays(Db $db, int $gid, string $job, array $rows): array
+    {
+        $names = [];
+        foreach ($db->rows('SELECT bay, name FROM ' . $db->table(self::BAYS_TABLE) . ' WHERE group_id = ? AND job_id = ?', [$gid, $job]) as $b) {
+            $names[(int) $b['bay']] = (string) $b['name'];
+        }
+        $counts = array_fill(1, self::BAYS, 0);
+        foreach ($rows as $r) {
+            $counts[self::bay((int) ($r['bay'] ?? 1)) ?: 1]++;
+        }
+        $out = [];
+        for ($i = 1; $i <= self::BAYS; $i++) {
+            $out[] = ['bay' => $i, 'name' => $names[$i] ?? '', 'count' => $counts[$i]];
+        }
+        return $out;
+    }
+
+    /** Is hall `job`'s Library built, as the realtime server keeps its projects (null: it did not answer). */
+    private function libraryBuilt(string $job): ?bool
+    {
+        try {
+            $answer = (new RealtimeCall($this->minn))->post('hall_upgrades', ['job' => $job], self::UPGRADES_TIMEOUT);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (($answer['status'] ?? '') !== 'ok' || !is_array($answer['upgrades'] ?? null)) {
+            return null;
+        }
+        foreach ($answer['upgrades'] as $u) {
+            if (is_array($u) && ($u['id'] ?? '') === self::LIBRARY && is_numeric($u['at'] ?? null) && (int) $u['at'] > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The members in the Library and on the hall street see its shelves change (the realtime server's hall_note kind library). */
+    private function tellLibrary(array $hall, string $job): void
+    {
+        try {
+            (new RealtimeCall($this->minn))->post('hall_note', ['group' => $hall['group'], 'job' => $job, 'kind' => 'library'], self::UPGRADES_TIMEOUT);
+        } catch (\Throwable) {
+        }
     }
 
     /**
@@ -269,7 +409,7 @@ final readonly class HallLibrary
     }
 
     /** @return array{status: string, book?: array, why?: string, text?: string} */
-    private function shelve(array $hall, string $job, string $op, array $sent, int $me, int $now): array
+    private function shelve(array $hall, string $job, string $op, array $sent, int $me, int $now, int $bay = 1, bool $named = false): array
     {
         $db = $this->minn->db;
         $books = $db->table(self::BOOKS);
@@ -282,16 +422,17 @@ final readonly class HallLibrary
         }
         // One bookcase's shelf at a time, so two shelvings never pass the capacity together.
         $db->row('SELECT id FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ? FOR UPDATE', [$hall['group']]);
-        $count = (int) $db->value("SELECT COUNT(*) FROM {$books} WHERE group_id = ? AND job_id = ? AND status = 'shelved'", [$hall['group'], $job]);
+        // Each bay holds CAPACITY; the Bookcase is the first bay (a Book of no other bay counts there).
+        $count = (int) $db->value("SELECT COUNT(*) FROM {$books} WHERE group_id = ? AND job_id = ? AND status = 'shelved' AND " . ($bay === 1 ? '(bay <= 1 OR bay > ' . self::BAYS . ')' : 'bay = ' . $bay), [$hall['group'], $job]);
         if ($count >= self::CAPACITY) {
-            return self::refused('full', self::TEXT_FULL);
+            return self::refused('full', $named ? self::TEXT_BAY_FULL : self::TEXT_FULL);
         }
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $key = $sent['key'] ?? null;
         $back = self::isKey($key) ? $db->row("SELECT * FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]) : null;
         if ($back !== null && $back['status'] === 'taken' && (int) $back['taker_id'] === $me) {
             // The book that was taken out comes back: its words and writers are the site's.
-            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), $key]);
+            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ?, bay = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), $bay, $key]);
         } else {
             $words = self::words($sent);
             if ($words === null) {
@@ -307,8 +448,8 @@ final readonly class HallLibrary
             }
             $key = bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
-            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?)", [
-                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp, $words['cover'],
+            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, bay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?, ?)", [
+                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp, $words['cover'], $bay,
             ]);
         }
         $row = $this->bookRow($key);
@@ -522,7 +663,7 @@ final readonly class HallLibrary
         }
         $role = $this->requireMember((int) $gid);
         $group = $db->row('SELECT name, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [(int) $gid]);
-        return ['group' => (int) $gid, 'name' => (string) ($group['name'] ?? ''), 'admin' => $role === 'admin'];
+        return ['group' => (int) $gid, 'name' => (string) ($group['name'] ?? ''), 'admin' => $role === 'admin', 'role' => $role];
     }
 
     /** The caller's role in the group; refused (403) unless a member. */
@@ -593,6 +734,8 @@ final readonly class HallLibrary
             'shelvedBy' => self::person((int) $r['poster_id'], $names),
             'at' => SaveShape::time((string) $r['shelved_at']),
             'cover' => self::cover($r['cover'] ?? null),
+            // The Library's bay (1 for the Bookcase's, and for a Book of no other bay).
+            'bay' => self::bay((int) ($r['bay'] ?? 1)) ?: 1,
         ];
     }
 

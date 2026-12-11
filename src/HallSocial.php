@@ -57,7 +57,7 @@ use Minn\RestError;
  * `note` of a service answer).
  *
  *   GET    groddle/v1/halls/{gid}
- *   PUT    groddle/v1/halls/{gid}/decor             {op:"hd-<16 hex>", rev, decor}
+ *   PUT    groddle/v1/halls/{gid}/decor             {op:"hd-<16 hex>", rev, decor, room?: "hall" | "library"}
  *   POST   groddle/v1/halls/{gid}/open              DELETE the same: close
  *   POST   groddle/v1/halls/{gid}/upgrade           {key:"garden"|"mining"} (administrator, officers)
  *   PUT    groddle/v1/halls/{gid}/boxes/{uid}       {price}
@@ -125,12 +125,12 @@ final readonly class HallSocial
     public const TEXT_THEIRS = "That box is another member's.";
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
-    public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden or mining.';
+    public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden, mining or library.';
     public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
     public const TEXT_UPGRADE_OFFLINE = "The hall can't be reached right now. Try again in a moment.";
 
-    /** The hall's upgrades, in the order they are built (the game's js/group-hall-upgrades.js HALL_UPGRADES). */
-    public const UPGRADES = ['garden', 'mining'];
+    /** The hall's upgrades: the levels', in the order they are built, and the Library beside them (the game's js/group-hall-upgrades.js HALL_UPGRADES, HALL_LIBRARY). */
+    public const UPGRADES = ['garden', 'mining', 'library'];
 
     /**
      * What a new hall's room keeps in its own storage before anyone decorates it: one of each of the
@@ -145,6 +145,24 @@ final readonly class HallSocial
         'hall_furniture_plinth' => 1,
         'hall_furniture_table' => 1,
     ];
+
+    /**
+     * The Library's reading room (lane library408, idea I408; the game's js/group-hall-library.js): a room
+     * of its own, its decor and rev beside the Hall Room's (library_decor, library_rev), decorated by the
+     * same members under the same rules; what is placed there is the Library's (its own storage). Its
+     * starter kit is the six library pieces (the game's js/group-hall-furniture.js LIBRARY_FURNITURE_KIT).
+     */
+    public const LIBRARY_KIT = [
+        'library_furniture_armchair' => 1,
+        'library_furniture_card_catalog' => 1,
+        'library_furniture_globe' => 1,
+        'library_furniture_ladder' => 1,
+        'library_furniture_lamp' => 1,
+        'library_furniture_table' => 1,
+    ];
+
+    /** The rooms a hall's decor is kept for: the Hall Room and the Library's reading room. */
+    public const ROOMS = ['hall', 'library'];
 
     /** The most of one class the hall keeps in its storage (ours). */
     public const STORED_MAX = 999;
@@ -175,7 +193,7 @@ final readonly class HallSocial
             throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
         }
         $place = Groups::memberOf($db, $gid, $me);
-        $row = $db->row('SELECT decor, rev, cabinet, open_until, announced_at FROM ' . $db->table(self::TABLE) . ' WHERE group_id = ?', [$gid]);
+        $row = $db->row('SELECT decor, rev, library_decor, library_rev, cabinet, open_until, announced_at FROM ' . $db->table(self::TABLE) . ' WHERE group_id = ?', [$gid]);
         $open = self::openUntil($row, $now);
         $member = $place !== null;
         $decorate = $member && $place['decorate'];
@@ -191,6 +209,8 @@ final readonly class HallSocial
             'nextAnnounce' => $member ? self::nextAnnounce($row, $now) : null,
             'decor' => $member || $open !== null ? self::decorOf($row) : null,
             'rev' => (int) ($row['rev'] ?? 0),
+            // The Library's reading room (members only: an open house does not open it).
+            'library' => $member ? ['decor' => self::decorOf($row, 'library'), 'rev' => (int) ($row['library_rev'] ?? 0)] : null,
             'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
             'boxes' => self::boxes($db, $gid, $me),
         ];
@@ -211,13 +231,17 @@ final readonly class HallSocial
         if (!is_string($op) || preg_match('/^hd-[0-9a-f]{16}$/', $op) !== 1 || !is_int($rev) || $rev < 0) {
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
         }
+        $room = $body['room'] ?? 'hall';
+        if (!is_string($room) || !in_array($room, self::ROOMS, true)) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
         $decor = self::cleanDecor($body['decor'] ?? null);
         $db = $this->minn->db;
         $ledger = Ledger::fromSeams($this->minn);
         $gid = (int) $id;
-        $out = Ledger::atomically($db, fn () => self::decorate($db, $ledger, Economy::shared(), $op, $gid, $me, $rev, $decor, time()));
+        $out = Ledger::atomically($db, fn () => self::decorate($db, $ledger, Economy::shared(), $op, $gid, $me, $rev, $decor, time(), $room));
         if ($out['status'] === 'settled' && empty($out['again'])) {
-            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'decor', 'rev' => $out['rev']]);
+            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'decor', 'rev' => $out['rev']] + ($room === 'library' ? ['room' => 'library'] : []));
         }
         unset($out['job']);
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
@@ -228,14 +252,16 @@ final readonly class HallSocial
      * the rev the caller saw still the hall's, the hall's holdings not lowered (what is in the hall
      * is the hall's), then what the change adds moved from the caller's ledger into the hall.
      */
-    public static function decorate(Db $db, Ledger $ledger, Economy $economy, string $op, int $gid, int $me, int $rev, array $decor, int $now): array
+    public static function decorate(Db $db, Ledger $ledger, Economy $economy, string $op, int $gid, int $me, int $rev, array $decor, int $now, string $room = 'hall'): array
     {
+        $lib = $room === 'library';
+        $revCol = $lib ? 'library_rev' : 'rev';
         $hall = self::hallOf($db, $gid);
         if ($hall === null) {
             throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
         }
         $row = self::lock($db, $gid, $hall['job'], $now);
-        $again = self::again($db, $op, $me, 'decor');
+        $again = self::again($db, $op, $me, $lib ? 'libdecor' : 'decor');
         if ($again !== null) {
             return $again + ['job' => $hall['job']];
         }
@@ -243,9 +269,9 @@ final readonly class HallSocial
         if ($place === null || !$place['decorate']) {
             throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
         }
-        $was = self::decorOf($row);
-        if ((int) $row['rev'] !== $rev) {
-            throw new RestError('groddle_hall_rev', self::TEXT_REV, 409, [], ['rev' => (int) $row['rev'], 'decor' => $was]);
+        $was = self::decorOf($row, $room);
+        if ((int) ($row[$revCol] ?? 0) !== $rev) {
+            throw new RestError('groddle_hall_rev', self::TEXT_REV, 409, [], ['rev' => (int) ($row[$revCol] ?? 0), 'decor' => $was]);
         }
         $before = self::holdings($was);
         $after = self::holdings($decor);
@@ -295,10 +321,10 @@ final readonly class HallSocial
             LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods($gave, 0), LedgerBoxes::goods($got, 0), $stamp);
             $ledger->log($me, 'hall', ['hall' => $op, 'group' => $gid, 'gave' => (object) $gave, 'got' => (object) $got], $now);
         }
-        $next = (int) $row['rev'] + 1;
-        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET decor = ?, rev = ?, updated_at = ? WHERE group_id = ?', [self::encode($decor), $next, $stamp, $gid]);
+        $next = (int) ($row[$revCol] ?? 0) + 1;
+        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET ' . ($lib ? 'library_decor' : 'decor') . " = ?, {$revCol} = ?, updated_at = ? WHERE group_id = ?", [self::encode($decor), $next, $stamp, $gid]);
         $out = ['status' => 'settled', 'op' => $op, 'rev' => $next, 'decor' => $decor, 'gave' => (object) $gave, 'got' => (object) $got];
-        self::record($db, $op, $gid, $me, 'decor', '', 0, 0, $out, $now);
+        self::record($db, $op, $gid, $me, $lib ? 'libdecor' : 'decor', '', 0, 0, $out, $now);
         return $out + ['job' => $hall['job']];
     }
 
@@ -836,12 +862,14 @@ final readonly class HallSocial
             }
         };
         $t = $db->table(self::TABLE);
-        $row = $db->row("SELECT decor, cabinet FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]);
+        $row = $db->row("SELECT decor, library_decor, cabinet FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]);
         if ($row !== null) {
-            $kit = self::HALL_KIT;
-            foreach (self::holdings(self::decorOf($row)) as $c => $n) {
-                $keep = min($n, $kit[$c] ?? 0);
-                $add((string) $c, $n - $keep);
+            // Both rooms' furniture and storage (the Library's too, lane library408), less each room's own kit.
+            foreach (['hall' => self::HALL_KIT, 'library' => self::LIBRARY_KIT] as $room => $kit) {
+                foreach (self::holdings(self::decorOf($row, $room)) as $c => $n) {
+                    $keep = min($n, $kit[$c] ?? 0);
+                    $add((string) $c, $n - $keep);
+                }
             }
             foreach (LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) as $slot) {
                 if ($slot !== null) {
@@ -1155,7 +1183,7 @@ final readonly class HallSocial
         for ($uid = 1; $uid <= self::BOXES; $uid++) {
             $db->execute('INSERT IGNORE INTO ' . $db->table(self::BOXES_TABLE) . " (group_id, uid, class_tsid, stock, price, income, updated_at) VALUES (?, ?, '', 0, 0, 0, ?)", [$gid, $uid, $stamp]);
         }
-        return $db->row("SELECT decor, rev, cabinet, open_until, announced_at FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]) ?? ['decor' => null, 'rev' => 0, 'cabinet' => null, 'open_until' => null, 'announced_at' => null];
+        return $db->row("SELECT decor, rev, library_decor, library_rev, cabinet, open_until, announced_at FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]) ?? ['decor' => null, 'rev' => 0, 'library_decor' => null, 'library_rev' => 0, 'cabinet' => null, 'open_until' => null, 'announced_at' => null];
     }
 
     /**
@@ -1226,10 +1254,11 @@ final readonly class HallSocial
      * The decor stored, or a room nobody has decorated yet ({placed: [], fresh: true}: hallux, the game
      * stands the kit out on its floor for a fresh room, js/group-hall-social.js hallRoomDecor).
      */
-    private static function decorOf(?array $row): array
+    private static function decorOf(?array $row, string $room = 'hall'): array
     {
-        $d = self::json($row['decor'] ?? null);
-        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => self::HALL_KIT, 'fresh' => true];
+        $lib = $room === 'library';
+        $d = self::json($row[$lib ? 'library_decor' : 'decor'] ?? null);
+        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => $lib ? self::LIBRARY_KIT : self::HALL_KIT, 'fresh' => true];
     }
 
     /** Unix seconds the hall is open until, or null when it is shut. */

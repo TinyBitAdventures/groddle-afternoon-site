@@ -325,6 +325,8 @@
       "job_id varchar(16) NOT NULL DEFAULT ''",
       "decor mediumtext NULL",
       "rev int(10) unsigned NOT NULL DEFAULT 0",
+      "library_decor mediumtext NULL",
+      "library_rev int(10) unsigned NOT NULL DEFAULT 0",
       "cabinet text NULL",
       "open_until datetime NULL DEFAULT NULL",
       "announced_at datetime NULL DEFAULT NULL",
@@ -442,6 +444,7 @@
       "taken_at datetime NULL DEFAULT NULL",
       "reports int(10) unsigned NOT NULL DEFAULT 0",
       "cover varchar(16) NOT NULL DEFAULT 'blue'",
+      "bay tinyint(3) unsigned NOT NULL DEFAULT 1",
       "PRIMARY KEY  (book_key)",
       "KEY shelf (group_id,job_id,status)",
       "KEY taker_id (taker_id)"
@@ -468,6 +471,15 @@
       "created_at datetime NOT NULL",
       "PRIMARY KEY  (book_key,reporter_id)",
       "KEY reporter_id (reporter_id)"
+    ],
+    "groddle_hall_bays": [
+      "group_id bigint(20) unsigned NOT NULL",
+      "job_id varchar(16) NOT NULL",
+      "bay tinyint(3) unsigned NOT NULL",
+      "name varchar(24) NOT NULL",
+      "set_by bigint(20) unsigned NOT NULL",
+      "set_at datetime NOT NULL",
+      "PRIMARY KEY  (group_id,job_id,bay)"
     ],
     "groddle_group_titles": [
       "group_id bigint(20) unsigned NOT NULL",
