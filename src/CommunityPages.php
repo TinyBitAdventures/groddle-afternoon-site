@@ -25,6 +25,7 @@ use Minn\RestError;
  *   /chat/<board>/new/             start a thread (signed-in players; Announcements: the team only)
  *   /chat/<board>/<id>-<slug>/     a thread's posts, oldest first, with the reply box (?page=)
  *   /chat/support/...              a signed-in player's own bug reports (SupportPages; never a board)
+ *   /chat/groups/<id>/             managing one of the reader's groups (GroupPages; never a board)
  *
  * Posting works without JavaScript too: the forms post to /chat/<board>/new/
  * and /chat/<board>/<id>-<slug>/reply/ with the page's REST nonce (as
@@ -81,7 +82,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-28';
+    public const ASSET_KEY = 'community-29';
 
     /** The words the pages share. */
     public const COPY = [
@@ -425,6 +426,10 @@ final readonly class CommunityPages
         $label = $open[$first][0];
         $isGroup = $group !== null && $first === $asked;
         $actions = '<button type="button" class="cx-chip" data-cx-around-open aria-controls="cx-around" aria-expanded="false">Who\'s around</button>';
+        // groupadmin: a group's chat has Manage beside Who's around (GroupPages: members, roles, and the administrator's controls).
+        if ($isGroup) {
+            $actions .= '<a class="cx-chip" href="' . GroupPages::BASE . (int) $g[1] . '/" data-cx-manage>Manage</a>';
+        }
         return '<section class="cx-conv cchannels" aria-labelledby="cx-conv-title" data-chat-live data-chan="' . $first . '" data-after="' . $last . '" data-before="' . $oldest . '" data-since="' . Community::ms() . '" data-me="' . (int) $viewer['id'] . '">'
             . self::head($label, $isGroup ? 'Group' : 'Everyone', 'cx-conv-title', $actions, true)
             . '<div class="cx-log cchan-log" id="cchan-log" data-cx-log>'
@@ -639,7 +644,7 @@ final readonly class CommunityPages
             if ($chans !== '') {
                 $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-channels"><h2 class="cx-sec-title" id="cx-sec-channels">Channels</h2><ul class="cx-list">' . $chans . '</ul></section>';
             }
-            $rail .= $this->groupsRail($groups, (int) $viewer['id'], $active === 'chan' && $groupMarked ? $channel : '');
+            $rail .= $this->groupsRail($groups, (int) $viewer['id'], ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '');
             $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul></section>';
         }
         $boards = '';
@@ -707,13 +712,14 @@ final readonly class CommunityPages
 
     /**
      * A page of another part of the app (SupportPages, /chat/support/): $main in the app's frame and rail with
-     * $active marked, never indexed, never stored by a cache.
+     * $active marked (and with $active chan, the channel $channel: GroupPages marks its group's row), never
+     * indexed, never stored by a cache.
      *
      * @param array<string, mixed> $viewer
      */
-    public function appPage(Community $community, array $viewer, string $active, string $main, string $title, string $description, int $status = 200): Response
+    public function appPage(Community $community, array $viewer, string $active, string $main, string $title, string $description, int $status = 200, string $channel = ''): Response
     {
-        return $this->page($title, $description, $this->shell($community, $viewer, $active, $main, 'main'), $viewer, null, $status, false)->withHeader('Cache-Control', 'private, no-store');
+        return $this->page($title, $description, $this->shell($community, $viewer, $active, $main, 'main', [], $channel), $viewer, null, $status, false)->withHeader('Cache-Control', 'private, no-store');
     }
 
     // —— Pieces ——

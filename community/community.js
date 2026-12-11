@@ -19,6 +19,8 @@
  *   screenshot is added (support-files.js); the form still posts as it does without this.
  * - a Support report's messages take reactions: React opens the same picker, through the game's own
  *   report route (support-reactions.js).
+ * - a group's Manage page (/chat/groups/<id>/) writes through the groddle/v1/groups routes, asking first
+ *   before a hand-over or a leave (group-manage.js); its forms still post as they do without this.
  * - a Support report's pictures open in the site's picture pop-up, with Previous and Next between
  *   them (picture-dialog.js, a Snap's page's too); a modifier click still opens the picture itself.
  *
@@ -413,6 +415,17 @@ function wirePage() {
       .then((m) => { if (!gone) stopPictures = m.wirePictureDialog(supportPictures); })
       .catch((e) => console.warn('support pictures', e));
     stops.push(() => { gone = true; stopPictures?.(); });
+  }
+
+  // —— Managing a group (src/GroupPages.php): its forms through the groddle/v1/groups routes (group-manage.js) ——
+
+  if (document.querySelector('[data-group-manage]')) {
+    let stopManage = null;
+    let gone = false;
+    import(`./group-manage.js${v}`)
+      .then((m) => { if (!gone) stopManage = m.wireGroupManage({ root: document, call, go, say, failed: SAID.failed }); })
+      .catch((e) => console.warn('group manage', e));
+    stops.push(() => { gone = true; stopManage?.(); });
   }
 
   // —— A thread ——

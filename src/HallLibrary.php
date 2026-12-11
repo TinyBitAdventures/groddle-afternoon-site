@@ -472,19 +472,12 @@ final readonly class HallLibrary
     /** The caller's role in the group; refused (403) unless a member. */
     private function requireMember(int $gid): string
     {
-        $db = $this->minn->db;
-        $role = $db->value('SELECT role FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? AND user_id = ?', [$gid, $this->me()]);
-        if ($role === null) {
+        // Groups::memberOf: the stored role (a group with no administrator has its heir written as one first).
+        $place = Groups::memberOf($this->minn->db, $gid, $this->me());
+        if ($place === null) {
             throw new RestError('groddle_hall_not_member', self::TEXT_NOT_MEMBER, 403);
         }
-        if ($role !== 'admin' && $db->value('SELECT 1 FROM ' . $db->table(Groups::MEMBERS) . " WHERE group_id = ? AND role = 'admin' LIMIT 1", [$gid]) === null) {
-            // Groups::members: with no administrator left, the longest member is one (get_promote_candidate).
-            $first = $db->value('SELECT user_id FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? ORDER BY joined_at ASC, user_id ASC LIMIT 1', [$gid]);
-            if ((int) $first === $this->me()) {
-                return 'admin';
-            }
-        }
-        return (string) $role;
+        return $place['role'];
     }
 
     private function bookRow(string $key): ?array

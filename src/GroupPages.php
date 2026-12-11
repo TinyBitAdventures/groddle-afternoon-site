@@ -1,0 +1,307 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Extension\Seams;
+use Minn\Html;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+use Minn\Http\RouteMiss;
+use Minn\RestError;
+
+/**
+ * Managing a group on the website (groupadmin, Austin 2026-12-10: "Managing a group should be simpler...
+ * make it easier for folks to do that themselves. Maybe management from the website side?"), as Glitch's
+ * website group pages did (group.js:494-499 admin_edit, which they called). Drawn whole on the server in
+ * the Community app's frame and rail (CommunityPages::appPage), so it reads and works without JavaScript:
+ *
+ *   /chat/groups/<id>/             the group's members with their roles, for its members (anyone else: the
+ *                                  site's 404, as a private group is missing to them); its administrator
+ *                                  also renames it, changes its description, names and unnames officers
+ *                                  and hands the role over; anyone leaves
+ *   ?ask=admin-<uid>, ?ask=leave   the question before a hand-over or a leave, naming the person: the
+ *                                  form that does it is drawn only here, so neither happens unasked
+ *   POST <id>/edit/                name, description (Groups::edit)
+ *   POST <id>/members/<uid>/       role officer|member (Groups::setMember); admin with confirm=yes is the
+ *                                  hand-over (without it, back to the question)
+ *   POST <id>/leave/               confirm=yes (Groups::leave), then /chat/
+ *
+ * Every write goes through the groddle/v1/groups routes' own methods (Groups), so the rules, the refusals
+ * and their words are the game's; a form carries the page's REST nonce (CommunityPages::nonceRefusal), as
+ * the boards' and Support's do, and comes back with ?said=. community/group-manage.js takes the forms over
+ * through those REST routes (no reload), asking with the same words before a hand-over or a leave.
+ *
+ * The group's chat (/chat/?c=group-<id>) has Manage beside Who's around (CommunityPages, chat-app.js).
+ * Not here, on purpose (they change what players can do to each other; Austin decides): removing a member,
+ * bans, disbanding a group.
+ */
+final readonly class GroupPages
+{
+    /** The address under /chat/ (never a board's slug: CommunityText::BOARDS). */
+    public const SLUG = 'groups';
+    /** The rail's mark: the group's row is current, but no chat opens over the page (chat-app opens one only for 'chan'). */
+    public const ACTIVE = 'group';
+    public const BASE = '/chat/groups/';
+
+    public const COPY = [
+        'signedOut' => 'Sign in to manage your groups.',
+        'lead' => 'Your group: who is in it, and for its administrator, its name, description and officers.',
+        'saved' => 'Saved.',
+        'officer' => '%s is an officer now.',
+        'member' => '%s is a member now.',
+        'handedOver' => "%s is the group's administrator now.",
+        'about' => 'About the group',
+        'name' => 'Name',
+        'description' => 'Description',
+        'save' => 'Save',
+        'members' => 'Members',
+        'makeOfficer' => 'Make officer',
+        'makeMember' => 'Make member',
+        'makeAdmin' => 'Make administrator',
+        'leave' => 'Leave group',
+        'leaveLine' => 'You can join a public group again any time; a private one needs a new invitation.',
+        'chat' => 'Chat',
+        'yes' => 'Yes',
+        'neverMind' => 'Never mind',
+        'public' => 'Public',
+        'private' => 'Private',
+    ];
+
+    public function __construct(private Seams $minn)
+    {
+    }
+
+    #[Route(Method::Get, '/chat/groups/{id:\d+}', policy: new Policy(Access::Public))]
+    public function bare(Request $request, string $id): Response
+    {
+        return Response::redirect(self::BASE . $id . '/' . ($request->query === [] ? '' : '?' . http_build_query($request->query)), 301);
+    }
+
+    #[Route(Method::Get, '/chat/groups/{id:\d+}/', policy: new Policy(Access::Public))]
+    public function manage(Request $request, string $id): Response
+    {
+        return $this->view($request, (int) $id, '', 200);
+    }
+
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/edit/', policy: new Policy(Access::Public))]
+    public function edit(Request $request, string $id): Response
+    {
+        return $this->write($request, (int) $id, function (Groups $groups) use ($request, $id): string {
+            $groups->edit($request, $id);
+            return 'saved';
+        });
+    }
+
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/members/{uid:\d+}/', policy: new Policy(Access::Public))]
+    public function member(Request $request, string $id, string $uid): Response
+    {
+        $form = $request->json();
+        $role = is_string($form['role'] ?? null) ? $form['role'] : '';
+        if ($role === 'admin' && ($form['confirm'] ?? '') !== 'yes') {
+            // Never handed over unasked: back to the question.
+            return Response::redirect(self::BASE . (int) $id . '/?ask=admin-' . (int) $uid, 303);
+        }
+        return $this->write($request, (int) $id, function (Groups $groups) use ($request, $id, $uid, $role): string {
+            $groups->setMember($request, $id, $uid);
+            return ($role === 'admin' ? 'admin-' : ($role === 'officer' ? 'officer-' : 'member-')) . (int) $uid;
+        });
+    }
+
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/leave/', policy: new Policy(Access::Public))]
+    public function leave(Request $request, string $id): Response
+    {
+        if (($request->json()['confirm'] ?? '') !== 'yes') {
+            return Response::redirect(self::BASE . (int) $id . '/?ask=leave', 303);
+        }
+        $gid = (int) $id;
+        try {
+            $this->writer($request);
+            (new Groups($this->minn))->leave($request, (string) $gid);
+        } catch (RestError $e) {
+            return $this->refused($request, $gid, $e);
+        }
+        return Response::redirect('/chat/', 303);
+    }
+
+    /** A form's write: the nonce, then $run (a Groups route method), then back to the page with what it says. */
+    private function write(Request $request, int $gid, \Closure $run): Response
+    {
+        try {
+            $this->writer($request);
+            $said = $run(new Groups($this->minn));
+        } catch (RestError $e) {
+            return $this->refused($request, $gid, $e);
+        }
+        return Response::redirect(self::BASE . $gid . '/?said=' . rawurlencode($said), 303);
+    }
+
+    private function refused(Request $request, int $gid, RestError $e): Response
+    {
+        // A group that is not there, or not one of the reader's, is missing (the site's 404), never a refusal.
+        if ($e->status === 404 && in_array($e->errorCode, ['groddle_group_missing', 'rest_no_route'], true)) {
+            throw new RouteMiss();
+        }
+        $words = in_array($e->errorCode, ['groddle_community_signed_out', 'groddle_community_nonce'], true) ? CommunityText::said($e->errorCode) : $e->getMessage();
+        return $this->view($request, $gid, $words, $e->status);
+    }
+
+    /** The signed-in reader behind a form, its nonce checked (CommunityPages::nonceRefusal), else a RestError. */
+    private function writer(Request $request): void
+    {
+        $viewer = (new Community($this->minn))->viewer();
+        $refusal = (new CommunityPages($this->minn))->nonceRefusal($request->json(), $viewer);
+        if ($refusal !== null) {
+            throw new RestError($refusal, CommunityText::said($refusal), $viewer['id'] > 0 ? 403 : 401);
+        }
+    }
+
+    /** The page: the group, its members, and what the reader may do there. */
+    private function view(Request $request, int $gid, string $error, int $status): Response
+    {
+        $community = new Community($this->minn);
+        $viewer = $community->viewer();
+        if ($viewer['id'] <= 0) {
+            $main = '<section class="cx-conv cgroup cgroup-out" aria-labelledby="cx-conv-title">'
+                . CommunityPages::head('Your group', 'Group', 'cx-conv-title', '', true)
+                . '<div class="cx-log"><div class="cpanel"><p>' . Html::esc(self::COPY['signedOut']) . '</p>' . CommunityPages::signInLinks() . '</div></div></section>';
+            return $this->page('Group', $community, $viewer, $main, $status, '');
+        }
+        $db = $this->minn->db;
+        $me = (int) $viewer['id'];
+        $group = $db->row('SELECT id, name, description, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]);
+        $mine = $group === null ? null : Groups::memberOf($db, $gid, $me);
+        if ($mine === null) {
+            throw new RouteMiss();
+        }
+        $name = (string) $group['name'];
+        $people = Groups::membersOf($db, $gid);
+        $names = (new Characters($db))->namesOf(array_map(static fn (array $m): int => $m['id'], $people));
+        $admin = $mine['role'] === 'admin';
+        $officers = HallFeatures::on();
+        $hall = $db->value('SELECT 1 FROM ' . $db->table(LedgerHall::TABLE) . " WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL LIMIT 1", [$gid]) !== null;
+        $base = self::BASE . $gid . '/';
+        $nameOf = static fn (int $id): string => $names[$id] ?? Groups::UNNAMED_PLAYER;
+
+        $log = self::said($request, $nameOf);
+        if ($error !== '') {
+            $log .= '<p class="csaid cgroup-said" role="status" data-tone="bad">' . Html::esc($error) . '</p>';
+        }
+        $log .= $this->ask($request, $gid, $me, $admin, $officers, $people, $nameOf, $name, $hall, $viewer);
+        if ($admin) {
+            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-about"><h3 class="cgroup-title" id="cgroup-about">' . Html::esc(self::COPY['about']) . '</h3>'
+                . '<form class="cform cgroup-edit" method="post" action="' . Html::attr($base . 'edit/') . '" data-gm-edit="">' . self::nonceField($viewer)
+                . '<label class="cgroup-label" for="cgroup-name">' . Html::esc(self::COPY['name']) . '</label>'
+                . '<input class="cinput" id="cgroup-name" name="name" type="text" required minlength="3" maxlength="32" autocomplete="off" value="' . Html::attr($name) . '" />'
+                . '<label class="cgroup-label" for="cgroup-description">' . Html::esc(self::COPY['description']) . '</label>'
+                . '<textarea class="ctext cinput" id="cgroup-description" name="description" rows="3" maxlength="' . Groups::DESCRIPTION_MAX . '">' . Html::esc((string) $group['description']) . '</textarea>'
+                . '<p class="cgroup-row"><button class="cbutton" type="submit">' . Html::esc(self::COPY['save']) . '</button></p></form></section>';
+        }
+        $rows = '';
+        foreach ($people as $m) {
+            if (!isset($names[$m['id']])) {
+                continue;
+            }
+            $acts = '';
+            if ($admin && $m['id'] !== $me && $m['role'] !== 'admin') {
+                if ($officers) {
+                    $to = $m['role'] === 'officer' ? 'member' : 'officer';
+                    $acts .= '<form class="cgroup-act" method="post" action="' . Html::attr($base . 'members/' . $m['id'] . '/') . '" data-gm-role="' . $m['id'] . '">' . self::nonceField($viewer)
+                        . '<input type="hidden" name="role" value="' . $to . '" /><button class="cx-chip" type="submit">' . Html::esc(self::COPY[$to === 'officer' ? 'makeOfficer' : 'makeMember']) . '</button></form>';
+                }
+                $acts .= '<a class="cx-chip" href="' . Html::attr($base . '?ask=admin-' . $m['id']) . '" data-gm-ask="admin" data-gm-uid="' . $m['id'] . '" data-gm-confirm="' . Html::attr(Groups::handOverAsk($names[$m['id']], $officers)) . '">' . Html::esc(self::COPY['makeAdmin']) . '</a>';
+            }
+            $rows .= '<li class="cgroup-person" data-gm-person="' . $m['id'] . '">' . CommunityPages::avatar($names[$m['id']], 'cx-av-lg')
+                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($names[$m['id']]) . ($m['id'] === $me ? ' <small class="cx-note">(you)</small>' : '') . '</span>'
+                . '<span class="ctag cgroup-role" data-role="' . $m['role'] . '">' . Html::esc(Groups::ROLE_TEXT[$m['role']] ?? 'Member') . '</span></span></span>'
+                . ($acts !== '' ? '<span class="cgroup-acts">' . $acts . '</span>' : '') . '</li>';
+        }
+        $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-members"><h3 class="cgroup-title" id="cgroup-members">' . Html::esc(self::COPY['members']) . ' <span class="cx-note">' . count($people) . '</span></h3>'
+            . ($admin && $officers ? '<p class="cgroup-hint" data-gm-officer-line="">' . Html::esc(Groups::OFFICER_LINE) . '</p>' : '')
+            . '<ul class="cx-list cgroup-people">' . $rows . '</ul></section>';
+        $log .= '<section class="cgroup-sec cgroup-leave" aria-labelledby="cgroup-leave"><h3 class="cgroup-title" id="cgroup-leave">' . Html::esc(self::COPY['leave']) . '</h3>'
+            . '<p class="cgroup-hint">' . Html::esc(self::COPY['leaveLine']) . '</p>'
+            . '<p class="cgroup-row"><a class="cx-chip cgroup-danger" href="' . Html::attr($base . '?ask=leave') . '" data-gm-ask="leave" data-gm-confirm="' . Html::attr(self::leaveAsk($name, count($people), $mine['role'] === 'admin' ? Groups::heirOf($db, $gid, $me) : null, $nameOf, $hall)) . '">' . Html::esc(self::COPY['leave']) . '</a></p></section>';
+
+        $note = 'Group · ' . ($group['mode'] === 'private' ? self::COPY['private'] : self::COPY['public']) . ' · ' . CommunityText::count(count($people), 'member', 'members');
+        $chat = '<a class="cx-chip" href="/chat/?c=group-' . $gid . '">' . Html::esc(self::COPY['chat']) . '</a>';
+        $main = '<section class="cx-conv cgroup" aria-labelledby="cx-conv-title" data-group-manage="' . $gid . '" data-gm-officers="' . ($officers ? '1' : '0') . '">'
+            . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, (string) $group['description'], '/chat/?c=group-' . $gid)
+            . '<div class="cx-log cgroup-log">' . $log . '</div></section>';
+        return $this->page($name . ' – Group', $community, $viewer, $main, $status, 'group-' . $gid);
+    }
+
+    /**
+     * The question before a hand-over or a leave (?ask=), with the form that does it and Never mind; '' when
+     * nothing is asked, or what is asked is not the reader's to do.
+     *
+     * @param list<array{id: int, role: string}> $people
+     * @param array<string, mixed> $viewer
+     */
+    private function ask(Request $request, int $gid, int $me, bool $admin, bool $officers, array $people, \Closure $nameOf, string $group, bool $hall, array $viewer): string
+    {
+        $asked = $request->query('ask');
+        $base = self::BASE . $gid . '/';
+        if ($asked === 'leave') {
+            $heir = $admin ? Groups::heirOf($this->minn->db, $gid, $me) : null;
+            $text = self::leaveAsk($group, count($people), $heir, $nameOf, $hall);
+            $action = $base . 'leave/';
+            $hidden = '';
+            $yes = self::COPY['leave'];
+        } elseif (is_string($asked) && preg_match('/^admin-([1-9]\d{0,18})$/', $asked, $m) === 1 && $admin && (int) $m[1] !== $me
+            && array_filter($people, static fn (array $p): bool => $p['id'] === (int) $m[1]) !== []) {
+            $text = Groups::handOverAsk($nameOf((int) $m[1]), $officers);
+            $action = $base . 'members/' . (int) $m[1] . '/';
+            $hidden = '<input type="hidden" name="role" value="admin" />';
+            $yes = self::COPY['makeAdmin'];
+        } else {
+            return '';
+        }
+        return '<div class="cpanel cgroup-ask" role="alertdialog" aria-labelledby="cgroup-ask-text" data-gm-asking=""><p id="cgroup-ask-text">' . Html::esc($text) . '</p>'
+            . '<form class="cgroup-row" method="post" action="' . Html::attr($action) . '" data-gm-confirmed="">' . self::nonceField($viewer) . $hidden
+            . '<input type="hidden" name="confirm" value="yes" /><button class="cbutton" type="submit">' . Html::esc($yes) . '</button> '
+            . '<a class="cbutton cbutton-quiet" href="' . Html::attr($base) . '">' . Html::esc(self::COPY['neverMind']) . '</a></form></div>';
+    }
+
+    /** The leave question, the game's GROUP_TEXT.leaveConfirm / leaveLastConfirm words (the hall named without its street). */
+    public static function leaveAsk(string $group, int $members, ?int $heir, \Closure $nameOf, bool $hall): string
+    {
+        if ($members <= 1) {
+            return "Leave {$group}? You are its last member, so the group ends." . ($hall ? ' Its Group Hall will say it has no members for 7 days, then its lot is free for a new claim. Anything left in the hall comes to you by mail then.' : '');
+        }
+        return implode(' ', array_filter([
+            "Leave {$group}?",
+            $heir !== null ? $nameOf($heir) . ' becomes its administrator.' : '',
+            $hall ? "You won't be able to go into its hall any more, and anything in your hall shop boxes comes back to you by mail." : '',
+        ]));
+    }
+
+    /** The line after a form came back (?said=). */
+    private static function said(Request $request, \Closure $nameOf): string
+    {
+        $said = $request->query('said');
+        $text = match (true) {
+            $said === 'saved' => self::COPY['saved'],
+            is_string($said) && preg_match('/^(officer|member|admin)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1] === 'admin' ? 'handedOver' : $m[1]], $nameOf((int) $m[2])),
+            default => '',
+        };
+        return $text === '' ? '' : '<p class="csupport-said cgroup-said" role="status">' . Html::esc($text) . '</p>';
+    }
+
+    /** @param array<string, mixed> $viewer */
+    private static function nonceField(array $viewer): string
+    {
+        return '<input type="hidden" name="_wpnonce" value="' . Html::attr((string) $viewer['nonce']) . '" />';
+    }
+
+    /** The whole page in the Community app's frame and rail (CommunityPages::appPage), never indexed. @param array<string, mixed> $viewer */
+    private function page(string $title, Community $community, array $viewer, string $main, int $status, string $channel): Response
+    {
+        return (new CommunityPages($this->minn))->appPage($community, $viewer, self::ACTIVE, $main, $title, self::COPY['lead'], $status, $channel);
+    }
+}
