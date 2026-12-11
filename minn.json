@@ -439,6 +439,7 @@
       "taker_id bigint(20) unsigned NOT NULL DEFAULT 0",
       "taken_at datetime NULL DEFAULT NULL",
       "reports int(10) unsigned NOT NULL DEFAULT 0",
+      "cover varchar(16) NOT NULL DEFAULT 'blue'",
       "PRIMARY KEY  (book_key)",
       "KEY shelf (group_id,job_id,status)",
       "KEY taker_id (taker_id)"
