@@ -1467,6 +1467,11 @@ final readonly class PlayerPages
      */
     public static function skillRows(array $ids, array $catalog, string $dir): array
     {
+        // Nudgery II (Fine Touch) is the game's own (js/nudgery.js NUDGERY_2_SKILL, added by withNudgery), not in
+        // skills.json; as there, it is the second rank of Nudgery, so Nudgery I is titled with its rank too.
+        if (!is_array($catalog['nudgery_2'] ?? null)) {
+            $catalog['nudgery_2'] = ['name' => 'Nudgery', 'level' => 2];
+        }
         $ranks = [];
         foreach ($catalog as $def) {
             if (is_array($def) && is_string($def['name'] ?? null)) {
