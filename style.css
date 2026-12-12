@@ -1131,7 +1131,13 @@ a.cc-name:focus { outline: none; }
 .nc-icon-harvest_stuffing { --nc-icon: url("/assets/sprites/icons/harvest_stuffing@3x.webp"); }
 .nc-icon-pots_cornucopia { --nc-icon: url("/assets/sprites/icons/pots_cornucopia@3x.webp"); }
 /* A badge is round art already: it fills its medal instead of sitting inside it like an item icon. */
-:is(.nc-icon-pld_feast_bringer, .nc-icon-pld_plume_fluffer_1, .nc-icon-pld_good_neighbor) .nc-medal { padding: 8px; }
+/* Light the Glitchmas Tree's cards (game tools/new-content/add-glitchmas.mjs GLITCHMAS_ICONS): its made star, badge, keepsake icon and ornament, and Tiny Speck's Winter Wingding pine. Each card also carries an icon above, which these later rules override. */
+.nc-icon-xmas_star_topper_lit { --nc-icon: url("/assets/sprites/made/glitchmas/xmas_star_topper_lit@3x.webp"); }
+.nc-icon-k03_tree02_snow_02 { --nc-icon: url("/assets/decos/groddle/k03_tree02_snow_02.webp"); }
+.nc-icon-gx_tree_lighter { --nc-icon: url("/assets/badges/gx_tree_lighter.webp"); }
+.nc-icon-glitchmas_tree_icon { --nc-icon: url("/assets/sprites/made/glitchmas/glitchmas_tree_icon@3x.webp"); }
+.nc-icon-xmas_ornament_gold { --nc-icon: url("/assets/sprites/made/glitchmas/xmas_ornament_gold@3x.webp"); }
+:is(.nc-icon-pld_feast_bringer, .nc-icon-pld_plume_fluffer_1, .nc-icon-pld_good_neighbor, .nc-icon-gx_tree_lighter) .nc-medal { padding: 8px; }
 /* The disc behind an icon: the page's surface, a light one in dark so the dark Tiny Speck outlines still read (as .pj-cards). */
 .wp-block-post-content:has(.nc-rules) { --nc-disc: var(--surface); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .wp-block-post-content:has(.nc-rules) { --nc-disc: color-mix(in srgb, var(--fg) 82%, var(--surface)); } }
