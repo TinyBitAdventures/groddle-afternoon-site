@@ -107,6 +107,11 @@ final readonly class HallSocial
 
     public const TEXT_NONE = 'That group has no hall yet.';
     public const TEXT_DECORATE = 'Only members the group lets decorate can change the hall.';
+    /** Nudgery III, Steward (ours, the game's js/nudgery.js): a member who has learned it may arrange the hall. */
+    public const STEWARD = 'nudgery_3';
+    /** What arranging may change on a piece (the game's js/home-arrange.js FURNITURE_FIELDS, but `yard`). */
+    public const ARRANGE_FIELDS = ['x', 'y', 'on', 'plat', 'sink', 'facingRight', 'z', 'tilt'];
+    public const TEXT_ARRANGE = 'Arranging only moves what is already in the hall. Placing, picking up and the walls are for the members the group lets decorate.';
     public const TEXT_REV = 'Someone else changed the hall. Have another look.';
     public const TEXT_DECOR_BIG = 'That hall layout is too big.';
     public const TEXT_DECOR_BAD = 'Not a hall layout.';
@@ -205,6 +210,8 @@ final readonly class HallSocial
         $open = self::openUntil($row, $now);
         $member = $place !== null;
         $decorate = $member && $place['decorate'];
+        // Nudgery III, Steward (ours): a member who has learned it may arrange what is in the hall.
+        $arrange = $decorate || ($member && self::steward($db, $me));
         $name = $hall['private'] && !$member ? self::PRIVATE_NAME : $hall['name'];
         $out = [
             'group' => ['id' => $gid, 'name' => $name],
@@ -212,6 +219,7 @@ final readonly class HallSocial
             'member' => $member,
             'role' => $place['role'] ?? null,
             'decorate' => $decorate,
+            'arrange' => $arrange,
             'lead' => $member && $place['role'] !== 'member',
             'open' => $open !== null ? ['until' => $open * 1000] : null,
             'nextAnnounce' => $member ? self::nextAnnounce($row, $now) : null,
@@ -274,12 +282,24 @@ final readonly class HallSocial
             return $again + ['job' => $hall['job']];
         }
         $place = Groups::memberOf($db, $gid, $me);
-        if ($place === null || !$place['decorate']) {
+        if ($place === null) {
             throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
         }
         $was = self::decorOf($row, $room);
+        // (A stale change is told so first, with the room as it is now, before what it may change is checked.)
         if ((int) ($row[$revCol] ?? 0) !== $rev) {
             throw new RestError('groddle_hall_rev', self::TEXT_REV, 409, [], ['rev' => (int) ($row[$revCol] ?? 0), 'decor' => $was]);
+        }
+        // Nudgery III, Steward (ours, Austin 2026-12-12: the simplified Nudgery plan): a member the group
+        // does not let decorate, who has learned it, may arrange: the same pieces with the same everything,
+        // only where they stand (and the vault and the cabinet). Anything else needs the decorate right.
+        if (!$place['decorate']) {
+            if (!self::steward($db, $me)) {
+                throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
+            }
+            if (!self::arrangeOnly($was, $decor)) {
+                throw new RestError('groddle_hall_arrange', self::TEXT_ARRANGE, 403);
+            }
         }
         $before = self::holdings($was);
         $after = self::holdings($decor);
@@ -334,6 +354,79 @@ final readonly class HallSocial
         $out = ['status' => 'settled', 'op' => $op, 'rev' => $next, 'decor' => $decor, 'gave' => (object) $gave, 'got' => (object) $got];
         self::record($db, $op, $gid, $me, $lib ? 'libdecor' : 'decor', '', 0, 0, $out, $now);
         return $out + ['job' => $hall['job']];
+    }
+
+    /** Whether the player has learned Nudgery III, Steward (the learned skills of their stored save). */
+    public static function steward(Db $db, int $me): bool
+    {
+        return in_array(self::STEWARD, HomeYard::learned(Neighbours::storedState($db, $me)), true);
+    }
+
+    /**
+     * Whether `$now` only arranges `$was` (Nudgery III): the same pieces (by id, once each) with every
+     * field the same but ARRANGE_FIELDS, each of those well formed, the vault and cabinet anywhere
+     * cleanDecor allows, and everything else in the layout (walls, storage, styles, ...) unchanged.
+     */
+    public static function arrangeOnly(array $was, array $now): bool
+    {
+        $rest = static function (array $d): ?array {
+            $rows = [];
+            foreach ((array) ($d['placed'] ?? []) as $row) {
+                $id = is_array($row) ? ($row['id'] ?? null) : null;
+                if (!is_int($id) || isset($rows[$id])) {
+                    return null;
+                }
+                foreach (self::ARRANGE_FIELDS as $f) {
+                    unset($row[$f]);
+                }
+                $rows[$id] = self::canon($row);
+            }
+            ksort($rows);
+            unset($d['placed'], $d['fixtures']);
+            return ['rest' => self::canon($d), 'rows' => $rows];
+        };
+        foreach ((array) ($now['placed'] ?? []) as $row) {
+            if (!is_array($row) || !self::arrangedWell($row)) {
+                return false;
+            }
+        }
+        $a = $rest($was);
+        $b = $rest($now);
+        return $a !== null && $b !== null && self::encode($a) === self::encode($b);
+    }
+
+    /** A piece's arranged fields are what the game writes: numbers, a host id, a plat name, a side, a lean. */
+    private static function arrangedWell(array $row): bool
+    {
+        $num = static fn (mixed $v): bool => (is_int($v) || is_float($v)) && is_finite((float) $v) && abs((float) $v) <= 100000;
+        foreach (['x', 'y', 'z', 'sink'] as $f) {
+            if (array_key_exists($f, $row) && $row[$f] !== null && !$num($row[$f])) {
+                return false;
+            }
+        }
+        if (array_key_exists('on', $row) && $row['on'] !== null && !(is_int($row['on']) && $row['on'] > 0)) {
+            return false;
+        }
+        if (array_key_exists('plat', $row) && $row['plat'] !== null && !(is_string($row['plat']) && strlen($row['plat']) <= 64)) {
+            return false;
+        }
+        if (array_key_exists('facingRight', $row) && !is_bool($row['facingRight'])) {
+            return false;
+        }
+        return !array_key_exists('tilt', $row) || (is_int($row['tilt']) && abs($row['tilt']) <= 8);
+    }
+
+    /** A value with every object's keys in order, so two layouts compare by what they hold. */
+    private static function canon(mixed $v): mixed
+    {
+        if (!is_array($v)) {
+            return $v;
+        }
+        $out = array_map(static fn (mixed $x): mixed => self::canon($x), $v);
+        if (!array_is_list($out)) {
+            ksort($out);
+        }
+        return $out;
     }
 
     /**
