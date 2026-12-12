@@ -71,7 +71,8 @@ use Minn\RestError;
  *   POST admin/rook_end {"street":tsid}                       the Rook flies off, nothing paid; delivery live | ending | none | down
  *   POST admin/players/{id}/staff-plaque {"show":bool}        an administrator's house says Staff, or not (StaffPlaque)
  *   POST admin/players/{id}/pet-cat {"keep":bool}              an administrator's home street keeps a pet cat, or not (PetCat)
- *   Row: {"id","name","level","street":{tsid,label}|null,"savedAt","banned":bool,"admin":bool,"staffPlaque":bool|null,"petCat":bool|null}
+ *   POST admin/players/{id}/patch-hoodie {"wear":bool}         an administrator's Glitch wears the Patch Hoodie, or not (PatchHoodie)
+ *   Row: {"id","name","level","street":{tsid,label}|null,"savedAt","banned":bool,"admin":bool,"staffPlaque":bool|null,"petCat":bool|null,"patchHoodie":bool|null}
  *        (staffPlaque: null for a player; for the team whether their houses say Staff, StaffPlaque)
  *   Rook: {"street":{tsid,label},"phase","angry","health","maxHealth","stun","maxStun","wingBeats","clock",
  *          "orbs","primed","scheduled","players":[{id,name}]}
@@ -1232,6 +1233,8 @@ final readonly class AdminConsole
         $staff = StaffPlaque::of($db, $ids);
         // The staff pet cat (PetCat): whose home street keeps one.
         $cats = PetCat::keptBy($db, $ids);
+        // The Patch Hoodie (PatchHoodie): who wears it.
+        $hoods = PatchHoodie::of($db, $ids);
         $out = [];
         foreach ($ids as $id) {
             $r = $by[$id] ?? null;
@@ -1251,6 +1254,8 @@ final readonly class AdminConsole
                 'staffPlaque' => isset($team[$id]) ? isset($staff[$id]) : null,
                 // The staff pet cat (PetCat): null for a player, else whether their home street keeps one.
                 'petCat' => isset($team[$id]) ? isset($cats[$id]) : null,
+                // The Patch Hoodie (PatchHoodie): null for a player, else whether they wear it.
+                'patchHoodie' => isset($team[$id]) ? isset($hoods[$id]) : null,
             ];
         }
         return $out;
