@@ -113,6 +113,9 @@ final class PlayerHomes
      * (HomeLayout::render focused) or null, `towerName` its words ("Spire · Tower · 4 floors"),
      * `homes` found(), each with `pic`: a HouseArt picture for a lot drawing the owner's house.
      *
+     * `links` is the way to the Tower's page (PlayerPages::visitLinks), drawn in the Tower card (#1226:
+     * after the grid it sat under whichever card wrapped below the Tower); below the grid when there is no card.
+     *
      * `root` is the static root (a deco's sharper twin is offered only where it ships).
      *
      * @param array{name: string, own: bool, house: string, houseName: string, tower: ?string, towerName: string, homes: list<array<string, mixed>>, links: string, root: string, assets?: string} $o
@@ -124,7 +127,7 @@ final class PlayerHomes
         $root = $o['root'];
         $cards = '';
         if ($o['tower'] !== null) {
-            $cards .= self::card('tower', 'Tower', $o['towerName'] === '' ? 'On ' . $o['name'] . "'s home street" : $o['towerName'], $o['tower'], false, false);
+            $cards .= self::card('tower', 'Tower', $o['towerName'] === '' ? 'On ' . $o['name'] . "'s home street" : $o['towerName'], $o['tower'] . ($o['links'] !== '' ? "\n          " . trim($o['links']) : ''), false, false);
         }
         foreach ($o['homes'] as $home) {
             $pic = match ($home['kind']) {
@@ -141,7 +144,7 @@ final class PlayerHomes
             . self::card('house', 'House', $house, $o['house'], false, false, ' ph-card-wide')
             . $cards
             . "      </div>\n"
-            . $o['links']
+            . ($o['tower'] === null ? $o['links'] : '')
             . "    </section>\n";
     }
 
