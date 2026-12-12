@@ -51,6 +51,11 @@ use Minn\Extension\Seams;
  *   holds is just a lot: never "for sale" or a price, since which ones are for sale is the realtime
  *   server's daily listing (the Gazette tells it), not every lot nobody holds.
  * Never an email, a login, an IP or a user id.
+ *
+ * A floor kept for something new (Austin 2026-12-12: Sabudana Drama Towers' floor 1, a coffee shop to come; its street
+ * JSON's quarter.soon, Quarter::soonOf) is a part marked `soon`: its doors are still listed (their numbers, and a
+ * claim where one is held), but none is for sale, so its doors count in no claimed or total, the part's, its area's
+ * or the totals on top.
  */
 final readonly class HomesMap
 {
@@ -80,8 +85,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style). */
-    public const FORMAT = 8;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`). */
+    public const FORMAT = 9;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -254,7 +259,7 @@ final readonly class HomesMap
                 'label' => $apartment ? 'Floor ' . ($m[3] !== '' ? (int) $m[3] : $y) : $m[2] . ' block',
                 'order' => $apartment ? ($m[3] !== '' ? (int) $m[3] : $y) : $y * 100 + $x,
                 'lots' => $lots,
-            ];
+            ] + (Quarter::soonOf($street) ? ['soon' => true] : []);
         }
         foreach ($areas as &$area) {
             usort($area['parts'], static fn (array $a, array $b): int => [$a['order'], $a['street']] <=> [$b['order'], $b['street']]);
@@ -300,13 +305,15 @@ final readonly class HomesMap
             $tower = $area['kind'] === 'tower';
             $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []];
             foreach ($area['parts'] as $part) {
-                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []];
+                // Kept for something new: listed, nothing for sale, counted nowhere (the class note).
+                $soon = ($part['soon'] ?? false) === true;
+                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []);
                 foreach ($part['lots'] as $spot) {
                     $r = $byLot[$part['street'] . ':' . $spot['lot']] ?? null;
-                    $p['total']++;
+                    $p['total'] += $soon ? 0 : 1;
                     $claim = null;
                     if ($r !== null) {
-                        $p['claimed']++;
+                        $p['claimed'] += $soon ? 0 : 1;
                         $day = substr((string) $r['claimed_at'], 0, 10);
                         if (isset($days[$day])) {
                             $days[$day]++;

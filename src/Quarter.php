@@ -181,6 +181,13 @@ final readonly class Quarter
     public const TEXT_NO_TREEHOUSE = "You don't have a treehouse."; // ours
     /** Ours: a treehouse lot not on the listing (an older realtime server's refusal, kept beside the others; since 2026-12-07 every free lot is listed). */
     public const TEXT_UNLISTED = "That treehouse isn't for sale.";
+    /**
+     * Ours (Austin 2026-12-12): a block kept for something new (Sabudana Drama Towers' floor 1, a coffee shop to come;
+     * its street JSON's quarter.soon, the game's js/quarter.js apartmentQuarter `soon`). Its doors stay, none is for
+     * sale: a claim there is refused 'closed' with these words (the game's SOON_TEXT.refusal, the server's
+     * quarterTextSoon), even when an older realtime server asks.
+     */
+    public const TEXT_SOON = 'This floor is not for sale. Something new is coming soon.';
 
     public function __construct(private Seams $minn)
     {
@@ -210,6 +217,8 @@ final readonly class Quarter
         // The price is the game's street JSON's, never a number in the request.
         $price = self::priceOf($street, $call['lot']);
         $call['kind'] = self::kindOf($street);
+        // A block kept for something new refuses every claim, whatever the realtime server asking (soonOf).
+        $call['soon'] = self::soonOf($street);
         $state = Neighbours::state($this->minn->db, $call['id']);
         $out = Ledger::atomically($this->minn->db, fn () => $this->claim($call, $all, $price, Neighbours::hasHome($state), Neighbours::inTutorial($state), time()));
         $out['lots'] = $this->table();
@@ -554,10 +563,14 @@ final readonly class Quarter
      *
      * @param list<int> $all the block's lots
      */
-    public static function judgeClaim(array $all, int $lot, int $owner, int $me, int $mine, bool $hasHome, bool $tutorial, int $currants = PHP_INT_MAX, int $price = 0): ?string
+    public static function judgeClaim(array $all, int $lot, int $owner, int $me, int $mine, bool $hasHome, bool $tutorial, int $currants = PHP_INT_MAX, int $price = 0, bool $soon = false): ?string
     {
         if (!in_array($lot, $all, true)) {
             return 'lot';
+        }
+        // A block kept for something new (soonOf) sells nothing, as the game's and the server's closed block.
+        if ($soon) {
+            return 'closed';
         }
         if ($owner !== 0 && $owner !== $me) {
             return 'taken';
@@ -598,6 +611,7 @@ final readonly class Quarter
                 default => self::TEXT_NONE,
             },
             'unlisted' => self::TEXT_UNLISTED,
+            'closed' => self::TEXT_SOON,
             'newxp' => Neighbours::TEXT_NEWXP_US,
             'no_home' => Neighbours::TEXT_NO_HOME,
             default => self::TEXT_LOT,
@@ -620,6 +634,12 @@ final readonly class Quarter
             }
         }
         return $out;
+    }
+
+    /** True for a block kept for something new: its street JSON's `quarter.soon` is true (Austin 2026-12-12). */
+    public static function soonOf(mixed $street): bool
+    {
+        return is_array($street) && is_array($street['quarter'] ?? null) && ($street['quarter']['soon'] ?? null) === true;
     }
 
     /**
@@ -821,11 +841,12 @@ final readonly class Quarter
         $owner = $held === null ? 0 : (int) $held['user_id'];
         // The lot the caller holds elsewhere (this one counts as $owner).
         $other = $mine !== null && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot']) ? (int) $mine['lot'] : 0;
-        $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial);
+        $soon = ($call['soon'] ?? false) === true;
+        $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, PHP_INT_MAX, 0, $soon);
         if ($why === null && $owner !== $call['id'] && $price > 0) {
             // pols_canBuy no_money, against the ledger locked for the rest of the transaction.
             $purse = Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'];
-            $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, $purse, $price);
+            $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, $purse, $price, $soon);
         }
         if ($why !== null) {
             return ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $call['kind'])];

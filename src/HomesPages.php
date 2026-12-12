@@ -32,6 +32,11 @@ use Minn\Http\Route;
  * open more?" note per area and the towers not reopened yet. Signed out it asks to sign in; anyone
  * else gets the plain refusal (AdminConsolePage::refused). Never an email, an IP or a user id.
  *
+ * A floor kept for something new (Austin 2026-12-12: Sabudana Drama Towers' floor 1, a coffee shop to come;
+ * HomesMap's part `soon`) is drawn "Floor 1" with "Coming soon" where its count and price would be, its doors
+ * greyed (not the For sale dashes, no price, no title; screen readers hear "coming soon"), with no bar: it
+ * counts in no total.
+ *
  * Drawn whole on the server in the site's look (the header menu, the restoration report's tokens,
  * light and dark; homes/homes.css), so it reads without JavaScript. The header menu's link is menu
  * content (Minn Admin, Design, Navigation), not code.
@@ -47,6 +52,9 @@ final readonly class HomesPages
     public const TITLE = 'Homes';
     public const DESCRIPTION = 'Every Quarter lot, tower apartment and treehouse in Groddle Afternoon multiplayer, claimed or still for sale.';
     public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse: buy them in the game.";
+
+    /** A floor kept for something new: its words where the count and price are (ours, Austin 2026-12-12). */
+    public const SOON = 'Coming soon';
 
     /** The apartment door (door_asset_apartment_pol, Tiny Speck CC0), as the floors draw it. */
     public const DOOR = 'assets/decos/groddle/door_asset_apartment_pol.webp';
@@ -143,7 +151,7 @@ final readonly class HomesPages
             $out .= self::adminPart($snap);
         }
         $out .= self::summary($snap);
-        $out .= self::legend();
+        $out .= self::legend(self::anySoon($snap));
         foreach ($snap['areas'] as $area) {
             $out .= match ($area['kind']) {
                 'tower' => self::tower($area, $admin, $assets),
@@ -182,13 +190,27 @@ final readonly class HomesPages
         return $out . "      </ul>\n    </section>\n";
     }
 
-    /** The key to the map. */
-    public static function legend(): string
+    /** The key to the map; with $soon (a part kept for something new) its Coming soon too. */
+    public static function legend(bool $soon = false): string
     {
         return "    <ul class=\"homes-legend\" aria-label=\"Key\">\n"
             . "      <li><span class=\"homes-key\" data-state=\"claimed\" aria-hidden=\"true\"></span>Claimed</li>\n"
             . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale</li>\n"
+            . ($soon ? "      <li><span class=\"homes-key\" data-state=\"soon\" aria-hidden=\"true\"></span>" . self::SOON . "</li>\n" : '')
             . "    </ul>\n";
+    }
+
+    /** True when some part of the snapshot is kept for something new (HomesMap's `soon`). @param array<string, mixed> $snap */
+    public static function anySoon(array $snap): bool
+    {
+        foreach ($snap['areas'] ?? [] as $area) {
+            foreach ($area['parts'] ?? [] as $part) {
+                if (($part['soon'] ?? false) === true) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -308,13 +330,16 @@ final readonly class HomesPages
             . "      <div class=\"homes-building\">\n        <div class=\"homes-roof\" aria-hidden=\"true\"></div>\n        <ol class=\"homes-floors\" reversed>\n";
         foreach (array_reverse($area['parts']) as $part) {
             $half = intdiv(count($part['lots']), 2);
-            $out .= '          <li class="homes-floor"' . ($part['claimed'] >= $part['total'] ? ' data-full=""' : '') . ">\n"
-                . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . '</span>' . self::floorPrice($part) . "</p>\n"
+            // Kept for something new: "Coming soon" for the count and price, its doors greyed, no bar (it counts nowhere).
+            $soon = ($part['soon'] ?? false) === true;
+            $out .= '          <li class="homes-floor"' . ($soon ? ' data-soon=""' : ($part['claimed'] >= $part['total'] ? ' data-full=""' : '')) . ">\n"
+                . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' '
+                . ($soon ? '<span class="homes-floor-soon">' . self::SOON . '</span>' : '<span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . '</span>' . self::floorPrice($part)) . "</p>\n"
                 . "            <ol class=\"homes-doors\">\n";
             foreach ($part['lots'] as $i => $lot) {
-                $out .= ($i === $half ? "              <li class=\"homes-lift\" aria-hidden=\"true\"></li>\n" : '') . self::door($lot, $assets);
+                $out .= ($i === $half ? "              <li class=\"homes-lift\" aria-hidden=\"true\"></li>\n" : '') . ($soon && $lot['claim'] === null ? self::soonDoor($lot, $assets) : self::door($lot, $assets));
             }
-            $out .= "            </ol>\n            " . self::bar((int) $part['claimed'], (int) $part['total']) . "\n          </li>\n";
+            $out .= "            </ol>\n" . ($soon ? '' : '            ' . self::bar((int) $part['claimed'], (int) $part['total']) . "\n") . "          </li>\n";
         }
         return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">Lobby</p>\n      </div>\n    </section>\n";
     }
@@ -343,6 +368,15 @@ final readonly class HomesPages
         $slug = (string) ($c['slug'] ?? '');
         $who = $slug !== '' ? '<a href="/players/' . self::esc(rawurlencode($slug)) . '/">' . self::esc($name) . '</a>' : self::esc($name);
         return '              <li class="homes-door" data-state="claimed" title="' . self::esc($name) . '">' . "{$img}<span class=\"visually-hidden\">, taken by </span><span class=\"homes-door-who\">{$who}</span></li>\n";
+    }
+
+    /**
+     * A door of a floor kept for something new, nobody's: greyed, its number, no price or title; screen readers hear
+     * "coming soon". @param array<string, mixed> $lot
+     */
+    public static function soonDoor(array $lot, string $assets): string
+    {
+        return '              <li class="homes-door" data-state="soon"><img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . "</span><span class=\"visually-hidden\">, coming soon</span></li>\n";
     }
 
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
