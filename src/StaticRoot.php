@@ -19,7 +19,13 @@ final readonly class StaticRoot
     /** The root this site names, made absolute and without a trailing slash. */
     public static function fromSite(Seams $minn): self
     {
-        $named = trim((string) ($minn->site->option('groddle_static_root') ?? ''));
+        return self::named((string) ($minn->site->option('groddle_static_root') ?? ''));
+    }
+
+    /** The root a groddle_static_root value names (also for one-time scripts, which have the option but no Seams). */
+    public static function named(string $named): self
+    {
+        $named = trim($named);
         $webroot = defined('ABSPATH') ? rtrim(ABSPATH, '/') : '';
         $dir = $named === '' ? $webroot : (str_starts_with($named, '/') ? $named : "{$webroot}/{$named}");
         return new self(rtrim((string) (realpath($dir) ?: $dir), '/'));

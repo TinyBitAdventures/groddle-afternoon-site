@@ -196,7 +196,17 @@ final readonly class HomesMap
     /** @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>} */
     private function readPlaces(): array
     {
-        $dir = $this->root->dir;
+        return self::placesAt($this->root->dir);
+    }
+
+    /**
+     * The homes the built game at $dir has (its street index and street JSON), as placesFrom reads them; also for
+     * one-time scripts with no page (bin/apartment-soon-move.php).
+     *
+     * @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>}
+     */
+    public static function placesAt(string $dir): array
+    {
         $index = json_decode((string) @file_get_contents($dir . '/assets/streets/index.json'), true);
         $load = static function (string $file) use ($dir): mixed {
             if (preg_match('#^assets/streets/[A-Z0-9]{8,20}\.json$#', $file) !== 1 || !is_file($dir . '/' . $file)) {

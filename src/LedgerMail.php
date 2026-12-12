@@ -152,7 +152,7 @@ final readonly class LedgerMail
     /**
      * G570: a letter from nobody carries a subject the mailbox shows as its title. The table keeps
      * no subject, so it is known by its words (every payout letter, sent or still to come, has
-     * GardenPayout::TEXT and BED_TEXT, PatchPayout's two letters, LedgerRefund's TEXT, TEXT_G895 and TEXT_G905, HALL_LEFT_TEXT); a player's letter has none (the game titles it as
+     * GardenPayout::TEXT and BED_TEXT, PatchPayout's two letters, LedgerRefund's TEXT, TEXT_G895 and TEXT_G905, HALL_LEFT_TEXT, SoonMove's letters); a player's letter has none (the game titles it as
      * before).
      */
     public static function subject(array $row): ?string
@@ -169,7 +169,7 @@ final readonly class LedgerMail
             self::HALL_LEFT_TEXT => self::HALL_LEFT_SUBJECT,
             LedgerHall::BACK_TEXT => LedgerHall::BACK_SUBJECT,
             LedgerHall::RELEASED_TEXT => LedgerHall::RELEASED_SUBJECT,
-            default => PatchPayout::subject($text),
+            default => PatchPayout::subject($text) ?? SoonMove::subject($text),
         };
     }
 
