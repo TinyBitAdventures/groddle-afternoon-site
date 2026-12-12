@@ -916,6 +916,8 @@ export function logWords(line) {
     case 'meteor': return meteorLogWords(d, line.delivery);
     // G1375: the Glitchmas Tree card (console/glitchmas-tree.js, src/AdminGlitchmasTree.php).
     case 'xmas_tree': return xmasTreeLogWords(d, line.delivery);
+    // Lane apttower: the Apartment towers card (console/apt-towers.js, src/AdminAptTowers.php).
+    case 'apt_tower': return aptTowerLogWords(d, line.delivery);
     // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
     case 'greeter': return greeterLogWords(who, d, line.delivery);
     // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
@@ -988,6 +990,14 @@ export function xmasTreeLogWords(d = {}, delivery = 'live') {
   if (delivery === 'live') return `${what}${d.job ? ` (${d.job})` : ''}`;
   const why = { started: 'someone had already put something in', held: 'it is held back on the server', closed: 'it is not Glitchmas', none: 'no tree stands', down: 'realtime server not answering' }[delivery] || delivery;
   return `tried: ${what.replace(/^(sized|set|started)/, (w) => ({ sized: 'size', set: 'set', started: 'start' })[w])} (${why})`;
+}
+
+/** PURE: an Apartment towers card press in the activity log (kind apt_tower; detail op start, tower, state, phase; delivery live | started | down). */
+export function aptTowerLogWords(d = {}, delivery = 'live') {
+  const name = { gregarious: 'Gregarious Towers', sabudana: 'Sabudana Drama Towers' }[d.tower] || 'an apartment tower';
+  if (delivery === 'live') return `started restoring ${name}`;
+  if (delivery === 'started') return `tried to start restoring ${name}, but it was already started`;
+  return `tried to start restoring ${name} (realtime server not answering)`;
 }
 
 /** PURE: a Greeters panel press in the activity log (kind greeter; detail op graduate | revoke | clear; delivery live | offline | down). */

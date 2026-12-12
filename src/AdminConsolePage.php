@@ -111,6 +111,8 @@ final readonly class AdminConsolePage
     public const SKY_ASSET_KEY = 'sky-3';
     /** Bumped when console/glitchmas-tree.js changes (the Players tab's Glitchmas Tree card, AdminGlitchmasTree, G1375). */
     public const XMAS_ASSET_KEY = 'xmas-1';
+    /** Bumped when console/apt-towers.js changes (the Players tab's Apartment towers card, AdminAptTowers, lane apttower). */
+    public const APT_TOWERS_ASSET_KEY = 'apt-towers-1';
 
     /** Bumped when console/greeters.js changes (the Players tab's Greeters panel, AdminGreeters). */
     public const GREETERS_ASSET_KEY = 'greeters-1';
@@ -230,6 +232,8 @@ final readonly class AdminConsolePage
             . "<script type=\"module\" src=\"{$a}sky.js?v=" . self::SKY_ASSET_KEY . "\"></script>\n"
             // The Players tab's Glitchmas Tree card (console/glitchmas-tree.js, AdminGlitchmasTree): its size, set out, start again.
             . "<script type=\"module\" src=\"{$a}glitchmas-tree.js?v=" . self::XMAS_ASSET_KEY . "\"></script>\n"
+            // The Players tab's Apartment towers card (console/apt-towers.js, AdminAptTowers): start each tower's restoration.
+            . "<script type=\"module\" src=\"{$a}apt-towers.js?v=" . self::APT_TOWERS_ASSET_KEY . "\"></script>\n"
             // The Players tab's Greeters panel (console/greeters.js, AdminGreeters): graduate, revoke, clear a bar.
             . "<script type=\"module\" src=\"{$a}greeters.js?v=" . self::GREETERS_ASSET_KEY . "\"></script>\n"
             // The Stuck tab (console/stuck.js, StuckPresses): where players pressed I'm stuck, by street and spot.
