@@ -112,6 +112,13 @@ final readonly class RealtimeTicket
         if ($caps->can($user->id, 'manage_options') || ($payload['acct'] !== $user->id && $caps->can((int) $payload['acct'], 'manage_options'))) {
             $payload['adm'] = true;
         }
+        // The team (Team) and the Patch Hoodie (PatchHoodie): the team's /code seat, and the hoodie the street sees on them.
+        if (PatchHoodie::team($this->minn->db, $user->id)) {
+            $payload['team'] = true;
+        }
+        if (PatchHoodie::wears($this->minn->db, $user->id)) {
+            $payload['hood'] = true;
+        }
         $answer = ['ticket' => self::sign($payload, $secret), 'expiresIn' => self::TTL, 'path' => '/ws'];
         $url = self::socketUrl();
         if ($url !== null) {

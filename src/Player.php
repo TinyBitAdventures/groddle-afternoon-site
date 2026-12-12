@@ -57,6 +57,10 @@ final readonly class Player
             'admin' => self::isAdmin($this->minn->db, $user->id),
             // The Staff plaque (StaffPlaque): this character's own houses say Staff (an administrator's, not turned off).
             'staffPlaque' => StaffPlaque::shows($this->minn->db, $user->id),
+            // The Patch Hoodie (PatchHoodie): this character's own Glitch wears it (an administrator's, not turned off).
+            'patchHoodie' => PatchHoodie::wears($this->minn->db, $user->id),
+            // On the team (Team, as PatchHoodie::team): the team's /code (a sit with a laptop); the realtime server checks its own claim.
+            'team' => PatchHoodie::team($this->minn->db, $user->id),
         ]);
     }
 
