@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.97",
+  "version": "0.5.98",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -108,6 +108,7 @@
       "role varchar(8) NOT NULL DEFAULT 'member'",
       "decorate tinyint(1) unsigned NOT NULL DEFAULT 0",
       "joined_at datetime NOT NULL",
+      "invited_by bigint(20) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (group_id,user_id)",
       "KEY user_id (user_id)"
     ],

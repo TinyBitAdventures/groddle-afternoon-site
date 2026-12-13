@@ -341,7 +341,9 @@ final readonly class Groups
         }
         $this->underLimit($me);
         $db = $this->minn->db;
-        $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)', [$gid, $me, 'member', gmdate('Y-m-d H:i:s')]);
+        // groupjoin (Austin 2026-12-12): who sent the invitation is kept on the membership (invited_by, 0 for a
+        // public group joined without one), read before the invitation row goes; never shown to players, for traces.
+        $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $me, 'member', gmdate('Y-m-d H:i:s'), (int) ($invite['invited_by'] ?? 0)]);
         // group.js:189-193: joining takes up the invitation.
         $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ? AND user_id = ?', [$gid, $me]);
         return Response::json($this->answer() + ['joined' => $gid]);
