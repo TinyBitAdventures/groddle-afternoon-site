@@ -1011,7 +1011,7 @@ final readonly class PlayerPages
     }
 
     /** A Snap's line, its page's and the pop-up's: the street and its region, the date, by whom. */
-    private static function snapLine(array $who, array $row): string
+    public static function snapLine(array $who, array $row): string
     {
         $place = Snaps::where($row, $who['streets']);
         $where = implode(', ', array_filter([$place['street'], $place['hub']]));
@@ -1374,7 +1374,21 @@ final readonly class PlayerPages
      */
     private function find(string $slug): ?array
     {
-        $slugs = Profiles::slugs($this->minn->db);
+        return self::owner($this->minn->db, $slug);
+    }
+
+    /**
+     * The character a profile path names, with the path that is theirs now: [id, slug], or null (find(),
+     * and the game's Snap cards in chat, SnapCards, which follow a Snap's link the way its page does).
+     *
+     * `slugs`: Profiles::slugs, when the caller has it already (several paths in one request).
+     *
+     * @param array<int, string>|null $slugs
+     * @return array{0: int, 1: string}|null
+     */
+    public static function owner(\Minn\Db $db, string $slug, ?array $slugs = null): ?array
+    {
+        $slugs ??= Profiles::slugs($db);
         $id = array_search($slug, $slugs, true);
         if ($id !== false) {
             return [(int) $id, $slug];
@@ -1385,7 +1399,7 @@ final readonly class PlayerPages
         }
         // A character an administrator renamed (AdminConsole::rename): its old address finds it, and the
         // caller answers a 301 to the new one. A path someone holds now (above) always wins.
-        return self::renamed($this->minn->db, $slug, $slugs);
+        return self::renamed($db, $slug, $slugs);
     }
 
     /**
