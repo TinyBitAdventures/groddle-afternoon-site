@@ -79,6 +79,10 @@ use Minn\RestError;
  * (`homes.treehouse`, no cabinet's slots, as the apartment's) and where it is (`treehouse`: {street,
  * lot, style}) to them only (forVisitor). It has no keys of its own (keyPlace knows none).
  *
+ * Each place's door setting (PlaceAccess, ours 2026-12-13): the house, the apartment and the treehouse
+ * each open, knock (the default, everything above) or locked, read here for the visit view, mayEnter and
+ * the pass ("acc": the places not knock), which the realtime server holds to at the door.
+ *
  * R5 (G1313, Austin 2026-11-25: "as Glitch: key holders and let-in visitors
  * go upstairs; upper floors shared like the ground floor"): every floor of the
  * house is the house (isHousePlace). Glitch's house was one location, its
@@ -447,10 +451,13 @@ final readonly class Neighbours
         // The places this visitor may see inside: the house (and its back yard) by its key or a let-in at
         // its door; the apartment by its key or a let-in at its door (keys are per place: Glitch kept a
         // location's own keys, inc_acl_keys.js acl_keys_player_has_key). The owner sees both.
-        $house = $key || $letIn === self::PLACE_HOUSE;
-        $apartment = $aptKey || $letIn === self::PLACE_APARTMENT;
+        // Each place's own door setting (PlaceAccess, ours 2026-12-13): open lets anyone in, knock (the default,
+        // as before) a key or a let-in, locked a key only.
+        $access = PlaceAccess::of($db, $owner);
+        $house = PlaceAccess::opens($access[self::PLACE_HOUSE], $key, $letIn === self::PLACE_HOUSE);
+        $apartment = PlaceAccess::opens($access[self::PLACE_APARTMENT], $aptKey, $letIn === self::PLACE_APARTMENT);
         // The treehouse by the house's key, or a let-in at the treehouse's own door (a house let-in is not one).
-        $treehouse = $key || $letIn === self::PLACE_TREEHOUSE;
+        $treehouse = PlaceAccess::opens($access[self::PLACE_TREEHOUSE], $key, $letIn === self::PLACE_TREEHOUSE);
         $tree = Quarter::treehouseOf($this->minn, $owner);
         if ($tree === null && is_object($homes) && property_exists($homes, 'treehouse')) {
             // Given up (or never held): its furniture is no room anyone can stand in.
@@ -478,7 +485,9 @@ final readonly class Neighbours
             'aptKey' => $aptKey,
             // Where the owner's treehouse is ({street, lot, style}, null for none): forVisitor keeps it for who may enter.
             'treehouse' => $tree,
-            'pass' => $this->pass($me, $owner, $name, $key, $aptKey),
+            // Each place's door setting (PlaceAccess): the door's verb and a locked door's line.
+            'access' => $access,
+            'pass' => $this->pass($me, $owner, $name, $key, $aptKey, PlaceAccess::passClaim($access)),
         ], $house, $apartment, $treehouse);
     }
 
@@ -536,17 +545,27 @@ final readonly class Neighbours
 
     /**
      * G1018: whether me may enter owner's house and back yard (pols_canEnter 461-532): the owner, a
-     * key-holder, or someone the realtime server let in (the proof in ?in=, insideProof).
+     * key-holder, or someone the realtime server let in (the proof in ?in=, insideProof); and, by the
+     * house's own door setting (PlaceAccess), anyone not blocked while it is open, and no let-in while locked.
      */
     public function mayEnter(Request $request, int $owner, int $me): bool
     {
-        return self::mayEnterWith($owner, $me, $owner !== $me && $this->holdsKeyTo($owner, $me), $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time());
+        $access = $owner === $me ? PlaceAccess::DEFAULT : PlaceAccess::get($this->minn->db, $owner, self::PLACE_HOUSE);
+        if ($access === PlaceAccess::OPEN && $this->ignoring($owner, $me)) {
+            $access = PlaceAccess::LOCKED;
+        }
+        return self::mayEnterWith($owner, $me, $owner !== $me && $this->holdsKeyTo($owner, $me), $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time(), $access);
     }
 
-    /** mayEnter's rule (pure): the owner, a key-holder ($key), or a good let-in proof for the house ($token). */
-    public static function mayEnterWith(int $owner, int $me, bool $key, ?string $token, ?string $secret, int $now): bool
+    /**
+     * mayEnter's rule (pure): the owner, a key-holder ($key), a good let-in proof for the house ($token)
+     * while the house is knock, or anyone while it is open ($access, PlaceAccess; a blocked visitor's is the caller's).
+     */
+    public static function mayEnterWith(int $owner, int $me, bool $key, ?string $token, ?string $secret, int $now, string $access = 'knock'): bool
     {
-        return $owner === $me || $key || ($token !== null && $token !== '' && self::insideProof($token, $secret, $me, $owner, $now));
+        // PlaceAccess::opens's rule, spelled out so this stays pure without it ('open', 'knock', 'locked').
+        $letIn = $access === 'knock' && $token !== null && $token !== '' && self::insideProof($token, $secret, $me, $owner, $now);
+        return $owner === $me || $key || $access === 'open' || $letIn;
     }
 
     /** The place the realtime server's let-in proof in the request (?in=) lets me into at owner's, or null. */
@@ -602,7 +621,8 @@ final readonly class Neighbours
     }
 
     /** @return array{token: string, expiresIn: int}|null */
-    private function pass(int $me, int $owner, string $name, bool $key, bool $aptKey = false): ?array
+    /** @param array<string, string> $access the places not knock (PlaceAccess::passClaim): the pass's "acc", none when empty */
+    private function pass(int $me, int $owner, string $name, bool $key, bool $aptKey = false, array $access = []): ?array
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         if ($secret === null) {
@@ -610,6 +630,9 @@ final readonly class Neighbours
         }
         $now = time();
         $payload = ['k' => 'home', 'sub' => $me, 'o' => $owner, 'name' => $name, 'key' => $key ? 1 : 0, 'aptKey' => $aptKey ? 1 : 0, 'iat' => $now, 'exp' => $now + self::PASS_TTL];
+        if ($access !== []) {
+            $payload['acc'] = $access;
+        }
         return ['token' => RealtimeTicket::sign($payload, $secret), 'expiresIn' => self::PASS_TTL];
     }
 

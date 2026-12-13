@@ -905,6 +905,10 @@ final readonly class Quarter
         if ((string) $mine['kind'] === 'apartment') {
             Neighbours::dropApartmentKeys($db, $id);
         }
+        // Its door setting goes with it (PlaceAccess): a new apartment or treehouse starts as knock.
+        if (in_array((string) $mine['kind'], [Neighbours::PLACE_APARTMENT, Neighbours::PLACE_TREEHOUSE], true)) {
+            PlaceAccess::forget($db, $id, (string) $mine['kind']);
+        }
         if ($back > 0) {
             $paid = (new LedgerProject($this->minn))->settle($op, $id, ['items' => [], 'currants' => 0], ['items' => [], 'currants' => $back], $now);
             if ($paid['status'] !== 'settled') {
