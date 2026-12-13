@@ -128,6 +128,9 @@ final readonly class HallSocial
     public const TEXT_CAB_TOOL = 'Tools stay out of the group cabinet.';
     public const TEXT_WRONG = 'That did not work. Try again in a moment.';
     public const TEXT_THEIRS = "That box is another member's.";
+    public const TEXT_RELEASE_ROLE = "Only the group's administrator and officers can release a member's box.";
+    public const TEXT_RELEASE_MINE = 'That box is yours: take its things out or collect its takings.';
+    public const TEXT_RELEASE_FREE = 'That box is free already.';
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
     public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden, mining or library.';
@@ -951,12 +954,7 @@ final readonly class HallSocial
             $uids[] = (int) $r['uid'];
         }
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        $letters = GardenPayout::mail($db, $user, $back, LedgerMail::HALL_LEFT_TEXT, $stamp);
-        if ($currants > 0) {
-            $db->execute('INSERT INTO ' . $db->table(LedgerMail::TABLE) . " (id, from_id, to_id, deliver_to, text, class_tsid, count, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, '', 0, ?, 0, 'sent', ?, ?)",
-                [bin2hex(random_bytes(8)), $user, $user, LedgerMail::HALL_LEFT_TEXT, $currants, $stamp, $stamp]);
-            $letters++;
-        }
+        $letters = self::mailBack($db, $user, $back, $currants, LedgerMail::HALL_LEFT_TEXT, $stamp);
         $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
         $op = 'hbl-' . bin2hex(random_bytes(8));
         $out = ['op' => $op, 'items' => $back, 'currants' => $currants, 'boxes' => $uids, 'letters' => $letters, 'job' => $hall['job']];
@@ -1035,6 +1033,94 @@ final readonly class HallSocial
     }
 
     /** The hall's activity line for a member's shop going back to them as they leave. */
+    /**
+     * A box's things and takings back to its stocker as letters from the Post (from nobody, delivered
+     * at once: GardenPayout::mail, the way returned things come back), one for the currants. Returns
+     * how many letters.
+     */
+    private static function mailBack(Db $db, int $user, array $items, int $currants, string $text, string $stamp): int
+    {
+        $letters = GardenPayout::mail($db, $user, $items, $text, $stamp);
+        if ($currants > 0) {
+            $db->execute('INSERT INTO ' . $db->table(LedgerMail::TABLE) . " (id, from_id, to_id, deliver_to, text, class_tsid, count, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, '', 0, ?, 0, 'sent', ?, ?)",
+                [bin2hex(random_bytes(8)), $user, $user, $text, $currants, $stamp, $stamp]);
+            $letters++;
+        }
+        return $letters;
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/release', policy: new Policy(Access::SignedIn))]
+    public function releaseRoute(Request $request, string $id, string $uid): Response
+    {
+        HallFeatures::guard();
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $op = $request->json()['op'] ?? null;
+        if (!is_string($op) || preg_match('/^hbr-[0-9a-f]{16}$/', $op) !== 1) {
+            throw new RestError('groddle_box_invalid', 'Name the box to release.', 400);
+        }
+        $db = $this->minn->db;
+        $gid = (int) $id;
+        $out = Ledger::atomically($db, fn () => self::boxRelease($db, $op, $gid, $me, (int) $uid, time()));
+        if ($out['status'] === 'released' && empty($out['again'])) {
+            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'shop', 'uid' => (int) $uid,
+                'text' => self::releasedText($this->nameOf($me), $this->nameOf($out['stocker']))]);
+        }
+        unset($out['job']);
+        return Response::json($out + ['boxes' => self::boxes($db, $gid, $me)], $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * #1256 (Austin 2026-12-13): the group's administrator or an officer releases another member's
+     * box: what is still in it and its takings go back to its stocker by mail, as when a member
+     * leaves (memberLeft), and it is free again. Not their own box (they take out or collect), not a
+     * free one; a plain member is refused. Once per op. Runs inside Ledger::atomically.
+     */
+    public static function boxRelease(Db $db, string $op, int $gid, int $me, int $uid, int $now): array
+    {
+        [$hall] = self::releaser($db, $gid, $me, $uid, $now);
+        $again = self::again($db, $op, $me, 'release');
+        if ($again !== null) {
+            return $again + ['job' => $hall['job']];
+        }
+        $refuse = static fn (string $why, string $text): array => ['status' => 'refused', 'why' => $why, 'text' => $text, 'job' => $hall['job']];
+        $box = self::boxRow($db, $gid, $uid);
+        $owner = self::boxOwner($box);
+        if ($owner === 0) {
+            return $refuse('free', self::TEXT_RELEASE_FREE);
+        }
+        if ($owner === $me) {
+            return $refuse('mine', self::TEXT_RELEASE_MINE);
+        }
+        $class = (string) $box['class_tsid'];
+        $n = $class !== '' ? max(0, (int) $box['stock']) : 0;
+        $items = $n > 0 ? [$class => $n] : [];
+        $currants = max(0, (int) $box['income']);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $letters = self::mailBack($db, $owner, $items, $currants, LedgerMail::HALL_BOX_RELEASED_TEXT, $stamp);
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
+        $out = ['status' => 'released', 'op' => $op, 'uid' => $uid, 'stocker' => $owner, 'items' => $items, 'currants' => $currants, 'letters' => $letters];
+        self::record($db, $op, $gid, $me, 'release', $class, $n, $currants, $out, $now);
+        return $out + ['job' => $hall['job']];
+    }
+
+    /** The hall, locked, and the box's number checked, for its administrator or an officer to release a box. */
+    private static function releaser(Db $db, int $gid, int $me, int $uid, int $now): array
+    {
+        $hall = self::hallFor($db, $gid, $uid);
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null || $place['role'] === 'member') {
+            throw new RestError('groddle_hall_release_role', self::TEXT_RELEASE_ROLE, 403);
+        }
+        return [$hall, self::lock($db, $gid, $hall['job'], $now)];
+    }
+
+    /** The hall's line when a box is released. */
+    public static function releasedText(string $who, string $whose): string
+    {
+        return "{$who} released {$whose}'s box in the hall's shop, and what was in it went back to them by mail.";
+    }
+
     public static function leftText(string $name): string
     {
         return "{$name} left the group, and what they had in the hall's shop went back to them by mail.";

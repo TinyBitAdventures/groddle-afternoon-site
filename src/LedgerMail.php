@@ -152,7 +152,7 @@ final readonly class LedgerMail
     /**
      * G570: a letter from nobody carries a subject the mailbox shows as its title. The table keeps
      * no subject, so it is known by its words (every payout letter, sent or still to come, has
-     * GardenPayout::TEXT and BED_TEXT, PatchPayout's two letters, LedgerRefund's TEXT, TEXT_G895 and TEXT_G905, HALL_LEFT_TEXT, SoonMove's letters); a player's letter has none (the game titles it as
+     * GardenPayout::TEXT and BED_TEXT, PatchPayout's two letters, LedgerRefund's TEXT, TEXT_G895 and TEXT_G905, HALL_LEFT_TEXT and HALL_BOX_RELEASED_TEXT, SoonMove's letters); a player's letter has none (the game titles it as
      * before).
      */
     public static function subject(array $row): ?string
@@ -166,7 +166,7 @@ final readonly class LedgerMail
             GardenPayout::BED_TEXT => GardenPayout::BED_SUBJECT,
             LedgerRefund::TEXT, LedgerRefund::TEXT_G895 => LedgerRefund::SUBJECT,
             LedgerRefund::TEXT_G905 => LedgerRefund::SUBJECT,
-            self::HALL_LEFT_TEXT => self::HALL_LEFT_SUBJECT,
+            self::HALL_LEFT_TEXT, self::HALL_BOX_RELEASED_TEXT => self::HALL_LEFT_SUBJECT,
             LedgerHall::BACK_TEXT => LedgerHall::BACK_SUBJECT,
             LedgerHall::RELEASED_TEXT => LedgerHall::RELEASED_SUBJECT,
             default => PatchPayout::subject($text) ?? SoonMove::subject($text),
@@ -176,6 +176,8 @@ final readonly class LedgerMail
     /** A member who leaves a group gets their part of the hall's shop back in letters from nobody (HallSocial::memberLeft). */
     public const HALL_LEFT_TEXT = "You left the group, so the hall's shop sent back what was still in your box and the currants it took for you.";
     public const HALL_LEFT_SUBJECT = 'Your things from the hall shop';
+    /** #1256 (Austin 2026-12-13): the group's administrator or an officer released a member's box (HallSocial::boxRelease). */
+    public const HALL_BOX_RELEASED_TEXT = "Your group's administrator or an officer released your box in the hall's shop, so it sent back what was still in it and the currants it took for you.";
 
     public const TEXT_EMPTY = 'You need to put *something* in this message!'; // MailComposeUI.as:528
     public const TEXT_NOBODY = "There's nobody by that name.";
