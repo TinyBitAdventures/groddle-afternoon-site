@@ -842,6 +842,15 @@ final readonly class Neighbours
                 if (is_int($row->on ?? null) && $row->on > 0) {
                     $one['on'] = $row->on;
                 }
+                // A Book the owner set down shows its cover and opens for a visitor (Austin 2026-12-12: a Book
+                // goes everywhere a normal item goes): its key, as a Book travels (CopyTags `book`), whose
+                // words the visitor reads from Books. Other classes' words stay the owner's. ('book' is CopyTags::BOOK.)
+                if ($class === 'book' && $count === 1 && is_array($row->tags ?? null) && isset($row->tags[0])) {
+                    $t = CopyTags::json(Economy::shared(), $class, 1, json_decode((string) json_encode($row->tags[0]), true));
+                    if ($t !== null) {
+                        $one['t'] = CopyTags::decode($t);
+                    }
+                }
                 $out[] = $one;
                 $n++;
             }

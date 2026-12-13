@@ -150,6 +150,12 @@ final readonly class HouseFloors
         if ($tags !== [] && $n !== 1) {
             return 'words';
         }
+        // R63: a Book whose words would not travel stays as it is rather than lose them (one the game has
+        // not published yet carries no key: CopyTags `book`).
+        $first = $tags === [] ? null : reset($tags);
+        if ($c === CopyTags::BOOK && $first !== null && CopyTags::json($economy, $c, 1, $first) === null) {
+            return 'words';
+        }
         return '';
     }
 

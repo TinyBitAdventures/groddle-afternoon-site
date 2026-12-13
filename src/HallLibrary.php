@@ -47,16 +47,20 @@ use Minn\RestError;
  *   Line: {what: shelved|took, key, title, who: {id, name}, at}
  *   Member: {id, name, role: admin|member, title, books: [{key, title}]}
  *
- * A book's words. A Book is bound from written notes in the game (js/books.js) and is not traded,
- * mailed or auctioned (it is no tradeable class), so the bookcase is the one way a book reaches
- * another player, and the site keeps its words: title and pages cleaned as a note's (LedgerGift::text,
- * the word filter) when it is shelved. Each page names its writer as a note does: the one shelving
- * it (author 0), or another player whose very words reached the shelver unchanged (a gift, a trade,
- * a letter, an auction, a board, the ground: LedgerBoard::reachedBy, NoteTrail); any other name falls
- * back to the one shelving it, as a note handed on does (NoteTrail). A book taken out keeps its key: put
- * back on any hall's bookcase by the one who took it out, it is the same book with the words and
- * writers the site kept, whatever the game sends; only its cover colour follows the game's (a Book's
- * holder may change it, lane bookcraft I428).
+ * A book's words. A Book is bound from written notes in the game (js/books.js). Since Austin's
+ * 2026-12-12 decision ("expand books to work everywhere like normal items", reversing #1201 #1207) a
+ * Book also goes between players as any item does (dropped, given, traded, mailed, auctioned), its
+ * words carried as its key alone (the game's js/copy-tags.js `book`, CopyTags), and this table is
+ * where they wait: a Book the game publishes before it travels (Books, status 'out') and a Book on a
+ * shelf are the same kind of record. The site keeps its words: title and pages cleaned as a note's
+ * (LedgerGift::text, the word filter) when it is shelved or published. Each page names its writer as a
+ * note does: the one shelving it (author 0), or another player whose very words reached the shelver
+ * unchanged (a gift, a trade, a letter, an auction, a board, the ground: LedgerBoard::reachedBy,
+ * NoteTrail), or whose page it is on the record of the Book it was copied from (from, pagesOf); any
+ * other name falls back to the one shelving it, as a note handed on does (NoteTrail). A book with a
+ * key keeps it: put back on any hall's bookcase by whoever holds it now (taken out, or published to
+ * travel), it is the same book with the words and writers the site kept, whatever the game sends; only
+ * its cover colour follows the game's (a Book's holder may change it, lane bookcraft I428).
  *
  * A book's cover colour (lane bookcraft, I428, #1182): one of COVERS (the game's js/copy-tags.js
  * BOOK_COVERS, Tiny Speck's blue book and eight repainted from it), blue when the game sends none or
@@ -430,22 +434,16 @@ final readonly class HallLibrary
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $key = $sent['key'] ?? null;
         $back = self::isKey($key) ? $db->row("SELECT * FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]) : null;
-        if ($back !== null && $back['status'] === 'taken' && (int) $back['taker_id'] === $me) {
-            // The book that was taken out comes back: its words and writers are the site's.
+        if ($back !== null && in_array($back['status'], ['taken', Books::OUT], true)) {
+            // The book that was taken out, or published to travel, comes back with whoever holds it now:
+            // its words and writers are the site's (Austin 2026-12-12: a Book goes between players).
             $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ?, bay = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), $bay, $key]);
         } else {
             $words = self::words($sent);
             if ($words === null) {
                 return self::refused('empty', self::TEXT_EMPTY);
             }
-            $pages = [];
-            foreach ($words['pages'] as $p) {
-                $page = ['title' => $p['title'], 'body' => $p['body'], 'author' => $this->writer($me, $p)];
-                if (array_key_exists('copier', $p)) {
-                    $page['copier'] = $this->writer($me, ['author' => $p['copier']] + $p);
-                }
-                $pages[] = $page;
-            }
+            $pages = self::pagesOf($db, $me, $words, self::isKey($sent['from'] ?? null) ? $db->row("SELECT pages FROM {$books} WHERE book_key = ?", [$sent['from']]) : null);
             $key = bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
             $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, bay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?, ?)", [
@@ -473,22 +471,56 @@ final readonly class HallLibrary
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $db->execute("UPDATE {$books} SET status = 'taken', taker_id = ?, taken_at = ? WHERE book_key = ?", [$me, $stamp, $key]);
         $db->execute('INSERT INTO ' . $db->table(self::LOG) . " (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (NULL, ?, ?, ?, ?, ?, 'took', ?)", [$hall['group'], $job, $key, (string) $row['title'], $me, $stamp]);
+        // A Book is a class the ledger carries (Austin 2026-12-12): the one taken out comes into the taker's
+        // save from no one's ledger, so its value goes into their budget, and that gain never waits on it.
+        Ledger::fromSeams($this->minn)->refund($me, Economy::shared()->value(CopyTags::BOOK), $now);
         $row = $this->bookRow($key);
         return ['status' => 'taken', 'book' => self::full($row, $this->names(self::rowIds($row)))];
     }
 
     /**
+     * A Book's pages as the site keeps them, each page's writer (and a copied page's copier) found
+     * (writerOf). $source: the record of the Book it was copied from (its pages column), or null.
+     *
+     * @param array{pages: list<array>} $words as words() cleans them
+     * @return list<array{title: string, body: string, author: int, copier?: int}>
+     */
+    public static function pagesOf(Db $db, int $me, array $words, ?array $source = null): array
+    {
+        $from = $source === null ? [] : json_decode((string) ($source['pages'] ?? ''), true);
+        $from = is_array($from) ? array_values(array_filter($from, 'is_array')) : [];
+        $pages = [];
+        foreach ($words['pages'] as $p) {
+            $page = ['title' => $p['title'], 'body' => $p['body'], 'author' => self::writerOf($db, $me, $p, $from)];
+            if (array_key_exists('copier', $p)) {
+                $page['copier'] = self::writerOf($db, $me, ['author' => $p['copier']] + $p, $from, 'copier');
+            }
+            $pages[] = $page;
+        }
+        return $pages;
+    }
+
+    /**
      * A page's writer: the shelver (0, or their own id), or another player whose very words reached
      * the shelver (LedgerBoard::reachedBy: the ground, a board, a gift, a trade, a letter, an auction,
-     * a Butler parcel); anyone else falls back to the shelver (NoteTrail's rule).
+     * a Butler parcel), or who is that page's writer ($field: its copier) on the record of the Book it
+     * was copied from ($from, the source's pages: Copy, I429, keeps the writers); anyone else falls back
+     * to the shelver (NoteTrail's rule).
+     *
+     * @param list<array> $from
      */
-    private function writer(int $me, array $page): int
+    public static function writerOf(Db $db, int $me, array $page, array $from = [], string $field = 'author'): int
     {
         $claim = $page['author'];
         if ($claim <= 0 || $claim === $me) {
             return $me;
         }
-        return LedgerBoard::reachedBy($this->minn->db, $me, $claim, $page['title'], $page['body']) ? $claim : $me;
+        foreach ($from as $f) {
+            if ((int) ($f[$field] ?? 0) === $claim && (string) ($f['title'] ?? '') === $page['title'] && (string) ($f['body'] ?? '') === $page['body']) {
+                return $claim;
+            }
+        }
+        return LedgerBoard::reachedBy($db, $me, $claim, $page['title'], $page['body']) ? $claim : $me;
     }
 
     /**
@@ -706,13 +738,13 @@ final readonly class HallLibrary
     }
 
     /** @param list<int> $ids */
-    private static function authorText(array $ids): string
+    public static function authorText(array $ids): string
     {
         return implode(',', array_slice($ids, 0, self::PAGES));
     }
 
     /** @return list<int> */
-    private static function rowIds(array $row): array
+    public static function rowIds(array $row): array
     {
         $pages = json_decode((string) ($row['pages'] ?? ''), true);
         $copiers = is_array($pages) ? array_map(static fn (mixed $p): int => is_array($p) ? (int) ($p['copier'] ?? 0) : 0, $pages) : [];
@@ -739,7 +771,7 @@ final readonly class HallLibrary
         ];
     }
 
-    private static function full(array $r, array $names): array
+    public static function full(array $r, array $names): array
     {
         $pages = json_decode((string) $r['pages'], true);
         $out = self::card($r, $names);
@@ -753,8 +785,8 @@ final readonly class HallLibrary
 
     /**
      * A hall with no members, released (lane hallrules, Austin 2026-12-08): every book on its bookcase goes
-     * to its last member by mail, one letter a book carrying its words as a Book copy keeps them (the
-     * game's js/books.js bookFromSite; a letter's "t", which the game's mail collect gives the copy), and is
+     * to its last member by mail, one letter a book carrying its key as a Book travels (a letter's "t",
+     * which the game's mail collect gives the copy, then reads its words from Books), and is
      * marked taken out by them, so it keeps its key and may go back on a bookcase as any book taken out.
      * Runs inside Ledger::atomically, under LedgerHall's row lock. Returns how many books went.
      */
@@ -768,37 +800,14 @@ final readonly class HallLibrary
         if ($rows === []) {
             return 0;
         }
-        $ids = [];
-        foreach ($rows as $r) {
-            foreach (self::rowIds($r) as $id) {
-                $ids[] = $id;
-            }
-        }
-        $ids = array_values(array_unique(array_filter($ids, static fn (int $i): bool => $i > 0)));
-        $names = $ids === [] ? [] : (new Characters($db))->namesOf($ids);
         $mail = $db->table(LedgerMail::TABLE);
         $log = $db->table(self::LOG);
         foreach ($rows as $r) {
-            $site = self::full($r, $names);
-            $pages = array_map(static function (array $p) use ($to): array {
-                $id = (int) ($p['author']['id'] ?? 0);
-                $page = ['title' => $p['title'], 'body' => $p['body'], 'by' => $id > 0 ? ($id === $to ? 'player' : "player:{$id}") : ''];
-                if ($id > 0 && $id !== $to) {
-                    $page['name'] = (string) ($p['author']['name'] ?? 'Someone');
-                }
-                $copier = (int) ($p['copier']['id'] ?? 0);
-                if ($copier > 0) {
-                    $page['copiedBy'] = $copier === $to ? 'player' : "player:{$copier}";
-                    if ($copier !== $to) {
-                        $page['copierName'] = (string) ($p['copier']['name'] ?? 'Someone');
-                    }
-                }
-                return $page;
-            }, $site['pages']);
-            $tag = ['title' => $site['title'], 'pages' => $pages, 'key' => $site['key']];
-            // The cover colour as a Book copy keeps it: none for blue (js/copy-tags.js cleanBook).
-            if ($site['cover'] !== self::COVERS[0]) {
-                $tag['cover'] = $site['cover'];
+            // The Book goes as it travels everywhere (Austin 2026-12-12): its key and cover colour, its
+            // words read from here by the game that collects it (the game's js/copy-tags.js `book`).
+            $tag = ['key' => (string) $r['book_key']];
+            if (self::cover($r['cover'] ?? null) !== self::COVERS[0]) {
+                $tag['cover'] = self::cover($r['cover']);
             }
             $tag = json_encode($tag, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             $db->execute("INSERT INTO {$mail} (id, from_id, to_id, deliver_to, text, class_tsid, count, tag, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, ?, 1, ?, 0, 0, 'sent', ?, ?)",

@@ -152,6 +152,17 @@ final class LedgerMath
     public const TICKET_CLASS = 'gameshow_ticket';
 
     /**
+     * Books (Austin 2026-12-12: "expand books to work everywhere like normal items"): a Book (the game's
+     * js/books.js, ours) is a class the ledger carries from that release on, so the Books a save already
+     * held then would read as a gain on its next write, which a short budget could take back. They are
+     * credited once instead, outside the budget (MARK "books" says it is done), at most BOOKS_SEED (more
+     * than any player had bound by then); a later Book is bound, copied or handed over as any item is.
+     */
+    public const BOOKS_SEED = 40;
+    public const BOOKS_MARK = 'books';
+    public const BOOK_CLASS = 'book';
+
+    /**
      * Artifact pieces and necklace beads (G895): only a cracked Petrified Rock gives them
      * (js/artifacts.js CRACK_STEPS, petrified_rock_*.js onCrack: a small rock one row of
      * petrified_rock_small_crack, at most 3 beads or a piece; a medium two artifact_pieces rolls; a large
@@ -1947,6 +1958,16 @@ final class LedgerMath
                 $room = PHP_INT_MAX;
                 $wait = 0;
                 $take($ref, $class, $now, $room, $wait);
+            }
+        }
+        // Books (BOOKS_SEED): what the save held when the ledger began to carry them, once.
+        // (The mark is written with the first Books credited: a save that held none has nothing to seed.)
+        if (!isset($had[self::BOOKS_MARK]) && $economy->tradeable(self::BOOK_CLASS)) {
+            $c = min($gainOf(self::BOOK_CLASS), self::BOOKS_SEED);
+            if ($c > 0) {
+                $out['goods']['items'][self::BOOK_CLASS] = ($out['goods']['items'][self::BOOK_CLASS] ?? 0) + $c;
+                $out['detail'][self::BOOK_CLASS] = ($out['detail'][self::BOOK_CLASS] ?? 0) + $c;
+                $out['rows'][] = [self::MARK, self::BOOKS_MARK, 1];
             }
         }
         // Gameshow Tickets: one a shrine donation at most.

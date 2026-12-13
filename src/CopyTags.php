@@ -44,6 +44,12 @@ namespace Groddle\Minn;
  *     settledTag: the giver, unless the named writer's very words reached
  *     them), and a letter or an auction hands the words on with the writer's
  *     name (GroundNotes::outOne), as a note on the ground.
+ *   - book: a Book's site key and cover colour {key, cover} (Austin 2026-12-12:
+ *     a Book goes everywhere a normal item goes). Its words, page writers and
+ *     all, are kept here under the key (Books, HallLibrary's table), checked
+ *     once when it was published, so only the key travels: 16 lowercase hex,
+ *     and a cover one of covers, left out when it is the first (blue). No key
+ *     is none.
  *
  * Words a class does not keep, words on a stack of more than one, or words
  * that come out empty are none (null): the copy goes without them. Only the
@@ -60,6 +66,9 @@ final class CopyTags
 
     /** The class whose copies carry a note's words. */
     public const NOTE = 'note';
+
+    /** The class whose copies carry a Book's key (its words are Books'). */
+    public const BOOK = 'book';
 
     /**
      * The checked words of one stack as stored JSON, or null for none.
@@ -166,6 +175,17 @@ final class CopyTags
                     'hubName' => is_string($value['hubName'] ?? null) ? self::phrase($value['hubName'], $len) : '',
                     'imbued' => ($value['imbued'] ?? null) === true,
                 ];
+            case 'book':
+                if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                    return null;
+                }
+                $key = $value['key'] ?? null;
+                if (!is_string($key) || preg_match('/^[0-9a-f]{16}$/D', $key) !== 1) {
+                    return null;
+                }
+                $covers = array_values(array_filter((array) ($rules['book']['covers'] ?? []), 'is_string'));
+                $cover = $value['cover'] ?? null;
+                return is_string($cover) && $covers !== [] && $cover !== $covers[0] && in_array($cover, $covers, true) ? ['key' => $key, 'cover' => $cover] : ['key' => $key];
             case 'note':
                 if (!is_array($value) || ($value !== [] && array_is_list($value))) {
                     return null;
