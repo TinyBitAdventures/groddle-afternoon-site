@@ -50,6 +50,14 @@ namespace Groddle\Minn;
  *     once when it was published, so only the key travels: 16 lowercase hex,
  *     and a cover one of covers, left out when it is the first (blue). No key
  *     is none.
+ *   - card (R63, 2026-12-13): a Glitchmas Card as it travels {poem, key}:
+ *     poem a whole number below poems (glitchmas_card.js which_poem), key 16
+ *     lowercase hex once signed. A signed card's words are kept here under its
+ *     key with the signer this site saw sign it (GlitchmasCards), so only the
+ *     poem and the key travel. A card that says it is signed (by) with no key
+ *     is not ready to travel: none. No poem is none.
+ *   - line (R63, 2026-12-13): a Glitchmas Cracker joke's or fun fact's place
+ *     in its fixed list {i}, a whole number below max.
  *
  * Words a class does not keep, words on a stack of more than one, or words
  * that come out empty are none (null): the copy goes without them. Only the
@@ -186,6 +194,26 @@ final class CopyTags
                 $covers = array_values(array_filter((array) ($rules['book']['covers'] ?? []), 'is_string'));
                 $cover = $value['cover'] ?? null;
                 return is_string($cover) && $covers !== [] && $cover !== $covers[0] && in_array($cover, $covers, true) ? ['key' => $key, 'cover' => $cover] : ['key' => $key];
+            case 'card':
+                if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                    return null;
+                }
+                $poem = self::below($value['poem'] ?? null, (int) ($rules['card']['poems'] ?? 0));
+                if ($poem < 0) {
+                    return null;
+                }
+                $key = $value['key'] ?? null;
+                if (is_string($key) && preg_match('/^[0-9a-f]{16}$/D', $key) === 1) {
+                    return ['poem' => $poem, 'key' => $key];
+                }
+                $by = $value['by'] ?? null;
+                return is_string($by) && $by !== '' ? null : ['poem' => $poem];
+            case 'line':
+                if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                    return null;
+                }
+                $i = self::below($value['i'] ?? null, (int) ($rules['line']['max'] ?? 0));
+                return $i < 0 ? null : ['i' => $i];
             case 'note':
                 if (!is_array($value) || ($value !== [] && array_is_list($value))) {
                     return null;
@@ -199,6 +227,15 @@ final class CopyTags
                 return ['title' => $title, 'body' => $body, 'author' => is_int($author) && $author > 0 && $author < 1000000000000000 ? $author : 0];
         }
         return null;
+    }
+
+    /** A JSON number that is a whole number from 0 below $n, else -1 (R63: a card's poem, a cracker line). */
+    public static function below(mixed $v, int $n): int
+    {
+        if (is_float($v) && is_finite($v) && floor($v) === $v && $v >= 0 && $v < $n) {
+            return (int) $v;
+        }
+        return is_int($v) && $v >= 0 && $v < $n ? $v : -1;
     }
 
     /** A Cubimal name: its characters, at most $max, the word filter, trimmed ('' for none). */

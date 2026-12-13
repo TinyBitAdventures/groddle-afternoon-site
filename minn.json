@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.98",
+  "version": "0.5.99",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -471,6 +471,18 @@
       "UNIQUE KEY op (op)",
       "KEY hall (group_id,job_id,at)",
       "KEY user_id (user_id)"
+    ],
+    "groddle_glitchmas_cards": [
+      "card_key char(16) NOT NULL",
+      "op varchar(24) NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "poem tinyint(3) unsigned NOT NULL DEFAULT 0",
+      "title varchar(150) NOT NULL DEFAULT ''",
+      "body text NOT NULL",
+      "signed_at datetime NOT NULL",
+      "PRIMARY KEY  (card_key)",
+      "UNIQUE KEY op (op)",
+      "KEY author_id (author_id)"
     ],
     "groddle_hall_book_reports": [
       "book_key char(16) NOT NULL",
