@@ -755,8 +755,9 @@ final readonly class HallSocial
         $out = Ledger::atomically($db, fn () => $work($db, $ledger));
         if ($out['status'] === 'settled' && empty($out['again'])) {
             $who = $this->nameOf($this->me());
+            $paid = (int) ($out['currants'] ?? 0);
             $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'shop', 'uid' => $out['uid'],
-                'text' => "{$who} {$verb} " . Economy::shared()->label($out['class'], $out['n']) . " {$prep} the hall's shop."]);
+                'text' => "{$who} {$verb} " . Economy::shared()->label($out['class'], $out['n']) . " {$prep} the hall's shop" . ($paid > 0 ? ', and collected ' . number_format($paid) . ' currants.' : '.')]);
         }
         unset($out['job']);
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
@@ -821,7 +822,11 @@ final readonly class HallSocial
         return $out + ['job' => $hall['job']];
     }
 
-    /** The box's stocker takes things back out; an emptied box forgets its class, and with no takings waiting is free again. */
+    /**
+     * The box's stocker takes things back out; an emptied box forgets its class. Taking the last one
+     * out also pays the stocker the takings waiting in it, as Collect does (Austin 2026-12-13, #1256:
+     * an emptied box no longer stays theirs until they find Collect), so it is free again.
+     */
     public static function take(Db $db, Ledger $ledger, string $op, int $gid, int $me, int $uid, int $n, int $now): array
     {
         $hall = self::hallFor($db, $gid, $uid);
@@ -841,18 +846,20 @@ final readonly class HallSocial
         if ($n <= 0 || $class === '') {
             return ['status' => 'refused', 'why' => 'gone', 'text' => self::TEXT_BOX_EMPTY, 'job' => $hall['job']];
         }
+        $left = $stock - $n;
+        // Only the stocker's box holds takings (boxOwner): emptying it pays them out.
+        $paid = $left === 0 ? max(0, (int) ($box['income'] ?? 0)) : 0;
         $state = $ledger->lock($me, $now);
         $items = $state['items'];
         $items[$class] = ($items[$class] ?? 0) + $n;
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
-        LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), LedgerBoxes::goods([$class => $n], 0), $stamp);
-        $left = $stock - $n;
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $stamp, $gid, $uid]);
+        LedgerBoxes::move($db, $me, $state['currants'] + $paid, $items, $state['items'], $now);
+        LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), LedgerBoxes::goods([$class => $n], $paid), $stamp);
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income - ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $paid, $stamp, $gid, $uid]);
         self::freeIfDone($db, $gid, $uid, $stamp);
-        $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'got' => [$class => $n]], $now);
-        $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $left];
-        self::record($db, $op, $gid, $me, 'take', $class, $n, 0, $out, $now);
+        $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'got' => [$class => $n]] + ($paid > 0 ? ['collected' => $paid] : []), $now);
+        $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $left] + ($paid > 0 ? ['currants' => $paid] : []);
+        self::record($db, $op, $gid, $me, 'take', $class, $n, $paid, $out, $now);
         return $out + ['job' => $hall['job']];
     }
 
