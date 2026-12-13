@@ -386,8 +386,9 @@ svg.profile-mini-art { width: 82px; height: 118px; }
 .profile-snap-meta { padding: 0 4px; color: var(--muted); font-size: 14px; }
 .profile-snaps-note { margin: 0 0 14px; color: var(--muted); max-width: 44em; }
 .snap-page { margin: 0; }
-.snap-page-picture { display: block; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--chip-bg); }
-.snap-page-picture img { display: block; width: 100%; height: auto; }
+/* The picture at its own size at most (a cropped Snap is smaller than the column; stretched it blurs), the frame hugging it. */
+.snap-page-picture { display: block; width: fit-content; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--chip-bg); }
+.snap-page-picture img { display: block; width: auto; max-width: 100%; height: auto; }
 .snap-page figcaption { margin-top: 14px; }
 .snap-page-caption { margin: 0 0 6px; font-size: 20px; font-weight: 700; color: var(--fg); overflow-wrap: anywhere; }
 .snap-page-meta { margin: 0 0 12px; color: var(--muted); }
