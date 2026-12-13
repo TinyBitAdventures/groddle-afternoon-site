@@ -22,7 +22,7 @@ use Minn\RestError;
  * in signed batches (ServiceCall), idempotent per event id:
  *
  *   POST groddle/v1/ledger/credits
- *        {"credits":[{"id":"cr-q-…","user":7,"why":"quoin|shard|race|take|charades","got":Goods,"at":…},…]}
+ *        {"credits":[{"id":"cr-q-…","user":7,"why":"quoin|shard|race|take|charades|cracker","got":Goods,"at":…},…]}
  *        200 {"done":["cr-q-…",…]}   every id recorded, now or before, or refused for good
  *
  * A credit is a receipt the player's save may show (table
@@ -90,7 +90,9 @@ final readonly class LedgerCredits
     // charades: a Charades guess's 250 currants (main.js:1782; the server's verbs.go); online: connected time (no goods);
     // garden: crops owed by mail from plots on a bed the shared gardens' layout no longer has (G940, below).
     // hall_goal: a group hall's Giant's Request reward or a share of its mystery seed's harvest, by mail (lane hallgoals, HallGoals).
-    public const WHY = ['quoin', 'shard', 'race', 'take', 'charades', 'online', 'garden', 'hall_goal'];
+    // cracker: a Glitchmas Cracker pulled between players, the puller's toy and the helper's joke or fun fact (#1257;
+    // the realtime server's cracker.go, items/glitchmas_cracker.js crackerPull 248-281); a receipt like any other.
+    public const WHY = ['quoin', 'shard', 'race', 'take', 'charades', 'online', 'cracker', 'garden', 'hall_goal'];
 
     /** The longest interval one online event may carry (seconds; credits.go sends one each minute). */
     public const ONLINE_MOST = 3600;
