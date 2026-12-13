@@ -1353,6 +1353,8 @@ final readonly class HallSocial
         $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $banked === null ? $total : 0, $stamp, $gid, $uid]);
         if ($banked !== null) {
             self::freeIfDone($db, $gid, $uid, $stamp);
+        } elseif ($left === 0) {
+            self::soldOut($db, $ledger, $op, $gid, $uid, (int) $box['stocked_by'], $now);
         }
         $ledger->log($buyer, 'hall', ['hall_sdb' => $op, 'group' => $gid, 'gave' => ['currants' => $total], 'got' => [$class => $n]], $now);
         $who = (new Characters($db))->namesOf([$buyer])[$buyer] ?? Groups::UNNAMED_PLAYER;
@@ -1360,6 +1362,32 @@ final readonly class HallSocial
             'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants' . ($banked === null ? '.' : ", into the group's bank.")];
         self::record($db, $op, $gid, $buyer, 'buy', $class, $n, $total, $out, $now);
         return $out + ['stock' => $left];
+    }
+
+    /**
+     * Austin 2026-12-13 ("soldout": pay): a buyer took the last one, so the box's takings go straight to
+     * its stocker, online or not, as Collect pays them (their ledger, a settled trade their save applies
+     * on its next sync, the op record), and the box is free. Runs inside buy's transaction, under the
+     * hall's lock and the box row's lock, as Collect and take do, so whichever comes first pays and the
+     * other finds nothing: the takings are paid once. The payment's op comes from the buy's, which is
+     * itself recorded once (a replayed buy answers from its record and never gets here).
+     */
+    private static function soldOut(Db $db, Ledger $ledger, string $buyOp, int $gid, int $uid, int $stocker, int $now): void
+    {
+        $t = $db->table(self::BOXES_TABLE);
+        $income = (int) ($db->value("SELECT income FROM {$t} WHERE group_id = ? AND uid = ? FOR UPDATE", [$gid, $uid]) ?? 0);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        if ($income > 0 && $stocker > 0) {
+            $op = 'hbs-' . substr(hash('sha256', $buyOp), 0, 16);
+            $state = $ledger->lock($stocker, $now);
+            LedgerBoxes::move($db, $stocker, $state['currants'] + $income, $state['items'], $state['items'], $now);
+            LedgerBoxes::trade($db, $op, $stocker, LedgerBoxes::goods([], 0), LedgerBoxes::goods([], $income), $stamp);
+            $db->execute("UPDATE {$t} SET income = 0, updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
+            $ledger->log($stocker, 'hall', ['collected' => $income, 'group' => $gid, 'box' => $uid, 'op' => $op, 'sold_out' => $buyOp], $now);
+            $out = ['status' => 'collected', 'op' => $op, 'currants' => $income];
+            self::record($db, $op, $gid, $stocker, 'soldout', '', 0, $income, $out, $now);
+        }
+        self::freeIfDone($db, $gid, $uid, $stamp);
     }
 
     // —— Helpers ——
