@@ -547,24 +547,33 @@ final readonly class Neighbours
      * G1018: whether me may enter owner's house and back yard (pols_canEnter 461-532): the owner, a
      * key-holder, or someone the realtime server let in (the proof in ?in=, insideProof); and, by the
      * house's own door setting (PlaceAccess), anyone not blocked while it is open, and no let-in while locked.
+     * #1258: $place PLACE_APARTMENT or PLACE_TREEHOUSE asks the same of that place (its own door setting and
+     * let-in; the apartment's key, the house's for the treehouse), for the animals kept there (HomeYard).
      */
-    public function mayEnter(Request $request, int $owner, int $me): bool
+    public function mayEnter(Request $request, int $owner, int $me, string $place = self::PLACE_HOUSE): bool
     {
-        $access = $owner === $me ? PlaceAccess::DEFAULT : PlaceAccess::get($this->minn->db, $owner, self::PLACE_HOUSE);
+        // #1258: the apartment and the treehouse by their own doors; one given up (or never held) is no place to stand in.
+        if ($owner !== $me && (($place === self::PLACE_APARTMENT && !self::hasApartment($this->minn->db, $owner))
+            || ($place === self::PLACE_TREEHOUSE && Quarter::treehouseOf($this->minn, $owner) === null))) {
+            return false;
+        }
+        $access = $owner === $me ? PlaceAccess::DEFAULT : PlaceAccess::get($this->minn->db, $owner, $place);
         if ($access === PlaceAccess::OPEN && $this->ignoring($owner, $me)) {
             $access = PlaceAccess::LOCKED;
         }
-        return self::mayEnterWith($owner, $me, $owner !== $me && $this->holdsKeyTo($owner, $me), $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time(), $access);
+        // The apartment opens to its own key; the house's opens the house and the treehouse.
+        $key = $owner !== $me && $this->holdsKeyTo($owner, $me, $place === self::PLACE_APARTMENT ? self::PLACE_APARTMENT : self::PLACE_HOUSE);
+        return self::mayEnterWith($owner, $me, $key, $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time(), $access, $place);
     }
 
     /**
-     * mayEnter's rule (pure): the owner, a key-holder ($key), a good let-in proof for the house ($token)
-     * while the house is knock, or anyone while it is open ($access, PlaceAccess; a blocked visitor's is the caller's).
+     * mayEnter's rule (pure): the owner, a key-holder ($key), a good let-in proof for that place ($token)
+     * while it is knock, or anyone while it is open ($access, PlaceAccess; a blocked visitor's is the caller's).
      */
-    public static function mayEnterWith(int $owner, int $me, bool $key, ?string $token, ?string $secret, int $now, string $access = 'knock'): bool
+    public static function mayEnterWith(int $owner, int $me, bool $key, ?string $token, ?string $secret, int $now, string $access = 'knock', string $place = self::PLACE_HOUSE): bool
     {
         // PlaceAccess::opens's rule, spelled out so this stays pure without it ('open', 'knock', 'locked').
-        $letIn = $access === 'knock' && $token !== null && $token !== '' && self::insideProof($token, $secret, $me, $owner, $now);
+        $letIn = $access === 'knock' && $token !== null && $token !== '' && self::insidePlace($token, $secret, $me, $owner, $now) === $place;
         return $owner === $me || $key || $access === 'open' || $letIn;
     }
 
