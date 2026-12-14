@@ -178,6 +178,69 @@ final readonly class ChatHistory
     }
 
     /**
+     * Older channel and thread lines kept here for reactions (groddle-afternoon-server reactions.go):
+     * returns room, kind ('channel' or 'thread'), author and current reactions (never message text)
+     * so players can react to lines older than the realtime server's in-memory cache or before a restart.
+     */
+    #[Route(Method::Post, '/groddle/v1/chat/react-line', policy: new Policy(Access::Public))]
+    public function reactLine(Request $request): Response
+    {
+        $secret = (new RealtimeTicket($this->minn))->secret();
+        if ($secret === null || !ServiceCall::verify($request->header(ServiceCall::HEADER), 'POST', '/groddle/v1/chat/react-line', $request->body, $secret, time())) {
+            throw new RestError('groddle_service_unsigned', 'Not signed.', 401);
+        }
+        $body = $request->json();
+        $lid = $body['lid'] ?? null;
+        if (!is_int($lid) || $lid <= 0) {
+            throw new RestError('groddle_chat_bad', 'Not a line.', 400);
+        }
+        $row = $this->minn->db->row('SELECT room, author_id, parent_lid, reactions, deleted_ms FROM ' . $this->minn->db->table(self::LINES) . ' WHERE lid = ?', [$lid]);
+        if ($row === null || (int) $row['deleted_ms'] !== 0) {
+            return self::private(Response::json(['status' => 'refused']));
+        }
+        $names = $this->names([$row]);
+        return self::private(Response::json([
+            'status' => 'settled',
+            'room' => (string) $row['room'],
+            'kind' => (int) $row['parent_lid'] > 0 ? 'thread' : 'channel',
+            'author' => (int) $row['author_id'],
+            'r' => self::reactionsOut((string) ($row['reactions'] ?? ''), $names, []),
+        ]));
+    }
+
+    /**
+     * Older IM lines kept here for reactions (groddle-afternoon-server im.go): returns sender, at_ms
+     * and current reactions (never IM text) so either side of a conversation can react to lines older
+     * than -im-file's window.
+     */
+    #[Route(Method::Post, '/groddle/v1/chat/im-react-line', policy: new Policy(Access::Public))]
+    public function imReactLine(Request $request): Response
+    {
+        $secret = (new RealtimeTicket($this->minn))->secret();
+        if ($secret === null || !ServiceCall::verify($request->header(ServiceCall::HEADER), 'POST', '/groddle/v1/chat/im-react-line', $request->body, $secret, time())) {
+            throw new RestError('groddle_service_unsigned', 'Not signed.', 401);
+        }
+        $body = $request->json();
+        $a = $body['a'] ?? null;
+        $b = $body['b'] ?? null;
+        $line = $body['line'] ?? null;
+        if (!is_int($a) || !is_int($b) || $a <= 0 || $b <= $a || !is_int($line) || $line <= 0) {
+            throw new RestError('groddle_chat_bad', 'Not a line.', 400);
+        }
+        $row = $this->minn->db->row('SELECT from_id, at_ms, reactions FROM ' . $this->minn->db->table(self::IMS) . ' WHERE a_id = ? AND b_id = ? AND line_id = ? AND deleted_ms = 0 ORDER BY at_ms DESC, id DESC LIMIT 1', [$a, $b, $line]);
+        if ($row === null) {
+            return self::private(Response::json(['status' => 'refused']));
+        }
+        $names = (new Characters($this->minn->db))->namesOf([$a, $b]);
+        return self::private(Response::json([
+            'status' => 'settled',
+            'from' => (int) $row['from_id'],
+            'at' => (int) $row['at_ms'],
+            'r' => self::reactionsOut((string) ($row['reactions'] ?? ''), $names, []),
+        ]));
+    }
+
+    /**
      * Runs clearDeletedText when it is due (CLEAR_OPTION, at most once every CLEAR_EVERY seconds) and
      * says what it cleared; null when it was not due.
      *
