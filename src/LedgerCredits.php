@@ -250,7 +250,9 @@ final readonly class LedgerCredits
                 continue;
             }
             if ($ev['why'] === 'hall_goal') {
-                $letters = GardenPayout::mail($db, $user, $ev['got']['items'], HallGoals::mailText($ev['id']), $stamp);
+                $gid = HallGoals::eventGroup($ev['id']);
+                $groupName = $gid > 0 ? (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '') : '';
+                $letters = GardenPayout::mail($db, $user, $ev['got']['items'], HallGoals::mailText($ev['id'], $groupName), $stamp);
                 $db->execute("INSERT IGNORE INTO {$t} (event_id, user_id, why, got, unused, created_at) VALUES (?, ?, 'hall_goal', ?, '', ?)",
                     [$ev['id'], $user, self::json($ev['got']), $stamp]);
                 $ledger->log($user, 'hall_goal', ['mailed' => (object) $ev['got']['items'], 'letters' => $letters, 'event' => $ev['id']], $now);

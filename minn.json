@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.99",
+  "version": "0.5.100",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -417,6 +417,7 @@
       "claim_id varchar(40) NOT NULL",
       "job_id varchar(16) NOT NULL",
       "group_id bigint(20) unsigned NOT NULL",
+      "group_name varchar(32) NOT NULL DEFAULT ''",
       "claimer_id bigint(20) unsigned NOT NULL",
       "currants int(10) unsigned NOT NULL DEFAULT 0",
       "status varchar(8) NOT NULL",

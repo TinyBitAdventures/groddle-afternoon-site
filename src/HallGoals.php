@@ -39,9 +39,12 @@ final readonly class HallGoals
     /** How long the group page waits for the realtime server (seconds). */
     public const TIMEOUT = 1.5;
 
-    /** The letters (ours, plain words). */
+    /** The letters (ours, plain words; fallbacks when a group name is unknown). */
     public const MAIL_REQUEST = "Your group's hall fulfilled this week's Giant's Request. Thank you for helping! Here is a little something for the hall.";
     public const MAIL_SEED = "Your group harvested its mystery seed. Here is your share of what it grew. Thank you for tending it!";
+    /** Their subjects in the mailbox (LedgerMail::subject, #1308). */
+    public const MAIL_REQUEST_SUBJECT = "Giant's Request reward";
+    public const MAIL_SEED_SUBJECT = 'Your mystery seed harvest';
 
     public function __construct(private Seams $minn)
     {
@@ -140,9 +143,31 @@ final readonly class HallGoals
         return $shown['on'] ? (int) $shown['fulfilled'] : null;
     }
 
-    /** PURE: the letter a hall_goal credit's items come with: a request's reward (cr-hgr-…) or a harvest's share (cr-hgs-…). */
-    public static function mailText(string $eventId): string
+    /** PURE: the group id carried by a hall_goal credit id (cr-hgr-<group>-... or cr-hgs-<group>-...), or 0. */
+    public static function eventGroup(string $eventId): int
     {
-        return str_starts_with($eventId, 'cr-hgs-') ? self::MAIL_SEED : self::MAIL_REQUEST;
+        return preg_match('/^cr-hg[rs]-(\d+)-/', $eventId, $m) === 1 ? (int) $m[1] : 0;
+    }
+
+    /** PURE: the letter a hall_goal credit's items come with: a request's reward (cr-hgr-…) or a harvest's share (cr-hgs-…). */
+    public static function mailText(string $eventId, string $group = ''): string
+    {
+        $name = trim($group);
+        if (str_starts_with($eventId, 'cr-hgs-')) {
+            return $name === '' ? self::MAIL_SEED : "{$name} harvested its mystery seed. Here is your share of what it grew. Thank you for tending it!";
+        }
+        return $name === '' ? self::MAIL_REQUEST : "The Group Hall for {$name} fulfilled this week's Giant's Request. Thank you for helping! Here is a little something for the hall.";
+    }
+
+    /** PURE: the mailbox subject for a hall_goal letter (old unnamed or #1308 named), or null. */
+    public static function subject(string $text): ?string
+    {
+        if ($text === self::MAIL_REQUEST || (str_starts_with($text, 'The Group Hall for ') && str_ends_with($text, " fulfilled this week's Giant's Request. Thank you for helping! Here is a little something for the hall."))) {
+            return self::MAIL_REQUEST_SUBJECT;
+        }
+        if ($text === self::MAIL_SEED || str_ends_with($text, ' harvested its mystery seed. Here is your share of what it grew. Thank you for tending it!')) {
+            return self::MAIL_SEED_SUBJECT;
+        }
+        return null;
     }
 }

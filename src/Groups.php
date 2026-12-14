@@ -378,10 +378,11 @@ final readonly class Groups
         }
         // group.js:931-936: the last member leaving ends the group.
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
+            $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
             $now = time();
-            foreach (Ledger::atomically($db, fn () => self::hallAfterGroupEnds($db, $gid, $me, $now)) as $hall) {
+            foreach (Ledger::atomically($db, fn () => self::hallAfterGroupEnds($db, $gid, $me, $now, $groupName)) as $hall) {
                 try {
                     (new RealtimeCall($this->minn))->post('hall_orphan', ['job' => $hall['job'], 'claim' => $hall['claim'], 'at' => $now]);
                 } catch (\Throwable) {
@@ -403,14 +404,17 @@ final readonly class Groups
      *
      * @return list<array{job: string, claim: string}>
      */
-    public static function hallAfterGroupEnds(Db $db, int $gid, int $last, int $now): array
+    public static function hallAfterGroupEnds(Db $db, int $gid, int $last, int $now, string $groupName = ''): array
     {
         $t = $db->table(LedgerHall::TABLE);
         $rows = $db->rows("SELECT claim_id, job_id FROM {$t} WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL FOR UPDATE", [$gid]);
         if ($rows === []) {
             return [];
         }
-        $db->execute("UPDATE {$t} SET orphan_at = ?, last_member = ? WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL", [gmdate('Y-m-d H:i:s', $now), $last, $gid]);
+        if ($groupName === '') {
+            $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
+        }
+        $db->execute("UPDATE {$t} SET orphan_at = ?, last_member = ?, group_name = CASE WHEN ? <> '' THEN ? ELSE group_name END WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL", [gmdate('Y-m-d H:i:s', $now), $last, $groupName, $groupName, $gid]);
         // Its open house ends with the group (the realtime server closes its own on hall_orphan).
         $db->execute('UPDATE ' . $db->table(HallSocial::TABLE) . ' SET open_until = NULL, updated_at = ? WHERE group_id = ?', [gmdate('Y-m-d H:i:s', $now), $gid]);
         return array_map(static fn (array $r): array => ['job' => (string) $r['job_id'], 'claim' => (string) $r['claim_id']], $rows);

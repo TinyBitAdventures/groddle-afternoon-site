@@ -167,10 +167,36 @@ final readonly class LedgerMail
             LedgerRefund::TEXT, LedgerRefund::TEXT_G895 => LedgerRefund::SUBJECT,
             LedgerRefund::TEXT_G905 => LedgerRefund::SUBJECT,
             self::HALL_LEFT_TEXT, self::HALL_BOX_RELEASED_TEXT => self::HALL_LEFT_SUBJECT,
-            LedgerHall::BACK_TEXT => LedgerHall::BACK_SUBJECT,
-            LedgerHall::RELEASED_TEXT => LedgerHall::RELEASED_SUBJECT,
-            default => PatchPayout::subject($text) ?? SoonMove::subject($text),
+            default => self::hallShopSubject($text)
+                ?? LedgerHall::subject($text)
+                ?? HallGoals::subject($text)
+                ?? HallExtras::subject($text)
+                ?? PatchPayout::subject($text)
+                ?? SoonMove::subject($text),
         };
+    }
+
+    /** PURE: the letter when a member leaves a group with things in the hall's shop (#1308). */
+    public static function hallLeftText(string $group = ''): string
+    {
+        $name = trim($group);
+        return $name === '' ? self::HALL_LEFT_TEXT : "You left {$name}, so the hall's shop sent back what was still in your box and the currants it took for you.";
+    }
+
+    /** PURE: the letter when an administrator or officer releases a member's box in the hall's shop (#1308). */
+    public static function hallBoxReleasedText(string $group = ''): string
+    {
+        $name = trim($group);
+        return $name === '' ? self::HALL_BOX_RELEASED_TEXT : "An administrator or officer of {$name} released your box in the hall's shop, so it sent back what was still in it and the currants it took for you.";
+    }
+
+    private static function hallShopSubject(string $text): ?string
+    {
+        if ((str_starts_with($text, 'You left ') && str_ends_with($text, ", so the hall's shop sent back what was still in your box and the currants it took for you."))
+            || (str_starts_with($text, 'An administrator or officer of ') && str_ends_with($text, " released your box in the hall's shop, so it sent back what was still in it and the currants it took for you."))) {
+            return self::HALL_LEFT_SUBJECT;
+        }
+        return null;
     }
 
     /** A member who leaves a group gets their part of the hall's shop back in letters from nobody (HallSocial::memberLeft). */

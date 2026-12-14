@@ -120,6 +120,7 @@ final readonly class HallExtras
     public const TEXT_CREST = 'Not a crest.';
     public const TEXT_BOX = "Only the box's stocker chooses where its takings go.";
     public const POOL_MAIL = "Your share of a batch from your group hall's hopper.";
+    public const POOL_MAIL_SUBJECT = 'Your share from the hopper';
 
     /** The rule as the game says it (js/hall-extras.js POOL_RULE). */
     public const POOL_RULE = "What the hopper makes is shared by what went into it: each member's share is the currant value of their things the batch used.";
@@ -641,8 +642,10 @@ final readonly class HallExtras
                     }
                 }
             }
+            $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
+            $mailText = self::poolMailText($groupName);
             foreach ($split as $u => $items) {
-                GardenPayout::mail($db, (int) $u, $items, self::POOL_MAIL, $stamp);
+                GardenPayout::mail($db, (int) $u, $items, $mailText, $stamp);
             }
         }
         foreach ($used as $id => $take) {
@@ -728,6 +731,22 @@ final readonly class HallExtras
             $out[$rest[$k][2]]++;
         }
         return $out;
+    }
+
+    /** PURE: the hopper share letter naming the group (#1308), else POOL_MAIL. */
+    public static function poolMailText(string $group = ''): string
+    {
+        $name = trim($group);
+        return $name === '' ? self::POOL_MAIL : "Your share of a batch from the hall hopper for {$name}.";
+    }
+
+    /** PURE: the mailbox subject for a hopper share letter (old unnamed or #1308 named), or null. */
+    public static function subject(string $text): ?string
+    {
+        if ($text === self::POOL_MAIL || (str_starts_with($text, 'Your share of a batch from the hall hopper for ') && str_ends_with($text, '.'))) {
+            return self::POOL_MAIL_SUBJECT;
+        }
+        return null;
     }
 
     /** A unit's currant value in the hopper: a fuel unit is a Fuel Cell's over perCell. */

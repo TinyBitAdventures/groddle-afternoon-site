@@ -75,11 +75,39 @@ final readonly class LedgerHall
     public const BACK_COUNT = 1000000;
     public const BACK_CURRANTS = 100000000;
 
-    /** The letters (ours, Austin 2026-12-08; plain, at most LedgerMail::TEXT_MAX, no em-dashes). */
+    /** The letters (ours, Austin 2026-12-08; plain, at most LedgerMail::TEXT_MAX, no em-dashes; fallbacks when a group name is unknown). */
     public const BACK_TEXT = 'A Group Hall you put things into ran out of time before it was finished, so here is what you gave back.';
     public const BACK_SUBJECT = 'Back from a Group Hall';
     public const RELEASED_TEXT = "Your group's Group Hall had no members for 7 days, so its lot is free for a new claim. Here is what was in it.";
     public const RELEASED_SUBJECT = 'Your Group Hall\'s things';
+    /** Mask for a private group in BACK_TEXT sent to non-members (#1308). */
+    public const PRIVATE_GROUP = 'a private group';
+
+    /** PURE: the expired-hall refund letter naming the group (or 'a private group' for non-members), else BACK_TEXT. */
+    public static function backText(string $group = ''): string
+    {
+        $name = trim($group);
+        return $name === '' ? self::BACK_TEXT : "The Group Hall for {$name} ran out of time before it was finished, so here is what you gave back.";
+    }
+
+    /** PURE: the released-hall letter naming the group (#1308), else RELEASED_TEXT. */
+    public static function releasedText(string $group = ''): string
+    {
+        $name = trim($group);
+        return $name === '' ? self::RELEASED_TEXT : "The Group Hall for {$name} had no members for 7 days, so its lot is free for a new claim. Here is what was in it.";
+    }
+
+    /** PURE: the mailbox subject for a LedgerHall letter (old unnamed or #1308 named), or null. */
+    public static function subject(string $text): ?string
+    {
+        if ($text === self::BACK_TEXT || (str_starts_with($text, 'The Group Hall for ') && str_ends_with($text, ' ran out of time before it was finished, so here is what you gave back.'))) {
+            return self::BACK_SUBJECT;
+        }
+        if ($text === self::RELEASED_TEXT || (str_starts_with($text, 'The Group Hall for ') && str_ends_with($text, ' had no members for 7 days, so its lot is free for a new claim. Here is what was in it.'))) {
+            return self::RELEASED_SUBJECT;
+        }
+        return null;
+    }
 
     public function __construct(private Seams $minn)
     {
@@ -113,10 +141,11 @@ final readonly class LedgerHall
                 throw new RestError('groddle_ledger_invalid', 'Not a list of things to send back.', 400);
             }
             $now = time();
+            $groupArg = is_int($body['group'] ?? null) && $body['group'] > 0 ? $body['group'] : 0;
             $out = Ledger::atomically($this->minn->db, fn () => match ($op) {
                 'own' => $this->own($id, $now),
                 'expire' => $this->expire($id, $job, $back, $now),
-                'back' => self::mailBack($this->minn->db, 'back', $id, $job, $back, $now),
+                'back' => self::mailBack($this->minn->db, 'back', $id, $job, $back, $now, $groupArg),
                 'check' => $this->check($id),
                 default => $this->release($id, $now),
             });
@@ -144,7 +173,7 @@ final readonly class LedgerHall
             return ['status' => 'refused', 'why' => 'member'];
         }
         // One hall a group (group.hasPol): lock the group's rows so two claims cannot both pass.
-        $db->row('SELECT id FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ? FOR UPDATE', [$group]);
+        $groupRow = $db->row('SELECT id, name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ? FOR UPDATE', [$group]);
         if ($this->owns($group)) {
             return ['status' => 'refused', 'why' => 'owns'];
         }
@@ -152,7 +181,8 @@ final readonly class LedgerHall
         if ($paid['status'] !== 'settled') {
             return ['status' => 'refused', 'why' => 'currants'];
         }
-        $db->execute("INSERT INTO {$halls} (claim_id, job_id, group_id, claimer_id, currants, status, claimed_at) VALUES (?, ?, ?, ?, ?, 'claimed', ?)", [$id, $job, $group, $user, $currants, gmdate('Y-m-d H:i:s', $now)]);
+        $groupName = $groupRow !== null ? (string) $groupRow['name'] : '';
+        $db->execute("INSERT INTO {$halls} (claim_id, job_id, group_id, group_name, claimer_id, currants, status, claimed_at) VALUES (?, ?, ?, ?, ?, ?, 'claimed', ?)", [$id, $job, $group, $groupName, $user, $currants, gmdate('Y-m-d H:i:s', $now)]);
         return ['status' => 'settled', 'group' => $this->group($group)];
     }
 
@@ -186,8 +216,11 @@ final readonly class LedgerHall
     /** @return array{status: string} */
     private function expire(string $id, string $job, array $back, int $now): array
     {
-        $this->minn->db->execute('UPDATE ' . $this->minn->db->table(self::TABLE) . " SET status = 'expired' WHERE claim_id = ? AND status = 'claimed'", [$id]);
-        return self::mailBack($this->minn->db, 'expire', $id, $job, $back, $now);
+        $db = $this->minn->db;
+        $halls = $db->table(self::TABLE);
+        $row = $db->row("SELECT group_id FROM {$halls} WHERE claim_id = ?", [$id]);
+        $db->execute("UPDATE {$halls} SET status = 'expired' WHERE claim_id = ? AND status = 'claimed'", [$id]);
+        return self::mailBack($db, 'expire', $id, $job, $back, $now, $row !== null ? (int) $row['group_id'] : 0);
     }
 
     /** @return array{status: string, orphan: int} */
@@ -206,7 +239,7 @@ final readonly class LedgerHall
     {
         $db = $this->minn->db;
         $halls = $db->table(self::TABLE);
-        $row = $db->row("SELECT group_id, job_id, status, orphan_at, last_member FROM {$halls} WHERE claim_id = ? FOR UPDATE", [$id]);
+        $row = $db->row("SELECT group_id, group_name, job_id, status, orphan_at, last_member FROM {$halls} WHERE claim_id = ? FOR UPDATE", [$id]);
         if ($row === null || $row['status'] === 'released') {
             return ['status' => 'settled'];
         }
@@ -217,9 +250,10 @@ final readonly class LedgerHall
             return ['status' => 'refused', 'why' => 'gone'];
         }
         $to = (int) $row['last_member'];
-        $sent = HallSocial::release($db, (int) $row['group_id'], (string) $row['job_id'], $to, $now);
+        $text = self::releasedText((string) ($row['group_name'] ?? ''));
+        $sent = HallSocial::release($db, (int) $row['group_id'], (string) $row['job_id'], $to, $now, $text);
         // The hall's books: one letter each, with their words (HallLibrary::release).
-        $books = HallLibrary::release($db, (int) $row['group_id'], (string) $row['job_id'], $to, self::RELEASED_TEXT, gmdate('Y-m-d H:i:s', $now));
+        $books = HallLibrary::release($db, (int) $row['group_id'], (string) $row['job_id'], $to, $text, gmdate('Y-m-d H:i:s', $now));
         if ($books > 0) {
             $sent['items']['book'] = $books;
             $sent['letters'] += $books;
@@ -237,16 +271,26 @@ final readonly class LedgerHall
      * @param list<array{user: int, items: array<string,int>, currants: int}> $back
      * @return array{status: string}
      */
-    public static function mailBack(\Minn\Db $db, string $op, string $id, string $job, array $back, int $now): array
+    public static function mailBack(\Minn\Db $db, string $op, string $id, string $job, array $back, int $now, int $groupId = 0): array
     {
         $t = $db->table(self::REFUNDS);
         if ($db->row("SELECT refund_id FROM {$t} WHERE refund_id = ? AND op = ? FOR UPDATE", [$id, $op]) !== null) {
             return ['status' => 'settled'];
         }
+        $group = $groupId > 0 ? $db->row('SELECT name, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$groupId]) : null;
+        $groupName = $group !== null ? trim((string) $group['name']) : '';
+        $isPrivate = $group !== null && (string) $group['mode'] === 'private';
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $letters = 0;
         foreach ($back as $b) {
-            $letters += self::mail($db, $b['user'], $b['items'], $b['currants'], self::BACK_TEXT, $stamp);
+            if ($groupName === '') {
+                $text = self::BACK_TEXT;
+            } elseif ($isPrivate && Groups::memberOf($db, $groupId, $b['user']) === null) {
+                $text = self::backText(self::PRIVATE_GROUP);
+            } else {
+                $text = self::backText($groupName);
+            }
+            $letters += self::mail($db, $b['user'], $b['items'], $b['currants'], $text, $stamp);
         }
         $db->execute("INSERT INTO {$t} (refund_id, op, job_id, back, letters, created_at) VALUES (?, ?, ?, ?, ?, ?)", [$id, $op, $job, (string) json_encode($back, JSON_UNESCAPED_SLASHES), $letters, $stamp]);
         return ['status' => 'settled'];

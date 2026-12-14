@@ -954,7 +954,8 @@ final readonly class HallSocial
             $uids[] = (int) $r['uid'];
         }
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        $letters = self::mailBack($db, $user, $back, $currants, LedgerMail::HALL_LEFT_TEXT, $stamp);
+        $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
+        $letters = self::mailBack($db, $user, $back, $currants, LedgerMail::hallLeftText($groupName), $stamp);
         $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
         $op = 'hbl-' . bin2hex(random_bytes(8));
         $out = ['op' => $op, 'items' => $back, 'currants' => $currants, 'boxes' => $uids, 'letters' => $letters, 'job' => $hall['job']];
@@ -974,7 +975,7 @@ final readonly class HallSocial
      *
      * @return array{items: array<string,int>, currants: int, letters: int}
      */
-    public static function release(Db $db, int $gid, string $job, int $to, int $now): array
+    public static function release(Db $db, int $gid, string $job, int $to, int $now, string $text = LedgerHall::RELEASED_TEXT): array
     {
         $items = [];
         $currants = 0;
@@ -1021,7 +1022,7 @@ final readonly class HallSocial
         $currants += $bank;
         ksort($items);
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        $letters = LedgerHall::mail($db, $to, $items, $currants, LedgerHall::RELEASED_TEXT, $stamp);
+        $letters = LedgerHall::mail($db, $to, $items, $currants, $text, $stamp);
         $db->execute("DELETE FROM {$t} WHERE group_id = ?", [$gid]);
         $db->execute("DELETE FROM {$boxes} WHERE group_id = ?", [$gid]);
         $db->execute("DELETE FROM {$pool} WHERE group_id = ?", [$gid]);
@@ -1097,7 +1098,8 @@ final readonly class HallSocial
         $items = $n > 0 ? [$class => $n] : [];
         $currants = max(0, (int) $box['income']);
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        $letters = self::mailBack($db, $owner, $items, $currants, LedgerMail::HALL_BOX_RELEASED_TEXT, $stamp);
+        $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
+        $letters = self::mailBack($db, $owner, $items, $currants, LedgerMail::hallBoxReleasedText($groupName), $stamp);
         $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
         $out = ['status' => 'released', 'op' => $op, 'uid' => $uid, 'stocker' => $owner, 'items' => $items, 'currants' => $currants, 'letters' => $letters];
         self::record($db, $op, $gid, $me, 'release', $class, $n, $currants, $out, $now);
