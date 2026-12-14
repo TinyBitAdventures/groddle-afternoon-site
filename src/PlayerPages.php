@@ -133,6 +133,9 @@ final readonly class PlayerPages
     /** G1298: the Players page's script (swaps the list in place; keyed by its content, AssetKeys). */
     public const PLAYERS_JS = '/wp-content/themes/groddle/players/players.js';
 
+    /** #1299 (I478): earned-badges search and category filter on /players/<name>/achievements/ (content-keyed by AssetKeys). */
+    public const BADGES_JS = '/wp-content/themes/groddle/players/badges.js';
+
     /** The site's picture pop-up (a Snap's page, a profile's snaps grids and a Support report share it; keyed by its content, AssetKeys). */
     public const PICTURE_DIALOG_JS = '/wp-content/themes/groddle/community/picture-dialog.js';
 
@@ -592,11 +595,13 @@ final readonly class PlayerPages
             ? '    <p class="profile-private">Only you can see this page for now. It goes on the Players page when you reach level ' . Profiles::LISTED_LEVEL . ".</p>\n"
             : '';
         $page = max(1, (int) ($request->query('page') ?? '1'));
+        $badgeQuery = trim((string) ($request->query('q') ?? ''));
+        $badgeCat = trim((string) ($request->query('cat') ?? ''));
         [$title, $description, $main] = match ($tab) {
             '' => [$name, "{$name}, a player in Groddle Afternoon.", $this->overview($who)],
             'snaps' => ["{$name}: Snaps", "The snaps {$name} has shared from Groddle Afternoon.", self::snapsSection($who, null)],
             'skills' => ["{$name}: Skills", "The skills {$name} has learned in Groddle Afternoon.", self::skillsSection($who, null)],
-            'achievements' => ["{$name}: Badges", "The badges {$name} has earned in Groddle Afternoon.", self::badgesSection($who, null)],
+            'achievements' => ["{$name}: Badges", "The badges {$name} has earned in Groddle Afternoon.", self::badgesSection($who, null, $badgeQuery, $badgeCat)],
             'buddies' => ["{$name}: Buddies", "{$name}'s buddies in Groddle Afternoon.", $this->buddiesSection($who, $page)],
         };
         $body = self::masthead($who, $tab)
@@ -611,6 +616,10 @@ final readonly class PlayerPages
         // A home street to pan along (HomeLayout version 2): its camera.
         if (str_contains($main, 'hd-pan')) {
             $scripts .= '<script type="module" src="' . self::HOME_PAN_JS . '?v=' . self::HOME_PAN_JS_KEY . "\"></script>\n";
+        }
+        // #1299 (I478): instant search and category filtering on /players/<name>/achievements/.
+        if (str_contains($main, 'data-profile-badges-tools')) {
+            $scripts .= '<script src="' . Html::attr(AssetKeys::url(self::BADGES_JS, dirname(__DIR__), 'players/badges.js')) . "\" defer></script>\n";
         }
         return $this->page($title, $description, $body, $scripts);
     }
@@ -1245,25 +1254,152 @@ final readonly class PlayerPages
         return new Response(200, $headers + ['Content-Length' => (string) strlen($bytes)], $bytes);
     }
 
+    /** #1299: stable category key for a badge ('__other' when uncategorised, matching js/achievements.js). */
+    public static function badgeCategoryKey(string $category): string
+    {
+        $clean = strtolower(trim($category));
+        return $clean === '' ? '__other' : $clean;
+    }
+
+    /** #1299: human-readable category label matching js/achievements.js achievementCategoryLabel. */
+    public static function badgeCategoryLabel(string $category): string
+    {
+        $clean = trim($category);
+        if ($clean === '' || $clean === '__other') {
+            return 'Other';
+        }
+        return ucwords(strtolower($clean));
+    }
+
     /**
-     * Badges, newest first: all of them, or the newest $limit with a link to
-     * the rest. The art is Tiny Speck's (assets/badges, CC0).
+     * #1299 (I478): pure search + category filter over a player's earned badges ([id, name, desc, category]).
+     * Works server-side for no-JS GET (?q=&cat=) and matches players/badges.js client-side filtering.
+     *
+     * @param list<array{0: string, 1: string, 2: string, 3?: string}> $badges
+     * @return array{
+     *   query: string,
+     *   category: string,
+     *   categories: list<array{key: string, label: string, count: int}>,
+     *   matched: list<bool>,
+     *   count: int
+     * }
      */
-    private static function badgesSection(array $who, ?int $limit): string
+    public static function badgeFilter(array $badges, string $query = '', string $category = ''): array
+    {
+        $counts = [];
+        $labels = [];
+        foreach ($badges as $row) {
+            $cat = (string) ($row[3] ?? '');
+            $key = self::badgeCategoryKey($cat);
+            $counts[$key] = ($counts[$key] ?? 0) + 1;
+            $labels[$key] ??= self::badgeCategoryLabel($cat);
+        }
+        $categories = [];
+        foreach ($counts as $key => $n) {
+            $categories[] = ['key' => $key, 'label' => $labels[$key], 'count' => $n];
+        }
+        usort($categories, static fn (array $a, array $b): int => strcasecmp($a['label'], $b['label']));
+
+        $wantedCat = strtolower(trim($category));
+        if ($wantedCat !== '' && !isset($counts[$wantedCat])) {
+            $wantedCat = '';
+        }
+        $cleanQuery = trim($query);
+        $tokens = $cleanQuery === '' ? [] : (preg_split('/\s+/u', strtolower($cleanQuery), -1, PREG_SPLIT_NO_EMPTY) ?: []);
+
+        $matched = [];
+        $count = 0;
+        foreach ($badges as $row) {
+            $cat = (string) ($row[3] ?? '');
+            $key = self::badgeCategoryKey($cat);
+            $ok = $wantedCat === '' || $key === $wantedCat;
+            if ($ok && $tokens !== []) {
+                $haystack = strtolower($row[1] . ' ' . $row[2] . ' ' . self::badgeCategoryLabel($cat));
+                foreach ($tokens as $tok) {
+                    if (!str_contains($haystack, $tok)) {
+                        $ok = false;
+                        break;
+                    }
+                }
+            }
+            $matched[] = $ok;
+            if ($ok) {
+                $count++;
+            }
+        }
+        return [
+            'query' => $cleanQuery,
+            'category' => $wantedCat,
+            'categories' => $categories,
+            'matched' => $matched,
+            'count' => $count,
+        ];
+    }
+
+    /**
+     * Badges, newest first: all of them (with #1299 search & category filter on
+     * /players/<name>/achievements/), or the newest $limit on the profile overview
+     * with a link to the rest. The art is Tiny Speck's (assets/badges, CC0).
+     */
+    public static function badgesSection(array $who, ?int $limit, string $query = '', string $category = ''): string
     {
         $all = $who['badges'];
         $shown = $limit === null ? $all : array_slice($all, 0, $limit);
+        $total = count($all);
         $out = "    <section class=\"profile-section\" aria-labelledby=\"profile-badges\">\n"
-            . self::sectionHead('profile-badges', $limit === null ? 'Badges earned' : 'Badges', count($all), $limit, $who['base'] . 'achievements/', 'badge', 'badges');
+            . self::sectionHead('profile-badges', $limit === null ? 'Badges earned' : 'Badges', $total, $limit, $who['base'] . 'achievements/', 'badge', 'badges');
         if ($all === []) {
             return $out . "      <p class=\"profile-empty\">No badges yet.</p>\n    </section>\n";
         }
-        $out .= '      <ul class="profile-badges">';
-        foreach ($shown as [$badge, $label, $desc]) {
-            $out .= "\n        <li title=\"" . Html::attr($desc) . '"><img src="/assets/badges/' . Html::attr($badge) . '.webp" width="72" height="72" alt="" loading="lazy" decoding="async" /><span>' . Html::esc($label) . '</span>'
-                . ($limit === null && $desc !== '' ? '<small class="profile-badge-desc">' . Html::esc($desc) . '</small>' : '') . '</li>';
+        $filter = $limit === null ? self::badgeFilter($all, $query, $category) : null;
+        $filtered = $filter !== null && ($filter['query'] !== '' || $filter['category'] !== '');
+        if ($filter !== null) {
+            $action = $who['base'] . 'achievements/';
+            $options = '<option value="">All categories (' . number_format($total) . ')</option>';
+            foreach ($filter['categories'] as $c) {
+                $sel = $c['key'] === $filter['category'] ? ' selected' : '';
+                $options .= '<option value="' . Html::attr($c['key']) . "\"{$sel}>" . Html::esc($c['label']) . ' (' . number_format($c['count']) . ')</option>';
+            }
+            $out .= '      <form class="profile-badge-tools" method="get" action="' . Html::attr($action) . '" data-profile-badges-tools="">'
+                . '<label class="profile-badge-search"><span class="visually-hidden">Search earned badges</span>'
+                . '<input type="search" name="q" value="' . Html::attr($filter['query']) . '" placeholder="Search earned badges..." autocomplete="off" /></label>'
+                . '<label class="profile-badge-cat"><span>Category</span><select name="cat">' . $options . '</select></label>'
+                . '<button type="submit" class="profile-badge-apply">Show</button>'
+                . "</form>\n"
+                . '      <p class="profile-badge-status" data-profile-badges-status="" aria-live="polite"' . ($filtered ? '' : ' hidden') . '>'
+                . ($filtered ? 'Showing ' . number_format($filter['count']) . ' of ' . number_format($total) . ($total === 1 ? ' badge' : ' badges') : '')
+                . "</p>\n";
         }
-        return $out . "\n      </ul>\n    </section>\n";
+        $out .= '      <ul class="profile-badges"' . ($filter !== null ? ' data-profile-badges-list=""' : '') . '>';
+        foreach ($shown as $i => $row) {
+            $badge = (string) $row[0];
+            $label = (string) $row[1];
+            $desc = (string) $row[2];
+            $cat = (string) ($row[3] ?? '');
+            $attrs = ' title="' . Html::attr($desc) . '"';
+            $tag = '';
+            if ($filter !== null) {
+                $catKey = self::badgeCategoryKey($cat);
+                $catLabel = self::badgeCategoryLabel($cat);
+                $searchBlob = strtolower(trim($label . ' ' . $desc . ' ' . $catLabel));
+                $attrs .= ' data-badge-cat="' . Html::attr($catKey) . '" data-badge-search="' . Html::attr($searchBlob) . '"';
+                if (!($filter['matched'][$i] ?? true)) {
+                    $attrs .= ' hidden';
+                }
+                $tag = '<span class="profile-badge-tag">' . Html::esc($catLabel) . '</span>';
+            }
+            $out .= "\n        <li{$attrs}>" . '<img src="/assets/badges/' . Html::attr($badge) . '.webp" width="72" height="72" alt="" loading="lazy" decoding="async" /><span>' . Html::esc($label) . '</span>'
+                . ($limit === null && $desc !== '' ? '<small class="profile-badge-desc">' . Html::esc($desc) . '</small>' : '')
+                . $tag . '</li>';
+        }
+        $out .= "\n      </ul>\n";
+        if ($filter !== null) {
+            $resetHref = $who['base'] . 'achievements/';
+            $out .= '      <p class="profile-empty profile-badge-empty" data-profile-badges-empty=""' . ($filter['count'] > 0 ? ' hidden' : '') . '>'
+                . 'No badges match those filters. <a href="' . Html::attr($resetHref) . '" data-profile-badges-reset="">Show all badges</a>'
+                . "</p>\n";
+        }
+        return $out . "    </section>\n";
     }
 
     /** Skills learned, newest first: all, or the newest $limit with a link to the rest. */
@@ -1415,11 +1551,11 @@ final readonly class PlayerPages
     }
 
     /**
-     * Badges by id as [id, name, description], the ones the game knows
+     * Badges by id as [id, name, description, category], the ones the game knows
      * (assets/content/achievements.json from the build), in the order given.
      *
      * @param list<string> $ids
-     * @return list<array{0: string, 1: string, 2: string}>
+     * @return list<array{0: string, 1: string, 2: string, 3: string}>
      */
     private function badges(array $ids): array
     {
@@ -1431,7 +1567,12 @@ final readonly class PlayerPages
         foreach ($ids as $id) {
             $def = is_array($all) ? ($all[$id] ?? null) : null;
             if (is_array($def) && is_string($def['name'] ?? null)) {
-                $out[] = [$id, $def['name'], is_string($def['desc'] ?? null) ? $def['desc'] : ''];
+                $out[] = [
+                    $id,
+                    $def['name'],
+                    is_string($def['desc'] ?? null) ? $def['desc'] : '',
+                    is_string($def['category'] ?? null) ? trim($def['category']) : '',
+                ];
             }
         }
         return $out;
