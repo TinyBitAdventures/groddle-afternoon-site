@@ -115,6 +115,15 @@ use Minn\RestError;
  *   floors at x >= from by dx in one transaction, recorded once per op (groddle_ledger_credited kind
  *   "shift"): asked again it moves nothing more and answers where the stacks it moved lie now.
  *
+ *   POST groddle/v1/ledger/drop/carry (signed) {"op":"carry-<16 hex>","id":<owner>,"street":"HOUSE-7","moves":[{"drop":"drop-…","street":"HOUSE-7-1","x":300,"y":153}]}
+ *        200 {"status":"settled","carried":[{"id":"drop-…","street":"HOUSE-7-1","x":300,"y":153}]} | 409 {"status":"refused","why":"place"}
+ *   Lane roofkeep: the owner's house changed (a style kept, a floor built). As GameServerJS items/include/
+ *   furniture.js applyUpgrade 15-80 set what lay on the old style's plats on the new style's top line, the
+ *   owner's game says where each stack on the old house goes, and drops.go (drops_carry.go) sends it: on their
+ *   home street or a floor of their house, each stack still on the ground there goes to its place (the same
+ *   street, or from a floor of the house to another floor of it), all in one transaction, recorded once per op
+ *   (groddle_ledger_credited kind "carry"): asked again it moves nothing more and answers where they lie now.
+ *
  *   POST groddle/v1/ledger/drop/wear  (signed) {"op":"drop-…","id":<owner>,"from":100,"r":79}
  *        200 {"status":"settled","r":79} | 409 {"status":"refused","why":"gone|place|stale|bad","r"?:<its points>}
  *   #964: the owner's Crafty Bot used a tool lying on their shared floor (their house, a Tower floor or
@@ -159,6 +168,10 @@ final readonly class LedgerDrop
     public const MOVE = '/groddle/v1/ledger/drop/move';
     public const SHIFT = '/groddle/v1/ledger/drop/shift';
     public const WEAR = '/groddle/v1/ledger/drop/wear';
+    public const CARRY = '/groddle/v1/ledger/drop/carry';
+
+    /** Lane roofkeep: the most stacks one carry moves (drops.go carryMax). */
+    public const CARRY_MAX = 60;
 
     /** G1327: homes_unexpand's one shift (inc_homes.js:170, x - 150), and a room x no house reaches. */
     public const SHIFT_DX = -150;
@@ -236,6 +249,20 @@ final readonly class LedgerDrop
         }
         $db = $this->minn->db;
         $out = Ledger::atomically($db, fn () => self::shiftStacks($db, Ledger::fromSeams($this->minn), $s, time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    #[Route(Method::Post, self::CARRY, policy: new Policy(Access::Public))]
+    public function carry(Request $request): Response
+    {
+        $this->signed($request, self::CARRY);
+        $body = json_decode($request->body, true);
+        $c = is_array($body) ? self::carryCall($body) : null;
+        if ($c === null) {
+            throw new RestError('groddle_ledger_invalid', 'Not a carry.', 400);
+        }
+        $db = $this->minn->db;
+        $out = Ledger::atomically($db, fn () => self::carryStacks($db, Ledger::fromSeams($this->minn), $c, time()));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -739,6 +766,92 @@ final readonly class LedgerDrop
         }
         $rows = $db->rows("SELECT id, x FROM {$drops} WHERE status = 'ground' AND street IN ({$in}) AND moved_op = ? ORDER BY id", [...$s['streets'], $s['op']]);
         return ['status' => 'settled', 'moved' => array_map(static fn (array $r): array => ['id' => (string) $r['id'], 'x' => (int) $r['x']], $rows)];
+    }
+
+    /** Lane roofkeep: the owner of a home street or a floor of a house (not a Tower floor), or 0. */
+    public static function houseOwner(string $street): int
+    {
+        if (preg_match('/^(?:HOME|HOUSE)-([1-9][0-9]{0,17})$/', $street, $m) === 1 || preg_match('/^HOUSE-([1-9][0-9]{0,17})-[12]$/', $street, $m) === 1) {
+            return (int) $m[1];
+        }
+        return 0;
+    }
+
+    /**
+     * Lane roofkeep: a carry as the realtime server sends it, checked: null when it is not one. Its street is a
+     * home street or a floor of a house; each move names a stack once and goes to that street or, from a floor of
+     * the house, to another floor of the same house.
+     *
+     * @return array{op: string, id: int, street: string, moves: list<array{drop: string, street: string, x: int, y: int}>}|null
+     */
+    public static function carryCall(array $body): ?array
+    {
+        $op = $body['op'] ?? null;
+        $id = $body['id'] ?? null;
+        $street = $body['street'] ?? null;
+        $moves = $body['moves'] ?? null;
+        if (!is_string($op) || preg_match('/^carry-[0-9a-f]{16}$/', $op) !== 1 || !is_int($id) || $id <= 0 || !is_string($street) || self::houseOwner($street) === 0
+            || !is_array($moves) || !array_is_list($moves) || $moves === [] || count($moves) > self::CARRY_MAX) {
+            return null;
+        }
+        $house = str_starts_with($street, 'HOUSE-');
+        $out = [];
+        $seen = [];
+        foreach ($moves as $m) {
+            $drop = is_array($m) ? ($m['drop'] ?? null) : null;
+            $to = is_array($m) ? ($m['street'] ?? null) : null;
+            $x = is_array($m) ? ($m['x'] ?? null) : null;
+            $y = is_array($m) ? ($m['y'] ?? null) : null;
+            if (!self::opId($drop) || isset($seen[$drop]) || !is_string($to) || !is_int($x) || !is_int($y) || abs($x) > 1000000 || abs($y) > 1000000) {
+                return null;
+            }
+            if ($to !== $street && (!$house || !str_starts_with($to, 'HOUSE-') || self::houseOwner($to) !== self::houseOwner($street))) {
+                return null;
+            }
+            $seen[$drop] = true;
+            $out[] = ['drop' => $drop, 'street' => $to, 'x' => $x, 'y' => $y];
+        }
+        return ['op' => $op, 'id' => $id, 'street' => $street, 'moves' => $out];
+    }
+
+    /**
+     * Lane roofkeep: the owner's house changed; each stack still on the ground on the carry's street goes where
+     * the move sends it, all in this transaction (the caller's, Ledger::atomically), once per op. Only the
+     * owner's own place (the realtime server checks who stands there; this checks whose place it is). Asked
+     * again: nothing more moves, and the answer is where the stacks this op carried lie now.
+     *
+     * @param array{op: string, id: int, street: string, moves: list<array{drop: string, street: string, x: int, y: int}>} $c
+     * @return array{status: string, why?: string, carried?: list<array{id: string, street: string, x: int, y: int}>}
+     */
+    public static function carryStacks(Db $db, Ledger $ledger, array $c, int $now): array
+    {
+        if (self::houseOwner($c['street']) !== $c['id']) {
+            return ['status' => 'refused', 'why' => 'place'];
+        }
+        $drops = $db->table(self::TABLE);
+        $credited = $db->table(Ledger::CREDITED);
+        $recorded = $db->row("SELECT n FROM {$credited} WHERE user_id = ? AND kind = 'carry' AND ref = ? FOR UPDATE", [$c['id'], $c['op']]) !== null;
+        $ids = array_map(static fn (array $m): string => $m['drop'], $c['moves']);
+        if (!$recorded) {
+            $moves = [];
+            foreach ($c['moves'] as $m) {
+                $moves[$m['drop']] = $m;
+            }
+            // Every row carried is locked first, in one order, so a take or a move at the same time waits on it.
+            $in = implode(', ', array_fill(0, count($ids), '?'));
+            $rows = $db->rows("SELECT id FROM {$drops} WHERE id IN ({$in}) AND status = 'ground' AND street = ? ORDER BY id FOR UPDATE", [...$ids, $c['street']]);
+            $moved = [];
+            foreach ($rows as $r) {
+                $m = $moves[(string) $r['id']];
+                $db->execute("UPDATE {$drops} SET street = ?, x = ?, y = ?, moved_op = ? WHERE id = ?", [$m['street'], $m['x'], $m['y'], $c['op'], $m['drop']]);
+                $moved[] = $m['drop'];
+            }
+            $db->execute("INSERT INTO {$credited} (user_id, kind, ref, n, at) VALUES (?, 'carry', ?, ?, ?)", [$c['id'], $c['op'], count($moved), gmdate('Y-m-d H:i:s', $now)]);
+            $ledger->log($c['id'], 'carry', ['carry' => $c['op'], 'street' => $c['street'], 'moved' => $moved], $now);
+        }
+        $in = implode(', ', array_fill(0, count($ids), '?'));
+        $rows = $db->rows("SELECT id, street, x, y FROM {$drops} WHERE id IN ({$in}) AND status = 'ground' AND moved_op = ? ORDER BY id", [...$ids, $c['op']]);
+        return ['status' => 'settled', 'carried' => array_map(static fn (array $r): array => ['id' => (string) $r['id'], 'street' => (string) $r['street'], 'x' => (int) $r['x'], 'y' => (int) $r['y']], $rows)];
     }
 
     /** A move as the realtime server sends it, checked: null when it is not one. */
