@@ -169,6 +169,15 @@ function nameOf(id) {
   return people.get(id)?.name || ims.find((x) => x.with.id === id)?.with.name || buddies.list.find((b) => b.id === id)?.name || around.get(id)?.name || 'A player';
 }
 const lineId = (c, l) => (c.kind === 'chan' ? Number(l.lid) : Number(l.id));
+/** Map key in c.lines: channels have monotonic lids; IM line_ids can restart after 14 d in -im-file (matches player-im.js). */
+const lineKey = (c, l) => (c.kind === 'chan' ? l.id : `${l.id}:${l.at}`);
+/** Find a line in c.lines by numeric id (channels: direct; IMs: newest line with that id). */
+function findLine(c, id) {
+  if (c.kind === 'chan') return c.lines.get(id) || null;
+  let best = null;
+  for (const l of c.lines.values()) if (l.id === id && (!best || l.at > best.at)) best = l;
+  return best;
+}
 /** A line's reaction key as the game's drawer has it: l:<lid> for a channel line, im:<with>:<id> for an IM line (l.id is either). */
 const reactKey = (c, l) => (c.kind === 'chan' ? `l:${l.id}` : `im:${c.id}:${l.id}`);
 
@@ -258,11 +267,11 @@ function drawLines(list, c, lines, opts = {}) {
       last = 0;
     }
     if (!last || l.at - last >= TIME_GAP_MS) {
-      const sig = `t:${l.id}:${clockLabel(l.at)}`;
+      const sig = `t:${l.id}:${l.at}:${clockLabel(l.at)}`;
       out.push(had.get(sig) || Object.assign(el('li', { class: 'cx-time', 'aria-hidden': 'true', 'data-sig': sig }, clockLabel(l.at))));
     }
     last = l.at;
-    const sig = JSON.stringify([l.id, l.from, l.name, l.text, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '']);
+    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '']);
     let node = had.get(sig);
     if (!node) {
       node = lineNode(c, l, opts);
@@ -343,7 +352,7 @@ function keep(c, raws, { older = false } = {}) {
     const l = normal(c, raw);
     if (!(l.id > 0)) continue;
     if (l.parent) continue; // a thread reply is the thread's, never a line of the conversation
-    c.lines.set(l.id, l);
+    c.lines.set(lineKey(c, l), l);
     if (c.kind === 'chan') {
       c.newest = Math.max(c.newest, l.id);
       c.oldest = c.oldest ? Math.min(c.oldest, l.id) : l.id;
@@ -353,7 +362,7 @@ function keep(c, raws, { older = false } = {}) {
     }
   }
   if (!older && c.lines.size > EARLIER_MAX) {
-    for (const l of shownLines(c).slice(0, c.lines.size - EARLIER_MAX)) c.lines.delete(l.id);
+    for (const l of shownLines(c).slice(0, c.lines.size - EARLIER_MAX)) c.lines.delete(lineKey(c, l));
   }
 }
 
@@ -371,8 +380,15 @@ async function load(c) {
   // Again (back to it, the socket back): what came is added, so its place and its earlier lines stay,
   // unless more came than one answer holds (a gap), when it starts again from the newest.
   const was = c.loaded;
-  const ids = (r.data.lines || []).map((raw) => lineId(c, raw)).filter((n) => n > 0);
-  const gap = was && Boolean(r.data.more) && ids.length > 0 && Math.min(...ids) > Math.max(0, ...c.lines.keys());
+  const gap = c.kind === 'chan'
+    ? (() => {
+        const ids = (r.data.lines || []).map((raw) => lineId(c, raw)).filter((n) => n > 0);
+        return was && Boolean(r.data.more) && ids.length > 0 && Math.min(...ids) > Math.max(0, ...c.lines.keys());
+      })()
+    : (() => {
+        const ats = (r.data.lines || []).map((raw) => Number(raw?.at) || 0).filter((n) => n > 0);
+        return was && Boolean(r.data.more) && ats.length > 0 && Math.min(...ats) > c.newest;
+      })();
   if (!was || gap) {
     c.lines.clear();
     c.oldest = 0;
@@ -701,7 +717,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
   if (!threadBox) return;
   if (noteIt && nav && open === key) nav.note(`${convPath(key)}#t${parentId}`);
   const c = convOf(key);
-  const parent = c.lines.get(parentId);
+  const parent = findLine(c, parentId);
   thread = { key, parent: parentId, lines: [] };
   main.dataset.cxThreaded = '';
   if (c.kind === 'chan' && !groupOf(key)) readNotif(`th:${c.id}:${parentId}`);
@@ -783,7 +799,7 @@ function addReply(c, parentId, raw, sum = null) {
     thread.lines.push(l);
     drawThread(c);
   }
-  const p = c.lines.get(parentId);
+  const p = findLine(c, parentId);
   if (p) {
     p.th = sum || { n: (p.th?.n || 0) + 1, last: { id: l.from, name: l.name } };
     if (open === c.key) redraw(c);
