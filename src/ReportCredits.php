@@ -68,6 +68,9 @@ final readonly class ReportCredits
     /** Players on the board. */
     public const BOARD = 10;
 
+    /** Strictly more than this many points (26+) across a login's characters opens the Testers' Lab. */
+    public const TESTER_LAB_MIN = 25;
+
     /**
      * Accounts that are not the team but are never on the board nor waiting to be scored: Austin's
      * review account, which plays with a player's role. The team itself (administrators) is decided
@@ -235,6 +238,45 @@ final readonly class ReportCredits
     {
         $t = $this->db->table(TicketStore::TABLE);
         return $this->db->rows("SELECT t.id, t.player_user_id, t.status, t.subject, t.created_at FROM {$t} t LEFT JOIN " . $this->db->table(self::TABLE) . ' c ON c.ticket_id = t.id WHERE c.ticket_id IS NULL AND t.status IN (?) AND t.player_user_id NOT IN (?) ORDER BY t.id ASC', [self::SCORABLE, self::EXCLUDED]);
+    }
+
+    /**
+     * Total report credit points across every character of this account's login (Logins: the login's
+     * own row and its extra characters, retired ones included; EXCLUDED's never count, as they are
+     * never on the board). One indexed query matching PlayerMaps::scored().
+     */
+    public function loginPoints(int $userId): int
+    {
+        if ($userId <= 0) {
+            return 0;
+        }
+        $logins = $this->db->table(Logins::TABLE);
+        $sum = $this->db->value('SELECT COALESCE(SUM(c.points), 0) FROM ' . $this->db->table(self::TABLE) . ' c WHERE c.points > 0 AND c.player_user_id NOT IN (?) AND c.player_user_id IN ('
+            . 'SELECT ?'
+            . " UNION SELECT login_id FROM {$logins} WHERE user_id = ?"
+            . " UNION SELECT user_id FROM {$logins} WHERE login_id = ?"
+            . " UNION SELECT s.user_id FROM {$logins} s JOIN {$logins} me ON me.login_id = s.login_id WHERE me.user_id = ?"
+            . ')', [self::EXCLUDED, $userId, $userId, $userId, $userId]);
+        return (int) ($sum ?? 0);
+    }
+
+    /**
+     * Whether a character may enter the Testers' Lab: an administrator (the character's own account
+     * or its login) or a login with strictly more than TESTER_LAB_MIN report credit points (26+).
+     */
+    public static function testerLabEligible(Db $db, int $userId): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+        if (Player::isAdmin($db, $userId)) {
+            return true;
+        }
+        $login = (new Logins($db))->loginOf($userId);
+        if ($login !== $userId && Player::isAdmin($db, $login)) {
+            return true;
+        }
+        return (new self($db))->loginPoints($userId) > self::TESTER_LAB_MIN;
     }
 
     /**

@@ -119,6 +119,10 @@ final readonly class RealtimeTicket
         if (PatchHoodie::wears($this->minn->db, $user->id)) {
             $payload['hood'] = true;
         }
+        // The Testers' Lab (ReportCredits): an administrator or a login with strictly more than TESTER_LAB_MIN report credit points (26+).
+        if (!empty($payload['adm']) || (new ReportCredits($this->minn->db))->loginPoints($user->id) > ReportCredits::TESTER_LAB_MIN) {
+            $payload['lab'] = true;
+        }
         $answer = ['ticket' => self::sign($payload, $secret), 'expiresIn' => self::TTL, 'path' => '/ws'];
         $url = self::socketUrl();
         if ($url !== null) {

@@ -45,6 +45,8 @@ final readonly class Player
         if ($user === null) {
             return Response::json(['signedIn' => false, 'player' => null]);
         }
+        $testerPoints = (new ReportCredits($this->minn->db))->loginPoints($user->id);
+        $isAdmin = self::isAdmin($this->minn->db, $user->id) || PatchHoodie::team($this->minn->db, $user->id);
         return Response::json([
             'signedIn' => true,
             'player' => self::describe($user, new Characters($this->minn->db)),
@@ -61,6 +63,9 @@ final readonly class Player
             'patchHoodie' => PatchHoodie::wears($this->minn->db, $user->id),
             // On the team (Team, as PatchHoodie::team): the team's /code (a sit with a laptop); the realtime server checks its own claim.
             'team' => PatchHoodie::team($this->minn->db, $user->id),
+            // The Testers' Lab (ReportCredits): total report credit points across the login, and whether the lab is open (> TESTER_LAB_MIN or admin).
+            'testerPoints' => $testerPoints,
+            'testerLab' => $isAdmin || $testerPoints > ReportCredits::TESTER_LAB_MIN,
         ]);
     }
 
