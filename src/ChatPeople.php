@@ -76,4 +76,36 @@ final readonly class ChatPeople
         }
         return Response::json(['people' => $people, 'streets' => (object) $streets])->withHeader('Cache-Control', 'private, no-store');
     }
+
+    /**
+     * Exact case-insensitive lookup of an active character by name, for in-game /im <name>.
+     * Never lists or searches by prefix; skips retired and suspended characters. Signed-in
+     * players only, private, no-store.
+     */
+    #[Route(Method::Get, '/groddle/v1/chat/people/find', policy: new Policy(Access::SignedIn))]
+    public function find(Request $request): Response
+    {
+        $this->minn->user() ?? throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
+        $name = trim((string) preg_replace('/\s+/u', ' ', (string) ($request->query('name') ?? '')));
+        if ($name === '' || mb_strlen($name) > 40) {
+            return Response::json(['player' => null])->withHeader('Cache-Control', 'private, no-store');
+        }
+        $db = $this->minn->db;
+        $players = $db->table(Characters::TABLE);
+        $users = $db->table('users');
+        $logins = $db->table(Logins::TABLE);
+        $row = $db->row(
+            "SELECT c.user_id, c.name FROM {$players} c JOIN {$users} u ON u.ID = c.user_id WHERE c.name_key = ? AND NOT EXISTS (SELECT 1 FROM {$logins} rl WHERE rl.user_id = c.user_id AND rl.retired_at IS NOT NULL) LIMIT 1",
+            [strtolower($name)]
+        );
+        if ($row === null) {
+            return Response::json(['player' => null])->withHeader('Cache-Control', 'private, no-store');
+        }
+        $id = (int) $row['user_id'];
+        if (AdminConsole::banned($db, $id) !== null) {
+            return Response::json(['player' => null])->withHeader('Cache-Control', 'private, no-store');
+        }
+        return Response::json(['player' => ['id' => $id, 'name' => (string) $row['name']]])
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
 }

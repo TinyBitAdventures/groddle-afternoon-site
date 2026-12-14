@@ -128,7 +128,7 @@ final readonly class PlayerPages
 
     public const HOME_PAN_JS_KEY = 'pan-2';
 
-    public const BUDDY_JS_KEY = 'buddy-1';
+    public const BUDDY_JS_KEY = 'buddy-2';
 
     /** G1298: the Players page's script (swaps the list in place; keyed by its content, AssetKeys). */
     public const PLAYERS_JS = '/wp-content/themes/groddle/players/players.js';
@@ -774,7 +774,7 @@ final readonly class PlayerPages
             . '<input type="hidden" name="tab" value="' . Html::attr($s['tab']) . '" />'
             . '<input type="hidden" name="do" value="' . $do . '" />'
             . '<button type="submit" class="profile-buddy-btn" data-buddy-do="' . $do . '">' . self::BUDDY_LABELS[$do] . '</button>'
-            . '<a class="profile-im-btn" href="' . Html::attr(self::imLink($s['id'], $s['name'])) . '" data-im-link="' . $s['id'] . '">' . self::IM_LABEL . '</a>'
+            . '<a class="profile-im-btn" href="' . Html::attr(self::imLink($s['id'], $s['name'])) . '" data-im-link="' . $s['id'] . '" data-im-name="' . Html::attr($s['name']) . '" data-im-viewer="' . $s['viewer'] . '">' . self::IM_LABEL . '</a>'
             . '<span class="profile-buddy-note" role="status" aria-live="polite"' . ($s['said'] === 'failed' || $s['said'] === 'limit' ? ' data-tone="bad"' : '') . '>' . Html::esc($said) . '</span>'
             . "</form>\n";
     }

@@ -13,9 +13,12 @@
  */
 (() => {
   const NONCE = /^[0-9a-f]{10}$/;
+  const IM_CHANNEL = 'groddle-im-handoff';
+  const IM_WAIT_MS = 250;
   const SAID = {
     added: (name) => `${name} is on your buddy list now.`,
     removed: (name) => `${name} is off your buddy list.`,
+    imOpened: 'Opened in your game window.',
     failed: 'That didn\'t work. Try again in a moment.',
   };
 
@@ -88,6 +91,45 @@
         button.disabled = false;
       }
     });
+
+    const imLink = form.querySelector('[data-im-link]');
+    if (imLink) {
+      imLink.addEventListener('click', (e) => {
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (typeof BroadcastChannel !== 'function') return;
+        const targetId = Number(imLink.dataset.imLink) || id;
+        const targetName = imLink.dataset.imName || form.dataset.buddyName || '';
+        const viewer = Number(imLink.dataset.imViewer) || 0;
+        if (!targetId) return;
+        let ch;
+        try {
+          ch = new BroadcastChannel(IM_CHANNEL);
+        } catch {
+          return;
+        }
+        e.preventDefault();
+        const req = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        let done = false;
+        const finish = (acked) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          try { ch.close(); } catch { /* closed */ }
+          if (acked) say(SAID.imOpened);
+          else window.location.href = imLink.href;
+        };
+        ch.onmessage = (ev) => {
+          const m = ev?.data;
+          if (m && m.t === 'im_ack' && m.req === req) finish(true);
+        };
+        const timer = setTimeout(() => finish(false), IM_WAIT_MS);
+        try {
+          ch.postMessage({ t: 'im_open', req, id: targetId, name: targetName, viewer });
+        } catch {
+          finish(false);
+        }
+      });
+    }
   }
 
   for (const form of document.querySelectorAll('[data-buddy-form]')) take(form);
