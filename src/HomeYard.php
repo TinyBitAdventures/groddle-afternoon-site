@@ -563,7 +563,11 @@ final readonly class HomeYard
         foreach ($rows as $row) {
             $x = is_numeric($row->x ?? null) ? (int) $row->x : 0;
             $homeX = is_numeric($row->homeX ?? null) ? (int) $row->homeX : $x;
-            $out[] = ['id' => $prefix . $row->id, 'classId' => $row->classId, 'x' => $x, 'homeX' => $homeX, 'state' => is_object($row->state ?? null) ? $row->state : (object) []];
+            $item = ['id' => $prefix . $row->id, 'classId' => $row->classId, 'x' => $x, 'homeX' => $homeX, 'state' => is_object($row->state ?? null) ? $row->state : (object) []];
+            if (is_numeric($row->homeY ?? null)) {
+                $item['homeY'] = (int) $row->homeY;
+            }
+            $out[] = $item;
         }
         return $out;
     }
