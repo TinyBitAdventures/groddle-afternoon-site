@@ -792,6 +792,7 @@ export function menuFor(player, { me = 0, online = false } = {}) {
   if (typeof player.staffPlaque === 'boolean') items.push({ id: 'staff', label: staffPlaqueLabel(player, self), enabled: true });
   // The staff pet cat (the site's PetCat): only an administrator's row (petCat true or false; null for a player).
   if (typeof player.petCat === 'boolean') items.push({ id: 'petcat', label: petCatLabel(player, self), enabled: true });
+  if (player.petCat === true) items.push({ id: 'petcatskin', label: petCatSkinLabel(player, self), enabled: true });
   // The Patch Hoodie (the site's PatchHoodie): only an administrator's row (patchHoodie true or false; null for a player).
   if (typeof player.patchHoodie === 'boolean') items.push({ id: 'hoodie', label: patchHoodieLabel(player, self), enabled: true });
   if (player.banned) items.push({ id: 'unban', label: 'Unban', enabled: true });
@@ -824,6 +825,13 @@ export function patchHoodieLabel(player, self = false) {
 export function petCatLabel(player, self = false) {
   const whose = self ? 'my' : `${player.name}'s`;
   return player.petCat ? `Take away ${whose} pet cat` : `Give ${self ? 'me' : player.name} a pet cat`;
+}
+
+export function petCatSkinLabel(player, self = false) {
+  const whose = self ? 'my' : `${player.name}'s`;
+  return player.petCatSkin === 'tigger'
+    ? `Give ${whose} pet cat the classic coat`
+    : `Give ${whose} pet cat the Tigger coat`;
 }
 
 /**
@@ -891,7 +899,11 @@ export function logWords(line) {
     case 'rename': return `renamed ${d.from || who} to ${d.to || who}`;
     case 'staff': return d.show === false ? `took Staff off ${who}'s house` : `put Staff on ${who}'s house`;
     case 'hoodie': return d.wear === false ? `took off ${who}'s Patch Hoodie` : `put on ${who}'s Patch Hoodie`;
-    case 'petcat': return d.keep === false ? `took away ${who}'s pet cat` : `gave ${who} a pet cat`;
+    case 'petcat':
+      if (d.keep === false) return `took away ${who}'s pet cat`;
+      if (d.skin === 'tigger') return `gave ${who}'s pet cat the Tigger coat`;
+      if (d.skin === '') return `gave ${who}'s pet cat the classic coat`;
+      return `gave ${who} a pet cat`;
     case 'give': return `gave ${who} ${d.text || 'something'}${how}`;
     case 'refill': return `refilled ${who}'s mood and energy${how}`;
     // An administrator who sent themselves went there (the room only takes administrators, so this is the usual line).
@@ -1677,8 +1689,22 @@ function boot() {
     } else if (kind === 'petcat') {
       api.call(`admin/players/${p.id}/pet-cat`, { method: 'POST', body: { keep: !p.petCat } }).then((r) => {
         say(r.text || 'Done.');
-        for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) o.petCat = r.petCat;
+        const skin = r.petCat ? (r.petCatSkin || '') : null;
+        for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) { o.petCat = r.petCat; o.petCatSkin = skin; }
         p.petCat = r.petCat;
+        p.petCatSkin = skin;
+        renderOnline();
+        renderFound();
+        loadLog();
+      }).catch(failed);
+    } else if (kind === 'petcatskin') {
+      const nextSkin = p.petCatSkin === 'tigger' ? '' : 'tigger';
+      api.call(`admin/players/${p.id}/pet-cat`, { method: 'POST', body: { keep: true, skin: nextSkin } }).then((r) => {
+        say(r.text || 'Done.');
+        const skin = r.petCat ? (r.petCatSkin || '') : null;
+        for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) { o.petCat = r.petCat; o.petCatSkin = skin; }
+        p.petCat = r.petCat;
+        p.petCatSkin = skin;
         renderOnline();
         renderFound();
         loadLog();

@@ -70,9 +70,9 @@ use Minn\RestError;
  *   POST admin/interrogation {"player":id}                    an online administrator into the Interrogation room; delivery live | offline | down
  *   POST admin/rook_end {"street":tsid}                       the Rook flies off, nothing paid; delivery live | ending | none | down
  *   POST admin/players/{id}/staff-plaque {"show":bool}        an administrator's house says Staff, or not (StaffPlaque)
- *   POST admin/players/{id}/pet-cat {"keep":bool}              an administrator's home street keeps a pet cat, or not (PetCat)
+ *   POST admin/players/{id}/pet-cat {"keep":bool,"skin"?:""|"tigger"} an administrator's home street keeps a pet cat, or not, and optional coat skin (PetCat)
  *   POST admin/players/{id}/patch-hoodie {"wear":bool}         an administrator's Glitch wears the Patch Hoodie, or not (PatchHoodie)
- *   Row: {"id","name","level","street":{tsid,label}|null,"savedAt","banned":bool,"admin":bool,"staffPlaque":bool|null,"petCat":bool|null,"patchHoodie":bool|null}
+ *   Row: {"id","name","level","street":{tsid,label}|null,"savedAt","banned":bool,"admin":bool,"staffPlaque":bool|null,"petCat":bool|null,"petCatSkin":string|null,"patchHoodie":bool|null}
  *        (staffPlaque: null for a player; for the team whether their houses say Staff, StaffPlaque)
  *   Rook: {"street":{tsid,label},"phase","angry","health","maxHealth","stun","maxStun","wingBeats","clock",
  *          "orbs","primed","scheduled","players":[{id,name}]}
@@ -1231,8 +1231,8 @@ final readonly class AdminConsole
         // The Staff plaque (StaffPlaque): who is on the team, and whose houses say Staff.
         $team = array_flip(Team::of($db, $ids));
         $staff = StaffPlaque::of($db, $ids);
-        // The staff pet cat (PetCat): whose home street keeps one.
-        $cats = PetCat::keptBy($db, $ids);
+        // The staff pet cat (PetCat): whose home street keeps one, and its coat skin.
+        $cats = PetCat::skinsBy($db, $ids);
         // The Patch Hoodie (PatchHoodie): who wears it.
         $hoods = PatchHoodie::of($db, $ids);
         $out = [];
@@ -1252,8 +1252,9 @@ final readonly class AdminConsole
                 'admin' => $caps->can($id, self::ADMIN),
                 // The Staff plaque (StaffPlaque): null for a player, else whether their houses say Staff.
                 'staffPlaque' => isset($team[$id]) ? isset($staff[$id]) : null,
-                // The staff pet cat (PetCat): null for a player, else whether their home street keeps one.
+                // The staff pet cat (PetCat): null for a player, else whether their home street keeps one and its coat skin.
                 'petCat' => isset($team[$id]) ? isset($cats[$id]) : null,
+                'petCatSkin' => isset($team[$id], $cats[$id]) ? $cats[$id] : null,
                 // The Patch Hoodie (PatchHoodie): null for a player, else whether they wear it.
                 'patchHoodie' => isset($team[$id]) ? isset($hoods[$id]) : null,
             ];
