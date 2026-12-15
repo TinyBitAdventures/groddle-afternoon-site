@@ -530,9 +530,41 @@ final readonly class HallSocial
                 throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
             }
         }
-        unset($raw['storage'], $raw['styles'], $raw['stored'], $raw['fixtures']);
+        // #1335 (I491): the Group Hall Cabinet's chosen upgrade style and owned style history.
+        $cabinetStyle = $raw['cabinetStyle'] ?? null;
+        if ($cabinetStyle !== null) {
+            if (!is_string($cabinetStyle) || ($cabinetStyle !== '' && preg_match('/^[0-9]{1,6}$/', $cabinetStyle) !== 1)) {
+                throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+            }
+        }
+        $cabinetHistory = $raw['cabinetHistory'] ?? null;
+        $cleanCabinetHistory = [];
+        if ($cabinetHistory !== null) {
+            if (!is_array($cabinetHistory) || !array_is_list($cabinetHistory) || count($cabinetHistory) > 64) {
+                throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+            }
+            foreach ($cabinetHistory as $entry) {
+                if (!is_array($entry)) {
+                    throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                }
+                $from = (string) ($entry['from'] ?? '');
+                $to = (string) ($entry['to'] ?? '');
+                $when = $entry['when'] ?? 0;
+                if (preg_match('/^[0-9]{1,6}$/', $from) !== 1 || preg_match('/^[0-9]{1,6}$/', $to) !== 1 || !is_int($when) || $when < 0) {
+                    throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                }
+                $cleanCabinetHistory[] = ['from' => $from, 'to' => $to, 'when' => $when];
+            }
+        }
+        unset($raw['storage'], $raw['styles'], $raw['stored'], $raw['fixtures'], $raw['cabinetStyle'], $raw['cabinetHistory']);
         if ($fixtures !== []) {
             $raw['fixtures'] = $fixtures;
+        }
+        if (is_string($cabinetStyle) && $cabinetStyle !== '') {
+            $raw['cabinetStyle'] = $cabinetStyle;
+        }
+        if ($cleanCabinetHistory !== []) {
+            $raw['cabinetHistory'] = $cleanCabinetHistory;
         }
         if ($kept !== []) {
             $raw['storage'] = $kept;
