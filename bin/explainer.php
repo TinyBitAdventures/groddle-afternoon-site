@@ -2,7 +2,7 @@
 /**
  * CLI helper for the local Explainer decision studio (/explainer, AdminExplainer).
  *
- * Run from Cove's WordPress webroot (/home/austin/Cove/Sites/groddle.localhost/public):
+ * Run from Cove's WordPress webroot (~/Cove/Sites/groddle.localhost/public):
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php list
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php push file=/path/to/round.json
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php read slug=dec-14-15-checks
