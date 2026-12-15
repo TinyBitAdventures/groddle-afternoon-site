@@ -151,10 +151,14 @@ final readonly class LedgerBoxes
      */
     public const CABINETS = [
         'bag_furniture_cabinet' => [4, 8], 'bag_furniture_smallcabinet' => [4, 4], 'bag_furniture_wallcabinet' => [3, 3], 'bag_furniture_largecabinet' => [2, 3],
+        'bag_furniture_refrigerator' => [4, 16],
         'bag_cabinet_crap_2_3' => [2, 6], 'bag_cabinet_crap_3_3' => [3, 6], 'bag_cabinet_ok_2_3' => [2, 6], 'bag_cabinet_ok_3_3' => [3, 6], 'bag_cabinet_ok_3_4' => [3, 8],
         'bag_cabinet_ok_4_4' => [4, 8], 'bag_cabinet_nice_3_4' => [3, 8], 'bag_cabinet_nice_4_4' => [4, 8], 'bag_cabinet_fancy_4_4' => [4, 8], 'bag_cabinet_alakol_4_4' => [4, 8],
         'bag_cabinet_bottletree_3_3' => [3, 6], 'bag_cabinet_heights_3_3' => [3, 6], 'bag_cabinet_treehouse_3_3' => [3, 6], 'bag_cabinet_barrel' => [2, 3],
     ];
+
+    /** Cabinets that only accept food and drinks (#1329 / I489 Refrigerator, 'f' flag in data/pack-slots.json). */
+    public const FOOD_ONLY_CABINETS = ['bag_furniture_refrigerator' => true];
 
     /** set_selling_price input_max_chars 7. */
     public const PRICE_MAX = 9999999;
@@ -189,6 +193,7 @@ final readonly class LedgerBoxes
     public const TEXT_NOT_HERE = "That isn't in your house.";                            // ours
     public const TEXT_NO_KEY = 'Only the owner and their key-holders can open this.';    // ours: isOwner hides the verb
     public const TEXT_CANT = "That can't go in there.";                                  // ours: canContain's drop just fails
+    public const TEXT_FOOD_ONLY = 'Only food and drinks can go in a refrigerator.';      // ours (#1329 / I489)
     public const TEXT_TOOLS = 'Only the owner can move tools in and out of a cabinet.';  // ours
     public const TEXT_BAGS = 'Only the owner can move a bag with things in it in or out of a cabinet.'; // ours (#108)
     public const TEXT_SHORT = "You don't have that many.";                               // ours
@@ -500,6 +505,9 @@ final readonly class LedgerBoxes
         }
         if (str_contains($flags, 't')) {
             return $refuse('tool', self::TEXT_TOOLS);
+        }
+        if ($kind === 'put' && isset(self::FOOD_ONLY_CABINETS[$cabinet]) && !str_contains($flags, 'f')) {
+            return $refuse('food_only', self::TEXT_FOOD_ONLY);
         }
         $max = (int) ($pack['classes'][$class][0] ?? 0);
         // #108: a bag the owner stored whole (what it holds, its name) moves only by the owner's hand.

@@ -83,6 +83,7 @@
 "bag_cubimal_case":{"cat":"Bags","src":["sold"],"ok":1,"price":500},
 "bag_elemental_pouch":{"cat":"Bags","src":["sold"],"ok":1,"price":50},
 "bag_furniture_cabinet":{"cat":"Furniture and home","src":["made"],"ok":1,"price":2200},
+"bag_furniture_refrigerator":{"cat":"Other","src":["other"],"ok":1},
 "bag_furniture_sdb":{"cat":"Furniture and home","src":["made"],"ok":1,"price":500},
 "bag_furniture_smallcabinet":{"cat":"Furniture and home","src":["made"],"ok":1,"price":1500},
 "bag_furniture_wallcabinet":{"cat":"Furniture and home","src":["made"],"ok":1,"price":1350},
