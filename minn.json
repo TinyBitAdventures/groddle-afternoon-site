@@ -1523,6 +1523,56 @@
       "received_at datetime NOT NULL",
       "outcome varchar(20) NOT NULL DEFAULT ''",
       "PRIMARY KEY  (event_id)"
+    ],
+    "groddle_explainer_rounds": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "slug varchar(80) NOT NULL",
+      "title varchar(160) NOT NULL",
+      "summary text NULL",
+      "status varchar(20) NOT NULL DEFAULT 'open'",
+      "notes mediumtext NULL",
+      "created_at datetime NOT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY slug (slug)",
+      "KEY status_created (status,created_at)"
+    ],
+    "groddle_explainer_calls": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "round_id bigint(20) unsigned NOT NULL",
+      "sort_order int(11) NOT NULL DEFAULT 0",
+      "title varchar(200) NOT NULL",
+      "tag varchar(60) NOT NULL DEFAULT ''",
+      "size varchar(40) NOT NULL DEFAULT ''",
+      "refs_json text NULL",
+      "happening mediumtext NULL",
+      "found mediumtext NULL",
+      "options_json mediumtext NOT NULL",
+      "recommended varchar(16) NOT NULL DEFAULT ''",
+      "chosen varchar(16) NOT NULL DEFAULT ''",
+      "notes mediumtext NULL",
+      "status varchar(20) NOT NULL DEFAULT 'open'",
+      "decided_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "decided_at datetime NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY round_sort (round_id,sort_order)",
+      "KEY status (status)"
+    ],
+    "groddle_explainer_history": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "round_id bigint(20) unsigned NOT NULL",
+      "call_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "actor_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "actor_name varchar(80) NOT NULL DEFAULT ''",
+      "action varchar(40) NOT NULL",
+      "prev_chosen varchar(16) NOT NULL DEFAULT ''",
+      "next_chosen varchar(16) NOT NULL DEFAULT ''",
+      "notes mediumtext NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY round_at (round_id,created_at)",
+      "KEY call_at (call_id,created_at)"
     ]
   }
 }
