@@ -238,11 +238,25 @@ final class CopyTags
         return is_int($v) && $v >= 0 && $v < $n ? $v : -1;
     }
 
-    /** A Cubimal name: its characters, at most $max, the word filter, trimmed ('' for none). */
+    /** A Cubimal name: unified NFC Unicode object-name characters plus grawlix symbols, at most $max code points, word filter, trimmed ('' for none). */
     public static function name(string $s, int $max): string
     {
-        $s = (string) preg_replace('/[^A-Za-z0-9 #!@$%&*]/', '', $s);
-        return trim(WordFilter::text(substr($s, 0, max(0, $max))), ' ');
+        if ($s === '' || $max <= 0 || !mb_check_encoding($s, 'UTF-8')) {
+            return '';
+        }
+        if (class_exists(\Normalizer::class)) {
+            $norm = \Normalizer::normalize($s, \Normalizer::FORM_C);
+            if ($norm !== false) {
+                $s = $norm;
+            }
+        }
+        $s = str_replace(["\u{2018}", "\u{2019}"], "'", $s);
+        $s = (string) preg_replace('/\s+/u', ' ', $s);
+        $s = (string) preg_replace("/[^\\p{L}\\p{N} '.,!?\u{00A1}\u{00BF}#@\$%&*-]/u", '', $s);
+        $s = trim((string) preg_replace('/ +/', ' ', $s), ' ');
+        $s = trim(mb_substr($s, 0, $max, 'UTF-8'), ' ');
+        $out = trim(WordFilter::text($s), ' ');
+        return preg_match('/[\p{L}\p{N}#]/u', $out) === 1 ? $out : '';
     }
 
     /** One phrase: one line, no control characters, angle brackets or U+FFFD, at most $len characters ('' for none). */

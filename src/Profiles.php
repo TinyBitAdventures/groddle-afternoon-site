@@ -305,6 +305,12 @@ final readonly class Profiles
         if (!is_string($value) || !mb_check_encoding($value, 'UTF-8')) {
             throw new RestError('groddle_profile_tower_name', 'A Tower\'s name is text.', 400);
         }
+        if (class_exists(\Normalizer::class)) {
+            $norm = \Normalizer::normalize($value, \Normalizer::FORM_C);
+            if ($norm !== false) {
+                $value = $norm;
+            }
+        }
         $name = trim((string) preg_replace('/[\p{C}]/u', '', $value));
         if (mb_strlen($name) > HomeLayout::NAME_MAX) {
             throw new RestError('groddle_profile_tower_name', 'A Tower\'s name is at most ' . HomeLayout::NAME_MAX . ' characters.', 400);

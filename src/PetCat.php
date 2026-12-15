@@ -38,8 +38,9 @@ use Minn\RestError;
  *   POST groddle/v1/admin/players/{id}/pet-cat {"keep":bool, "skin"?:""|"tigger"}
  *        200 {"player":{"id","name"},"petCat":bool,"petCatSkin":string,"text"} | 409 groddle_admin_not_staff | 404 groddle_admin_no_player
  *
- * The name is cleaned as the game's js/heli-kitties.js sanitizeKittyName cleans a Heli Kitty's (its
- * onInputBoxResponse: 32 characters, letters, digits and spaces).
+ * The name is cleaned by the unified NFC Unicode object-naming rule (spike js/object-names.js,
+ * js/heli-kitties.js sanitizeKittyName): NFC-normalized, curly apostrophes straightened, up to 32
+ * characters of Unicode letters, numbers, spaces and ' - . , ! ? ¡ ¿, with at least one letter or number.
  */
 final readonly class PetCat
 {
@@ -49,18 +50,32 @@ final readonly class PetCat
     public const SKINS = ['', 'tigger'];
     public const TEXT_NOT_STAFF = 'Only an administrator can keep a pet cat.'; // ours
     public const TEXT_NONE = 'You do not have a pet cat.'; // ours
-    public const TEXT_EMPTY = 'Use letters, digits and spaces.'; // ours
+    public const TEXT_EMPTY = 'Names need at least one letter or number.'; // ours
     public const TEXT_BAD_SKIN = 'Unknown cat coat.'; // ours
 
     public function __construct(private Seams $minn)
     {
     }
 
-    /** sanitizeKittyName: the first 32 characters, then only letters, digits and spaces. */
+    /** Unified NFC Unicode object naming rule (matches js/object-names.js & sanitizeKittyName). */
     public static function sanitize(mixed $value): string
     {
         $s = is_string($value) || is_int($value) || is_float($value) ? (string) $value : '';
-        return (string) preg_replace('/[^a-z0-9 ]/i', '', mb_substr($s, 0, self::NAME_MAX, 'UTF-8'));
+        if ($s === '' || !mb_check_encoding($s, 'UTF-8')) {
+            return '';
+        }
+        if (class_exists(\Normalizer::class)) {
+            $norm = \Normalizer::normalize($s, \Normalizer::FORM_C);
+            if ($norm !== false) {
+                $s = $norm;
+            }
+        }
+        $s = str_replace(["\u{2018}", "\u{2019}"], "'", $s);
+        $s = (string) preg_replace('/\s+/u', ' ', $s);
+        $s = (string) preg_replace("/[^\\p{L}\\p{N} '.,!?\u{00A1}\u{00BF}-]/u", '', $s);
+        $s = trim((string) preg_replace('/ +/', ' ', $s));
+        $s = trim(mb_substr($s, 0, self::NAME_MAX, 'UTF-8'));
+        return preg_match('/[\p{L}\p{N}]/u', $s) === 1 ? $s : '';
     }
 
     /** Valid coat skin id: 'tigger' for Tigger tortoiseshell, '' for classic grey. */

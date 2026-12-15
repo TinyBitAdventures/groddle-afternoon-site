@@ -149,9 +149,9 @@ final readonly class Quarter
 
     /** #807: the longest lot name (the game's quarter-lot-look.js LOT_NAME_MAX). */
     public const LOT_NAME_MAX = 24;
-    /** #807: a lot name's letters (the game's NAME_CHARS): letters, numbers, spaces and simple punctuation. */
-    public const LOT_NAME = "/^[\\p{L}\\p{N}][\\p{L}\\p{N} '.,!&?-]*$/u";
-    public const TEXT_LOT_NAME = 'Lot names are up to 24 letters, numbers, spaces and simple punctuation, starting with a letter or number.'; // ours
+    /** #807, #1320: a lot name's characters (unified NFC Unicode object-naming rule, js/object-names.js). */
+    public const LOT_NAME = "/^[\\p{L}\\p{N} '.,!?\u{00A1}\u{00BF}-]+$/u";
+    public const TEXT_LOT_NAME = 'Lot names are up to 24 letters, numbers, spaces and simple punctuation, with at least one letter or number.'; // ours
     public const TEXT_LOOK = 'Not a lot look.'; // ours
     /**
      * Lane treestyle (Austin 2026-12-07; ours, the game's inventions treehouse-change-style): the treehouse styles an
@@ -734,9 +734,16 @@ final readonly class Quarter
         return ['showName' => $showName, 'name' => $lotName];
     }
 
-    /** #807: a name as typed, its runs of spaces one space. */
+    /** #807, #1320: a name as typed, NFC-normalized with straight apostrophes and runs of whitespace collapsed. */
     public static function cleanLotName(string $name): string
     {
+        if ($name !== '' && mb_check_encoding($name, 'UTF-8') && class_exists(\Normalizer::class)) {
+            $norm = \Normalizer::normalize($name, \Normalizer::FORM_C);
+            if ($norm !== false) {
+                $name = $norm;
+            }
+        }
+        $name = str_replace(["\u{2018}", "\u{2019}"], "'", $name);
         return trim(preg_replace('/\s+/u', ' ', $name) ?? '');
     }
 
@@ -747,7 +754,7 @@ final readonly class Quarter
         if ($name === '') {
             return null;
         }
-        if (mb_strlen($name) > self::LOT_NAME_MAX || preg_match(self::LOT_NAME, $name) !== 1) {
+        if (mb_strlen($name, 'UTF-8') > self::LOT_NAME_MAX || preg_match(self::LOT_NAME, $name) !== 1 || preg_match('/[\p{L}\p{N}]/u', $name) !== 1) {
             return self::TEXT_LOT_NAME;
         }
         return WordFilter::has($name) ? WordFilter::NAME_REFUSED : null;

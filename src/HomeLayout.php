@@ -385,7 +385,14 @@ final class HomeLayout
             if ($out['k'] !== 'tower' || !is_string($spot['name']) || !mb_check_encoding($spot['name'], 'UTF-8')) {
                 throw self::bad('Only a Tower carries a name.');
             }
-            $name = trim((string) preg_replace('/[\p{C}]/u', '', $spot['name']));
+            $raw = $spot['name'];
+            if (class_exists(\Normalizer::class)) {
+                $norm = \Normalizer::normalize($raw, \Normalizer::FORM_C);
+                if ($norm !== false) {
+                    $raw = $norm;
+                }
+            }
+            $name = trim((string) preg_replace('/[\p{C}]/u', '', $raw));
             if (mb_strlen($name) > self::NAME_MAX) {
                 throw self::bad('A Tower\'s name is at most ' . self::NAME_MAX . ' characters.');
             }
