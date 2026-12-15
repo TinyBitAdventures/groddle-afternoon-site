@@ -119,9 +119,8 @@ final readonly class RealtimeTicket
         if (PatchHoodie::wears($this->minn->db, $user->id)) {
             $payload['hood'] = true;
         }
-        // The Testers' Lab (ReportCredits): 5-tier progression ladder (>25, 100, 250, 500, 1000 points; admins are Tier 5).
-        $pts = !empty($payload['adm']) ? 0 : (new ReportCredits($this->minn->db))->loginPoints($user->id);
-        $tier = ReportCredits::tierForPoints($pts, !empty($payload['adm']));
+        // The Testers' Lab (ReportCredits, TesterLab): 5-tier progression ladder (>25, 100, 250, 500, 1000 points; admins are Tier 5; linked alts inherit main's tier via #1374).
+        $tier = !empty($payload['adm']) ? 5 : TesterLab::tierOf($this->minn->db, $user->id);
         if ($tier >= 1) {
             $payload['lab'] = true;
             $payload['labTier'] = $tier;

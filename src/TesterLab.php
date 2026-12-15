@@ -23,6 +23,15 @@ use Minn\RestError;
  *        200 {"tiers":[{"tier","minPoints","name"}],"architects":[{"id","name","points"}]}
  *   POST groddle/v1/tester-lab/plaque {"show":bool} (signed in, Tier 5 or admin)
  *        200 {"architectPlaque":bool} | 400 groddle_tester_lab_bad | 403 groddle_tester_lab_tier
+ *   GET  groddle/v1/admin/tester-lab/alt-link    (manage_options)
+ *        200 {"links":[{"user":{"id","name"},"main":{"id","name"},"altOf":int}]}
+ *   PUT  groddle/v1/admin/tester-lab/alt-link {"user_id":int,"main_user_id":int} (manage_options; 0 clears)
+ *        200 {"user":{"id","name"},"main":{"id","name"}|null,"altOf":int,"text":string}
+ *
+ * Alt-character Lab access (#1374 Option C): an administrator may link an alt character (separate
+ * login) to a main character via usermeta ALT_OF_META (int main user_id). Lab access tier uses
+ * max(ownPoints, mainPoints) while ReportCredits::rank / totals stay strictly per character so
+ * /contribute/ leaderboard scores are never merged.
  *
  * The Tier 5 "Architect of Ur" house plaque is an explicit per-character opt-in stored in user
  * meta PLAQUE_META ('1' on, absent or '0' off), so administrators who already display StaffPlaque
@@ -31,8 +40,10 @@ use Minn\RestError;
 final readonly class TesterLab
 {
     public const PLAQUE_META = 'groddle_architect_plaque';
+    public const ALT_OF_META = 'groddle_lab_alt_of';
     public const HONOR_ROLL_ROUTE = '/groddle/v1/tester-lab/honor-roll';
     public const PLAQUE_ROUTE = '/groddle/v1/tester-lab/plaque';
+    public const ALT_LINK_ROUTE = '/groddle/v1/admin/tester-lab/alt-link';
 
     public function __construct(private Seams $minn)
     {
@@ -52,6 +63,89 @@ final readonly class TesterLab
         return $out;
     }
 
+    /**
+     * Linked main character user_id for Testers' Lab access (1-hop, non-transitive), or 0 when
+     * unlinked. Checks the character itself first, then its login id for extra characters on the
+     * same login.
+     */
+    public static function altOf(Db $db, int $userId): int
+    {
+        if ($userId <= 0) {
+            return 0;
+        }
+        $users = new Users($db);
+        $raw = $users->meta($userId, self::ALT_OF_META);
+        $main = is_string($raw) && ctype_digit(trim($raw)) ? (int) trim($raw) : 0;
+        if ($main > 0 && $main !== $userId) {
+            return $main;
+        }
+        $login = (new Logins($db))->loginOf($userId);
+        if ($login > 0 && $login !== $userId) {
+            $rawLogin = $users->meta($login, self::ALT_OF_META);
+            $loginMain = is_string($rawLogin) && ctype_digit(trim($rawLogin)) ? (int) trim($rawLogin) : 0;
+            if ($loginMain > 0 && $loginMain !== $userId && $loginMain !== $login) {
+                return $loginMain;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Effective points for Testers' Lab tier evaluation: max(ownPoints, mainPoints) when linked
+     * as an alt via ALT_OF_META, else the character/login's own ReportCredits::loginPoints().
+     * Never alters or merges leaderboard totals.
+     */
+    public static function labPoints(Db $db, int $userId): int
+    {
+        if ($userId <= 0) {
+            return 0;
+        }
+        $credits = new ReportCredits($db);
+        $own = $credits->loginPoints($userId);
+        $main = self::altOf($db, $userId);
+        if ($main <= 0) {
+            return $own;
+        }
+        return max($own, $credits->loginPoints($main));
+    }
+
+    /**
+     * A character's Testers' Lab access summary: own report points (unchanged for leaderboards),
+     * effective Lab points (max with linked main when set), tier (0..5), eligibility, and linked
+     * main user_id (0 when unlinked).
+     *
+     * @return array{points: int, labPoints: int, tier: int, eligible: bool, linkedMain: int}
+     */
+    public static function access(Db $db, int $userId): array
+    {
+        if ($userId <= 0) {
+            return ['points' => 0, 'labPoints' => 0, 'tier' => 0, 'eligible' => false, 'linkedMain' => 0];
+        }
+        $credits = new ReportCredits($db);
+        $points = $credits->loginPoints($userId);
+        $linkedMain = self::altOf($db, $userId);
+        $labPoints = $linkedMain > 0 ? max($points, $credits->loginPoints($linkedMain)) : $points;
+        $isAdmin = Player::isAdmin($db, $userId) || PatchHoodie::team($db, $userId);
+        $tier = ReportCredits::tierForPoints($labPoints, $isAdmin);
+        return [
+            'points' => $points,
+            'labPoints' => $labPoints,
+            'tier' => $tier,
+            'eligible' => $tier >= 1,
+            'linkedMain' => $linkedMain,
+        ];
+    }
+
+    /**
+     * Alias of access() for callers reading a character's Testers' Lab status.
+     *
+     * @return array{points: int, labPoints: int, tier: int, eligible: bool, linkedMain: int}
+     */
+    public static function status(Db $db, int $userId): array
+    {
+        return self::access($db, $userId);
+    }
+
     /** A character's tester tier (0..5): administrators / team always count as Tier 5. */
     public static function tierOf(Db $db, int $userId): int
     {
@@ -61,7 +155,7 @@ final readonly class TesterLab
         if (Player::isAdmin($db, $userId) || PatchHoodie::team($db, $userId)) {
             return 5;
         }
-        return ReportCredits::tierForPoints((new ReportCredits($db))->loginPoints($userId), false);
+        return ReportCredits::tierForPoints(self::labPoints($db, $userId), false);
     }
 
     /**
@@ -85,10 +179,9 @@ final readonly class TesterLab
             return [];
         }
         $team = array_flip(Team::of($db, $on));
-        $credits = new ReportCredits($db);
         $out = [];
         foreach ($on as $id) {
-            if (isset($team[$id]) || $credits->loginPoints($id) >= ReportCredits::TESTER_TIERS[5]) {
+            if (isset($team[$id]) || self::labPoints($db, $id) >= ReportCredits::TESTER_TIERS[5]) {
                 $out[$id] = true;
             }
         }
@@ -145,6 +238,115 @@ final readonly class TesterLab
             throw new RestError('groddle_tester_lab_bad', 'Say on or off.', 400);
         }
         return Response::json(self::setPlaque($this->minn->db, $user->id, $show))
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * Link or unlink an alt character to a main character for Testers' Lab access only
+     * (`$mainUserId === 0` clears the link). Leaderboard points in ReportCredits are untouched.
+     *
+     * @return array{user: array{id: int, name: string}, main: ?array{id: int, name: string}, altOf: int, text: string}
+     */
+    public static function setAltLink(Db $db, int $admin, int $userId, int $mainUserId): array
+    {
+        if ($userId <= 0 || $mainUserId < 0) {
+            throw new RestError('groddle_tester_lab_bad', 'Give a valid user_id and main_user_id (0 to clear).', 400);
+        }
+        $characters = new Characters($db);
+        $userName = $characters->namesOf([$userId])[$userId] ?? null;
+        if ($userName === null) {
+            throw new RestError('groddle_admin_no_player', 'No player has that id.', 404);
+        }
+        $users = new Users($db);
+        if ($mainUserId === 0) {
+            $users->deleteMeta($userId, self::ALT_OF_META);
+            AdminConsole::recordAction($db, $admin, $userId, 'lab_alt', ['main' => 0], 'stored');
+            return [
+                'user' => ['id' => $userId, 'name' => $userName],
+                'main' => null,
+                'altOf' => 0,
+                'text' => "Cleared Testers' Lab alt link for {$userName}.",
+            ];
+        }
+        if ($mainUserId === $userId) {
+            throw new RestError('groddle_tester_lab_self', 'A character cannot be linked to itself.', 400);
+        }
+        $mainName = $characters->namesOf([$mainUserId])[$mainUserId] ?? null;
+        if ($mainName === null) {
+            throw new RestError('groddle_admin_no_player', 'No player has that main_user_id.', 404);
+        }
+        if (self::altOf($db, $mainUserId) === $userId) {
+            throw new RestError('groddle_tester_lab_cycle', 'Those two characters cannot be linked to each other.', 409);
+        }
+        $users->setMeta($userId, self::ALT_OF_META, (string) $mainUserId);
+        AdminConsole::recordAction($db, $admin, $userId, 'lab_alt', ['main' => $mainUserId], 'stored');
+        return [
+            'user' => ['id' => $userId, 'name' => $userName],
+            'main' => ['id' => $mainUserId, 'name' => $mainName],
+            'altOf' => $mainUserId,
+            'text' => "Linked {$userName} to {$mainName} for Testers' Lab access.",
+        ];
+    }
+
+    /**
+     * All active alt-to-main Testers' Lab access links.
+     *
+     * @return list<array{user: array{id: int, name: string}, main: array{id: int, name: string}, altOf: int}>
+     */
+    public static function listAltLinks(Db $db): array
+    {
+        $rows = $db->rows(
+            'SELECT user_id, meta_value FROM ' . $db->table('usermeta') . ' WHERE meta_key = ? ORDER BY user_id ASC',
+            [self::ALT_OF_META]
+        );
+        $pairs = [];
+        $ids = [];
+        foreach ($rows as $r) {
+            $uid = (int) $r['user_id'];
+            $raw = trim((string) ($r['meta_value'] ?? ''));
+            $mid = ctype_digit($raw) ? (int) $raw : 0;
+            if ($uid <= 0 || $mid <= 0 || $uid === $mid) {
+                continue;
+            }
+            $pairs[] = [$uid, $mid];
+            $ids[] = $uid;
+            $ids[] = $mid;
+        }
+        if ($pairs === []) {
+            return [];
+        }
+        $names = (new Characters($db))->namesOf(array_values(array_unique($ids)));
+        $out = [];
+        foreach ($pairs as [$uid, $mid]) {
+            $out[] = [
+                'user' => ['id' => $uid, 'name' => $names[$uid] ?? "#{$uid}"],
+                'main' => ['id' => $mid, 'name' => $names[$mid] ?? "#{$mid}"],
+                'altOf' => $mid,
+            ];
+        }
+        return $out;
+    }
+
+    /** List all Testers' Lab alt-to-main access links (administrators only). */
+    #[Route(Method::Get, self::ALT_LINK_ROUTE, policy: new Policy(Access::Cap, Team::CAP))]
+    public function altLinks(Request $request): Response
+    {
+        return Response::json(['links' => self::listAltLinks($this->minn->db)])
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /** Set or clear an alt-to-main Testers' Lab access link (administrators only). */
+    #[Route(Method::Put, self::ALT_LINK_ROUTE, policy: new Policy(Access::Cap, Team::CAP))]
+    public function altLink(Request $request): Response
+    {
+        $admin = $this->minn->user() ?? throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
+        $body = $request->json();
+        $userId = $body['user_id'] ?? null;
+        $mainUserId = array_key_exists('main_user_id', $body) ? ($body['main_user_id'] ?? 0) : null;
+        if (!is_int($userId) || !is_int($mainUserId)) {
+            throw new RestError('groddle_tester_lab_bad', 'Give integer user_id and main_user_id (0 to clear).', 400);
+        }
+        return Response::json(self::setAltLink($this->minn->db, $admin->id, $userId, $mainUserId))
             ->withHeader('Cache-Control', 'private, no-store');
     }
 }

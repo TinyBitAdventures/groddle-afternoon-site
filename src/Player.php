@@ -45,9 +45,7 @@ final readonly class Player
         if ($user === null) {
             return Response::json(['signedIn' => false, 'player' => null]);
         }
-        $testerPoints = (new ReportCredits($this->minn->db))->loginPoints($user->id);
-        $isAdmin = self::isAdmin($this->minn->db, $user->id) || PatchHoodie::team($this->minn->db, $user->id);
-        $testerTier = ReportCredits::tierForPoints($testerPoints, $isAdmin);
+        $lab = TesterLab::access($this->minn->db, $user->id);
         return Response::json([
             'signedIn' => true,
             'player' => self::describe($user, new Characters($this->minn->db)),
@@ -64,10 +62,12 @@ final readonly class Player
             'patchHoodie' => PatchHoodie::wears($this->minn->db, $user->id),
             // On the team (Team, as PatchHoodie::team): the team's /code (a sit with a laptop); the realtime server checks its own claim.
             'team' => PatchHoodie::team($this->minn->db, $user->id),
-            // The Testers' Lab (ReportCredits, TesterLab): login report points, 5-tier ladder rank (0..5), lab access, and Tier 5 Architect house plaque toggle.
-            'testerPoints' => $testerPoints,
-            'testerTier' => $testerTier,
-            'testerLab' => $testerTier >= 1,
+            // The Testers' Lab (ReportCredits, TesterLab): own credit points (leaderboard unchanged), effective Lab points/tier (may inherit linked main's tier via #1374), lab access, and Tier 5 Architect house plaque toggle.
+            'testerPoints' => $lab['points'],
+            'testerLabPoints' => $lab['labPoints'],
+            'testerLinkedMain' => $lab['linkedMain'],
+            'testerTier' => $lab['tier'],
+            'testerLab' => $lab['eligible'],
             'architectPlaque' => TesterLab::plaqueShows($this->minn->db, $user->id),
         ]);
     }

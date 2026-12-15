@@ -294,7 +294,7 @@ final readonly class ReportCredits
         if ($login !== $userId && Player::isAdmin($db, $login)) {
             return true;
         }
-        return (new self($db))->loginPoints($userId) > self::TESTER_LAB_MIN;
+        return TesterLab::labPoints($db, $userId) > self::TESTER_LAB_MIN;
     }
 
     /** Highest tester tier (0..5) for a login's point total; administrators always count as Tier 5. */
