@@ -188,7 +188,7 @@ final readonly class HostEvents
             ->withHeader('Cache-Control', 'private, no-store');
     }
 
-    #[Route(Method::Patch, '/groddle/v1/events/(?P<id>[0-9]+)', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Patch, '/groddle/v1/events/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function update(Request $request): Response
     {
         $user = $this->signedInUser($request);
@@ -224,7 +224,7 @@ final readonly class HostEvents
         return Response::json(['event' => $view])->withHeader('Cache-Control', 'private, no-store');
     }
 
-    #[Route(Method::Post, '/groddle/v1/events/(?P<id>[0-9]+)/invite', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Post, '/groddle/v1/events/{id:\d+}/invite', policy: new Policy(Access::SignedIn))]
     public function invite(Request $request): Response
     {
         $user = $this->signedInUser($request);
@@ -285,7 +285,7 @@ final readonly class HostEvents
         ])->withHeader('Cache-Control', 'private, no-store');
     }
 
-    #[Route(Method::Post, '/groddle/v1/events/(?P<id>[0-9]+)/cancel', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Post, '/groddle/v1/events/{id:\d+}/cancel', policy: new Policy(Access::SignedIn))]
     public function cancel(Request $request): Response
     {
         $user = $this->signedInUser($request);
@@ -313,7 +313,7 @@ final readonly class HostEvents
             ->withHeader('Cache-Control', 'private, no-store');
     }
 
-    #[Route(Method::Post, '/groddle/v1/events/(?P<id>[0-9]+)/link', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Post, '/groddle/v1/events/{id:\d+}/link', policy: new Policy(Access::SignedIn))]
     public function rotateLink(Request $request): Response
     {
         $user = $this->signedInUser($request);
@@ -361,7 +361,7 @@ final readonly class HostEvents
         return Response::json(['events' => $events])->withHeader('Cache-Control', 'private, no-store');
     }
 
-    #[Route(Method::Get, '/groddle/v1/events/code/(?P<code>[A-Za-z0-9]{4,12})', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/groddle/v1/events/code/{code:[A-Za-z0-9]{4,12}}', policy: new Policy(Access::Public))]
     public function byCode(Request $request): Response
     {
         $code = strtoupper((string) $request->param('code'));
@@ -423,7 +423,7 @@ final readonly class HostEvents
         return Response::json(['status' => 'ok', 'refundOp' => $refundOp]);
     }
 
-    #[Route(Method::Post, '/groddle/v1/admin/events/(?P<id>[0-9]+)/close', policy: new Policy(Access::Cap, self::ADMIN))]
+    #[Route(Method::Post, '/groddle/v1/admin/events/{id:\d+}/close', policy: new Policy(Access::Cap, self::ADMIN))]
     public function adminClose(Request $request): Response
     {
         $id = (int) $request->param('id');
@@ -433,7 +433,7 @@ final readonly class HostEvents
         return Response::json(['status' => 'closed']);
     }
 
-    #[Route(Method::Post, '/groddle/v1/admin/events/(?P<id>[0-9]+)/hide', policy: new Policy(Access::Cap, self::ADMIN))]
+    #[Route(Method::Post, '/groddle/v1/admin/events/{id:\d+}/hide', policy: new Policy(Access::Cap, self::ADMIN))]
     public function adminHide(Request $request): Response
     {
         $admin = $this->minn->user();
