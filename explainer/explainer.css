@@ -270,14 +270,28 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-global-hist-link:hover { text-decoration: underline; }
 
 @media (max-width: 900px) {
-  .exp-shell { grid-template-columns: minmax(0, 1fr); }
-  .exp-mobile-bar { display: flex; }
+  html:has(> body.explainer-page) { height: auto; overflow: visible; }
+  body.explainer-page { height: auto; min-height: 100dvh; overflow: visible; }
+  .explainer-page > .site-nav { position: static; }
+  .exp-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    min-height: auto;
+  }
+  .exp-pane { overflow: visible; min-height: auto; }
+  .exp-mobile-bar { display: flex; position: static; }
   .exp-rail {
-    position: fixed; inset: 48px 0 0 0; z-index: 40; display: none; border-right: 0;
+    position: fixed; inset: 0; z-index: 200; display: none; border-right: 0;
   }
   .exp-shell.is-rail-open .exp-rail { display: flex; }
   .exp-btn.exp-rail-close { display: inline-flex; }
-  .exp-content { padding: 0 14px 48px; }
-  .exp-round-head { margin: 0 -14px 16px; padding: 14px 14px 12px; }
+  .exp-content { overflow: visible; padding: 0 14px 56px; }
+  .exp-round-head {
+    position: static; margin: 0 -14px 16px; padding: 14px 14px 12px;
+    backdrop-filter: none;
+  }
+  .exp-round-title { font-size: 20px; }
   .exp-card { padding: 14px; }
+  .exp-context { grid-template-columns: minmax(0, 1fr); }
+  .exp-options { grid-template-columns: minmax(0, 1fr); }
 }
