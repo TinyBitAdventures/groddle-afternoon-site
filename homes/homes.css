@@ -125,7 +125,57 @@
   background: color-mix(in srgb, var(--sun) 24%, var(--surface)); color: var(--fg); font-size: 13px; font-weight: 700;
 }
 .homes-doors { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; grid-template-columns: repeat(4, minmax(0, 1fr)) 12px repeat(4, minmax(0, 1fr)); align-items: stretch; }
-.homes-building[data-single] .homes-doors { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.homes-building[data-single] .homes-doors { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+/* Underground / hollow-Bottletree cave look for Bog Apartments (Froughtful Villa Apartments, Austin 2026-12-15). */
+.homes-building[data-single] .homes-roof {
+  height: 22px; margin: 0; border: 2px solid #2b1d12; border-bottom: 0; border-radius: 26px 26px 0 0;
+  background:
+    linear-gradient(180deg, #5c6e26 0 7px, #3f4b1a 7px 11px, #2b1d12 11px 100%);
+  box-shadow: inset 0 2px 0 rgba(196, 214, 112, 0.25);
+}
+.homes-building[data-single] .homes-floors {
+  padding: 12px; gap: 10px;
+  border-color: #2b1d12;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(168, 124, 62, 0.14), transparent 62%),
+    linear-gradient(180deg, #241911 0%, #1b120c 100%);
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.48);
+}
+.homes-building[data-single] .homes-floor {
+  padding: 10px 12px 12px;
+  border: 1.5px solid #493422;
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, #3a291b 0%, #2c1f14 100%);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 224, 170, 0.06);
+  color: #f3e6cc;
+}
+.homes-building[data-single] .homes-floor[data-full] { border-color: #82a944; }
+.homes-building[data-single] .homes-floor-name { color: #f6ebd4; }
+.homes-building[data-single] .homes-floor-name .homes-count { color: #d1be9a; font-weight: 500; }
+.homes-building[data-single] .homes-floor-price { color: #cbb68e; }
+.homes-building[data-single] .homes-door { border-radius: 10px 10px 4px 4px; padding: 6px 4px 4px; }
+.homes-building[data-single] .homes-door img { max-width: 34px; aspect-ratio: 148 / 175; }
+.homes-building[data-single] .homes-door[data-state="free"] {
+  background: rgba(18, 12, 8, 0.34);
+  outline: 1.5px dashed rgba(218, 195, 152, 0.38);
+}
+.homes-building[data-single] .homes-door[data-state="free"] img { opacity: 0.72; filter: saturate(0.65) brightness(0.95); }
+.homes-building[data-single] .homes-door[data-state="claimed"] {
+  background: rgba(126, 168, 62, 0.22);
+  box-shadow: inset 0 -3px 0 #8ab848;
+}
+.homes-building[data-single] .homes-door-no { color: #dfd0b0; }
+.homes-building[data-single] .homes-door-who { color: #fff6e3; }
+.homes-building[data-single] .homes-bar { background: rgba(255, 240, 210, 0.14); }
+.homes-building[data-single] .homes-bar i { background: #8ab848; }
+.homes-building[data-single] .homes-lobby {
+  border-color: #2b1d12;
+  border-radius: 0 0 18px 18px;
+  background: linear-gradient(180deg, #1d140d 0%, #140d08 100%);
+  color: #e4d2ad;
+  border-top: 1px solid #4a3523;
+}
 .homes-door { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 1px; min-width: 0; padding: 4px 0 3px; border-radius: 5px 5px 0 0; }
 .homes-door img { display: block; width: 100%; max-width: 28px; height: auto; aspect-ratio: 137 / 190; }
 .homes-door[data-state="free"] { outline: 1.5px dashed var(--muted); outline-offset: -1.5px; }
