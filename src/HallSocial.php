@@ -537,6 +537,13 @@ final readonly class HallSocial
                 throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
             }
         }
+        // #1333 / #1335 (I491, Job 33): the Group Hall Vault's chosen style ('', guild, timber, copper, stone, gilded).
+        $vaultStyle = $raw['vaultStyle'] ?? null;
+        if ($vaultStyle !== null) {
+            if (!is_string($vaultStyle) || ($vaultStyle !== '' && preg_match('/^(?:guild|timber|copper|stone|gilded)$/', $vaultStyle) !== 1)) {
+                throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+            }
+        }
         $cabinetHistory = $raw['cabinetHistory'] ?? null;
         $cleanCabinetHistory = [];
         if ($cabinetHistory !== null) {
@@ -556,12 +563,15 @@ final readonly class HallSocial
                 $cleanCabinetHistory[] = ['from' => $from, 'to' => $to, 'when' => $when];
             }
         }
-        unset($raw['storage'], $raw['styles'], $raw['stored'], $raw['fixtures'], $raw['cabinetStyle'], $raw['cabinetHistory']);
+        unset($raw['storage'], $raw['styles'], $raw['stored'], $raw['fixtures'], $raw['cabinetStyle'], $raw['cabinetHistory'], $raw['vaultStyle']);
         if ($fixtures !== []) {
             $raw['fixtures'] = $fixtures;
         }
         if (is_string($cabinetStyle) && $cabinetStyle !== '') {
             $raw['cabinetStyle'] = $cabinetStyle;
+        }
+        if (is_string($vaultStyle) && $vaultStyle !== '') {
+            $raw['vaultStyle'] = $vaultStyle;
         }
         if ($cleanCabinetHistory !== []) {
             $raw['cabinetHistory'] = $cleanCabinetHistory;
