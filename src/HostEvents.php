@@ -189,10 +189,10 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Patch, '/groddle/v1/events/{id:\d+}', policy: new Policy(Access::SignedIn))]
-    public function update(Request $request): Response
+    public function update(Request $request, string $id): Response
     {
         $user = $this->signedInUser($request);
-        $id = (int) $request->param('id');
+        $id = (int) $id;
         $row = $this->ownedEvent($id, $user->id);
         if ($row['status'] !== 'prep') {
             throw new RestError('groddle_event_locked', 'Decor and details are locked once invites go out.', 409);
@@ -225,10 +225,10 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Post, '/groddle/v1/events/{id:\d+}/invite', policy: new Policy(Access::SignedIn))]
-    public function invite(Request $request): Response
+    public function invite(Request $request, string $id): Response
     {
         $user = $this->signedInUser($request);
-        $id = (int) $request->param('id');
+        $id = (int) $id;
         $row = $this->ownedEvent($id, $user->id);
         if ($row['status'] !== 'prep') {
             throw new RestError('groddle_event_phase', 'Invites have already gone out for this event.', 409);
@@ -286,10 +286,10 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Post, '/groddle/v1/events/{id:\d+}/cancel', policy: new Policy(Access::SignedIn))]
-    public function cancel(Request $request): Response
+    public function cancel(Request $request, string $id): Response
     {
         $user = $this->signedInUser($request);
-        $id = (int) $request->param('id');
+        $id = (int) $id;
         $row = $this->ownedEvent($id, $user->id);
         if (!in_array($row['status'], ['prep', 'queued', 'gathering'], true)) {
             throw new RestError('groddle_event_started', 'This event has already started and cannot be cancelled for a refund.', 409);
@@ -314,10 +314,10 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Post, '/groddle/v1/events/{id:\d+}/link', policy: new Policy(Access::SignedIn))]
-    public function rotateLink(Request $request): Response
+    public function rotateLink(Request $request, string $id): Response
     {
         $user = $this->signedInUser($request);
-        $id = (int) $request->param('id');
+        $id = (int) $id;
         $row = $this->ownedEvent($id, $user->id);
         if (!in_array($row['status'], ['prep', 'queued', 'gathering', 'running'], true)) {
             throw new RestError('groddle_event_over', 'This event has already ended.', 409);
@@ -362,9 +362,9 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Get, '/groddle/v1/events/code/{code:[A-Za-z0-9]{4,12}}', policy: new Policy(Access::Public))]
-    public function byCode(Request $request): Response
+    public function byCode(Request $request, string $code): Response
     {
-        $code = strtoupper((string) $request->param('code'));
+        $code = strtoupper($code);
         $t = $this->minn->db->table(self::TABLE);
         $row = $this->minn->db->row("SELECT * FROM {$t} WHERE code = ? LIMIT 1", [$code]);
         if ($row === null) {
@@ -424,9 +424,9 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/events/{id:\d+}/close', policy: new Policy(Access::Cap, self::ADMIN))]
-    public function adminClose(Request $request): Response
+    public function adminClose(Request $request, string $id): Response
     {
-        $id = (int) $request->param('id');
+        $id = (int) $id;
         $t = $this->minn->db->table(self::TABLE);
         $this->minn->db->execute("UPDATE {$t} SET status = 'closed', ended_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s'), $id]);
         (new RealtimeCall($this->minn))->post('event_close', ['id' => $id]);
@@ -434,10 +434,10 @@ final readonly class HostEvents
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/events/{id:\d+}/hide', policy: new Policy(Access::Cap, self::ADMIN))]
-    public function adminHide(Request $request): Response
+    public function adminHide(Request $request, string $id): Response
     {
         $admin = $this->minn->user();
-        $id = (int) $request->param('id');
+        $id = (int) $id;
         $t = $this->minn->db->table(self::TABLE);
         $this->minn->db->execute("UPDATE {$t} SET hidden_by = ? WHERE id = ?", [$admin?->id ?? 1, $id]);
         (new RealtimeCall($this->minn))->post('event_hide', ['id' => $id]);
