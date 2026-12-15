@@ -459,6 +459,8 @@ final readonly class Neighbours
         // The treehouse by the house's key, or a let-in at the treehouse's own door (a house let-in is not one).
         $treehouse = PlaceAccess::opens($access[self::PLACE_TREEHOUSE], $key, $letIn === self::PLACE_TREEHOUSE);
         $tree = Quarter::treehouseOf($this->minn, $owner);
+        $aptRow = Quarter::heldRow($db, $owner, Quarter::KIND_APARTMENT);
+        $aptPlace = $aptRow !== null ? ['street' => $aptRow['street'], 'lot' => (int) $aptRow['lot']] : null;
         if ($tree === null && is_object($homes) && property_exists($homes, 'treehouse')) {
             // Given up (or never held): its furniture is no room anyone can stand in.
             $homes = clone $homes;
@@ -491,6 +493,8 @@ final readonly class Neighbours
             'aptKey' => $aptKey,
             // Where the owner's treehouse is ({street, lot, style}, null for none): forVisitor keeps it for who may enter.
             'treehouse' => $tree,
+            // Where the owner's apartment is ({street, lot}, null for none): forVisitor keeps it for who may enter (so Bog Apartments show their Shimla Mirch view).
+            'apartment' => $aptPlace,
             // Each place's door setting (PlaceAccess): the door's verb and a locked door's line.
             'access' => $access,
             'pass' => $this->pass($me, $owner, $name, $key, $aptKey, PlaceAccess::passClaim($access)),
@@ -514,10 +518,13 @@ final readonly class Neighbours
         $view['inside'] = $inside;
         $view['insideApartment'] = $apartment;
         $view['insideTreehouse'] = $treehouse;
-        if (!$apartment && is_object($view['homes'] ?? null)) {
-            $homes = clone $view['homes'];
-            unset($homes->apartment);
-            $view['homes'] = $homes;
+        if (!$apartment) {
+            unset($view['apartment']);
+            if (is_object($view['homes'] ?? null)) {
+                $homes = clone $view['homes'];
+                unset($homes->apartment);
+                $view['homes'] = $homes;
+            }
         }
         if (!$treehouse) {
             unset($view['treehouse']);

@@ -85,8 +85,8 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`). */
-    public const FORMAT = 9;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments). */
+    public const FORMAT = 10;
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -233,10 +233,14 @@ final readonly class HomesMap
         $closed = [];
         foreach ($index as $tsid => $row) {
             $label = is_array($row) ? ($row['label'] ?? null) : null;
-            if (!is_string($tsid) || preg_match('/^G[A-Z0-9]{12,14}$/', $tsid) !== 1 || !is_string($label) || preg_match(self::PLACE_LABEL, $label, $m) !== 1) {
+            if (!is_string($tsid) || preg_match('/^G[A-Z0-9]{12,14}$/', $tsid) !== 1 || !is_string($label)) {
                 continue;
             }
-            $tower = ($m[3] ?? '') !== '';
+            $matched = preg_match(self::PLACE_LABEL, $label, $m) === 1;
+            if (!$matched && !str_starts_with($tsid, 'GQ')) {
+                continue;
+            }
+            $tower = $matched && ($m[3] ?? '') !== '';
             $street = is_string($row['file'] ?? null) ? $load($row['file']) : null;
             $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : null;
             $treehouse = Quarter::kindOf($street) === Quarter::KIND_TREEHOUSE;
@@ -257,11 +261,34 @@ final readonly class HomesMap
                 }
                 continue;
             }
-            usort($lots, static fn (array $a, array $b): int => [$a['x'], $a['lot']] <=> [$b['x'], $b['lot']]);
             $apartment = ($q['style'] ?? '') === 'apartment';
-            $name = is_string($q['label'] ?? null) && $q['label'] !== '' ? $q['label'] : $m[1];
+            $single = $apartment && ($q['single'] ?? false) === true;
+            if (!$matched && !$single) {
+                continue;
+            }
+            $name = is_string($q['label'] ?? null) && $q['label'] !== '' ? $q['label'] : ($matched ? $m[1] : $label);
             $id = self::slug($name);
-            $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : ($treehouse ? 'treehouse' : 'quarter'), 'name' => $name, 'parts' => []];
+            $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : ($treehouse ? 'treehouse' : 'quarter'), 'name' => $name, 'parts' => []] + ($single ? ['single' => true] : []);
+            if ($single) {
+                // Single-street Bottletree apartment building (e.g. Froughtful Villa Apartments): group pods by floor digit.
+                $byFloor = [];
+                foreach ($lots as $spot) {
+                    $fl = max(1, intdiv((int) $spot['lot'], 100));
+                    $byFloor[$fl][] = $spot;
+                }
+                ksort($byFloor);
+                foreach ($byFloor as $fl => $flLots) {
+                    usort($flLots, static fn (array $a, array $b): int => [$a['lot'], $a['x']] <=> [$b['lot'], $b['x']]);
+                    $areas[$id]['parts'][] = [
+                        'street' => $tsid,
+                        'label' => 'Floor ' . $fl,
+                        'order' => $fl,
+                        'lots' => $flLots,
+                    ] + (Quarter::soonOf($street) ? ['soon' => true] : []);
+                }
+                continue;
+            }
+            usort($lots, static fn (array $a, array $b): int => [$a['x'], $a['lot']] <=> [$b['x'], $b['lot']]);
             $y = is_int($q['block']['y'] ?? null) ? $q['block']['y'] : 1;
             $x = is_int($q['block']['x'] ?? null) ? $q['block']['x'] : 1;
             $areas[$id]['parts'][] = [
@@ -313,7 +340,7 @@ final readonly class HomesMap
         $totals = ['quarter' => [0, 0], 'tower' => [0, 0], 'treehouse' => [0, 0]];
         foreach ($places['areas'] ?? [] as $area) {
             $tower = $area['kind'] === 'tower';
-            $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []];
+            $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []] + (($area['single'] ?? false) === true ? ['single' => true] : []);
             foreach ($area['parts'] as $part) {
                 // Kept for something new: listed, nothing for sale, counted nowhere (the class note).
                 $soon = ($part['soon'] ?? false) === true;

@@ -326,10 +326,11 @@ final readonly class HomesPages
     /** A tower: the building, top floor first, each floor's doors taken or free and "5 of 8". @param array<string, mixed> $area */
     public static function tower(array $area, bool $admin, string $assets): string
     {
+        $single = ($area['single'] ?? false) === true;
         $out = self::areaHead($area, $admin, 'apartments taken')
-            . "      <div class=\"homes-building\">\n        <div class=\"homes-roof\" aria-hidden=\"true\"></div>\n        <ol class=\"homes-floors\" reversed>\n";
+            . '      <div class="homes-building"' . ($single ? ' data-single=""' : '') . ">\n        <div class=\"homes-roof\" aria-hidden=\"true\"></div>\n        <ol class=\"homes-floors\" reversed>\n";
         foreach (array_reverse($area['parts']) as $part) {
-            $half = intdiv(count($part['lots']), 2);
+            $half = $single ? -1 : intdiv(count($part['lots']), 2);
             // Kept for something new: "Coming soon" for the count and price, its doors greyed, no bar (it counts nowhere).
             $soon = ($part['soon'] ?? false) === true;
             $out .= '          <li class="homes-floor"' . ($soon ? ' data-soon=""' : ($part['claimed'] >= $part['total'] ? ' data-full=""' : '')) . ">\n"
@@ -341,7 +342,8 @@ final readonly class HomesPages
             }
             $out .= "            </ol>\n" . ($soon ? '' : '            ' . self::bar((int) $part['claimed'], (int) $part['total']) . "\n") . "          </li>\n";
         }
-        return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">Lobby</p>\n      </div>\n    </section>\n";
+        $foot = $single ? 'Bottletree entrance' : 'Lobby';
+        return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">{$foot}</p>\n      </div>\n    </section>\n";
     }
 
     /**
@@ -355,7 +357,8 @@ final readonly class HomesPages
     public static function door(array $lot, string $assets): string
     {
         $c = $lot['claim'];
-        $img = '<img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span>';
+        $sprite = is_string($lot['sprite'] ?? null) && $lot['sprite'] !== '' ? 'assets/decos/groddle/' . $lot['sprite'] . '.webp' : self::DOOR;
+        $img = '<img src="' . self::esc($assets . $sprite) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . '</span>';
         if ($c === null) {
             $price = self::price((int) ($lot['price'] ?? 0));
             $sale = $price === '' ? 'for sale' : "for sale, {$price}";
@@ -376,7 +379,8 @@ final readonly class HomesPages
      */
     public static function soonDoor(array $lot, string $assets): string
     {
-        return '              <li class="homes-door" data-state="soon"><img src="' . self::esc($assets . self::DOOR) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . "</span><span class=\"visually-hidden\">, coming soon</span></li>\n";
+        $sprite = is_string($lot['sprite'] ?? null) && $lot['sprite'] !== '' ? 'assets/decos/groddle/' . $lot['sprite'] . '.webp' : self::DOOR;
+        return '              <li class="homes-door" data-state="soon"><img src="' . self::esc($assets . $sprite) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . "</span><span class=\"visually-hidden\">, coming soon</span></li>\n";
     }
 
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
