@@ -22,10 +22,12 @@ export function playerRows({ me = 0, id = 0, profile = null, buddy = false, bloc
 }
 
 /** del: the reader is an administrator and the line is a channel's (src/ChatHistory.php deleteLine checks it again). */
-export function lineRows({ thread = true, react = true, mine = false, copy = true, del = false } = {}) {
+export function lineRows({ thread = true, react = true, mine = false, copy = true, edit = false, edited = false, del = false } = {}) {
   return [
     ...(thread ? [{ id: 'thread', label: 'Reply in thread', tip: 'Answer under this line.' }] : []),
     ...(react ? [{ id: 'react', label: 'React', tip: 'Add a reaction.' }] : []),
+    ...(edit ? [{ id: 'edit', label: 'Edit line', tip: 'Change your words. Edit history stays visible.' }] : []),
+    ...(edited ? [{ id: 'revisions', label: 'View edit history', tip: 'See earlier versions of this line.' }] : []),
     ...(copy ? [{ id: 'copy', label: 'Copy text', tip: 'The words of this line.' }] : []),
     { id: 'link', label: 'Copy link to this line', tip: 'A link that opens the chat at this line.' },
     ...(mine ? [] : [{ id: 'report', label: 'Report', tip: 'Tell the team about this line.' }]),
@@ -45,6 +47,12 @@ export function deleteConfirmRows() {
 /** The channel key ('global', 'help', 'trade') of a conversation an administrator may delete lines in, or ''. */
 export function deletableKey(conv) {
   const m = /^chan:(global|help|trade)$/.exec(String(conv || ''));
+  return m ? m[1] : '';
+}
+
+/** The channel/group key of a conversation whose own lines a player may edit, or ''. */
+export function editableKey(conv) {
+  const m = /^chan:(global|help|trade|group-[1-9]\d{0,18})$/.exec(String(conv || ''));
   return m ? m[1] : '';
 }
 

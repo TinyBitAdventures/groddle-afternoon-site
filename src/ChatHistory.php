@@ -97,6 +97,7 @@ use Minn\RestError;
 final readonly class ChatHistory
 {
     public const LINES = 'groddle_chat_lines';
+    public const REVISIONS = 'groddle_chat_line_revisions';
     public const IMS = 'groddle_im_lines';
 
     public const PAGE = 50;
@@ -271,6 +272,12 @@ final readonly class ChatHistory
             return ['lines' => 0, 'replies' => 0, 'actions' => 0];
         }
         $t = $db->table(self::LINES);
+        $rev = $db->table(self::REVISIONS);
+        // Clear revision histories of deleted lines (and hidden replies under deleted parents) too, if the table exists.
+        if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$rev]) !== null) {
+            $db->execute("DELETE v FROM {$rev} v JOIN {$t} r ON r.lid = v.lid JOIN {$t} p ON p.room = r.room AND p.lid = r.parent_lid WHERE p.deleted_ms > 0 AND p.deleted_ms <= ? AND r.parent_lid > 0", [$cutoff]);
+            $db->execute("DELETE v FROM {$rev} v JOIN {$t} l ON l.lid = v.lid WHERE l.deleted_ms > 0 AND l.deleted_ms <= ?", [$cutoff]);
+        }
         // The replies under a deleted line, hidden with it (they keep their own deleted_ms: the line above is the deleted one).
         $replies = $db->execute("UPDATE {$t} r JOIN {$t} p ON p.room = r.room AND p.lid = r.parent_lid SET r.text = '' WHERE p.deleted_ms > 0 AND p.deleted_ms <= ? AND r.parent_lid > 0 AND r.text <> ''", [$cutoff]);
         $lines = $db->execute("UPDATE {$t} SET text = '' WHERE deleted_ms > 0 AND deleted_ms <= ? AND text <> ''", [$cutoff]);
@@ -321,6 +328,17 @@ final readonly class ChatHistory
                     return 0;
                 }
                 return self::markDeleted($db, $lid, $int($e['by'] ?? null), $int($e['at'] ?? null) ?: $ms);
+            case 'edit':
+                // The author edited a line (chatedit.go; editLine stores it first when the row is already here).
+                $lid = $int($e['lid'] ?? null);
+                $text = is_string($e['text'] ?? null) ? mb_substr($e['text'], 0, self::TEXT_MAX) : '';
+                $prev = is_string($e['prev'] ?? null) ? mb_substr($e['prev'], 0, self::TEXT_MAX) : '';
+                $at = $int($e['at'] ?? null) ?: $ms;
+                $prevAt = $int($e['prev_at'] ?? null);
+                if ($lid === 0 || $text === '') {
+                    return 0;
+                }
+                return self::applyEdit($db, $lid, $prev, $text, $prevAt, $at);
             case 'react':
                 $lid = $int($e['lid'] ?? null);
                 $r = $react($e['r'] ?? null);
@@ -769,6 +787,183 @@ final readonly class ChatHistory
     }
 
     /**
+     * Applies an author edit to a kept line (idempotent by edited_ms / (lid, replaced_ms)),
+     * recording the previous text in groddle_chat_line_revisions so every viewer can inspect edit history.
+     */
+    public static function applyEdit(\Minn\Db $db, int $lid, string $oldText, string $newText, int $writtenMs, int $editedMs): int
+    {
+        $t = $db->table(self::LINES);
+        $rev = $db->table(self::REVISIONS);
+        $row = $db->row("SELECT text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE lid = ?", [$lid]);
+        if ($row === null || (int) $row['deleted_ms'] > 0) {
+            return 0;
+        }
+        $curEdited = (int) ($row['edited_ms'] ?? 0);
+        if ($curEdited >= $editedMs) {
+            return 0;
+        }
+        $prevText = $oldText !== '' ? $oldText : (string) $row['text'];
+        $prevAt = $writtenMs > 0 ? $writtenMs : ($curEdited > 0 ? $curEdited : (int) $row['at_ms']);
+        if ($prevText !== '' && $prevText !== $newText) {
+            $exists = $db->value("SELECT 1 FROM {$rev} WHERE lid = ? AND replaced_ms = ? LIMIT 1", [$lid, $editedMs]);
+            if ($exists === null) {
+                $db->execute("INSERT INTO {$rev} (lid, text, written_ms, replaced_ms) VALUES (?, ?, ?, ?)", [$lid, $prevText, $prevAt, $editedMs]);
+            }
+        }
+        $changed = max(Community::ms(), $editedMs);
+        return $db->execute("UPDATE {$t} SET text = ?, edited_ms = ?, changed_ms = ? WHERE lid = ? AND deleted_ms = 0", [$newText, $editedMs, $changed, $lid]);
+    }
+
+    /**
+     * All prior revisions of a kept line, oldest first, for every viewer who may read the room.
+     *
+     * @return list<array{text: string, at: int, replacedAt: int}>
+     */
+    public static function revisionsOf(\Minn\Db $db, int $lid): array
+    {
+        $rev = $db->table(self::REVISIONS);
+        return array_map(static fn (array $r): array => [
+            'text' => (string) $r['text'],
+            'at' => (int) $r['written_ms'],
+            'replacedAt' => (int) $r['replaced_ms'],
+        ], $db->rows("SELECT text, written_ms, replaced_ms FROM {$rev} WHERE lid = ? ORDER BY id ASC LIMIT 200", [$lid]));
+    }
+
+    /**
+     * Author edits one of their own channel/group lines (or thread replies), keeping every earlier
+     * text in groddle_chat_line_revisions for all viewers and broadcasting chat_edited live.
+     */
+    #[Route(Method::Post, '/groddle/v1/chat/channels/{key:global|help|trade|greeters|group-[1-9][0-9]{0,18}}/lines/{lid:[1-9][0-9]{0,18}}/edit', policy: new Policy(Access::SignedIn))]
+    public function editLine(Request $request, string $key, string $lid): Response
+    {
+        $me = $this->player();
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $c = (new Groups($this->minn))->channels($me);
+        $room = $this->readableRoom($me, $key, $c) ?? throw new RestError('groddle_chat_closed', 'That chat is not open to you.', 403);
+        $silence = array_values(array_unique([...$c['silenced'], ...Moderation::silenced($db, $me)]));
+        if ((($room === 'global' || $room === 'trade') && in_array('chat', $silence, true))
+            || (($room === 'help' || $room === 'newbie') && in_array('help', $silence, true))) {
+            throw new RestError('groddle_chat_silenced', 'Sorry, you\'re currently suspended from this chat.', 403);
+        }
+        $raw = $request->json()['text'] ?? '';
+        $clean = is_string($raw) ? trim((string) preg_replace('/\s+/u', ' ', $raw)) : '';
+        if ($clean === '') {
+            throw new RestError('groddle_chat_blank', 'Write something first.', 400);
+        }
+        $clean = mb_substr($clean, 0, self::TEXT_MAX);
+        $filtered = WordFilter::text($clean);
+        $id = (int) $lid;
+        $rooms = [$room];
+        $row = $db->row('SELECT room, author_id, text, at_ms, edited_ms, parent_lid, deleted_ms FROM ' . $db->table(self::LINES) . ' WHERE lid = ? AND room = ?', [$id, $room]);
+        if ($row !== null && (int) $row['deleted_ms'] > 0) {
+            throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+        }
+        if ($row !== null && (int) $row['author_id'] !== $me) {
+            throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403);
+        }
+        if ($row !== null && (string) $row['text'] === $filtered) {
+            throw new RestError('groddle_chat_unchanged', 'Nothing changed.', 400);
+        }
+        $byName = (new Characters($db))->namesOf([$me])[$me] ?? '';
+        $editedMs = Community::ms();
+        $call = [
+            'lid' => $id,
+            'rooms' => implode(',', $rooms),
+            'by' => $me,
+            'by_name' => $byName,
+            'text' => $clean,
+            'silence' => implode(',', $silence),
+        ];
+        $revs = [];
+        if ($row !== null) {
+            $oldText = (string) $row['text'];
+            $writtenMs = (int) ($row['edited_ms'] ?? 0) > 0 ? (int) $row['edited_ms'] : (int) $row['at_ms'];
+            Ledger::atomically($db, function () use ($db, $id, $oldText, $filtered, $writtenMs, $editedMs): void {
+                self::applyEdit($db, $id, $oldText, $filtered, $writtenMs, $editedMs);
+            });
+            $revs = self::revisionsOf($db, $id);
+            $call += [
+                'room' => (string) $row['room'],
+                'parent' => (int) $row['parent_lid'],
+                'at' => (int) $row['at_ms'],
+                'prev' => $oldText,
+                'prev_at' => $writtenMs,
+                'edited' => $editedMs,
+                'revisions' => $revs,
+            ];
+        }
+        $answer = (new RealtimeCall($this->minn))->post('chat_edit', $call);
+        $status = $answer['status'] ?? null;
+        if ($row === null) {
+            return match ($status) {
+                'edited' => self::private(Response::json([
+                    'status' => 'edited',
+                    'lid' => $id,
+                    'parent' => max(0, (int) ($answer['parent'] ?? 0)),
+                    'text' => is_string($answer['text'] ?? null) ? $answer['text'] : $filtered,
+                    'edited' => max(1, (int) ($answer['edited'] ?? $editedMs)),
+                    'revisions' => is_array($answer['revisions'] ?? null) ? $answer['revisions'] : [],
+                    'live' => true,
+                ])),
+                'not_yours' => throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403),
+                'unchanged' => throw new RestError('groddle_chat_unchanged', 'Nothing changed.', 400),
+                'silenced' => throw new RestError('groddle_chat_silenced', is_string($answer['message'] ?? null) ? $answer['message'] : 'Sorry, you\'re currently suspended from this chat.', 403),
+                'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
+                'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
+                'unknown' => throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404),
+                default => throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503),
+            };
+        }
+        $live = $status === 'edited';
+        $outText = $live && is_string($answer['text'] ?? null) ? $answer['text'] : $filtered;
+        $outRevs = $live && is_array($answer['revisions'] ?? null) && $answer['revisions'] !== [] ? $answer['revisions'] : $revs;
+        return self::private(Response::json([
+            'status' => 'edited',
+            'lid' => $id,
+            'parent' => (int) $row['parent_lid'],
+            'text' => $outText,
+            'edited' => $editedMs,
+            'revisions' => $outRevs,
+            'live' => $live,
+        ]));
+    }
+
+    /**
+     * Edit history for a channel/group line (or thread reply), viewable by ALL signed-in viewers who
+     * may read that room (respecting blocks and excluding deleted lines or removed accounts).
+     */
+    #[Route(Method::Get, '/groddle/v1/chat/channels/{key:global|help|trade|greeters|group-[1-9][0-9]{0,18}}/lines/{lid:[1-9][0-9]{0,18}}/revisions', policy: new Policy(Access::SignedIn))]
+    public function revisions(Request $request, string $key, string $lid): Response
+    {
+        $me = $this->player();
+        $c = (new Groups($this->minn))->channels($me);
+        $room = $this->readableRoom($me, $key, $c) ?? throw new RestError('groddle_chat_closed', 'That chat is not open to you.', 403);
+        $db = $this->minn->db;
+        $t = $db->table(self::LINES);
+        $users = $db->table('users');
+        $blocks = $this->blocks($me);
+        $row = $db->row("SELECT l.* FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.lid = ? AND l.room = ? AND l.deleted_ms = 0", [(int) $lid, $room]);
+        if ($row === null || isset($blocks[(int) $row['author_id']])) {
+            throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+        }
+        $authorId = (int) $row['author_id'];
+        $names = $this->names([$row]);
+        $revs = self::revisionsOf($db, (int) $lid);
+        return self::private(Response::json([
+            'lid' => (int) $row['lid'],
+            'parent' => (int) $row['parent_lid'],
+            'author' => ['id' => $authorId, 'name' => $names[$authorId] ?? (string) $row['name']],
+            'at' => (int) $row['at_ms'],
+            'edited' => (int) ($row['edited_ms'] ?? 0),
+            'current' => ['text' => (string) $row['text'], 'at' => (int) ($row['edited_ms'] ?? 0) ?: (int) $row['at_ms']],
+            'revisions' => $revs,
+        ]));
+    }
+
+    /**
      * An administrator deletes a channel line, or a reply in a line's thread, for everyone: the kept row
      * is marked (it stays, out of every read here), and the realtime server takes it out of what it
      * sends and tells everyone reading, in the game and here (chatdelete.go chat_delete). A line said a
@@ -883,6 +1078,18 @@ final readonly class ChatHistory
         return isset(self::CHANNELS[$key]) ? $this->roomFor($key, (new Groups($this->minn))->channels($me)) : null;
     }
 
+    /** Like readable(), also allowing the greeters channel when the player is an active greeter. @param array<string, mixed> $c */
+    private function readableRoom(int $me, string $key, array $c): ?string
+    {
+        if ($key === 'greeters') {
+            return ($c['greeters'] ?? false) === true ? 'greeters' : null;
+        }
+        if (preg_match('/^group-([1-9]\d{0,18})$/', $key, $m) === 1) {
+            return $this->readable($me, $key);
+        }
+        return isset(self::CHANNELS[$key]) ? $this->roomFor($key, $c) : null;
+    }
+
     /** @return array<int, true> */
     private function blocks(int $me): array
     {
@@ -917,15 +1124,18 @@ final readonly class ChatHistory
     {
         $id = (int) $r['author_id'];
         $lid = (int) $r['lid'];
-        return (isset($threads[$lid]) ? ['th' => $threads[$lid]] : []) + [
-            'lid' => (int) $r['lid'],
-            'id' => $id,
-            'name' => $names[$id] ?? (string) $r['name'],
-            'text' => (string) $r['text'],
-            'at' => (int) $r['at_ms'],
-            'web' => (int) $r['web'] === 1,
-            'r' => self::reactionsOut((string) ($r['reactions'] ?? ''), $names, $blocks),
-        ];
+        $edited = (int) ($r['edited_ms'] ?? 0);
+        return (isset($threads[$lid]) ? ['th' => $threads[$lid]] : [])
+            + ($edited > 0 ? ['edited' => $edited] : [])
+            + [
+                'lid' => (int) $r['lid'],
+                'id' => $id,
+                'name' => $names[$id] ?? (string) $r['name'],
+                'text' => (string) $r['text'],
+                'at' => (int) $r['at_ms'],
+                'web' => (int) $r['web'] === 1,
+                'r' => self::reactionsOut((string) ($r['reactions'] ?? ''), $names, $blocks),
+            ];
     }
 
     /**

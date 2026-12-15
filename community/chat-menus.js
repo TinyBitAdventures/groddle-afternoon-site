@@ -21,7 +21,7 @@
  * QA: main[data-cx-menu] names what is open ("player:7", "line:chan:global#12", "rail:chan:help").
  */
 import { bindContextTrigger, createContextMenu } from '/js/ui/context-menu.js';
-const { DELETE_CONFIRM, deletableKey, deleteConfirmRows, lineLink, lineRows, playerRows, postRows, railRows } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
+const { DELETE_CONFIRM, deletableKey, deleteConfirmRows, editableKey, lineLink, lineRows, playerRows, postRows, railRows } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
 
 const WORDS = {
   copied: 'Copied.',
@@ -156,9 +156,11 @@ export function startMenus(api) {
   function openLine(li, at, keys) {
     const f = lineFacts(li);
     const del = Boolean(api.admin) && deletableKey(f.conv) !== '';
+    const edit = f.from === api.me && editableKey(f.conv) !== '';
+    const edited = Boolean(li.querySelector('[data-cx-revisions]'));
     menu.open({
       title: f.from === api.me ? 'Your line' : `${f.name}'s line`,
-      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, del }),
+      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del }),
       at,
       anchor: li,
       keys,
@@ -167,6 +169,8 @@ export function startMenus(api) {
       onPick: (row) => {
         if (row === 'thread') api.openThread(f.conv, f.id);
         else if (row === 'react') api.react(li);
+        else if (row === 'edit' && edit) api.editLine?.(li);
+        else if (row === 'revisions' && edited) api.openRevisions?.(li);
         else if (row === 'copy') copy(f.text, WORDS.copied);
         else if (row === 'link') copy(f.link, WORDS.linkCopied);
         else if (row === 'report') report({ title: WORDS.reportLine, about: `${f.name} (player ${f.from})`, line: f });

@@ -1308,6 +1308,7 @@
       "web tinyint(1) unsigned NOT NULL DEFAULT 0",
       "reactions text NULL",
       "changed_ms bigint(20) unsigned NOT NULL DEFAULT 0",
+      "edited_ms bigint(20) unsigned NOT NULL DEFAULT 0",
       "parent_lid bigint(20) unsigned NOT NULL DEFAULT 0",
       "deleted_ms bigint(20) unsigned NOT NULL DEFAULT 0",
       "deleted_by bigint(20) unsigned NOT NULL DEFAULT 0",
@@ -1317,6 +1318,15 @@
       "KEY room_changed (room,changed_ms)",
       "KEY author_id (author_id)",
       "KEY deleted_ms (deleted_ms)"
+    ],
+    "groddle_chat_line_revisions": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "lid bigint(20) unsigned NOT NULL",
+      "text text NOT NULL",
+      "written_ms bigint(20) unsigned NOT NULL",
+      "replaced_ms bigint(20) unsigned NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY lid_id (lid,id)"
     ],
     "groddle_im_lines": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",

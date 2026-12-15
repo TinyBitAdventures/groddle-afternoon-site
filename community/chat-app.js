@@ -55,6 +55,7 @@ const CHANNELS = { global: 'Global Chat', help: 'Live Help', trade: 'Trade Chann
 const ICON = {
   react: '<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M9 3.2a6 6 0 1 0 5.8 7.4M6.6 11.4c.6 1 1.6 1.6 2.8 1.6s2.2-.6 2.8-1.6M7 8h.01M11.6 8h.01M15.5 2.5v5M13 5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   thread: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 4.5h10v6.5H8l-3 2.5V11H3z"/><path d="M15 8h2v6.5h-1.5V17l-3-2.5H10"/></svg>',
+  edit: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13.8 3.6a1.8 1.8 0 0 1 2.6 2.6l-9 9-3.6.9.9-3.6 9.1-8.9z"/><path d="m11.8 5.6 2.6 2.6"/></svg>',
   send: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.5 10 16.5 4l-4 12-2.5-5z"/></svg>',
   back: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m7.5 3-3 3 3 3"/></svg>',
 };
@@ -181,11 +182,24 @@ function findLine(c, id) {
 /** A line's reaction key as the game's drawer has it: l:<lid> for a channel line, im:<with>:<id> for an IM line (l.id is either). */
 const reactKey = (c, l) => (c.kind === 'chan' ? `l:${l.id}` : `im:${c.id}:${l.id}`);
 
-/** A line as the conversation keeps it: { id, from, name, text, at, web, r, th, parent }. */
+/** A line as the conversation keeps it: { id, from, name, text, at, edited, revisions, web, r, th, parent }. */
 function normal(c, raw) {
-  if (c.kind === 'chan') return { id: Number(raw.lid), from: Number(raw.id), name: String(raw.name || ''), text: String(raw.text || ''), at: Number(raw.at) || 0, web: raw.web === true, r: raw.r || [], th: raw.th || null };
+  if (c.kind === 'chan') {
+    return {
+      id: Number(raw.lid),
+      from: Number(raw.id),
+      name: String(raw.name || ''),
+      text: String(raw.text || ''),
+      at: Number(raw.at) || 0,
+      edited: Number(raw.edited) || 0,
+      revisions: Array.isArray(raw.revisions) ? raw.revisions : null,
+      web: raw.web === true,
+      r: raw.r || [],
+      th: raw.th || null,
+    };
+  }
   const from = Number(raw.from);
-  return { id: Number(raw.id), from, name: from === ME ? (main.dataset.meName || 'You') : nameOf(c.id), text: String(raw.text || ''), at: Number(raw.at) || 0, web: false, r: raw.r || [], th: raw.th || null, parent: Number(raw.parent) || 0 };
+  return { id: Number(raw.id), from, name: from === ME ? (main.dataset.meName || 'You') : nameOf(c.id), text: String(raw.text || ''), at: Number(raw.at) || 0, edited: 0, revisions: null, web: false, r: raw.r || [], th: raw.th || null, parent: Number(raw.parent) || 0 };
 }
 
 // —— Drawing a line ——
@@ -231,6 +245,16 @@ function lineNode(c, l, { inThread = false } = {}) {
   const t = el('span', { class: 'cchan-text' });
   words(t, l.text);
   li.append(t);
+  if (c.kind === 'chan' && l.edited > 0) {
+    const ed = el('button', {
+      type: 'button',
+      class: 'cchan-edited',
+      'data-cx-revisions': String(l.id),
+      'aria-expanded': 'false',
+      title: `Edited ${new Date(l.edited).toLocaleString()}. Click to view edit history.`,
+    }, '(edited)');
+    li.append(document.createTextNode(' '), ed);
+  }
   const acts = el('span', { class: 'cx-acts' });
   const add = el('button', { type: 'button', class: 'cx-act', 'data-react-open': '', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-label': `React to ${l.from === ME ? 'your' : `${l.name}'s`} message`, title: 'React' });
   add.innerHTML = ICON.react;
@@ -239,6 +263,11 @@ function lineNode(c, l, { inThread = false } = {}) {
     const th = el('button', { type: 'button', class: 'cx-act', 'data-cx-thread-open': String(l.id), 'aria-label': 'Reply in thread', title: 'Reply in thread' });
     th.innerHTML = ICON.thread;
     acts.append(th);
+  }
+  if (c.kind === 'chan' && l.from === ME) {
+    const edBtn = el('button', { type: 'button', class: 'cx-act', 'data-cx-edit': String(l.id), 'aria-label': 'Edit your line', title: 'Edit line' });
+    edBtn.innerHTML = ICON.edit;
+    acts.append(edBtn);
   }
   li.append(acts);
   li.append(chipsNode(c, l));
@@ -271,7 +300,7 @@ function drawLines(list, c, lines, opts = {}) {
       out.push(had.get(sig) || Object.assign(el('li', { class: 'cx-time', 'aria-hidden': 'true', 'data-sig': sig }, clockLabel(l.at))));
     }
     last = l.at;
-    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '']);
+    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '']);
     let node = had.get(sig);
     if (!node) {
       node = lineNode(c, l, opts);
@@ -484,6 +513,8 @@ function menuApi() {
     isMuted: (key) => isQuiet(key, muted, charMuted),
     setMuted,
     admin: main.dataset.chatAdmin === '1',
+    editLine: (li) => openLineEdit(li),
+    openRevisions: (li) => toggleRevisions(li),
     deleteLine: async (conv, id, parent = 0) => {
       const key = /^chan:(global|help|trade)$/.exec(String(conv))?.[1];
       if (!key) return { ok: false, message: '' };
@@ -521,6 +552,164 @@ function dropLine(key, lid, parent = 0, sum = undefined) {
   if (thread && thread.key === key && thread.parent === lid) {
     closeThread({ note: true });
     flash(WORDS.lineGone, false);
+  }
+}
+
+/** Applies a live edit (from chat_edited or our own POST .../edit) to a conversation or open thread. */
+function applyEditedLine(key, lid, { text, edited, revisions = null, parent = 0 } = {}) {
+  const c = convs.get(key);
+  if (!c || !(lid > 0) || typeof text !== 'string' || !text) return;
+  if (parent > 0) {
+    if (thread && thread.key === key && thread.parent === parent) {
+      const r = thread.lines.find((l) => l.id === lid);
+      if (r) {
+        r.text = text;
+        r.edited = Number(edited) || Date.now();
+        if (Array.isArray(revisions)) r.revisions = revisions;
+        drawThread(c);
+      }
+    }
+    return;
+  }
+  const l = c.lines.get(lid);
+  if (l) {
+    l.text = text;
+    l.edited = Number(edited) || Date.now();
+    if (Array.isArray(revisions)) l.revisions = revisions;
+    if (open === key) redraw(c);
+  }
+  if (thread && thread.key === key && thread.parent === lid) {
+    const top = threadBox?.querySelector('.cx-thread-parent');
+    const p = c.lines.get(lid);
+    if (top && p) top.replaceChildren(lineNode(c, p, { inThread: true }));
+  }
+}
+
+/** Opens an inline edit form inside a channel/group line (or thread reply) for its author. */
+function openLineEdit(li) {
+  if (!li || li.querySelector('.cx-edit-form')) return;
+  const sec = li.closest('[data-cx-conv]');
+  const key = sec ? sec.dataset.cxConv : (thread?.key || open);
+  const c = convs.get(key);
+  if (!c || c.kind !== 'chan') return;
+  const lid = Number(li.dataset.line);
+  const isThreadReply = Boolean(!sec && thread && !li.closest('.cx-thread-parent'));
+  const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : c.lines.get(lid);
+  if (!line || line.from !== ME) return;
+  const form = el('form', { class: 'cx-edit-form', 'data-cx-edit-form': String(lid) });
+  const field = el('input', { class: 'cinput cx-edit-field', type: 'text', maxlength: '1000', value: line.text, 'aria-label': 'Edit message' });
+  const save = el('button', { type: 'submit', class: 'cx-chip cx-edit-save' }, 'Save');
+  const cancel = el('button', { type: 'button', class: 'cx-chip cx-edit-cancel' }, 'Cancel');
+  const close = () => {
+    form.remove();
+    li.classList.remove('is-editing');
+  };
+  cancel.addEventListener('click', close);
+  field.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = field.value.replace(/\s+/g, ' ').trim();
+    if (!next) {
+      flash('Write something first.');
+      return;
+    }
+    if (next === line.text) {
+      close();
+      return;
+    }
+    save.disabled = true;
+    field.disabled = true;
+    const r = await call(`chat/channels/${c.id}/lines/${lid}/edit`, { method: 'POST', body: { text: next } });
+    if (!r.ok) {
+      save.disabled = false;
+      field.disabled = false;
+      flash(r.data?.message || SAID.failed);
+      return;
+    }
+    close();
+    applyEditedLine(c.key, lid, {
+      text: r.data?.text || next,
+      edited: Number(r.data?.edited) || Date.now(),
+      revisions: Array.isArray(r.data?.revisions) ? r.data.revisions : null,
+      parent: Number(r.data?.parent) || (isThreadReply ? thread?.parent || 0 : 0),
+    });
+  });
+  form.append(field, save, cancel);
+  li.classList.add('is-editing');
+  li.append(form);
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+}
+
+/** Toggles an inline edit history card under an edited line, viewable by all viewers. */
+async function toggleRevisions(li) {
+  if (!li) return;
+  const existing = li.querySelector('.cx-revisions');
+  const btn = li.querySelector('[data-cx-revisions]');
+  if (existing) {
+    existing.remove();
+    btn?.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const sec = li.closest('[data-cx-conv]');
+  const key = sec ? sec.dataset.cxConv : (thread?.key || open);
+  const c = convs.get(key);
+  if (!c || c.kind !== 'chan') return;
+  const lid = Number(li.dataset.line);
+  const isThreadReply = Boolean(!sec && thread && !li.closest('.cx-thread-parent'));
+  const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : c.lines.get(lid);
+  const box = el('div', { class: 'cx-revisions', 'data-cx-revisions-box': String(lid) });
+  const head = el('div', { class: 'cx-revisions-head' });
+  head.append(el('strong', {}, 'Edit history'));
+  const x = el('button', { type: 'button', class: 'cx-revisions-close', 'aria-label': 'Close edit history' }, '×');
+  x.addEventListener('click', () => {
+    box.remove();
+    btn?.setAttribute('aria-expanded', 'false');
+  });
+  head.append(x);
+  const body = el('ol', { class: 'cx-revisions-list' });
+  body.append(el('li', { class: 'cx-revisions-note' }, 'Loading edit history...'));
+  box.append(head, body);
+  li.append(box);
+  btn?.setAttribute('aria-expanded', 'true');
+  const fmt = (ms) => (ms > 0 ? new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+  const paint = (revs, currentText, currentAt) => {
+    body.replaceChildren();
+    if (!revs.length) {
+      body.append(el('li', { class: 'cx-revisions-note' }, 'No earlier versions kept.'));
+      return;
+    }
+    revs.forEach((rev, i) => {
+      const item = el('li', { class: 'cx-rev-item' });
+      item.append(
+        el('div', { class: 'cx-rev-meta' }, `${i === 0 ? 'Original' : `Edit ${i}`}${rev.at ? ` · ${fmt(rev.at)}` : ''}`),
+        el('div', { class: 'cx-rev-text' }, String(rev.text || '')),
+      );
+      body.append(item);
+    });
+    const cur = el('li', { class: 'cx-rev-item is-current' });
+    cur.append(
+      el('div', { class: 'cx-rev-meta' }, `Current${currentAt ? ` · ${fmt(currentAt)}` : ''}`),
+      el('div', { class: 'cx-rev-text' }, String(currentText || '')),
+    );
+    body.append(cur);
+  };
+  const r = await call(`chat/channels/${c.id}/lines/${lid}/revisions`);
+  if (!box.isConnected) return;
+  if (r.ok && Array.isArray(r.data?.revisions) && r.data.revisions.length > 0) {
+    paint(r.data.revisions, r.data.current?.text ?? line?.text ?? '', r.data.current?.at ?? line?.edited ?? 0);
+  } else if (Array.isArray(line?.revisions) && line.revisions.length > 0) {
+    paint(line.revisions, line.text, line.edited);
+  } else if (!r.ok) {
+    body.replaceChildren(el('li', { class: 'cx-revisions-note' }, r.data?.message || 'Could not load edit history.'));
+  } else {
+    paint([], line?.text || '', line?.edited || 0);
   }
 }
 
@@ -1189,6 +1378,15 @@ function onMessage(m) {
       dropLine(`chan:${webChannel(m.channel)}`, Number(m.lid), Number(m.parent) || 0, sum);
       return;
     }
+    case 'chat_edited': {
+      applyEditedLine(`chan:${webChannel(m.channel)}`, Number(m.lid), {
+        text: String(m.text || ''),
+        edited: Number(m.edited) || Date.now(),
+        revisions: Array.isArray(m.revisions) ? m.revisions : null,
+        parent: Number(m.parent) || 0,
+      });
+      return;
+    }
     case 'chat_purged': {
       // A moderator's purge (groddle-afternoon-server moderation.go): every line the player said since then goes, everywhere.
       const who = Number(m.player);
@@ -1335,6 +1533,16 @@ export function start(helpers) {
     const add = e.target.closest('.cchan-line [data-react-open]');
     if (add) {
       openPicker(add.closest('[data-rk]'), add);
+      return;
+    }
+    const edBtn = e.target.closest('.cchan-line [data-cx-edit]');
+    if (edBtn) {
+      openLineEdit(edBtn.closest('.cchan-line'));
+      return;
+    }
+    const revBtn = e.target.closest('.cchan-line [data-cx-revisions]');
+    if (revBtn) {
+      toggleRevisions(revBtn.closest('.cchan-line'));
       return;
     }
     if (e.target.closest('[data-cx-around-open]')) aroundToggle();
