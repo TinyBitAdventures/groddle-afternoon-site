@@ -1,0 +1,569 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Extension\Seams;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+use Minn\RestError;
+
+/**
+ * Host an Event (Testers' Lab Beta, Groddle__Host_an_Event_design 2026-12-13):
+ * User-driven one-time event spaces wired into The Testers' Lab.
+ *
+ * Routes (groddle/v1):
+ *   POST  /groddle/v1/events                  Create event, pay currants, enter prep
+ *   PATCH /groddle/v1/events/{id}             Edit name, message, style or decor in prep
+ *   POST  /groddle/v1/events/{id}/invite      Send invite (Everyone or Link) -> gathering
+ *   POST  /groddle/v1/events/{id}/cancel      Cancel in prep/gathering -> full refund
+ *   POST  /groddle/v1/events/{id}/link        Generate new 8-char base32 link code
+ *   GET   /groddle/v1/events/mine             Host's active event + latest unfilled draft
+ *   GET   /groddle/v1/events/open             Public "What's on" open events list
+ *   GET   /groddle/v1/events/code/{code}      Lookup an active event by 8-char code
+ *   POST  /groddle/v1/events/service/status   Signed realtime server lifecycle updates
+ *   POST  /groddle/v1/admin/events/{id}/close Admin force-close (no refund)
+ *   POST  /groddle/v1/admin/events/{id}/hide  Admin hide from Global & What's on
+ */
+final readonly class HostEvents
+{
+    public const TABLE = 'groddle_events';
+    public const GUESTS_TABLE = 'groddle_event_guests';
+    public const SERVICE_STATUS_ROUTE = '/groddle/v1/events/service/status';
+
+    private const ADMIN = 'manage_options';
+    private const MAX_LIVE_WORLD = 12;
+    private const GAME_DAY_SECONDS = 4 * 3600;
+    private const PREP_HOLD_SECONDS = 3600;
+    private const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+    private const KINDS = ['birthday', 'together', 'dance', 'meeting', 'games', 'other'];
+    private const LENGTHS = [10, 30, 60, 120];
+    private const FILLS = [5, 10, 15, 30];
+
+    /** Style id => [venue, capacity, quoinVenue] */
+    private const STYLES = [
+        'birthday'  => ['staff_room', 16, false],
+        'disco'     => ['party_hall', 30, false],
+        'garden'    => ['party_hall', 30, false],
+        'meeting'   => ['party_hall', 30, false],
+        'games'     => ['party_hall', 30, false],
+        'cosy'      => ['party_hall', 30, false],
+        'moon'      => ['moon', 71, true],
+        'mazzala'   => ['mazzala', 71, false],
+        'rainbow'   => ['rainbow', 71, false],
+        'pitchen'   => ['pitchen', 71, false],
+        'nylon'     => ['nylon', 71, false],
+        'val_holla' => ['val_holla', 71, true],
+        'aquarius'  => ['aquarius', 71, true],
+        'glitchmas' => ['glitchmas', 71, false],
+    ];
+
+    private const STANDARD_PRICES = [10 => 200, 30 => 500, 60 => 1000, 120 => 1800];
+    private const QUOIN_PRICES = [10 => 300, 30 => 750, 60 => 1500, 120 => 2700];
+
+    public function __construct(private Seams $minn)
+    {
+    }
+
+    public static function price(string $style, int $minutes, bool $free = false): int
+    {
+        if ($free) {
+            return 0;
+        }
+        $meta = self::STYLES[$style] ?? self::STYLES['birthday'];
+        $table = $meta[2] ? self::QUOIN_PRICES : self::STANDARD_PRICES;
+        return $table[$minutes] ?? $table[30];
+    }
+
+    #[Route(Method::Post, '/groddle/v1/events', policy: new Policy(Access::SignedIn))]
+    public function create(Request $request): Response
+    {
+        $user = $this->signedInUser($request);
+        $db = $this->minn->db;
+        $isAdmin = Player::isAdmin($db, $user->id);
+        if (!$isAdmin && TesterLab::tierOf($db, $user->id) < 1) {
+            throw new RestError('groddle_event_lab_only', "Host an Event is in Testers' Lab Beta (requires over 25 report points).", 403);
+        }
+
+        $body = $request->json();
+        $kind = is_string($body['kind'] ?? null) && in_array($body['kind'], self::KINDS, true) ? $body['kind'] : 'together';
+        $style = is_string($body['style'] ?? null) && isset(self::STYLES[$body['style']]) ? $body['style'] : 'birthday';
+        [$venue, $capacity] = self::STYLES[$style];
+
+        $title = self::cleanText((string) ($body['title'] ?? ''), 40);
+        if (mb_strlen($title) < 3) {
+            throw new RestError('groddle_event_title', 'Give your event a name (3 to 40 characters).', 400);
+        }
+        if (WordFilter::has($title)) {
+            throw new RestError('groddle_event_name_refused', 'Please pick a different event name.', 400);
+        }
+        $message = WordFilter::text(self::cleanText((string) ($body['message'] ?? ''), 140));
+        $honoreeName = $kind === 'birthday' ? self::cleanText((string) ($body['honoreeName'] ?? ''), 32) : '';
+        if ($honoreeName !== '' && WordFilter::has($honoreeName)) {
+            throw new RestError('groddle_event_name_refused', 'Please pick a different name.', 400);
+        }
+
+        $lengthMin = (int) ($body['lengthMinutes'] ?? 30);
+        if (!in_array($lengthMin, self::LENGTHS, true)) {
+            $lengthMin = 30;
+        }
+        $fillMin = (int) ($body['fillMinutes'] ?? 15);
+        if (!in_array($fillMin, self::FILLS, true)) {
+            $fillMin = 15;
+        }
+        $maxNeeded = min(20, max(1, $capacity - 1));
+        $minGuests = max(1, min($maxNeeded, (int) ($body['minGuests'] ?? 3)));
+        $invite = ($body['invite'] ?? 'everyone') === 'link' ? 'link' : 'everyone';
+
+        // Enforce one active event per host at a time.
+        $t = $db->table(self::TABLE);
+        $active = $db->row("SELECT id, status FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') LIMIT 1", [$user->id]);
+        if ($active !== null) {
+            throw new RestError('groddle_event_busy', 'You already have an active event. Finish or cancel it first.', 409);
+        }
+
+        $decor = self::cleanDecor($body['decor'] ?? null);
+        $cost = self::price($style, $lengthMin, $isAdmin);
+        $spendOp = '';
+        if ($cost > 0) {
+            $spendOp = 'event-' . bin2hex(random_bytes(8));
+            $res = (new LedgerSpend($this->minn))->spendDirect($spendOp, $user->id, 'event', $cost);
+            if (($res['status'] ?? '') !== 'settled') {
+                throw new RestError('groddle_event_currants', "You don't have enough currants for this event.", 409);
+            }
+        }
+
+        $now = time();
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $code = $this->uniqueCode();
+        $street = 'PARTY_EV_' . strtoupper(bin2hex(random_bytes(6)));
+        $hostName = self::cleanText((string) ($user->displayName ?? 'Glitch'), 64) ?: 'Glitch';
+
+        $db->execute(
+            "INSERT INTO {$t} (code, street, host_id, host_name, honoree_name, kind, title, message, style, venue, capacity, min_guests, length_s, fill_s, invite, status, created_at, cost, spend_op, decor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prep', ?, ?, ?, ?)",
+            [
+                $code,
+                $street,
+                $user->id,
+                $hostName,
+                $honoreeName,
+                $kind,
+                $title,
+                $message,
+                $style,
+                $venue,
+                $capacity,
+                $minGuests,
+                $lengthMin * 60,
+                $fillMin * 60,
+                $invite,
+                $stamp,
+                $cost,
+                $spendOp,
+                (string) json_encode($decor, JSON_UNESCAPED_SLASHES),
+            ]
+        );
+        $id = (int) $db->insertId();
+        $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+        $view = self::view($row);
+
+        // Notify realtime server (best-effort; refund if down so player never loses currants).
+        $rt = (new RealtimeCall($this->minn))->post('event_open', $view);
+        if (!is_array($rt) || ($rt['status'] ?? '') !== 'ok') {
+            $db->execute("UPDATE {$t} SET status = 'cancelled', ended_at = ? WHERE id = ?", [$stamp, $id]);
+            if ($spendOp !== '') {
+                (new LedgerSpend($this->minn))->refundDirect($spendOp, $user->id);
+                $db->execute("UPDATE {$t} SET refund_op = ? WHERE id = ?", [$spendOp . '-r', $id]);
+            }
+            throw new RestError('groddle_event_down', 'The realtime server is not answering right now. No currants were taken.', 503);
+        }
+
+        return Response::json(['event' => $view, 'spendOp' => $spendOp])
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Patch, '/groddle/v1/events/(?P<id>[0-9]+)', policy: new Policy(Access::SignedIn))]
+    public function update(Request $request): Response
+    {
+        $user = $this->signedInUser($request);
+        $id = (int) $request->param('id');
+        $row = $this->ownedEvent($id, $user->id);
+        if ($row['status'] !== 'prep') {
+            throw new RestError('groddle_event_locked', 'Decor and details are locked once invites go out.', 409);
+        }
+        $body = $request->json();
+        $title = isset($body['title']) ? self::cleanText((string) $body['title'], 40) : (string) $row['title'];
+        if (mb_strlen($title) < 3) {
+            throw new RestError('groddle_event_title', 'Give your event a name (3 to 40 characters).', 400);
+        }
+        if (WordFilter::has($title)) {
+            throw new RestError('groddle_event_name_refused', 'Please pick a different event name.', 400);
+        }
+        $message = isset($body['message']) ? WordFilter::text(self::cleanText((string) $body['message'], 140)) : (string) $row['message'];
+        $decor = array_key_exists('decor', $body) ? self::cleanDecor($body['decor']) : (json_decode((string) $row['decor'], true) ?: ['pieces' => [], 'swatches' => null]);
+
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute(
+            "UPDATE {$t} SET title = ?, message = ?, decor = ? WHERE id = ?",
+            [$title, $message, (string) json_encode($decor, JSON_UNESCAPED_SLASHES), $id]
+        );
+        $fresh = $this->minn->db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+        $view = self::view($fresh);
+        (new RealtimeCall($this->minn))->post('event_decor', [
+            'id' => $id,
+            'title' => $title,
+            'message' => $message,
+            'decor' => $decor,
+        ]);
+        return Response::json(['event' => $view])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/events/(?P<id>[0-9]+)/invite', policy: new Policy(Access::SignedIn))]
+    public function invite(Request $request): Response
+    {
+        $user = $this->signedInUser($request);
+        $id = (int) $request->param('id');
+        $row = $this->ownedEvent($id, $user->id);
+        if ($row['status'] !== 'prep') {
+            throw new RestError('groddle_event_phase', 'Invites have already gone out for this event.', 409);
+        }
+
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $isAdmin = Player::isAdmin($db, $user->id);
+        $body = $request->json();
+        $invite = is_string($body['invite'] ?? null)
+            ? ($body['invite'] === 'link' ? 'link' : 'everyone')
+            : (string) $row['invite'];
+
+        if ($invite === 'everyone' && !$isAdmin) {
+            // Limit: 1 Everyone invite per host per game day (4 real hours), allowing 1 retry if previous was unfilled.
+            $since = gmdate('Y-m-d H:i:s', time() - self::GAME_DAY_SECONDS);
+            $recent = $db->rows(
+                "SELECT id, status FROM {$t} WHERE host_id = ? AND invite = 'everyone' AND invited_at >= ? AND id <> ?",
+                [$user->id, $since, $id]
+            );
+            $nonRetryCount = 0;
+            $unfilledCount = 0;
+            foreach ($recent as $r) {
+                if (($r['status'] ?? '') === 'unfilled') {
+                    $unfilledCount++;
+                } else {
+                    $nonRetryCount++;
+                }
+            }
+            if ($nonRetryCount >= 1 || $unfilledCount >= 2) {
+                throw new RestError('groddle_event_rate', 'You can send one Everyone invite per game day (4 hours). You can still invite with a link!', 429);
+            }
+        }
+
+        $liveCount = (int) (($db->row("SELECT COUNT(*) AS n FROM {$t} WHERE status IN ('gathering','running')") ?? [])['n'] ?? 0);
+        $nextStatus = $liveCount >= self::MAX_LIVE_WORLD ? 'queued' : 'gathering';
+        $now = time();
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $db->execute(
+            "UPDATE {$t} SET invite = ?, status = ?, invited_at = ? WHERE id = ?",
+            [$invite, $nextStatus, $stamp, $id]
+        );
+        $fresh = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+        $view = self::view($fresh);
+
+        $rt = (new RealtimeCall($this->minn))->post('event_invite_send', [
+            'id' => $id,
+            'invite' => $invite,
+            'status' => $nextStatus,
+        ]);
+        return Response::json([
+            'event' => $view,
+            'globalQueuedUntil' => is_array($rt) ? ($rt['globalQueuedUntil'] ?? 0) : 0,
+        ])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/events/(?P<id>[0-9]+)/cancel', policy: new Policy(Access::SignedIn))]
+    public function cancel(Request $request): Response
+    {
+        $user = $this->signedInUser($request);
+        $id = (int) $request->param('id');
+        $row = $this->ownedEvent($id, $user->id);
+        if (!in_array($row['status'], ['prep', 'queued', 'gathering'], true)) {
+            throw new RestError('groddle_event_started', 'This event has already started and cannot be cancelled for a refund.', 409);
+        }
+        $now = time();
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $refundOp = '';
+        $refunded = 0;
+        if (($row['spend_op'] ?? '') !== '' && ($row['refund_op'] ?? '') === '') {
+            (new LedgerSpend($this->minn))->refundDirect((string) $row['spend_op'], (int) $row['host_id']);
+            $refundOp = (string) $row['spend_op'] . '-r';
+            $refunded = (int) $row['cost'];
+        }
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute(
+            "UPDATE {$t} SET status = 'cancelled', ended_at = ?, refund_op = ? WHERE id = ?",
+            [$stamp, $refundOp, $id]
+        );
+        (new RealtimeCall($this->minn))->post('event_cancel', ['id' => $id, 'refundOp' => $refundOp, 'refunded' => $refunded]);
+        return Response::json(['status' => 'cancelled', 'refundOp' => $refundOp, 'refunded' => $refunded])
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/events/(?P<id>[0-9]+)/link', policy: new Policy(Access::SignedIn))]
+    public function rotateLink(Request $request): Response
+    {
+        $user = $this->signedInUser($request);
+        $id = (int) $request->param('id');
+        $row = $this->ownedEvent($id, $user->id);
+        if (!in_array($row['status'], ['prep', 'queued', 'gathering', 'running'], true)) {
+            throw new RestError('groddle_event_over', 'This event has already ended.', 409);
+        }
+        $code = $this->uniqueCode();
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute("UPDATE {$t} SET code = ? WHERE id = ?", [$code, $id]);
+        (new RealtimeCall($this->minn))->post('event_link', ['id' => $id, 'code' => $code]);
+        return Response::json(['code' => $code])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Get, '/groddle/v1/events/mine', policy: new Policy(Access::SignedIn))]
+    public function mine(Request $request): Response
+    {
+        $user = $this->signedInUser($request);
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $active = $db->row(
+            "SELECT * FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') ORDER BY id DESC LIMIT 1",
+            [$user->id]
+        );
+        $draft = $db->row(
+            "SELECT * FROM {$t} WHERE host_id = ? AND status = 'unfilled' ORDER BY id DESC LIMIT 1",
+            [$user->id]
+        );
+        return Response::json([
+            'active' => $active !== null ? self::view($active) : null,
+            'draft' => $draft !== null ? self::view($draft) : null,
+        ])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Get, '/groddle/v1/events/open', policy: new Policy(Access::Public))]
+    public function open(Request $request): Response
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $rows = $db->rows(
+            "SELECT * FROM {$t} WHERE status IN ('gathering','running') AND invite = 'everyone' AND hidden_by IS NULL ORDER BY id DESC LIMIT 20"
+        );
+        $events = array_map(static fn (array $r): array => self::view($r), $rows);
+        return Response::json(['events' => $events])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Get, '/groddle/v1/events/code/(?P<code>[A-Za-z0-9]{4,12})', policy: new Policy(Access::Public))]
+    public function byCode(Request $request): Response
+    {
+        $code = strtoupper((string) $request->param('code'));
+        $t = $this->minn->db->table(self::TABLE);
+        $row = $this->minn->db->row("SELECT * FROM {$t} WHERE code = ? LIMIT 1", [$code]);
+        if ($row === null) {
+            throw new RestError('groddle_event_not_found', 'That event link is no longer active.', 404);
+        }
+        return Response::json(['event' => self::view($row)])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    #[Route(Method::Post, self::SERVICE_STATUS_ROUTE, policy: new Policy(Access::Public))]
+    public function serviceStatus(Request $request): Response
+    {
+        $secret = (new RealtimeTicket($this->minn))->secret();
+        if ($secret === null || !ServiceCall::verify($request->header(ServiceCall::HEADER), 'POST', self::SERVICE_STATUS_ROUTE, $request->body, $secret, time())) {
+            throw new RestError('groddle_service_unsigned', 'Not signed.', 401);
+        }
+        $body = json_decode($request->body, true);
+        if (!is_array($body)) {
+            throw new RestError('groddle_event_bad', 'Bad payload.', 400);
+        }
+        $id = (int) ($body['id'] ?? 0);
+        $status = is_string($body['status'] ?? null) ? $body['status'] : '';
+        $allowed = ['prep', 'queued', 'gathering', 'running', 'over', 'unfilled', 'cancelled', 'closed'];
+        if ($id <= 0 || !in_array($status, $allowed, true)) {
+            throw new RestError('groddle_event_bad', 'Bad status.', 400);
+        }
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+        if ($row === null) {
+            return Response::json(['status' => 'missing']);
+        }
+        $now = time();
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $startedAt = $row['started_at'];
+        $endsAt = $row['ends_at'];
+        $endedAt = $row['ended_at'];
+        if ($status === 'running' && $startedAt === null) {
+            $startedAt = $stamp;
+        }
+        if (isset($body['endsAt']) && is_numeric($body['endsAt']) && (int) $body['endsAt'] > 0) {
+            $endsAt = gmdate('Y-m-d H:i:s', (int) floor((float) $body['endsAt'] / 1000));
+        }
+        if (in_array($status, ['over', 'unfilled', 'cancelled', 'closed'], true) && $endedAt === null) {
+            $endedAt = $stamp;
+        }
+        $peak = max((int) $row['peak_guests'], (int) ($body['peakGuests'] ?? 0));
+        $refundOp = (string) $row['refund_op'];
+        if (in_array($status, ['unfilled', 'cancelled'], true) && ($row['spend_op'] ?? '') !== '' && $refundOp === '') {
+            (new LedgerSpend($this->minn))->refundDirect((string) $row['spend_op'], (int) $row['host_id']);
+            $refundOp = (string) $row['spend_op'] . '-r';
+        }
+        $db->execute(
+            "UPDATE {$t} SET status = ?, started_at = ?, ends_at = ?, ended_at = ?, peak_guests = ?, refund_op = ? WHERE id = ?",
+            [$status, $startedAt, $endsAt, $endedAt, $peak, $refundOp, $id]
+        );
+        return Response::json(['status' => 'ok', 'refundOp' => $refundOp]);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/events/(?P<id>[0-9]+)/close', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function adminClose(Request $request): Response
+    {
+        $id = (int) $request->param('id');
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute("UPDATE {$t} SET status = 'closed', ended_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s'), $id]);
+        (new RealtimeCall($this->minn))->post('event_close', ['id' => $id]);
+        return Response::json(['status' => 'closed']);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/events/(?P<id>[0-9]+)/hide', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function adminHide(Request $request): Response
+    {
+        $admin = $this->minn->user();
+        $id = (int) $request->param('id');
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute("UPDATE {$t} SET hidden_by = ? WHERE id = ?", [$admin?->id ?? 1, $id]);
+        (new RealtimeCall($this->minn))->post('event_hide', ['id' => $id]);
+        return Response::json(['status' => 'hidden']);
+    }
+
+    private function signedInUser(Request $request): object
+    {
+        $user = $this->minn->user() ?? throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
+        Logins::guard($request, $user->id);
+        if (AdminConsole::banned($this->minn->db, $user->id) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        return $user;
+    }
+
+    /** @return array<string, mixed> */
+    private function ownedEvent(int $id, int $userId): array
+    {
+        $t = $this->minn->db->table(self::TABLE);
+        $row = $this->minn->db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+        if ($row === null) {
+            throw new RestError('groddle_event_not_found', 'Event not found.', 404);
+        }
+        if ((int) $row['host_id'] !== $userId && !Player::isAdmin($this->minn->db, $userId)) {
+            throw new RestError('groddle_event_owner', 'Only the host can change this event.', 403);
+        }
+        return $row;
+    }
+
+    private function uniqueCode(): string
+    {
+        $t = $this->minn->db->table(self::TABLE);
+        $chars = self::CODE_ALPHABET;
+        $n = strlen($chars);
+        for ($try = 0; $try < 12; $try++) {
+            $code = '';
+            $bytes = random_bytes(8);
+            for ($i = 0; $i < 8; $i++) {
+                $code .= $chars[ord($bytes[$i]) % $n];
+            }
+            if ($this->minn->db->row("SELECT id FROM {$t} WHERE code = ? LIMIT 1", [$code]) === null) {
+                return $code;
+            }
+        }
+        return strtoupper(bin2hex(random_bytes(4)));
+    }
+
+    private static function cleanText(string $s, int $max): string
+    {
+        $s = strip_tags($s);
+        $s = preg_replace('/[\x00-\x1F\x7F]+/', ' ', $s) ?? '';
+        $s = trim(preg_replace('/\s+/', ' ', $s) ?? '');
+        return mb_substr($s, 0, $max);
+    }
+
+    /** @return array{pieces: list<array{slot: string, piece: string, x: int}>, swatches: ?array<string, string>} */
+    private static function cleanDecor(mixed $raw): array
+    {
+        $list = is_array($raw) && is_array($raw['pieces'] ?? null) ? $raw['pieces'] : (is_array($raw) ? $raw : []);
+        $pieces = [];
+        foreach ($list as $row) {
+            if (count($pieces) >= 40) {
+                break;
+            }
+            if (!is_array($row)) {
+                continue;
+            }
+            $slot = is_string($row['slot'] ?? null) ? $row['slot'] : '';
+            $piece = is_string($row['piece'] ?? null) ? $row['piece'] : '';
+            if (preg_match('/^[a-z_]{1,24}$/', $slot) !== 1 || preg_match('/^[a-z0-9_]{1,32}$/', $piece) !== 1) {
+                continue;
+            }
+            $x = max(-900, min(900, (int) ($row['x'] ?? 0)));
+            $pieces[] = ['slot' => $slot, 'piece' => $piece, 'x' => $x];
+        }
+        $swatches = null;
+        if (is_array($raw) && is_array($raw['swatches'] ?? null)) {
+            $sw = [];
+            foreach (['wall', 'floor', 'ceiling'] as $k) {
+                if (is_string($raw['swatches'][$k] ?? null) && preg_match('/^[a-z0-9_]{1,32}$/', $raw['swatches'][$k]) === 1) {
+                    $sw[$k] = $raw['swatches'][$k];
+                }
+            }
+            if ($sw !== []) {
+                $swatches = $sw;
+            }
+        }
+        return ['pieces' => $pieces, 'swatches' => $swatches];
+    }
+
+    /** @param array<string, mixed> $r @return array<string, mixed> */
+    public static function view(array $r): array
+    {
+        $decor = json_decode((string) ($r['decor'] ?? ''), true);
+        if (!is_array($decor)) {
+            $decor = ['pieces' => [], 'swatches' => null];
+        }
+        return [
+            'id' => (int) $r['id'],
+            'code' => (string) $r['code'],
+            'street' => (string) $r['street'],
+            'hostId' => (int) $r['host_id'],
+            'hostName' => (string) $r['host_name'],
+            'honoreeName' => (string) ($r['honoree_name'] ?? ''),
+            'kind' => (string) $r['kind'],
+            'title' => (string) $r['title'],
+            'message' => (string) ($r['message'] ?? ''),
+            'style' => (string) $r['style'],
+            'venue' => (string) $r['venue'],
+            'capacity' => (int) $r['capacity'],
+            'minGuests' => (int) $r['min_guests'],
+            'lengthSeconds' => (int) $r['length_s'],
+            'fillSeconds' => (int) $r['fill_s'],
+            'invite' => (string) $r['invite'],
+            'phase' => (string) $r['status'],
+            'cost' => (int) $r['cost'],
+            'spendOp' => (string) ($r['spend_op'] ?? ''),
+            'refundOp' => (string) ($r['refund_op'] ?? ''),
+            'decor' => $decor,
+            'peakGuests' => (int) ($r['peak_guests'] ?? 0),
+            'hidden' => $r['hidden_by'] !== null,
+            'createdAt' => (string) $r['created_at'],
+            'invitedAt' => $r['invited_at'],
+            'startedAt' => $r['started_at'],
+            'endsAt' => $r['ends_at'],
+        ];
+    }
+}

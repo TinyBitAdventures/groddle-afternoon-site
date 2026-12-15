@@ -67,7 +67,7 @@ final readonly class LedgerSpend
     public const REFUND = '/groddle/v1/ledger/spend/refund';
 
     /** What the realtime server may spend on, and what each takes. */
-    private const WHY = ['party_pack', 'party_atm', 'game_teleporter', 'feat_donation', 'hall_request'];
+    private const WHY = ['party_pack', 'party_atm', 'game_teleporter', 'feat_donation', 'hall_request', 'event', 'event_atm'];
 
     /**
      * Lane hallgoals: a group hall's Giant's Request takes what a member brings (the realtime server's
@@ -152,8 +152,8 @@ final readonly class LedgerSpend
             $n = $gave['items'][$class];
             return $n >= 1 && $n <= self::HALL_REQUEST_MAX && preg_match('/^[a-z0-9_]{1,64}$/', $class) === 1 && Economy::shared()->tradeable($class);
         }
-        if ($why === 'party_atm') {
-            return $gave['items'] === [] && $gave['currants'] > 0;
+        if ($why === 'party_atm' || $why === 'event' || $why === 'event_atm') {
+            return $gave['items'] === [] && $gave['currants'] > 0 && $gave['currants'] <= 100000;
         }
         if ($gave['currants'] !== 0 || count($gave['items']) !== 1) {
             return false;
@@ -294,16 +294,41 @@ final readonly class LedgerSpend
         }
     }
 
-    /** party_spaces.go newSpend: party- and 16 hex; crowns_teleporter.go: gtele- and 16 hex; hall_goals.go: hreq- and 16 hex. */
+    /** party_spaces.go newSpend: party- and 16 hex; crowns_teleporter.go: gtele- and 16 hex; hall_goals.go: hreq- and 16 hex; events.go: event- and 16 hex. */
     private static function opId(mixed $op): bool
     {
-        return is_string($op) && preg_match('/^(party|gtele|fdon|hreq)-[0-9a-f]{16}$/', $op) === 1;
+        return is_string($op) && preg_match('/^(party|gtele|fdon|hreq|event)-[0-9a-f]{16}$/', $op) === 1;
     }
 
-    /** A teleporter spend carries its own prefix, a donation its own, a party's its own. */
+    /** A teleporter spend carries its own prefix, a donation its own, a party's its own, an event's its own. */
     private static function opFor(string $op, string $why): bool
     {
-        return str_starts_with($op, match ($why) { 'game_teleporter' => 'gtele-', 'feat_donation' => 'fdon-', 'hall_request' => 'hreq-', default => 'party-' });
+        return str_starts_with($op, match ($why) {
+            'game_teleporter' => 'gtele-',
+            'feat_donation' => 'fdon-',
+            'hall_request' => 'hreq-',
+            'event', 'event_atm' => 'event-',
+            default => 'party-',
+        });
+    }
+
+    /** Site-internal atomic spend for Host an Event (same ledger semantics as /ledger/spend). */
+    public function spendDirect(string $op, int $id, string $why, int $currants): array
+    {
+        $gave = ['items' => [], 'currants' => $currants];
+        if (!self::accepts($op, $why, $gave) || $id <= 0) {
+            throw new RestError('groddle_ledger_invalid', 'Not a spend.', 400);
+        }
+        return Ledger::atomically($this->minn->db, fn () => $this->settle($op, $id, $why, $gave, time()));
+    }
+
+    /** Site-internal atomic idempotent refund (<op>-r) for Host an Event. */
+    public function refundDirect(string $op, int $id): array
+    {
+        if (!self::opId($op) || $id <= 0) {
+            throw new RestError('groddle_ledger_invalid', 'Not a spend.', 400);
+        }
+        return Ledger::atomically($this->minn->db, fn () => $this->refundOnce($op, $id, time()));
     }
 
     /** Whether a spend would be taken: its why and goods (for tests). */
