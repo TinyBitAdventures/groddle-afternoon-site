@@ -224,6 +224,7 @@ svg.profile-avatar-art { width: 140px; height: 202px; }
 .profile-who h1 { overflow-wrap: anywhere; }
 /* G1213: the old name for 30 days after a player's own rename (PlayerPages masthead). */
 .profile-formerly { margin: -6px 0 14px; font-size: 15px; font-style: italic; color: var(--muted); overflow-wrap: anywhere; }
+.profile-tester-tier { margin: -4px 0 14px; }
 .profile-who .kicker a { color: inherit; }
 .profile-stats { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .profile-stats li { display: flex; flex-direction: column; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
@@ -938,6 +939,11 @@ a.cc-name::after { content: ""; position: absolute; inset: 0; border-radius: inh
 a.cc-name:focus { outline: none; }
 .cc-row.cc-linked:hover .cc-name { text-decoration: underline; text-underline-offset: 3px; }
 .cc-reports { font-size: 14px; line-height: 1.3; color: var(--muted); }
+.cc-tier { display: inline-flex; align-items: center; align-self: flex-start; margin-top: 2px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--track); color: var(--fg); font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1.3; }
+.cc-tier-2 { border-color: color-mix(in srgb, var(--moss) 45%, var(--border)); background: color-mix(in srgb, var(--moss) 14%, var(--surface)); }
+.cc-tier-3 { border-color: color-mix(in srgb, var(--sky) 45%, var(--border)); background: color-mix(in srgb, var(--sky) 14%, var(--surface)); }
+.cc-tier-4 { border-color: color-mix(in srgb, var(--plum) 45%, var(--border)); background: color-mix(in srgb, var(--plum) 14%, var(--surface)); }
+.cc-tier-5 { border-color: color-mix(in srgb, var(--sun) 72%, var(--border)); background: color-mix(in srgb, var(--sun) 22%, var(--surface)); color: var(--fg); }
 .cc-points { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.05; }
 .cc-points b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 26px; font-weight: 800; color: var(--fg); }
 .cc-points span { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }

@@ -119,9 +119,12 @@ final readonly class RealtimeTicket
         if (PatchHoodie::wears($this->minn->db, $user->id)) {
             $payload['hood'] = true;
         }
-        // The Testers' Lab (ReportCredits): an administrator or a login with strictly more than TESTER_LAB_MIN report credit points (26+).
-        if (!empty($payload['adm']) || (new ReportCredits($this->minn->db))->loginPoints($user->id) > ReportCredits::TESTER_LAB_MIN) {
+        // The Testers' Lab (ReportCredits): 5-tier progression ladder (>25, 100, 250, 500, 1000 points; admins are Tier 5).
+        $pts = !empty($payload['adm']) ? 0 : (new ReportCredits($this->minn->db))->loginPoints($user->id);
+        $tier = ReportCredits::tierForPoints($pts, !empty($payload['adm']));
+        if ($tier >= 1) {
             $payload['lab'] = true;
+            $payload['labTier'] = $tier;
         }
         $answer = ['ticket' => self::sign($payload, $secret), 'expiresIn' => self::TTL, 'path' => '/ws'];
         $url = self::socketUrl();

@@ -72,18 +72,26 @@ final class ContributeCredits
     /**
      * One row's facts: a slug and an avatar only for a public page (level
      * LISTED_LEVEL or above, with a slug), the same rule as /players/.
+     * Tiered rows (tier >= 1) also carry `tier` and `tierName`.
      */
     public static function entry(array $t, string $name, int $level, ?string $slug, ?string $avatarAt): array
     {
         $public = $level >= Profiles::LISTED_LEVEL && $slug !== null && $slug !== '';
-        return [
+        $points = (int) $t['points'];
+        $tier = ReportCredits::tierForPoints($points);
+        $row = [
             'id' => (int) $t['id'],
-            'points' => (int) $t['points'],
+            'points' => $points,
             'reports' => (int) $t['reports'],
             'name' => $name !== '' ? $name : self::NAMELESS,
             'slug' => $public ? $slug : null,
             'avatarAt' => $public ? $avatarAt : null,
         ];
+        if ($tier > 0) {
+            $row['tier'] = $tier;
+            $row['tierName'] = ReportCredits::tierName($tier);
+        }
+        return $row;
     }
 
     /** The board, or the empty state, and the line on how points work. */
@@ -135,10 +143,15 @@ final class ContributeCredits
             ? '<span class="cc-name">' . $name . '</span>'
             : '<a class="cc-name" href="/players/' . Html::attr($e['slug']) . '/">' . $name . '</a>';
         $reports = $e['reports'] === 1 ? '1 report that led to a change' : $e['reports'] . ' reports that led to a change';
+        $tier = isset($e['tier']) ? (int) $e['tier'] : ReportCredits::tierForPoints((int) ($e['points'] ?? 0));
+        $tierName = is_string($e['tierName'] ?? null) && $e['tierName'] !== '' ? $e['tierName'] : ReportCredits::tierName($tier);
+        $badge = $tier >= 2 && $tierName !== ''
+            ? '<span class="cc-tier cc-tier-' . $tier . '">' . Html::esc($tierName) . '</span>'
+            : '';
         return '<li class="cc-row' . ($rank <= 3 ? ' cc-top' : '') . ($e['slug'] === null ? '' : ' cc-linked') . '">'
             . '<span class="cc-rank" aria-hidden="true">' . $rank . '</span>'
             . '<span class="cc-face">' . $face . '</span>'
-            . '<span class="cc-who">' . $who . '<span class="cc-reports">' . Html::esc($reports) . '</span></span>'
+            . '<span class="cc-who">' . $who . '<span class="cc-reports">' . Html::esc($reports) . '</span>' . $badge . '</span>'
             . '<span class="cc-points"><b>' . $e['points'] . '</b> <span>' . ($e['points'] === 1 ? 'point' : 'points') . '</span></span>'
             . "</li>";
     }

@@ -302,7 +302,10 @@ final readonly class Quarter
         $rows = $db->rows('SELECT lot, user_id, show_name, lot_name, home_house, tree_style FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
         // The Staff plaque (StaffPlaque): the owners whose houses say Staff, told to everyone here.
-        $staff = StaffPlaque::of($db, array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
+        $ownerIds = array_map(static fn (array $r): int => (int) $r['user_id'], $rows);
+        $staff = StaffPlaque::of($db, $ownerIds);
+        // The Tier 5 Architect of Ur house plaque (TesterLab): explicit opt-in beside StaffPlaque.
+        $architects = TesterLab::plaqueOf($db, $ownerIds);
         $lots = [];
         $me = (int) $this->minn->reader->userId;
         $kind = self::kindOf($json);
@@ -318,6 +321,7 @@ final readonly class Quarter
             $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT, $showName, (string) ($r['lot_name'] ?? ''));
             $front = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
+            $front['owner'] = TesterLab::markPlaque($front['owner'], isset($architects[$id]));
             // Lane treestyle: the style a treehouse's owner picked, told to everyone on the block (its look is public).
             $treeStyle = $kind === self::KIND_TREEHOUSE ? self::treeStyle($r['tree_style'] ?? '') : '';
             if ($treeStyle !== '') {

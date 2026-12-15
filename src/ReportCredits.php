@@ -71,6 +71,24 @@ final readonly class ReportCredits
     /** Strictly more than this many points (26+) across a login's characters opens the Testers' Lab. */
     public const TESTER_LAB_MIN = 25;
 
+    /** The 5-tier Testers' Lab progression ladder: tier => minimum login points (Tier 1 is strictly > 25, i.e. 26+). */
+    public const TESTER_TIERS = [
+        1 => 26,
+        2 => 100,
+        3 => 250,
+        4 => 500,
+        5 => 1000,
+    ];
+
+    /** Display titles for each tester tier. */
+    public const TESTER_TIER_NAMES = [
+        1 => 'Field Tester',
+        2 => 'Lab Technician',
+        3 => 'Lead Investigator',
+        4 => 'Chief Debugger',
+        5 => 'Architect of Ur',
+    ];
+
     /**
      * Accounts that are not the team but are never on the board nor waiting to be scored: Austin's
      * review account, which plays with a player's role. The team itself (administrators) is decided
@@ -277,6 +295,78 @@ final readonly class ReportCredits
             return true;
         }
         return (new self($db))->loginPoints($userId) > self::TESTER_LAB_MIN;
+    }
+
+    /** Highest tester tier (0..5) for a login's point total; administrators always count as Tier 5. */
+    public static function tierForPoints(int $points, bool $isAdmin = false): int
+    {
+        if ($isAdmin) {
+            return 5;
+        }
+        $tier = 0;
+        foreach (self::TESTER_TIERS as $n => $min) {
+            if ($points >= $min) {
+                $tier = $n;
+            }
+        }
+        return $tier;
+    }
+
+    /** Display title for a tester tier (1..5), or '' when untiered / unknown. */
+    public static function tierName(int $tier): string
+    {
+        return self::TESTER_TIER_NAMES[$tier] ?? '';
+    }
+
+    /**
+     * All non-banned, non-excluded, non-team logins whose combined report credit points reach
+     * Tier 5 (1000+), ordered by points DESC then id ASC, for the Testers' Lab Hall of Testers
+     * honor roll.
+     *
+     * @return list<array{id: int, name: string, points: int}>
+     */
+    public function architects(): array
+    {
+        $db = $this->db;
+        $credits = $db->table(self::TABLE);
+        $logins = $db->table(Logins::TABLE);
+        $users = $db->table('users');
+        $rows = $db->rows(
+            "SELECT u.ID AS id, SUM(c.points) AS points"
+            . " FROM {$credits} c"
+            . " LEFT JOIN {$logins} l ON l.user_id = c.player_user_id"
+            . " JOIN {$users} u ON u.ID = COALESCE(l.login_id, c.player_user_id)"
+            . " WHERE c.points > 0 AND c.player_user_id NOT IN (?) AND u.ID NOT IN (?)"
+            . ' AND NOT ' . AdminConsole::bannedSql($db, 'u.ID')
+            . " GROUP BY u.ID"
+            . " HAVING SUM(c.points) >= ?"
+            . " ORDER BY points DESC, id ASC",
+            [self::EXCLUDED, self::EXCLUDED, self::TESTER_TIERS[5]]
+        );
+        if ($rows === []) {
+            return [];
+        }
+        $ids = array_map(static fn (array $r): int => (int) $r['id'], $rows);
+        $team = array_flip(Team::of($db, $ids));
+        $rows = array_values(array_filter($rows, static fn (array $r): bool => !isset($team[(int) $r['id']])));
+        if ($rows === []) {
+            return [];
+        }
+        $ids = array_map(static fn (array $r): int => (int) $r['id'], $rows);
+        $names = (new Characters($db))->namesOf($ids);
+        $out = [];
+        foreach ($rows as $r) {
+            $id = (int) $r['id'];
+            if (!isset($names[$id])) {
+                continue;
+            }
+            $out[] = [
+                'id' => $id,
+                'name' => $names[$id],
+                'points' => (int) $r['points'],
+            ];
+        }
+        return $out;
     }
 
     /**

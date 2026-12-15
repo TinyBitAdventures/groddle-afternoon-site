@@ -47,6 +47,7 @@ final readonly class Player
         }
         $testerPoints = (new ReportCredits($this->minn->db))->loginPoints($user->id);
         $isAdmin = self::isAdmin($this->minn->db, $user->id) || PatchHoodie::team($this->minn->db, $user->id);
+        $testerTier = ReportCredits::tierForPoints($testerPoints, $isAdmin);
         return Response::json([
             'signedIn' => true,
             'player' => self::describe($user, new Characters($this->minn->db)),
@@ -63,9 +64,11 @@ final readonly class Player
             'patchHoodie' => PatchHoodie::wears($this->minn->db, $user->id),
             // On the team (Team, as PatchHoodie::team): the team's /code (a sit with a laptop); the realtime server checks its own claim.
             'team' => PatchHoodie::team($this->minn->db, $user->id),
-            // The Testers' Lab (ReportCredits): total report credit points across the login, and whether the lab is open (> TESTER_LAB_MIN or admin).
+            // The Testers' Lab (ReportCredits, TesterLab): login report points, 5-tier ladder rank (0..5), lab access, and Tier 5 Architect house plaque toggle.
             'testerPoints' => $testerPoints,
-            'testerLab' => $isAdmin || $testerPoints > ReportCredits::TESTER_LAB_MIN,
+            'testerTier' => $testerTier,
+            'testerLab' => $testerTier >= 1,
+            'architectPlaque' => TesterLab::plaqueShows($this->minn->db, $user->id),
         ]);
     }
 
