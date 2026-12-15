@@ -161,7 +161,14 @@ final readonly class ButlerParcels
         }
         $held = $db->row("SELECT status FROM {$trades} WHERE trade_id = ? FOR UPDATE", [$op]);
         if ($held !== null) {
-            return $held['status'] === 'settled' ? ['status' => 'settled'] : ['status' => 'refused', 'why' => 'full', 'text' => self::TEXT_PACKAGE_FAIL];
+            if ($held['status'] === 'settled') {
+                return ['status' => 'settled'];
+            }
+            // #1373: a void row was only ever inserted on a short/waiting ledger refusal (below), never for full.
+            $waiting = (Ledger::fromSeams($this->minn))->waitingFor($from, ['items' => $gave['items'], 'currants' => 0], 'leave', $now);
+            return $waiting !== null
+                ? ['status' => 'refused', 'why' => 'waiting', 'text' => $waiting['text']]
+                : ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT];
         }
         $refuse = function (string $why, string $words) use ($op, $from, $now): array {
             (Ledger::fromSeams($this->minn))->log($from, 'refuse', ['butler' => $op, 'why' => $why], $now);
@@ -276,7 +283,12 @@ final readonly class ButlerParcels
     /** @return list<array{id: string, item: bool, text: bool}> */
     private function waiting(int $owner): array
     {
-        $db = $this->minn->db;
+        return self::waitingFor($this->minn->db, $owner);
+    }
+
+    /** @return list<array{id: string, item: bool, text: bool}> */
+    public static function waitingFor(\Minn\Db $db, int $owner): array
+    {
         $out = [];
         foreach ($db->rows('SELECT id, class_tsid, message FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? AND taken_at IS NULL', [$owner]) as $r) {
             $out[] = ['id' => (string) $r['id'], 'item' => (string) $r['class_tsid'] !== '', 'text' => (string) $r['message'] !== ''];

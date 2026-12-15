@@ -484,7 +484,7 @@ final readonly class Neighbours
             'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs), 'lotHouse' => Quarter::lotHouse($this->minn, $owner, $me)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
             'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner)),
-            'butler' => self::butlerView($theirs),
+            'butler' => self::butlerView($theirs, (self::feature($theirs, 'butler')?->owned ?? false) === true ? ButlerParcels::waitingFor($db, $owner) : []),
             'gnomes' => self::gnomeRows($theirs, $house),
             // #697: with each one's shared actions and last tither as the site keeps them (HomeIcons).
             'icons' => HomeIcons::overlay($db, $owner, self::iconRows($theirs)),
@@ -997,12 +997,14 @@ final readonly class Neighbours
      * The owner's Butler as a visitor sees it (G328 slice 2: bag_butler.js
      * stands at its post on the home street): whether it is there, its name,
      * its eight parts (the customizer's, js/butler.js normalizeButlerParts
-     * checks them), its post relative to the house, and the line its owner
-     * left for visitors (leave info), word-filtered. Not what it holds.
+     * checks them), its post relative to the house, the line its owner left
+     * for visitors (leave info), word-filtered, and (#1373) whether its
+     * package or message capacity is full (ButlerParcels::room). Not what it holds.
      *
-     * @return array{owned: bool, name?: string, parts?: object, post?: int|null, info?: string}
+     * @param list<array{id: string, item: bool, text: bool}> $waiting untaken rows in groddle_butler_parcels
+     * @return array{owned: bool, name?: string, parts?: object, post?: int|null, info?: string, packagesFull?: bool, messagesFull?: bool}
      */
-    public static function butlerView(?object $state): array
+    public static function butlerView(?object $state, array $waiting = []): array
     {
         $b = self::feature($state, 'butler');
         if ($b === null || ($b->owned ?? false) !== true) {
@@ -1018,7 +1020,15 @@ final readonly class Neighbours
         $post = is_numeric($b->post ?? null) ? (int) round((float) $b->post) : null;
         // leave info (bag_butler.js verbs.record_info; 141 characters, 3419): what a visitor reads under "tell me about...".
         $info = is_string($b->info ?? null) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', strip_tags($b->info))), 0, 141)) : '';
-        return ['owned' => true, 'name' => $name, 'parts' => $parts, 'post' => $post, 'info' => $info];
+        return [
+            'owned' => true,
+            'name' => $name,
+            'parts' => $parts,
+            'post' => $post,
+            'info' => $info,
+            'packagesFull' => ButlerParcels::room($b, $waiting, true, false) !== null,
+            'messagesFull' => ButlerParcels::room($b, $waiting, false, true) !== null,
+        ];
     }
 
     /**
