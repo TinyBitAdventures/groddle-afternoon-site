@@ -99,6 +99,7 @@ final readonly class ChatHistory
     public const LINES = 'groddle_chat_lines';
     public const REVISIONS = 'groddle_chat_line_revisions';
     public const IMS = 'groddle_im_lines';
+    public const IM_REVISIONS = 'groddle_im_line_revisions';
 
     public const PAGE = 50;
     public const PAGE_MAX = 100;
@@ -368,6 +369,19 @@ final readonly class ChatHistory
                     return 0;
                 }
                 return $db->execute('UPDATE ' . $db->table(self::IMS) . ' SET reactions = ? WHERE a_id = ? AND b_id = ? AND line_id = ? AND at_ms = ?', [$r, $a, $b, $e['line'], $int($e['at'] ?? null)]);
+            case 'im_edit':
+                // The author edited an IM line (imedit.go; editImLine stores it first when the row is already here).
+                [$a, $b] = [$int($e['a'] ?? null), $int($e['b'] ?? null)];
+                $lineId = $int($e['line'] ?? null);
+                $text = is_string($e['text'] ?? null) ? mb_substr($e['text'], 0, self::TEXT_MAX) : '';
+                $prev = is_string($e['prev'] ?? null) ? mb_substr($e['prev'], 0, self::TEXT_MAX) : '';
+                $at = $int($e['at'] ?? null) ?: $ms;
+                $prevAt = $int($e['prev_at'] ?? null);
+                $lineAt = $int($e['line_at'] ?? null);
+                if ($a === 0 || $b <= $a || $lineId === 0 || $text === '') {
+                    return 0;
+                }
+                return self::applyImEdit($db, $a, $b, $lineId, $lineAt, $prev, $text, $prevAt, $at);
         }
         return 0;
     }
@@ -411,7 +425,12 @@ final readonly class ChatHistory
             // The thread's count moved: a reader polling with since= gets the parent again.
             $db->execute("UPDATE {$t} SET changed_ms = ? WHERE lid = ? AND room = ?", [$ms, (int) $p['parent_lid'], (string) $p['room']]);
         }
-        $ims = $db->execute('UPDATE ' . $db->table(self::IMS) . " SET text = '', reactions = NULL, deleted_ms = ?, deleted_by = ? WHERE from_id = ? AND at_ms >= ? AND deleted_ms = 0", [$ms, $by, $player, $sinceMs]);
+        $imTable = $db->table(self::IMS);
+        $imRev = $db->table(self::IM_REVISIONS);
+        if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$imRev]) !== null) {
+            $db->execute("DELETE v FROM {$imRev} v JOIN {$imTable} i ON i.a_id = v.a_id AND i.b_id = v.b_id AND i.line_id = v.line_id AND i.at_ms = v.line_at_ms WHERE i.from_id = ? AND i.at_ms >= ?", [$player, $sinceMs]);
+        }
+        $ims = $db->execute("UPDATE {$imTable} SET text = '', reactions = NULL, deleted_ms = ?, deleted_by = ? WHERE from_id = ? AND at_ms >= ? AND deleted_ms = 0", [$ms, $by, $player, $sinceMs]);
         return ['lines' => $lines, 'ims' => $ims];
     }
 
@@ -730,13 +749,16 @@ final readonly class ChatHistory
     /** An IM line as one of its two players gets it. @param array<string, mixed> $r @param array<int, string> $names */
     private static function imOut(array $r, array $names): array
     {
+        $edited = (int) ($r['edited_ms'] ?? 0);
         return [
             'id' => (int) $r['line_id'],
             'from' => (int) $r['from_id'],
             'text' => (string) $r['text'],
             'at' => (int) $r['at_ms'],
             'r' => self::reactionsOut((string) ($r['reactions'] ?? ''), $names, []),
-        ] + ((int) ($r['parent_id'] ?? 0) > 0 ? ['parent' => (int) $r['parent_id']] : []);
+        ]
+            + ($edited > 0 ? ['edited' => $edited] : [])
+            + ((int) ($r['parent_id'] ?? 0) > 0 ? ['parent' => (int) $r['parent_id']] : []);
     }
 
     // —— Threads ——
@@ -1236,6 +1258,215 @@ final readonly class ChatHistory
         $rows = $db->rows("SELECT i.* FROM {$t} i JOIN {$users} u ON u.ID = i.from_id WHERE i.a_id = ? AND i.b_id = ? AND i.parent_id = ? AND i.deleted_ms = 0 ORDER BY i.at_ms ASC, i.id ASC LIMIT 500", [$a, $b, (int) $line]);
         $names = (new Characters($db))->namesOf([$a, $b]);
         return self::private(Response::json(['lines' => array_map(static fn (array $r): array => self::imOut($r, $names), $rows), 'blocked' => false]));
+    }
+
+    /** Strips HTML-like tags up to 4 passes the same way im.go stripMarkup does. */
+    private static function stripImMarkup(string $s): string
+    {
+        for ($i = 0; $i < 4; $i++) {
+            $next = (string) preg_replace('/<[^<>]*>/', '', $s);
+            if ($next === $s) {
+                break;
+            }
+            $s = $next;
+        }
+        return $s;
+    }
+
+    /**
+     * Applies an author edit to a kept IM line (idempotent by edited_ms / replaced_ms),
+     * recording the previous text in groddle_im_line_revisions for both participants only.
+     */
+    public static function applyImEdit(\Minn\Db $db, int $a, int $b, int $lineId, int $lineAtMs, string $oldText, string $newText, int $writtenMs, int $editedMs): int
+    {
+        $t = $db->table(self::IMS);
+        $rev = $db->table(self::IM_REVISIONS);
+        $row = $lineAtMs > 0
+            ? $db->row("SELECT id, text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE a_id = ? AND b_id = ? AND line_id = ? AND at_ms = ? AND deleted_ms = 0 LIMIT 1", [$a, $b, $lineId, $lineAtMs])
+            : $db->row("SELECT id, text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE a_id = ? AND b_id = ? AND line_id = ? AND deleted_ms = 0 ORDER BY at_ms DESC, id DESC LIMIT 1", [$a, $b, $lineId]);
+        if ($row === null || (int) $row['deleted_ms'] > 0) {
+            return 0;
+        }
+        $curEdited = (int) ($row['edited_ms'] ?? 0);
+        if ($curEdited >= $editedMs) {
+            return 0;
+        }
+        $atMs = (int) $row['at_ms'];
+        $prevText = $oldText !== '' ? $oldText : (string) $row['text'];
+        $prevAt = $writtenMs > 0 ? $writtenMs : ($curEdited > 0 ? $curEdited : $atMs);
+        if ($prevText !== '' && $prevText !== $newText) {
+            $exists = $db->value("SELECT 1 FROM {$rev} WHERE a_id = ? AND b_id = ? AND line_id = ? AND line_at_ms = ? AND replaced_ms = ? LIMIT 1", [$a, $b, $lineId, $atMs, $editedMs]);
+            if ($exists === null) {
+                $db->execute("INSERT INTO {$rev} (a_id, b_id, line_id, line_at_ms, text, written_ms, replaced_ms) VALUES (?, ?, ?, ?, ?, ?, ?)", [$a, $b, $lineId, $atMs, $prevText, $prevAt, $editedMs]);
+            }
+        }
+        return $db->execute("UPDATE {$t} SET text = ?, edited_ms = ? WHERE id = ? AND deleted_ms = 0", [$newText, $editedMs, (int) $row['id']]);
+    }
+
+    /**
+     * All prior revisions of a kept IM line, oldest first, strictly for the conversation's two players.
+     *
+     * @return list<array{text: string, at: int, replacedAt: int}>
+     */
+    public static function imRevisionsOf(\Minn\Db $db, int $a, int $b, int $lineId, int $lineAtMs): array
+    {
+        $rev = $db->table(self::IM_REVISIONS);
+        return array_map(static fn (array $r): array => [
+            'text' => (string) $r['text'],
+            'at' => (int) $r['written_ms'],
+            'replacedAt' => (int) $r['replaced_ms'],
+        ], $db->rows("SELECT text, written_ms, replaced_ms FROM {$rev} WHERE a_id = ? AND b_id = ? AND line_id = ? AND line_at_ms = ? ORDER BY id ASC LIMIT 200", [$a, $b, $lineId, $lineAtMs]));
+    }
+
+    /**
+     * Author edits one of their own IM lines (or IM thread replies), keeping every earlier version
+     * in groddle_im_line_revisions for both participants and sending im_edited live to both sides.
+     */
+    #[Route(Method::Post, '/groddle/v1/chat/ims/{with:[1-9][0-9]{0,18}}/lines/{line:[1-9][0-9]{0,18}}/edit', policy: new Policy(Access::SignedIn))]
+    public function editImLine(Request $request, string $with, string $line): Response
+    {
+        $me = $this->player();
+        $other = (int) $with;
+        if ($other === $me) {
+            throw new RestError('groddle_chat_self', 'You can\'t IM yourself.', 400);
+        }
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        if (Moderation::imRestricted($db, $me, $other)) {
+            throw new RestError('groddle_im_restricted', Moderation::IM_PAUSED, 403);
+        }
+        $ignores = $db->table(Buddies::IGNORES);
+        if ($db->value("SELECT 1 FROM {$ignores} WHERE (user_id = ? AND ignored_id = ?) OR (user_id = ? AND ignored_id = ?) LIMIT 1", [$me, $other, $other, $me]) !== null) {
+            throw new RestError('groddle_im_blocked', 'That conversation is blocked.', 403);
+        }
+        $body = $request->json();
+        $raw = is_string($body['text'] ?? null) ? $body['text'] : '';
+        $clean = trim((string) preg_replace('/\s+/u', ' ', self::stripImMarkup(trim((string) preg_replace('/\s+/u', ' ', $raw)))));
+        if ($clean === '') {
+            throw new RestError('groddle_chat_blank', 'Write something first.', 400);
+        }
+        $clean = mb_substr($clean, 0, self::TEXT_MAX);
+        $filtered = WordFilter::text($clean);
+        [$a, $b] = $me < $other ? [$me, $other] : [$other, $me];
+        $lineId = (int) $line;
+        $hintAt = is_int($body['at'] ?? null) && $body['at'] > 0 ? $body['at'] : 0;
+        $t = $db->table(self::IMS);
+        $row = $hintAt > 0
+            ? $db->row("SELECT id, from_id, text, at_ms, edited_ms, parent_id, deleted_ms FROM {$t} WHERE a_id = ? AND b_id = ? AND line_id = ? AND at_ms = ? AND deleted_ms = 0 LIMIT 1", [$a, $b, $lineId, $hintAt])
+            : $db->row("SELECT id, from_id, text, at_ms, edited_ms, parent_id, deleted_ms FROM {$t} WHERE a_id = ? AND b_id = ? AND line_id = ? AND deleted_ms = 0 ORDER BY at_ms DESC, id DESC LIMIT 1", [$a, $b, $lineId]);
+        if ($row !== null && (int) $row['from_id'] !== $me) {
+            throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403);
+        }
+        if ($row !== null && (string) $row['text'] === $filtered) {
+            throw new RestError('groddle_chat_unchanged', 'Nothing changed.', 400);
+        }
+        $editedMs = Community::ms();
+        $call = [
+            'from' => $me,
+            'to' => $other,
+            'line' => $lineId,
+            'text' => $clean,
+        ];
+        $revs = [];
+        if ($row !== null) {
+            $atMs = (int) $row['at_ms'];
+            $oldText = (string) $row['text'];
+            $writtenMs = (int) ($row['edited_ms'] ?? 0) > 0 ? (int) $row['edited_ms'] : $atMs;
+            Ledger::atomically($db, function () use ($db, $a, $b, $lineId, $atMs, $oldText, $filtered, $writtenMs, $editedMs): void {
+                self::applyImEdit($db, $a, $b, $lineId, $atMs, $oldText, $filtered, $writtenMs, $editedMs);
+            });
+            $revs = self::imRevisionsOf($db, $a, $b, $lineId, $atMs);
+            $call += [
+                'parent' => (int) $row['parent_id'],
+                'at' => $atMs,
+                'prev' => $oldText,
+                'prev_at' => $writtenMs,
+                'edited' => $editedMs,
+                'revisions' => $revs,
+            ];
+        }
+        $answer = (new RealtimeCall($this->minn))->post('im_edit', $call);
+        $status = $answer['status'] ?? null;
+        if ($row === null) {
+            return match ($status) {
+                'edited' => self::private(Response::json([
+                    'status' => 'edited',
+                    'with' => $other,
+                    'line' => $lineId,
+                    'parent' => max(0, (int) ($answer['parent'] ?? 0)),
+                    'text' => is_string($answer['text'] ?? null) ? $answer['text'] : $filtered,
+                    'edited' => max(1, (int) ($answer['edited'] ?? $editedMs)),
+                    'revisions' => is_array($answer['revisions'] ?? null) ? $answer['revisions'] : [],
+                    'live' => true,
+                ])),
+                'not_yours' => throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403),
+                'unchanged' => throw new RestError('groddle_chat_unchanged', 'Nothing changed.', 400),
+                'restricted' => throw new RestError('groddle_im_restricted', Moderation::IM_PAUSED, 403),
+                'blocked' => throw new RestError('groddle_im_blocked', 'That conversation is blocked.', 403),
+                'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
+                'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
+                'unknown' => throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404),
+                default => throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503),
+            };
+        }
+        $live = $status === 'edited';
+        $outText = $live && is_string($answer['text'] ?? null) ? $answer['text'] : $filtered;
+        $outRevs = $live && is_array($answer['revisions'] ?? null) && $answer['revisions'] !== [] ? $answer['revisions'] : $revs;
+        return self::private(Response::json([
+            'status' => 'edited',
+            'with' => $other,
+            'line' => $lineId,
+            'parent' => (int) $row['parent_id'],
+            'text' => $outText,
+            'edited' => $editedMs,
+            'revisions' => $outRevs,
+            'live' => $live,
+        ]));
+    }
+
+    /**
+     * Edit history for an IM line (or IM thread reply), strictly viewable only by its two participants
+     * (never across a block, never for a deleted line).
+     */
+    #[Route(Method::Get, '/groddle/v1/chat/ims/{with:[1-9][0-9]{0,18}}/lines/{line:[1-9][0-9]{0,18}}/revisions', policy: new Policy(Access::SignedIn))]
+    public function imRevisions(Request $request, string $with, string $line): Response
+    {
+        $me = $this->player();
+        $other = (int) $with;
+        if ($other === $me) {
+            throw new RestError('groddle_chat_self', 'You can\'t IM yourself.', 400);
+        }
+        $db = $this->minn->db;
+        $ignores = $db->table(Buddies::IGNORES);
+        if ($db->value("SELECT 1 FROM {$ignores} WHERE (user_id = ? AND ignored_id = ?) OR (user_id = ? AND ignored_id = ?) LIMIT 1", [$me, $other, $other, $me]) !== null) {
+            throw new RestError('groddle_im_blocked', 'That conversation is blocked.', 403);
+        }
+        [$a, $b] = $me < $other ? [$me, $other] : [$other, $me];
+        $lineId = (int) $line;
+        $hintAt = max(0, (int) ($request->query('at') ?? '0'));
+        $t = $db->table(self::IMS);
+        $users = $db->table('users');
+        $row = $hintAt > 0
+            ? $db->row("SELECT i.* FROM {$t} i JOIN {$users} u ON u.ID = i.from_id WHERE i.a_id = ? AND i.b_id = ? AND i.line_id = ? AND i.at_ms = ? AND i.deleted_ms = 0 LIMIT 1", [$a, $b, $lineId, $hintAt])
+            : $db->row("SELECT i.* FROM {$t} i JOIN {$users} u ON u.ID = i.from_id WHERE i.a_id = ? AND i.b_id = ? AND i.line_id = ? AND i.deleted_ms = 0 ORDER BY i.at_ms DESC, i.id DESC LIMIT 1", [$a, $b, $lineId]);
+        if ($row === null) {
+            throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+        }
+        $fromId = (int) $row['from_id'];
+        $atMs = (int) $row['at_ms'];
+        $names = (new Characters($db))->namesOf([$a, $b]);
+        $revs = self::imRevisionsOf($db, $a, $b, $lineId, $atMs);
+        return self::private(Response::json([
+            'line' => $lineId,
+            'parent' => (int) $row['parent_id'],
+            'from' => ['id' => $fromId, 'name' => (string) ($names[$fromId] ?? '')],
+            'at' => $atMs,
+            'edited' => (int) ($row['edited_ms'] ?? 0),
+            'current' => ['text' => (string) $row['text'], 'at' => (int) ($row['edited_ms'] ?? 0) ?: $atMs],
+            'revisions' => $revs,
+        ]));
     }
 
     // —— For the notifications panel (Notifications) ——

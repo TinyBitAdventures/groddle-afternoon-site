@@ -56,6 +56,12 @@ export function editableKey(conv) {
   return m ? m[1] : '';
 }
 
+/** The peer player id of an editable IM conversation ('im:<id>'), or 0. */
+export function editableIm(conv) {
+  const m = /^im:([1-9]\d{0,18})$/.exec(String(conv || ''));
+  return m ? Number(m[1]) : 0;
+}
+
 /** A board post's rows: its own actions (shown under it) and the copies. */
 export function postRows({ quote = false, react = false, edit = false, del = false, report = false } = {}) {
   return [

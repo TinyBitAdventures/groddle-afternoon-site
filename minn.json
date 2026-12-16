@@ -1336,6 +1336,7 @@
       "from_id bigint(20) unsigned NOT NULL",
       "text text NOT NULL",
       "at_ms bigint(20) unsigned NOT NULL",
+      "edited_ms bigint(20) unsigned NOT NULL DEFAULT 0",
       "reactions text NULL",
       "parent_id bigint(20) unsigned NOT NULL DEFAULT 0",
       "deleted_ms bigint(20) unsigned NOT NULL DEFAULT 0",
@@ -1345,6 +1346,18 @@
       "KEY pair_parent (a_id,b_id,parent_id)",
       "KEY pair_at (a_id,b_id,at_ms)",
       "KEY from_id (from_id)"
+    ],
+    "groddle_im_line_revisions": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "a_id bigint(20) unsigned NOT NULL",
+      "b_id bigint(20) unsigned NOT NULL",
+      "line_id bigint(20) unsigned NOT NULL",
+      "line_at_ms bigint(20) unsigned NOT NULL",
+      "text text NOT NULL",
+      "written_ms bigint(20) unsigned NOT NULL",
+      "replaced_ms bigint(20) unsigned NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY pair_line_id (a_id,b_id,line_id,line_at_ms,id)"
     ],
     "groddle_stuck_presses": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",

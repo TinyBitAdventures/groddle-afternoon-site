@@ -199,7 +199,7 @@ function normal(c, raw) {
     };
   }
   const from = Number(raw.from);
-  return { id: Number(raw.id), from, name: from === ME ? (main.dataset.meName || 'You') : nameOf(c.id), text: String(raw.text || ''), at: Number(raw.at) || 0, edited: 0, revisions: null, web: false, r: raw.r || [], th: raw.th || null, parent: Number(raw.parent) || 0 };
+  return { id: Number(raw.id), from, name: from === ME ? (main.dataset.meName || 'You') : nameOf(c.id), text: String(raw.text || ''), at: Number(raw.at) || 0, edited: Number(raw.edited) || 0, revisions: Array.isArray(raw.revisions) ? raw.revisions : null, web: false, r: raw.r || [], th: raw.th || null, parent: Number(raw.parent) || 0 };
 }
 
 // —— Drawing a line ——
@@ -245,7 +245,7 @@ function lineNode(c, l, { inThread = false } = {}) {
   const t = el('span', { class: 'cchan-text' });
   words(t, l.text);
   li.append(t);
-  if (c.kind === 'chan' && l.edited > 0) {
+  if ((c.kind === 'chan' || c.kind === 'im') && l.edited > 0) {
     const ed = el('button', {
       type: 'button',
       class: 'cchan-edited',
@@ -264,7 +264,7 @@ function lineNode(c, l, { inThread = false } = {}) {
     th.innerHTML = ICON.thread;
     acts.append(th);
   }
-  if (c.kind === 'chan' && l.from === ME) {
+  if ((c.kind === 'chan' || c.kind === 'im') && l.from === ME) {
     const edBtn = el('button', { type: 'button', class: 'cx-act', 'data-cx-edit': String(l.id), 'aria-label': 'Edit your line', title: 'Edit line' });
     edBtn.innerHTML = ICON.edit;
     acts.append(edBtn);
@@ -555,7 +555,7 @@ function dropLine(key, lid, parent = 0, sum = undefined) {
   }
 }
 
-/** Applies a live edit (from chat_edited or our own POST .../edit) to a conversation or open thread. */
+/** Applies a live edit (from chat_edited, im_edited, or our own POST .../edit) to a conversation or open thread. */
 function applyEditedLine(key, lid, { text, edited, revisions = null, parent = 0 } = {}) {
   const c = convs.get(key);
   if (!c || !(lid > 0) || typeof text !== 'string' || !text) return;
@@ -571,30 +571,37 @@ function applyEditedLine(key, lid, { text, edited, revisions = null, parent = 0 
     }
     return;
   }
-  const l = c.lines.get(lid);
+  const l = findLine(c, lid);
   if (l) {
     l.text = text;
     l.edited = Number(edited) || Date.now();
     if (Array.isArray(revisions)) l.revisions = revisions;
+    if (c.kind === 'im') {
+      const entry = ims.find((x) => x.with.id === Number(c.id));
+      if (entry?.last && entry.last.at === l.at) {
+        entry.last.text = text;
+        drawIms();
+      }
+    }
     if (open === key) redraw(c);
   }
   if (thread && thread.key === key && thread.parent === lid) {
     const top = threadBox?.querySelector('.cx-thread-parent');
-    const p = c.lines.get(lid);
+    const p = findLine(c, lid);
     if (top && p) top.replaceChildren(lineNode(c, p, { inThread: true }));
   }
 }
 
-/** Opens an inline edit form inside a channel/group line (or thread reply) for its author. */
+/** Opens an inline edit form inside a channel/group/IM line (or thread reply) for its author. */
 function openLineEdit(li) {
   if (!li || li.querySelector('.cx-edit-form')) return;
   const sec = li.closest('[data-cx-conv]');
   const key = sec ? sec.dataset.cxConv : (thread?.key || open);
   const c = convs.get(key);
-  if (!c || c.kind !== 'chan') return;
+  if (!c || (c.kind !== 'chan' && c.kind !== 'im')) return;
   const lid = Number(li.dataset.line);
   const isThreadReply = Boolean(!sec && thread && !li.closest('.cx-thread-parent'));
-  const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : c.lines.get(lid);
+  const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : findLine(c, lid);
   if (!line || line.from !== ME) return;
   const form = el('form', { class: 'cx-edit-form', 'data-cx-edit-form': String(lid) });
   const field = el('input', { class: 'cinput cx-edit-field', type: 'text', maxlength: '1000', value: line.text, 'aria-label': 'Edit message' });
@@ -625,7 +632,9 @@ function openLineEdit(li) {
     }
     save.disabled = true;
     field.disabled = true;
-    const r = await call(`chat/channels/${c.id}/lines/${lid}/edit`, { method: 'POST', body: { text: next } });
+    const url = c.kind === 'im' ? `chat/ims/${c.id}/lines/${lid}/edit` : `chat/channels/${c.id}/lines/${lid}/edit`;
+    const body = c.kind === 'im' && line.at > 0 ? { text: next, at: line.at } : { text: next };
+    const r = await call(url, { method: 'POST', body });
     if (!r.ok) {
       save.disabled = false;
       field.disabled = false;
@@ -647,7 +656,7 @@ function openLineEdit(li) {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
-/** Toggles an inline edit history card under an edited line, viewable by all viewers. */
+/** Toggles an inline edit history card under an edited line, viewable by its readers. */
 async function toggleRevisions(li) {
   if (!li) return;
   const existing = li.querySelector('.cx-revisions');
@@ -660,10 +669,10 @@ async function toggleRevisions(li) {
   const sec = li.closest('[data-cx-conv]');
   const key = sec ? sec.dataset.cxConv : (thread?.key || open);
   const c = convs.get(key);
-  if (!c || c.kind !== 'chan') return;
+  if (!c || (c.kind !== 'chan' && c.kind !== 'im')) return;
   const lid = Number(li.dataset.line);
   const isThreadReply = Boolean(!sec && thread && !li.closest('.cx-thread-parent'));
-  const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : c.lines.get(lid);
+  const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : findLine(c, lid);
   const box = el('div', { class: 'cx-revisions', 'data-cx-revisions-box': String(lid) });
   const head = el('div', { class: 'cx-revisions-head' });
   head.append(el('strong', {}, 'Edit history'));
@@ -700,7 +709,10 @@ async function toggleRevisions(li) {
     );
     body.append(cur);
   };
-  const r = await call(`chat/channels/${c.id}/lines/${lid}/revisions`);
+  const revUrl = c.kind === 'im'
+    ? `chat/ims/${c.id}/lines/${lid}/revisions${line?.at > 0 ? `?at=${line.at}` : ''}`
+    : `chat/channels/${c.id}/lines/${lid}/revisions`;
+  const r = await call(revUrl);
   if (!box.isConnected) return;
   if (r.ok && Array.isArray(r.data?.revisions) && r.data.revisions.length > 0) {
     paint(r.data.revisions, r.data.current?.text ?? line?.text ?? '', r.data.current?.at ?? line?.edited ?? 0);
@@ -1409,6 +1421,17 @@ function onMessage(m) {
     case 'im_reacted':
       setReactions(`im:${Number(m.with)}:${Number(m.line)}`, m.r || []);
       return;
+    case 'im_edited': {
+      const w = Number(m.with?.id || m.with);
+      if (!(w > 0) || blocked(w)) return;
+      applyEditedLine(`im:${w}`, Number(m.line), {
+        text: String(m.text || ''),
+        edited: Number(m.edited) || Date.now(),
+        revisions: Array.isArray(m.revisions) ? m.revisions : null,
+        parent: Number(m.parent) || 0,
+      });
+      return;
+    }
     case 'im': {
       const w = Number(m.with?.id);
       if (!(w > 0) || blocked(w)) return;

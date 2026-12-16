@@ -21,7 +21,7 @@
  * QA: main[data-cx-menu] names what is open ("player:7", "line:chan:global#12", "rail:chan:help").
  */
 import { bindContextTrigger, createContextMenu } from '/js/ui/context-menu.js';
-const { DELETE_CONFIRM, deletableKey, deleteConfirmRows, editableKey, lineLink, lineRows, playerRows, postRows, railRows } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
+const { DELETE_CONFIRM, deletableKey, deleteConfirmRows, editableIm, editableKey, lineLink, lineRows, playerRows, postRows, railRows } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
 
 const WORDS = {
   copied: 'Copied.',
@@ -156,7 +156,7 @@ export function startMenus(api) {
   function openLine(li, at, keys) {
     const f = lineFacts(li);
     const del = Boolean(api.admin) && deletableKey(f.conv) !== '';
-    const edit = f.from === api.me && editableKey(f.conv) !== '';
+    const edit = f.from === api.me && (editableKey(f.conv) !== '' || editableIm(f.conv) > 0);
     const edited = Boolean(li.querySelector('[data-cx-revisions]'));
     menu.open({
       title: f.from === api.me ? 'Your line' : `${f.name}'s line`,
