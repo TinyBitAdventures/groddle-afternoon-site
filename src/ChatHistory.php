@@ -100,6 +100,7 @@ final readonly class ChatHistory
     public const REVISIONS = 'groddle_chat_line_revisions';
     public const IMS = 'groddle_im_lines';
     public const IM_REVISIONS = 'groddle_im_line_revisions';
+    public const KNOCKS = 'groddle_mod_knocks';
 
     public const PAGE = 50;
     public const PAGE_MAX = 100;
@@ -362,6 +363,21 @@ final readonly class ChatHistory
             case 'flag':
                 // A moderation signal with no words in it (groddle-afternoon-server modsignals.go).
                 return ModReports::flag($db, $int($e['id'] ?? null), is_string($e['signal'] ?? null) ? $e['signal'] : '', $int($e['n'] ?? null), $int($e['window'] ?? null));
+            case 'knock':
+                // Door knock metadata for moderation audit (groddle-afternoon-server homes.go -> modsignals.go).
+                $knocker = $int($e['id'] ?? null);
+                $owner = $int($e['owner'] ?? null);
+                $place = is_string($e['place'] ?? null) ? substr(preg_replace('/[^a-z]/', '', $e['place']) ?? '', 0, 16) : '';
+                $outcome = is_string($e['outcome'] ?? null) ? substr(preg_replace('/[^a-z_]/', '', $e['outcome']) ?? '', 0, 16) : '';
+                $at = $int($e['at'] ?? null) ?: $ms;
+                if ($knocker === 0 || $owner === 0 || $knocker === $owner || $outcome === '') {
+                    return 0;
+                }
+                $kt = $db->table(self::KNOCKS);
+                if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$kt]) === null) {
+                    return 0;
+                }
+                return $db->execute("INSERT INTO {$kt} (knocker_id, owner_id, place, outcome, at_ms) VALUES (?, ?, ?, ?, ?)", [$knocker, $owner, $place, $outcome, $at]);
             case 'im_react':
                 [$a, $b] = [$int($e['a'] ?? null), $int($e['b'] ?? null)];
                 $r = $react($e['r'] ?? null);
@@ -432,6 +448,36 @@ final readonly class ChatHistory
         }
         $ims = $db->execute("UPDATE {$imTable} SET text = '', reactions = NULL, deleted_ms = ?, deleted_by = ? WHERE from_id = ? AND at_ms >= ? AND deleted_ms = 0", [$ms, $by, $player, $sinceMs]);
         return ['lines' => $lines, 'ims' => $ims];
+    }
+
+    /**
+     * Content-free IM traffic counts per (a_id, b_id, from_id) since $sinceMs for moderation behavioral audit.
+     * Strictly metadata (counts & player IDs only): never selects text.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function imPairCounts(\Minn\Db $db, int $sinceMs): array
+    {
+        $t = $db->table(self::IMS);
+        return $db->rows(
+            "SELECT a_id, b_id, from_id, COUNT(*) AS n FROM {$t} WHERE at_ms >= ? AND deleted_ms = 0 GROUP BY a_id, b_id, from_id",
+            [$sinceMs]
+        );
+    }
+
+    /**
+     * Content-free IM partner counts for one player since $sinceMs for moderation behavioral audit.
+     * Strictly metadata (counts, player IDs & timestamps only): never selects text.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function imPlayerPairCounts(\Minn\Db $db, int $uid, int $sinceMs): array
+    {
+        $t = $db->table(self::IMS);
+        return $db->rows(
+            "SELECT a_id, b_id, from_id, COUNT(*) AS n, MAX(at_ms) AS last_at FROM {$t} WHERE (a_id = ? OR b_id = ?) AND at_ms >= ? AND deleted_ms = 0 GROUP BY a_id, b_id, from_id",
+            [$uid, $uid, $sinceMs]
+        );
     }
 
     /** A reaction set as kept: [{e, by:[ids]}], known reactions only, each player once; null when it is not a set. */

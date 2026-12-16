@@ -656,14 +656,66 @@ final readonly class Moderation
         $body = $request->json();
         $player = $this->target($actor, $body['player'] ?? null, 'ban');
         $reason = $this->reason($actor, $body, 'ban', $player['id']);
+        $hours = 0;
+        if (array_key_exists('hours', $body) && $body['hours'] !== null && $body['hours'] !== 0) {
+            $hours = $this->hours($actor, $body['hours'], 'ban', $player['id']);
+        }
         $this->tokenDaily($actor, $player['id'], 'ban');
         $db = $this->minn->db;
         // The login's ban (Logins), sent as the login: the server boots whichever character plays and refuses them all.
-        $login = AdminConsole::banLogin($db, $player['id'], $actor['kind'] === 'token' ? mb_substr("{$actor['name']}: {$reason}", 0, AdminConsole::REASON_MAX) : $reason, $actor['by']);
-        $answer = (new RealtimeCall($this->minn))->post('ban', ['player' => $login, 'reason' => $reason]);
+        $login = AdminConsole::banLogin($db, $player['id'], $actor['kind'] === 'token' ? mb_substr("{$actor['name']}: {$reason}", 0, AdminConsole::REASON_MAX) : $reason, $actor['by'], $hours);
+        $expiresMs = $hours > 0 ? (time() + $hours * 3600) * 1000 : 0;
+        $call = ['player' => $login, 'reason' => $reason] + ($expiresMs > 0 ? ['expires' => $expiresMs] : []);
+        $answer = (new RealtimeCall($this->minn))->post('ban', $call);
         $delivery = ($answer['status'] ?? null) === 'sent' ? 'live' : 'stored';
-        $id = $this->log($actor, 'ban', $player['id'], $reason, [], $delivery);
-        return $this->answer($id, $player, $delivery, $delivery === 'live' ? "Banned {$player['name']} and signed them out." : "Banned {$player['name']}.");
+        $detail = $hours > 0 ? ['hours' => $hours, 'until' => gmdate('c', time() + $hours * 3600)] : [];
+        $id = $this->log($actor, 'ban', $player['id'], $reason, $detail, $delivery);
+        $dur = $hours > 0 ? " for {$hours} hours" : '';
+        return $this->answer($id, $player, $delivery, $delivery === 'live' ? "Banned {$player['name']}{$dur} and signed them out." : "Banned {$player['name']}{$dur}.");
+    }
+
+    // —— Behavioral Audit Dashboard (PlayerAudit) ——
+
+    #[Route(Method::Get, '/groddle/v1/mod/audit', policy: new Policy(Access::Public))]
+    public function auditList(Request $request): Response
+    {
+        $this->actor($request, 'read');
+        $days = max(1, min(PlayerAudit::MAX_DAYS, (int) ($request->query('days') ?? (string) PlayerAudit::DEFAULT_DAYS)));
+        $filter = (string) ($request->query('filter') ?? 'all');
+        if (!in_array($filter, ['all', 'unreviewed', 'flagged', 'watch'], true)) {
+            $filter = 'all';
+        }
+        $q = trim((string) ($request->query('q') ?? ''));
+        return self::private(Response::json(PlayerAudit::overview($this->minn->db, $days, $filter, $q)));
+    }
+
+    #[Route(Method::Get, '/groddle/v1/mod/audit/{player:[1-9][0-9]{0,18}}', policy: new Policy(Access::Public))]
+    public function auditPlayer(Request $request, string $player): Response
+    {
+        $this->actor($request, 'read');
+        $days = max(1, min(PlayerAudit::MAX_DAYS, (int) ($request->query('days') ?? (string) PlayerAudit::DEFAULT_DAYS)));
+        $report = PlayerAudit::detail($this->minn->db, (int) $player, $days);
+        if ($report === null) {
+            throw new RestError('groddle_mod_no_player', 'No player has that id.', 404);
+        }
+        return self::private(Response::json($report));
+    }
+
+    #[Route(Method::Post, '/groddle/v1/mod/audit/{player:[1-9][0-9]{0,18}}/review', policy: new Policy(Access::Public))]
+    public function auditReview(Request $request, string $player): Response
+    {
+        $actor = $this->actor($request, 'moderate');
+        $body = $request->json();
+        $uid = (int) $player;
+        $status = is_string($body['status'] ?? null) && in_array($body['status'], PlayerAudit::REVIEW_STATUSES, true) ? $body['status'] : '';
+        if ($status === '') {
+            throw new RestError('groddle_mod_review', 'status must be reviewed, watch, or trusted.', 400);
+        }
+        $note = is_string($body['note'] ?? null) ? $body['note'] : '';
+        $snoozeDays = max(0, min(365, (int) ($body['snoozeDays'] ?? 0)));
+        $saved = PlayerAudit::saveReview($this->minn->db, $uid, $status, $note, $actor['name'], $snoozeDays);
+        $aid = $this->log($actor, 'review', $uid, ModReports::note($note), ['status' => $status, 'snoozeDays' => $snoozeDays], 'ok');
+        return self::private(Response::json(['action' => $aid, 'player' => $uid, 'review' => $saved]));
     }
 
     #[Route(Method::Post, '/groddle/v1/mod/unban', policy: new Policy(Access::Public))]

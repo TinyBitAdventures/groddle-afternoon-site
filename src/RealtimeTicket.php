@@ -89,6 +89,8 @@ final readonly class RealtimeTicket
             // The login the character belongs to (Logins): one character of a login plays at a time, and a ban covers the login.
             'acct' => (new Logins($this->minn->db))->loginOf($user->id),
         ];
+        // Privacy-safe salted subnet hash + coarse region for moderation household/stranger checks.
+        PlayerNet::record($this->minn, $user->id, (int) $payload['acct'], $request);
         $body = $request->body === '' ? [] : $request->json();
         if (is_array($body) && ($body['via'] ?? null) === 'web') {
             $payload['via'] = 'web';

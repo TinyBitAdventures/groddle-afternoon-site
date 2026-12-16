@@ -41,6 +41,7 @@ final readonly class ModReports
         'im_filtered' => 'Many IMs the word filter changed',
         'chat_refused' => 'Many chat lines refused (too fast or silenced)',
         'blocked' => 'Blocked by several players in a day',
+        'knock_spam' => 'Repeated door knocking or pushing past door limits',
     ];
 
     /** A moderator's note on a resolved row: one line, at most NOTE_MAX. */

@@ -332,7 +332,8 @@ final readonly class AdminConsole
     public function bans(Request $request): Response
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT user_id, reason, admin_user_id, created_at FROM ' . $db->table(self::BANS) . ' ORDER BY created_at DESC, user_id');
+        $now = gmdate('Y-m-d H:i:s');
+        $rows = $db->rows('SELECT user_id, reason, admin_user_id, created_at, expires_at FROM ' . $db->table(self::BANS) . ' WHERE expires_at IS NULL OR expires_at > ? ORDER BY created_at DESC, user_id', [$now]);
         $names = (new Characters($db))->namesOf(array_merge(array_map(static fn (array $r): int => (int) $r['user_id'], $rows), array_map(static fn (array $r): int => (int) $r['admin_user_id'], $rows)));
         $out = [];
         foreach ($rows as $r) {
@@ -341,6 +342,7 @@ final readonly class AdminConsole
                 'reason' => (string) $r['reason'],
                 'by' => ['id' => (int) $r['admin_user_id'], 'name' => $this->nameOr($names, (int) $r['admin_user_id'])],
                 'at' => SaveShape::time((string) $r['created_at']),
+                'until' => $r['expires_at'] === null ? null : SaveShape::time((string) $r['expires_at']),
             ];
         }
         return Response::json(['bans' => $out]);
@@ -1002,15 +1004,16 @@ final readonly class AdminConsole
      * (Logins): any character of it banned (a row on the login, or one on a character from before)
      * suspends them all.
      *
-     * @return array{reason: string}|null
+     * @return array{reason: string, until: ?string}|null
      */
     public static function banned(Db $db, int $user): ?array
     {
         if ($user <= 0) {
             return null;
         }
-        $reason = $db->value('SELECT reason FROM ' . $db->table(self::BANS) . ' WHERE user_id IN (?) ORDER BY created_at DESC LIMIT 1', [(new Logins($db))->siblings($user)]);
-        return $reason === null ? null : ['reason' => (string) $reason];
+        $now = gmdate('Y-m-d H:i:s');
+        $row = $db->row('SELECT reason, expires_at FROM ' . $db->table(self::BANS) . ' WHERE user_id IN (?) AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 1', [(new Logins($db))->siblings($user), $now]);
+        return $row === null ? null : ['reason' => (string) $row['reason'], 'until' => $row['expires_at'] === null ? null : SaveShape::time((string) $row['expires_at'])];
     }
 
     /**
@@ -1022,14 +1025,16 @@ final readonly class AdminConsole
         $bans = $db->table(self::BANS);
         $logins = $db->table(Logins::TABLE);
         $login = "COALESCE((SELECT bl.login_id FROM {$logins} bl WHERE bl.user_id = {$col}), {$col})";
-        return "EXISTS (SELECT 1 FROM {$bans} bb WHERE bb.user_id = {$login} OR bb.user_id IN (SELECT bs.user_id FROM {$logins} bs WHERE bs.login_id = {$login}))";
+        return "EXISTS (SELECT 1 FROM {$bans} bb WHERE (bb.user_id = {$login} OR bb.user_id IN (SELECT bs.user_id FROM {$logins} bs WHERE bs.login_id = {$login})) AND (bb.expires_at IS NULL OR bb.expires_at > UTC_TIMESTAMP()))";
     }
 
-    /** Bans the login a character belongs to (one row, on the login): the login's id. */
-    public static function banLogin(Db $db, int $player, string $reason, int $by): int
+    /** Bans the login a character belongs to (one row, on the login; $hours > 0 sets a temporary ban): the login's id. */
+    public static function banLogin(Db $db, int $player, string $reason, int $by, int $hours = 0): int
     {
         $login = (new Logins($db))->loginOf($player);
-        $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id)', [$login, $reason, $by, gmdate('Y-m-d H:i:s')]);
+        $now = gmdate('Y-m-d H:i:s');
+        $until = $hours > 0 ? gmdate('Y-m-d H:i:s', time() + $hours * 3600) : null;
+        $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id), created_at = VALUES(created_at), expires_at = VALUES(expires_at)', [$login, $reason, $by, $now, $until]);
         return $login;
     }
 
@@ -1048,7 +1053,8 @@ final readonly class AdminConsole
      */
     public static function bannedLogins(Db $db): array
     {
-        $ids = array_map(static fn (array $r): int => (int) $r['user_id'], $db->rows('SELECT user_id FROM ' . $db->table(self::BANS)));
+        $now = gmdate('Y-m-d H:i:s');
+        $ids = array_map(static fn (array $r): int => (int) $r['user_id'], $db->rows('SELECT user_id FROM ' . $db->table(self::BANS) . ' WHERE expires_at IS NULL OR expires_at > ?', [$now]));
         return array_values(array_unique(array_values((new Logins($db))->loginsOf($ids))));
     }
 
@@ -1220,7 +1226,7 @@ final readonly class AdminConsole
         // From the accounts, not the characters: an account that never claimed a character name
         // (an administrator playing under their display name) still plays, named as the game names it.
         $names = (new Characters($db))->namesOf($ids);
-        $found = $db->rows('SELECT u.ID AS user_id, s.updated_at, ' . Profiles::storedLevelSql('s') . " AS level, {$loc} AS tsid, b.user_id AS banned FROM " . $db->table('users') . ' u LEFT JOIN ' . $db->table(MultiplayerSave::TABLE) . ' s ON s.user_id = u.ID LEFT JOIN ' . $db->table(self::BANS) . " b ON b.user_id = u.ID WHERE u.ID IN (?)", [$ids]);
+        $found = $db->rows('SELECT u.ID AS user_id, s.updated_at, ' . Profiles::storedLevelSql('s') . " AS level, {$loc} AS tsid, b.user_id AS banned FROM " . $db->table('users') . ' u LEFT JOIN ' . $db->table(MultiplayerSave::TABLE) . ' s ON s.user_id = u.ID LEFT JOIN ' . $db->table(self::BANS) . " b ON b.user_id = u.ID AND (b.expires_at IS NULL OR b.expires_at > UTC_TIMESTAMP()) WHERE u.ID IN (?)", [$ids]);
         $by = [];
         foreach ($found as $r) {
             $r['name'] = $names[(int) $r['user_id']] ?? '';

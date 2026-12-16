@@ -27,7 +27,7 @@ export const OUTCOME_WORDS = Object.freeze({
 /** What an action line says, in words. */
 export const ACTION_WORDS = Object.freeze({
   silence: 'Silenced', im_restrict: 'Restricted IMs', lift: 'Lifted', ban: 'Banned', unban: 'Unbanned', delete_line: 'Deleted a line',
-  purge: 'Purged', notice: 'Sent a notice', resolve: 'Resolved a flag', undo: 'Undid', token_create: 'Made a token', token_revoke: 'Revoked a token',
+  purge: 'Purged', notice: 'Sent a notice', resolve: 'Resolved a flag', review: 'Reviewed', undo: 'Undid', token_create: 'Made a token', token_revoke: 'Revoked a token',
 });
 
 /** PURE: an action line's words. */
@@ -40,6 +40,7 @@ export function actionWords(a) {
   else if (d.hours) bits.push(`for ${d.hours} h`);
   if (a.action === 'purge') bits.push(d.hours ? `(last ${d.hours} h)` : '(everything)');
   if (a.action === 'resolve' && d.outcome) bits.push(`#${d.report}: ${OUTCOME_WORDS[d.outcome] || d.outcome}`);
+  if (a.action === 'review' && d.status) bits.push(`(${d.status}${d.snoozeDays ? `, snoozed ${d.snoozeDays}d` : ''})`);
   if (a.action === 'undo' && d.undid) bits.push(`(${ACTION_WORDS[d.undid] || d.undid})`);
   if (d.refused) bits.push(`refused: ${d.refused}`);
   return bits.join(' ');
@@ -139,7 +140,256 @@ function boot() {
       el('p', { class: 'console-hint' }, 'Grok Bot\'s credential. Revoking stops it at once.')),
     tokenList, tokenEmpty, shown, tokenForm);
 
-  panel.append(flagsSection, actionsSection, restrictionsSection, tokensSection);
+  // —— Player Behavior Audit Dashboard (PlayerAudit) ——
+  let auditDays = 14;
+  let auditFilter = 'unreviewed';
+  let auditQuery = '';
+  let inspectedId = 0;
+
+  const auditDaysSel = el('select', { 'aria-label': 'Audit window', 'data-mod-audit-days': '' },
+    el('option', { value: '7' }, 'Last 7 days'),
+    el('option', { value: '14', selected: true }, 'Last 14 days'),
+    el('option', { value: '30' }, 'Last 30 days'));
+  const auditFilterSel = el('select', { 'aria-label': 'Audit filter', 'data-mod-audit-filter': '' },
+    el('option', { value: 'unreviewed', selected: true }, 'Unreviewed signals'),
+    el('option', { value: 'flagged' }, 'Medium & High (20+)'),
+    el('option', { value: 'watch' }, 'Watchlist'),
+    el('option', { value: 'all' }, 'All active with signals'));
+  const auditSearch = el('input', { type: 'search', class: 'console-input', placeholder: 'Lookup player name or ID...', 'aria-label': 'Search player for audit', 'data-mod-audit-search': '' });
+  const auditRefresh = el('button', { type: 'button', class: 'console-small', onclick: () => loadAudit() }, 'Refresh');
+  const auditStatsBar = el('div', { class: 'mod-audit-totals', 'data-mod-audit-totals': '' });
+  const auditList = el('ul', { class: 'console-list console-draftlist mod-audit-list', 'data-mod-audit-list': '', 'aria-label': 'Players sorted by risk score' });
+  const auditEmpty = el('p', { class: 'console-empty', hidden: true }, 'No players match this audit filter. Try switching to "All active with signals" or search any player by name.');
+  const auditDetailBox = el('div', { class: 'mod-audit-detail', hidden: true, 'data-mod-audit-detail': '' });
+
+  const auditControls = el('div', { class: 'mod-audit-controls' }, auditDaysSel, auditFilterSel, auditSearch, auditRefresh);
+  const auditSection = el('section', { class: 'console-panel mod-audit-panel', 'aria-labelledby': 'console-mod-audit-title' },
+    el('div', { class: 'console-panel-head' },
+      el('h2', { id: 'console-mod-audit-title' }, 'Player Behavior Audit'),
+      el('p', { class: 'console-hint' }, 'Sorted by behavioral risk signals (playtime vs messaging, private IM share, door knocking, external house keys, blocks, reports, network peers). Zero IM words are ever read.')),
+    auditControls, auditStatsBar, auditDetailBox, auditList, auditEmpty);
+
+  panel.append(auditSection, flagsSection, actionsSection, restrictionsSection, tokensSection);
+
+  const tierChipClass = (tier) => (tier === 'high' ? 'mod-tier-high' : tier === 'medium' ? 'mod-tier-med' : tier === 'low' ? 'mod-tier-low' : 'mod-tier-clean');
+
+  function auditRow(row) {
+    const p = row.player;
+    const st = row.stats;
+    const scoreChip = el('span', { class: `console-chip ${tierChipClass(row.tier)}`, text: `Score ${row.score} (${row.tier})` });
+    const badges = [
+      scoreChip,
+      el('b', { text: ` ${p.name}` }),
+      el('span', { class: 'console-sub', text: ` #${p.id} · Lv ${p.level}${p.accountDays != null ? ` · ${p.accountDays}d old` : ''}${p.region ? ` · ${p.region}` : ''}` }),
+    ];
+    if (row.ban) badges.push(el('span', { class: 'console-chip mod-tier-high', text: row.ban.until ? `Temp banned until ${when(row.ban.until)}` : 'Banned' }));
+    if (row.review?.status === 'watch') badges.push(el('span', { class: 'console-chip console-chip-working', text: 'Watchlist' }));
+    else if (row.review?.status === 'trusted') badges.push(el('span', { class: 'console-chip mod-tier-clean', text: 'Trusted' }));
+    else if (row.snoozed) badges.push(el('span', { class: 'console-chip console-chip-closed', text: 'Reviewed' }));
+
+    const metrics = el('div', { class: 'mod-audit-metrics' },
+      el('span', { class: 'mod-metric', text: `Play: ${st.playHours}h` }),
+      el('span', { class: 'mod-metric', text: `IMs: ${st.imSent} (${st.imShare}% private, ${st.imPartners} ppl)` }),
+      el('span', { class: 'mod-metric', text: `Public: ${st.publicTotal}` }),
+      el('span', { class: `mod-metric${st.knocksPush > 0 || st.knocksTotal >= 6 ? ' is-warn' : ''}`, text: `Knocks: ${st.knocksTotal}${st.knocksPush > 0 ? ` (${st.knocksPush} pushed)` : ''}` }),
+      el('span', { class: `mod-metric${st.externalStrangerKeys > 0 ? ' is-warn' : ''}`, text: `Keys: ${st.keysGiven} given / ${st.keysHeld} held${st.externalKeys > 0 ? ` (${st.externalKeys} ext)` : ''}` }),
+      st.blocksReceived > 0 ? el('span', { class: 'mod-metric is-warn', text: `Blocked by: ${st.blocksReceived}` }) : null,
+      st.playerReports > 0 ? el('span', { class: 'mod-metric is-warn', text: `Reports: ${st.playerReports}` }) : null,
+    );
+
+    const sigs = row.signals.length
+      ? el('div', { class: 'mod-audit-sigs' }, ...row.signals.map((s) => el('span', { class: 'mod-sig-tag', title: s.summary, text: `${s.label} (+${s.points})` })))
+      : el('span', { class: 'console-sub', text: 'No risk signals in this window.' });
+
+    const acts = el('div', { class: 'console-draft-acts' },
+      el('button', { type: 'button', class: 'console-small', 'data-mod-inspect': String(p.id), onclick: () => inspectPlayer(p.id) }, inspectedId === p.id ? 'Viewing Audit' : 'Inspect'));
+
+    return el('li', { class: `console-draft mod-audit-row${inspectedId === p.id ? ' is-selected' : ''}`, 'data-mod-audit-player': String(p.id) },
+      el('div', { class: 'console-draft-top' }, ...badges),
+      metrics,
+      sigs,
+      row.review?.note ? el('span', { class: 'console-sub', text: `Mod note (${row.review.by}): ${row.review.note}` }) : null,
+      acts);
+  }
+
+  function renderDetail(d) {
+    const p = d.player;
+    const kTot = d.knocks?.totals || {};
+    const pubTotal = (d.publicChat?.byRoom || []).reduce((sum, r) => sum + r.count, 0) + (d.publicChat?.boardPosts || 0);
+    const imSent = (d.imPartners || []).reduce((sum, r) => sum + r.sentByPlayer, 0);
+    const imRecv = (d.imPartners || []).reduce((sum, r) => sum + r.sentByOther, 0);
+    const totalMsgs = imSent + pubTotal;
+    const imPct = totalMsgs > 0 ? Math.round((imSent / totalMsgs) * 100) : 0;
+
+    const closeBtn = el('button', { type: 'button', class: 'console-small', onclick: () => { inspectedId = 0; auditDetailBox.hidden = true; loadAudit(); } }, 'Close');
+    const chatLink = el('a', { class: 'console-small', href: `/console/chat/?player=${p.id}`, target: '_blank', rel: 'noopener' }, 'Open Public Chat Log');
+
+    const head = el('div', { class: 'mod-detail-head' },
+      el('div', {},
+        el('h3', {}, `${p.name} `, el('span', { class: `console-chip ${tierChipClass(d.tier)}`, text: `Score ${d.score} (${d.tier})` }),
+          d.ban ? el('span', { class: 'console-chip mod-tier-high', text: d.ban.until ? `Temp banned until ${when(d.ban.until)}` : 'Permanently banned' }) : null),
+        el('p', { class: 'console-sub', text: `ID #${p.id} · Level ${p.level} · ${p.accountDays} days old · ${p.playHours} h played · ${p.saveVersion} saves${p.region ? ` · Region ${p.region}` : ''}${p.lastActive ? ` · Last active ${when(p.lastActive)}` : ''}` })),
+      el('div', { class: 'console-draft-acts' }, chatLink, closeBtn));
+
+    // 1. Signal breakdown
+    const sigSection = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, `Triggered Signals (last ${d.days} days)`),
+      d.signals.length
+        ? el('ul', { class: 'mod-detail-list' }, ...d.signals.map((s) => el('li', {}, el('b', { text: `${s.label} (+${s.points}): ` }), s.summary)))
+        : el('p', { class: 'console-sub', text: 'No behavioral risk signals triggered.' }));
+
+    // 2. Playtime vs Communication & IM vs Public split
+    const roomsStr = (d.publicChat?.byRoom || []).map((r) => `${r.room}: ${r.count}`).join(', ') || 'none';
+    const splitSection = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, 'Play vs. Social & Private vs. Public Split'),
+      el('div', { class: 'mod-split-bar', title: `Private IMs ${imPct}% vs Public ${100 - imPct}%` },
+        el('div', { class: 'mod-split-im', style: `width:${imPct}%` }),
+        el('div', { class: 'mod-split-pub', style: `width:${100 - imPct}%` })),
+      el('p', { class: 'console-sub', text: `Playtime: ${p.playHours} h (Lv ${p.level}) · Private IMs sent: ${imSent}, received: ${imRecv} (${imPct}% of outgoing msgs, ${(d.imPartners || []).length} partners) · Public chat/groups/boards: ${pubTotal} (${roomsStr}; board posts: ${d.publicChat?.boardPosts || 0})` }));
+
+    // 3. Door knocking breakdown
+    const knockRows = d.knocks?.byOwner || [];
+    const knockSection = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, `Door Knocks (${kTot.total || 0} total)`),
+      el('p', { class: 'console-sub', text: `Sent: ${kTot.sent || 0} · Allowed: ${kTot.allow || 0} · Denied: ${kTot.deny || 0} · Timed out: ${kTot.timeout || 0} · Cooldown hits: ${kTot.cooldown || 0} · Locked: ${kTot.locked || 0} · Blocked: ${kTot.blocked || 0} · Away/Offline: ${(kTot.away || 0) + (kTot.offline || 0)}` }),
+      knockRows.length
+        ? el('ul', { class: 'mod-detail-list' }, ...knockRows.map((k) => el('li', {},
+          el('b', { text: k.owner.name }), ` (${k.place || 'door'}${k.sameHousehold ? ', same household' : ''}): ${k.total} events (sent ${k.sent}, let in ${k.allow}, denied ${k.deny}, timeout ${k.timeout}, cooldown ${k.cooldown}, locked ${k.locked}, blocked ${k.blocked})`)))
+        : el('p', { class: 'console-sub', text: 'No door knocks recorded in this window yet.' }));
+
+    // 4. House & Apartment Keys
+    const keyItem = (k, dir) => el('li', {},
+      `${dir} `, el('b', { text: k.player.name }), ` (${k.place}) · `,
+      el('span', { class: `console-chip ${k.sameHousehold ? 'mod-tier-clean' : (k.isBuddy ? 'mod-tier-low' : 'mod-tier-high')}`, text: k.sameHousehold ? 'Same household' : (k.isBuddy ? 'External buddy' : 'External stranger') }),
+      el('span', { class: 'console-sub', text: ` · ${when(k.grantedAt)}${k.region ? ` · ${k.region}` : ''}` }));
+    const keysGiven = d.keys?.given || [];
+    const keysHeld = d.keys?.held || [];
+    const keysSection = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, `House & Apartment Keys (${keysGiven.length} given, ${keysHeld.length} held)`),
+      keysGiven.length || keysHeld.length
+        ? el('ul', { class: 'mod-detail-list' },
+          ...keysGiven.map((k) => keyItem(k, 'Gave key to')),
+          ...keysHeld.map((k) => keyItem(k, 'Holds key from')))
+        : el('p', { class: 'console-sub', text: 'No active house or apartment keys.' }));
+
+    // 5. IM Partners (metadata only, zero text)
+    const imPartners = d.imPartners || [];
+    const imSection = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, `IM Partners (${imPartners.length}, counts only, no text read)`),
+      imPartners.length
+        ? el('ul', { class: 'mod-detail-list' }, ...imPartners.map((ip) => el('li', {},
+          el('b', { text: ip.with.name }),
+          ` · sent ${ip.sentByPlayer}, received ${ip.sentByOther} · `,
+          ip.sameHousehold ? 'same household' : (ip.isBuddy ? 'buddy' : 'non-buddy'),
+          ip.sentByPlayer >= 5 && ip.sentByOther <= 1 ? el('span', { class: 'console-chip mod-tier-med', text: ' one-sided' }) : null)))
+        : el('p', { class: 'console-sub', text: 'No IM activity in this window.' }));
+
+    // 6. Network / Household Cluster + Blocks + Gifts
+    const peers = d.network?.peers || [];
+    const loginChars = (p.login?.characters || []).map((c) => `${c.name}${c.retired ? ' (retired)' : ''}`).join(', ');
+    const netSection = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, `Account, Household & Friction`),
+      loginChars ? el('p', { class: 'console-sub', text: `Same login characters: ${loginChars}` }) : null,
+      peers.length
+        ? el('ul', { class: 'mod-detail-list' }, ...peers.map((np) => el('li', {},
+          'Same /24 subnet: ', el('b', { text: np.player.name }),
+          np.sameLogin ? ' (same login)' : ' (different login)',
+          np.banned ? el('span', { class: 'console-chip mod-tier-high', text: ' BANNED' }) : null,
+          el('span', { class: 'console-sub', text: ` · ${np.region || 'region n/a'} · last seen ${when(np.lastSeen)}` }))))
+        : el('p', { class: 'console-sub', text: d.network?.subnetCount ? 'No other logins seen on their subnet hash.' : 'Subnet hash will populate on next sign-in.' }),
+      el('p', { class: 'console-sub', text: `Blocked by (${(d.blocks?.blockedBy || []).length}): ${(d.blocks?.blockedBy || []).map((b) => b.player.name).join(', ') || 'none'} · Blocking (${(d.blocks?.blocking || []).length}): ${(d.blocks?.blocking || []).map((b) => b.player.name).join(', ') || 'none'}` }),
+      (d.gifts || []).length
+        ? el('p', { class: 'console-sub', text: `Top gift/parcel partners: ${d.gifts.slice(0, 6).map((g) => `${g.with.name} (${g.sent} out / ${g.recv} in${g.sameHousehold ? ', household' : ''})`).join('; ')}` })
+        : null);
+
+    // 7. Moderator Review & Enforcement Bar
+    const revStatus = el('select', { 'aria-label': 'Review status' },
+      el('option', { value: 'reviewed', selected: (d.review?.status || 'reviewed') === 'reviewed' }, 'Reviewed (snooze)'),
+      el('option', { value: 'watch', selected: d.review?.status === 'watch' }, 'Keep on Watchlist'),
+      el('option', { value: 'trusted', selected: d.review?.status === 'trusted' }, 'Trusted / Known Safe'));
+    const revSnooze = el('select', { 'aria-label': 'Snooze duration' },
+      el('option', { value: '14', selected: true }, 'Snooze 14 days'),
+      el('option', { value: '30' }, 'Snooze 30 days'),
+      el('option', { value: '90' }, 'Snooze 90 days'),
+      el('option', { value: '0' }, 'No snooze'));
+    const revNote = el('input', { type: 'text', class: 'console-input', maxlength: '500', value: d.review?.note || '', placeholder: 'Private moderator note (e.g. family account, spoke with parent)...' });
+    const revForm = el('form', { class: 'mod-review-form' },
+      revStatus, revSnooze, revNote,
+      el('button', { type: 'submit', class: 'console-primary' }, 'Save review'));
+    revForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      await act(`audit/${p.id}/review`, { status: revStatus.value, snoozeDays: Number(revSnooze.value) || 0, note: revNote.value.trim() }, () => { inspectPlayer(p.id); loadAudit(); });
+    });
+
+    const banDur = el('select', { 'aria-label': 'Ban duration' },
+      el('option', { value: '24' }, 'Temp ban 24 h'),
+      el('option', { value: '72' }, 'Temp ban 3 days'),
+      el('option', { value: '168' }, 'Temp ban 7 days'),
+      el('option', { value: '720' }, 'Temp ban 30 days'),
+      el('option', { value: '0' }, 'Permanent ban'));
+    const enforceBar = el('div', { class: 'console-draft-acts mod-enforce-bar' },
+      el('button', { type: 'button', class: 'console-small', onclick: () => { const text = ask(`In-game notice to ${p.name}:`, ''); if (text) act('notice', { player: p.id, text }); } }, 'Send notice'),
+      el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask('Reason for buddies-only IMs (7 days):', 'Boundary safety review'); if (reason) act('im_restrict', { player: p.id, scope: 'buddies', hours: 168, reason }, () => inspectPlayer(p.id)); } }, 'IMs buddies-only 7d'),
+      el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask('Reason to pause all IMs (24h):', 'Moderation review'); if (reason) act('im_restrict', { player: p.id, scope: 'all', hours: 24, reason }, () => inspectPlayer(p.id)); } }, 'Pause IMs 24h'),
+      el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask('Reason to silence chat (24h):', 'Moderation review'); if (reason) act('silence', { player: p.id, scope: 'all', hours: 24, reason }, () => inspectPlayer(p.id)); } }, 'Silence 24h'),
+      banDur,
+      el('button', { type: 'button', class: 'console-small', onclick: () => {
+        const hrs = Number(banDur.value) || 0;
+        const label = hrs > 0 ? `temp-ban ${p.name} for ${hrs} hours` : `permanently ban ${p.name}`;
+        const reason = ask(`Reason to ${label}:`, 'Safety / moderation review');
+        if (reason && globalThis.confirm?.(`Are you sure you want to ${label}? They are signed out immediately.`)) {
+          act('ban', { player: p.id, hours: hrs, reason }, () => { inspectPlayer(p.id); loadAudit(); });
+        }
+      } }, 'Apply ban'),
+      d.ban ? el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask(`Reason to unban ${p.name}:`, 'Ban lifted'); if (reason) act('unban', { player: p.id, reason }, () => { inspectPlayer(p.id); loadAudit(); }); } }, 'Unban') : null,
+      el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask(`Reason to purge last 24h of ${p.name}'s messages (FINAL):`, 'Abuse purge'); if (reason && globalThis.confirm?.(`Purge everything ${p.name} said in the last 24 hours? This cannot be undone.`)) act('purge', { player: p.id, hours: 24, reason }); } }, 'Purge 24h'),
+    );
+
+    const actionBlock = el('div', { class: 'mod-detail-block' },
+      el('h4', {}, 'Moderator Decision & Review'),
+      revForm,
+      p.admin ? el('p', { class: 'console-sub', text: 'Administrator accounts cannot be restricted or banned here.' }) : enforceBar);
+
+    auditDetailBox.replaceChildren(head, sigSection, splitSection, knockSection, keysSection, imSection, netSection, actionBlock);
+    auditDetailBox.hidden = false;
+  }
+
+  async function inspectPlayer(uid) {
+    inspectedId = uid;
+    auditDetailBox.hidden = false;
+    auditDetailBox.replaceChildren(el('p', { class: 'console-sub', text: `Loading behavioral audit for #${uid}...` }));
+    try {
+      const data = await api.call(`audit/${uid}?days=${auditDays}`);
+      renderDetail(data);
+    } catch (err) {
+      auditDetailBox.replaceChildren(el('p', { class: 'console-sub', text: err.message }));
+    }
+  }
+
+  async function loadAudit() {
+    try {
+      const params = new URLSearchParams({ days: String(auditDays), filter: auditFilter });
+      if (auditQuery) params.set('q', auditQuery);
+      const data = await api.call(`audit?${params.toString()}`);
+      const t = data.totals || {};
+      auditStatsBar.replaceChildren(
+        el('span', { class: 'console-chip console-chip-closed', text: `Scanned: ${t.scanned || 0}` }),
+        el('span', { class: 'console-chip mod-tier-high', text: `High risk: ${t.high || 0}` }),
+        el('span', { class: 'console-chip mod-tier-med', text: `Medium: ${t.medium || 0}` }),
+        el('span', { class: 'console-chip console-chip-working', text: `Watchlist: ${t.watch || 0}` }),
+      );
+      auditList.replaceChildren(...(data.players || []).map(auditRow));
+      auditEmpty.hidden = (data.players || []).length > 0;
+    } catch (err) { say(err.message); }
+  }
+
+  auditDaysSel.addEventListener('change', () => { auditDays = Number(auditDaysSel.value) || 14; loadAudit(); if (inspectedId) inspectPlayer(inspectedId); });
+  auditFilterSel.addEventListener('change', () => { auditFilter = auditFilterSel.value; loadAudit(); });
+  let searchTimer = 0;
+  auditSearch.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { auditQuery = auditSearch.value.trim(); loadAudit(); }, 220);
+  });
 
   // —— Acting ——
   async function act(path, body, done) {
@@ -216,6 +466,7 @@ function boot() {
   }
 
   async function load() {
+    loadAudit();
     try {
       const [feed, log, tokens] = await Promise.all([
         api.call(`feed${showAll.checked ? '?status=all' : ''}`),
