@@ -1351,9 +1351,9 @@ final readonly class HomeMachines
                 $bank[$part] = (int) ($db->value("SELECT n FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, LedgerMath::BUILT, 'm:' . $class . '|' . $part]) ?? 0);
             }
             $whole = $need !== [] && array_filter($need, static fn (int $n, string $part): bool => $bank[$part] < $n, ARRAY_FILTER_USE_BOTH) === [];
-            $stored = Neighbours::storedState($db, $owner);
-            $inPack = $stored?->inventory?->{$class} ?? 0;
-            if (!$whole && LedgerMath::count($inPack) > 0 && $this->legacyOnce($owner, $class, $now)) {
+            $storedEntries = self::storedEntries($db, $owner);
+            $held = LedgerMath::heldMachines($storedEntries)[$class] ?? 0;
+            if (!$whole && $held > 0 && $this->legacyOnce($owner, $class, $now)) {
                 // Picked up before R70 and counted then: set down whole, it comes apart as before, once.
                 $need = [];
             }
@@ -1368,10 +1368,29 @@ final readonly class HomeMachines
                     $left[$part] = $n - $use;
                 }
             }
-            $fromLedger = $left !== [] && LedgerMath::count($inPack) === 0;
+            // #1408: draw remaining parts from the ledger if the ledger holds them and either:
+            //  - the stored save holds none of this class (built since the last write),
+            //  - at least as many of this class are already placed (all stored copies accounted for), or
+            //  - the stored save itself held those parts (so a player holding another copy in pack/storage
+            //    who assembled a new one since the last save isn't falsely marked unbacked, while unapplied
+            //    disassembly credits cannot back extra uncounted legacy copies).
+            $fromLedger = $left !== [];
             foreach ($left as $part => $n) {
                 if (($state['items'][$part] ?? 0) < $n) {
                     $fromLedger = false;
+                    break;
+                }
+            }
+            if ($fromLedger && $held > 0) {
+                $placedSame = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE owner_id = ? AND status = 'placed' AND class_tsid = ?", [$owner, $class]);
+                if ($placedSame < $held) {
+                    $storedItems = LedgerMath::holdings($storedEntries, Economy::shared())['items'];
+                    foreach ($left as $part => $n) {
+                        if (($storedItems[$part] ?? 0) < $n) {
+                            $fromLedger = false;
+                            break;
+                        }
+                    }
                 }
             }
             if ($fromLedger) {
@@ -1425,10 +1444,10 @@ final readonly class HomeMachines
             if ($db->value("SELECT 1 FROM {$c} WHERE user_id = ? AND kind = ? AND ref = '*'", [$user, self::LEGACY]) !== null) {
                 continue;
             }
-            $inv = Neighbours::storedState($db, $user)?->inventory ?? null;
+            $heldMap = LedgerMath::heldMachines(self::storedEntries($db, $user));
             $count = [];
             foreach ($classes as $class) {
-                $held = LedgerMath::count(is_object($inv) ? ($inv->{$class} ?? 0) : 0);
+                $held = $heldMap[$class] ?? 0;
                 if ($held <= 0) {
                     continue;
                 }
@@ -1458,6 +1477,18 @@ final readonly class HomeMachines
             });
         }
         return $out;
+    }
+
+    /** The entries map (`playerState`, `droppedItems`, ...) of a character's stored multiplayer save (#1408). */
+    private static function storedEntries(Db $db, int $id): array
+    {
+        $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$id]);
+        if (!is_string($stored) || $stored === '') {
+            return [];
+        }
+        $save = json_decode($stored, true);
+        $entries = is_array($save['entries'] ?? null) ? $save['entries'] : [];
+        return array_filter($entries, 'is_string');
     }
 
     /** R70: a machine picked up whole and now in the pack: what it was built of joins the bank of built things. */

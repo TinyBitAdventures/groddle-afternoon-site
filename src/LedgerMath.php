@@ -326,12 +326,10 @@ final class LedgerMath
             }
         };
         $state = self::decode($entries['playerState'] ?? null);
+        $dropped = self::decode($entries['droppedItems'] ?? null);
         $currants = 0;
         $kept = [];
         if (is_array($state)) {
-            foreach ((array) ($state['inventory'] ?? []) as $class => $n) {
-                $add($class, $n);
-            }
             $currants += self::count($state['player']['currants'] ?? 0);
             $hold = $state['systems']['features']['trade']['hold'] ?? null;
             if (is_array($hold)) {
@@ -350,70 +348,30 @@ final class LedgerMath
                     $kept[$box['id']] = true;
                 }
                 $add('bag_gift_box', 1);
-                foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
-                    if (is_array($it)) {
-                        $add($it['c'] ?? null, $it['n'] ?? 0);
-                    }
-                }
             }
             $homes = $state['systems']['features']['homes'] ?? null;
             if (is_array($homes)) {
                 // G153: the floors above the ground floor (homes-feature save floors.upper) hold placed pieces too.
                 // And the apartment (the game's js/apartment.js, homes-feature `apartment`) and the treehouse (js/treehouse.js,
                 // homes-feature `treehouse`; ours): their pieces are the house's.
-                $decors = array_merge([$homes['decor'] ?? null], is_array($homes['towerDecor'] ?? null) ? $homes['towerDecor'] : [], is_array($homes['floors']['upper'] ?? null) ? $homes['floors']['upper'] : [], [$homes['apartment'] ?? null, $homes['treehouse'] ?? null]);
-                foreach ($decors as $decor) {
-                    if (!is_array($decor)) {
-                        continue;
-                    }
-                    foreach ((array) ($decor['storage'] ?? []) as $class => $n) {
-                        $add($class, $n);
-                    }
+                foreach (self::homeDecors($homes) as $decor) {
                     foreach ((array) ($decor['placed'] ?? []) as $row) {
-                        if (!is_array($row)) {
-                            continue;
-                        }
-                        $add($row['classTsid'] ?? null, 1);
-                        if (is_array($row['display'] ?? null)) {
-                            $add($row['display']['classTsid'] ?? null, $row['display']['count'] ?? 0);
-                        }
-                        // Ticket 51: a cabinet's slots (js/home-storage.js normalizeContents).
-                        foreach (is_array($row['contents'] ?? null) ? $row['contents'] : [] as $slot) {
-                            if (is_array($slot)) {
-                                $add($slot['classTsid'] ?? null, $slot['count'] ?? 0);
-                                // #108: a bag stored whole is the bag and what it holds, as a dropped one.
-                                foreach (is_array($slot['contents'] ?? null) ? $slot['contents'] : [] as $it) {
-                                    if (is_array($it)) {
-                                        $add($it['classTsid'] ?? null, $it['count'] ?? 0);
-                                    }
-                                }
-                            }
+                        if (is_array($row)) {
+                            $add($row['classTsid'] ?? null, 1);
                         }
                     }
                 }
             }
             $features = is_array($state['systems']['features'] ?? null) ? $state['systems']['features'] : [];
-            // G683: a packed Moving Box (the game's features/moving-box-feature.js boxes; GSJS bag_moving_box.js
-            // kept it out of sight, store 216-218) holds the stacks and furniture it took, until Unpack sets them
-            // down, so packing and unpacking are moves. #873 (R63): each row is a whole stack (the game's
-            // js/whole-stack.js), so a bag in the box is the bag and what it holds, as a dropped one.
+            // G683: wrapped Gift Boxes inside packed Moving Boxes.
             foreach (is_array($features['moving-box']['boxes'] ?? null) ? $features['moving-box']['boxes'] : [] as $box) {
                 if (!is_array($box)) {
                     continue;
                 }
                 foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
                     if (is_array($it)) {
-                        $add($it['classTsid'] ?? null, $it['count'] ?? 0);
                         $add(self::wrappedBox($it, $kept), 1);
-                        foreach (is_array($it['contents'] ?? null) ? $it['contents'] : [] as $held) {
-                            if (is_array($held)) {
-                                $add($held['classTsid'] ?? null, $held['count'] ?? 0);
-                            }
-                        }
                     }
-                }
-                foreach (is_array($box['furniture'] ?? null) ? $box['furniture'] : [] as $class => $n) {
-                    $add($class, $n);
                 }
             }
             // G948 (G942 gap A3): the Craftybot's jobs hold what it fetched (holder general) and what it made
@@ -481,13 +439,108 @@ final class LedgerMath
                 $add('special_item_that_only_beta_testers_get', 1);
             }
         }
-        $dropped = self::decode($entries['droppedItems'] ?? null);
+        if (is_array($dropped)) {
+            foreach ((array) ($dropped['streets'] ?? []) as $rows) {
+                foreach ((array) $rows as $row) {
+                    if (is_array($row)) {
+                        $add(self::wrappedBox($row, $kept), 1);
+                    }
+                }
+            }
+        }
+        self::walkStoredItems(is_array($state) ? $state : null, is_array($dropped) ? $dropped : null, $add);
+        ksort($items);
+        return ['items' => $items, 'currants' => $currants];
+    }
+
+    /** @return list<array> every home decor map (ground floor, tower floors, upper house floors, apartment, treehouse) */
+    private static function homeDecors(array $homes): array
+    {
+        $raw = array_merge(
+            [$homes['decor'] ?? null],
+            is_array($homes['towerDecor'] ?? null) ? $homes['towerDecor'] : [],
+            is_array($homes['floors']['upper'] ?? null) ? $homes['floors']['upper'] : [],
+            [$homes['apartment'] ?? null, $homes['treehouse'] ?? null]
+        );
+        return array_values(array_filter($raw, 'is_array'));
+    }
+
+    /**
+     * Walks every item stack held across the pack, home storage/cabinets/SDBs, Moving Boxes,
+     * wrapped Gift Boxes, and dropped stacks/bags (reused by holdings() and heldMachines()/builtCounts()
+     * so machines stored outside playerState.inventory are counted too, #1408).
+     */
+    private static function walkStoredItems(?array $state, ?array $dropped, callable $add): void
+    {
+        if (is_array($state)) {
+            foreach ((array) ($state['inventory'] ?? []) as $class => $n) {
+                $add($class, $n);
+            }
+            $features = is_array($state['systems']['features'] ?? null) ? $state['systems']['features'] : [];
+            $boxes = $features['gifts']['boxes'] ?? null;
+            foreach (is_array($boxes) ? $boxes : [] as $box) {
+                if (!is_array($box)) {
+                    continue;
+                }
+                foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
+                    if (is_array($it)) {
+                        $add($it['c'] ?? null, $it['n'] ?? 0);
+                    }
+                }
+            }
+            $homes = $features['homes'] ?? null;
+            if (is_array($homes)) {
+                foreach (self::homeDecors($homes) as $decor) {
+                    foreach ((array) ($decor['storage'] ?? []) as $class => $n) {
+                        $add($class, $n);
+                    }
+                    foreach ((array) ($decor['placed'] ?? []) as $row) {
+                        if (!is_array($row)) {
+                            continue;
+                        }
+                        if (is_array($row['display'] ?? null)) {
+                            $add($row['display']['classTsid'] ?? null, $row['display']['count'] ?? 0);
+                        }
+                        // Ticket 51: a cabinet's slots (js/home-storage.js normalizeContents).
+                        foreach (is_array($row['contents'] ?? null) ? $row['contents'] : [] as $slot) {
+                            if (is_array($slot)) {
+                                $add($slot['classTsid'] ?? null, $slot['count'] ?? 0);
+                                // #108: a bag stored whole is the bag and what it holds, as a dropped one.
+                                foreach (is_array($slot['contents'] ?? null) ? $slot['contents'] : [] as $it) {
+                                    if (is_array($it)) {
+                                        $add($it['classTsid'] ?? null, $it['count'] ?? 0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // G683 / #873: a packed Moving Box holds its stacks, nested bags and furniture.
+            foreach (is_array($features['moving-box']['boxes'] ?? null) ? $features['moving-box']['boxes'] : [] as $box) {
+                if (!is_array($box)) {
+                    continue;
+                }
+                foreach (is_array($box['items'] ?? null) ? $box['items'] : [] as $it) {
+                    if (is_array($it)) {
+                        $add($it['classTsid'] ?? null, $it['count'] ?? 0);
+                        foreach (is_array($it['contents'] ?? null) ? $it['contents'] : [] as $held) {
+                            if (is_array($held)) {
+                                $add($held['classTsid'] ?? null, $held['count'] ?? 0);
+                            }
+                        }
+                    }
+                }
+                foreach (is_array($box['furniture'] ?? null) ? $box['furniture'] : [] as $class => $n) {
+                    $add($class, $n);
+                }
+            }
+        }
         if (is_array($dropped)) {
             foreach ((array) ($dropped['streets'] ?? []) as $rows) {
                 foreach ((array) $rows as $row) {
                     if (is_array($row)) {
                         $add($row['classTsid'] ?? null, $row['count'] ?? 0);
-                        $add(self::wrappedBox($row, $kept), 1);
                         // A dropped bag is the bag and what it holds (js/world-items.js contents;
                         // items/include/takeable.js takeable_drop moves a bag with its contents).
                         foreach (is_array($row['contents'] ?? null) ? $row['contents'] : [] as $it) {
@@ -499,8 +552,29 @@ final class LedgerMath
                 }
             }
         }
-        ksort($items);
-        return ['items' => $items, 'currants' => $currants];
+    }
+
+    /**
+     * #1408: counts of assembled machines (BUILT_MACHINES) held anywhere in a save: pack, home
+     * storage, cabinets (and bags inside them), Storage Display Boxes, Moving Boxes, Gift Boxes,
+     * and dropped stacks/bags.
+     *
+     * @return array<string, int>
+     */
+    public static function heldMachines(array $entries): array
+    {
+        $counts = array_fill_keys(self::BUILT_MACHINES, 0);
+        $state = self::decode($entries['playerState'] ?? null);
+        $dropped = self::decode($entries['droppedItems'] ?? null);
+        if (!is_array($state) && !is_array($dropped)) {
+            return $counts;
+        }
+        self::walkStoredItems(is_array($state) ? $state : null, is_array($dropped) ? $dropped : null, static function (mixed $class, mixed $n) use (&$counts): void {
+            if (is_string($class) && isset($counts[$class])) {
+                $counts[$class] += self::count($n);
+            }
+        });
+        return $counts;
     }
 
     /**
@@ -651,7 +725,7 @@ final class LedgerMath
      *
      * @return array{delta: array{items: array<string,int>, currants: int}, clamped: array{items: array<string,int>, currants: int}, held: array<string,int>, budget: float, gained: float, made: array<string,int>, runs: array<string,int>, capped: array<string,int>, spent: array<string,int>}
      */
-    public static function reconcile(array $view, array $holdings, float $budget, float $capacity, Economy $economy, ?array $capsLeft = null, array $waited = []): array
+    public static function reconcile(array $view, array $holdings, float $budget, float $capacity, Economy $economy, ?array $capsLeft = null, array $waited = [], array $bankedLoss = []): array
     {
         $delta = ['items' => [], 'currants' => 0];
         $clamped = ['items' => [], 'currants' => 0];
@@ -667,7 +741,10 @@ final class LedgerMath
             $d = ($holdings['items'][$c] ?? 0) - ($view['items'][$c] ?? 0);
             if ($d < 0) {
                 $delta['items'][$c] = $d;
-                $loss[$c] = -$d;
+                $avail = -$d - min(-$d, max(0, (int) ($bankedLoss[$c] ?? 0)));
+                if ($avail > 0) {
+                    $loss[$c] = $avail;
+                }
             } elseif ($d > 0) {
                 $gain[$c] = $d;
             }
@@ -764,15 +841,20 @@ final class LedgerMath
         // G905: the losses no transform used and the write's gains did not consume (the losses pay
         // first, so what is left is their value past what was kept, shared out class by class).
         $left = [];
-        $lossValue = max(0, -$dc);
+        $currantLoss = (float) max(0, -$dc);
+        $itemLossValue = 0.0;
         foreach ($loss as $c => $n) {
             $k = $n - ($x['used'][$c] ?? 0);
             if ($k > 0) {
                 $left[(string) $c] = $k;
-                $lossValue += $k * $economy->value((string) $c);
+                $itemLossValue += $k * $economy->value((string) $c);
             }
         }
-        $share = $lossValue > 0 ? max(0.0, $lossValue - $gained) / $lossValue : 0.0;
+        $lossValue = $currantLoss + $itemLossValue;
+        $unspent = max(0.0, $lossValue - $gained);
+        $currantUnspent = max(0.0, $currantLoss - $gained);
+        $itemUnspent = max(0.0, $unspent - $currantUnspent);
+        $share = $lossValue > 0 ? $unspent / $lossValue : 0.0;
         $spent = [];
         foreach ($left as $c => $k) {
             $m = (int) floor($k * $share + 1e-9);
@@ -781,7 +863,19 @@ final class LedgerMath
             }
         }
         ksort($spent);
-        return ['delta' => $delta, 'clamped' => $clamped, 'held' => $held, 'budget' => max(0.0, min($kept, $capacity, $budget)), 'gained' => $gained, 'made' => $x['made'], 'runs' => $x['runs'], 'capped' => $capped, 'spent' => $spent];
+        return [
+            'delta' => $delta,
+            'clamped' => $clamped,
+            'held' => $held,
+            'budget' => max(0.0, min($kept, $capacity, $budget)),
+            'gained' => $gained,
+            'made' => $x['made'],
+            'runs' => $x['runs'],
+            'capped' => $capped,
+            'spent' => $spent,
+            'currantUnspent' => $currantUnspent,
+            'itemUnspent' => $itemUnspent,
+        ];
     }
 
     /**
@@ -1067,7 +1161,21 @@ final class LedgerMath
         foreach ((array) ($credited[self::WAITED] ?? []) as $c => $n) {
             $waited[(string) $c] = (int) $n;
         }
-        $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited);
+        $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited, $built['bankedLoss']);
+        // #1408: machine parts bought from a Hardware Vendor and assembled in the same save write have
+        // 0 net item loss ($loss[$c] = 0). Credit them into BUILT if this write's unspent currant/item
+        // spend or remaining earning budget covers their vendor cost (Economy::value).
+        if ($built['short'] !== []) {
+            $paid = self::bankPaidMachineParts($built['short'], $built['bank'], $r, $economy);
+            $r = $paid['reconciled'];
+            if ($paid['rows'] !== []) {
+                $credits['rows'] = array_merge($credits['rows'], $paid['rows']);
+                foreach ($paid['banked'] as $ref => $n) {
+                    $credits['detail']['built']['banked'][$ref] = ($credits['detail']['built']['banked'][$ref] ?? 0) + $n;
+                }
+                $credits['detail']['built']['paid'] = $paid['banked'];
+            }
+        }
         $rows = array_merge($credits['rows'], self::waitRows((array) ($credited[self::WAIT_DAY] ?? []), $held));
         // G905: what waits now is remembered for the next write (0 once it no longer waits).
         foreach (array_unique(array_merge(array_keys($waited), array_keys($r['held']))) as $c) {
@@ -2527,10 +2635,10 @@ final class LedgerMath
             $paid = is_array($decor['paid'] ?? null) ? $decor['paid'] : [];
             $built = is_array($homes['floors']['built'] ?? null) ? array_values($homes['floors']['built']) : [];
         }
-        $inv = is_array($state['inventory'] ?? null) ? $state['inventory'] : [];
+        $held = self::heldMachines($entries);
         $work = $state['systems']['features']['supply']['work'] ?? null;
         foreach (self::BUILT_MACHINES as $m) {
-            $n = self::count($inv[$m] ?? 0);
+            $n = $held[$m] ?? 0;
             if (is_array($work) && ($work['machine'] ?? null) === $m && in_array($work['kind'] ?? null, ['assemble', 'disassemble'], true)) {
                 $n += 1;
             }
@@ -2582,6 +2690,8 @@ final class LedgerMath
         $goods = ['items' => [], 'currants' => 0];
         $rows = [];
         $detail = [];
+        $bankedLoss = [];
+        $short = [];
         $loss = [];
         $gain = [];
         foreach (array_unique(array_merge(array_keys($view['items']), array_keys($holdings['items']))) as $c) {
@@ -2618,10 +2728,14 @@ final class LedgerMath
                     $put = min($k, $loss[$c] ?? 0);
                     if ($put > 0) {
                         $loss[$c] -= $put;
+                        $bankedLoss[$c] = ($bankedLoss[$c] ?? 0) + $put;
                         $ref = $thing . '|' . $c;
                         $bank[$ref] = (int) ($bank[$ref] ?? 0) + $put;
                         $rows[] = [self::BUILT, $ref, $bank[$ref]];
                         $detail['banked'][$ref] = $put;
+                    }
+                    if ($thing !== self::BUILT_HOUSE && $k > $put) {
+                        $short[$thing][$c] = ($short[$thing][$c] ?? 0) + ($k - $put);
                     }
                 }
             } elseif ($n < $was) {
@@ -2664,6 +2778,7 @@ final class LedgerMath
                     $put = min(max(0, ($cap[$c] ?? 0) - (int) ($bank[$ref] ?? 0)), $loss[$c] ?? 0);
                     if ($put > 0) {
                         $loss[$c] -= $put;
+                        $bankedLoss[$c] = ($bankedLoss[$c] ?? 0) + $put;
                         $bank[$ref] = (int) ($bank[$ref] ?? 0) + $put;
                         $rows[] = [self::BUILT, $ref, $bank[$ref]];
                         $detail['banked'][$ref] = ($detail['banked'][$ref] ?? 0) + $put;
@@ -2672,7 +2787,74 @@ final class LedgerMath
             }
         }
         ksort($goods['items']);
-        return ['goods' => $goods, 'rows' => $rows, 'detail' => $detail];
+        return ['goods' => $goods, 'rows' => $rows, 'detail' => $detail, 'bankedLoss' => $bankedLoss, 'short' => $short, 'bank' => $bank];
+    }
+
+    /**
+     * #1408: when a save write assembles a machine whose parts were bought from a vendor in the same
+     * write (so net item loss for those parts is 0), credit each remaining part into BUILT as far as
+     * this write's unspent currant spend, unspent other item losses, and remaining earning budget
+     * cover its vendor cost (Economy::value, the best haggled vendor price). Any portion drawn from
+     * earning budget is deducted from $reconciled['budget']; any portion drawn from unspent item
+     * losses reduces $reconciled['spent'] proportionally so nothing is double-counted in POOL.
+     *
+     * @param array<string, array<string, int>> $short thing -> [part => needed]
+     * @param array<string, int> $bank
+     * @return array{reconciled: array, rows: list<array{0: string, 1: string, 2: int}>, banked: array<string, int>}
+     */
+    private static function bankPaidMachineParts(array $short, array $bank, array $reconciled, Economy $economy): array
+    {
+        $currantLeft = (float) ($reconciled['currantUnspent'] ?? 0.0);
+        $itemLeft = (float) ($reconciled['itemUnspent'] ?? 0.0);
+        $itemStart = $itemLeft;
+        $remBudget = (float) ($reconciled['budget'] ?? 0.0);
+        $rows = [];
+        $banked = [];
+        $items = [];
+        foreach ($short as $thing => $parts) {
+            foreach ($parts as $c => $need) {
+                if ($need > 0 && !$economy->creditOnly((string) $c) && $economy->dayCap((string) $c) === 0) {
+                    $items[] = [(string) $thing, (string) $c, (int) $need, $economy->value((string) $c)];
+                }
+            }
+        }
+        // Cheapest first (as reconcile() does), so a partial spend/budget banks as many parts as possible.
+        usort($items, static fn ($a, $b) => $a[3] <=> $b[3] ?: strcmp($a[0] . '|' . $a[1], $b[0] . '|' . $b[1]));
+        foreach ($items as [$thing, $c, $need, $v]) {
+            $avail = $currantLeft + $itemLeft + $remBudget;
+            $pay = (int) min($need, floor(($avail + 1e-9) / $v));
+            if ($pay <= 0) {
+                continue;
+            }
+            $cost = $pay * $v;
+            $fromCurrant = min($currantLeft, $cost);
+            $currantLeft -= $fromCurrant;
+            $cost -= $fromCurrant;
+            $fromItem = min($itemLeft, $cost);
+            $itemLeft -= $fromItem;
+            $cost -= $fromItem;
+            if ($cost > 0.0) {
+                $remBudget = max(0.0, $remBudget - $cost);
+            }
+            $ref = $thing . '|' . $c;
+            $bank[$ref] = (int) ($bank[$ref] ?? 0) + $pay;
+            $rows[] = [self::BUILT, $ref, $bank[$ref]];
+            $banked[$ref] = ($banked[$ref] ?? 0) + $pay;
+        }
+        $reconciled['budget'] = $remBudget;
+        if ($itemStart > 0.0 && $itemLeft < $itemStart && !empty($reconciled['spent'])) {
+            $keep = $itemLeft / $itemStart;
+            $spent = [];
+            foreach ($reconciled['spent'] as $c => $k) {
+                $m = (int) floor((int) $k * $keep + 1e-9);
+                if ($m > 0) {
+                    $spent[(string) $c] = $m;
+                }
+            }
+            ksort($spent);
+            $reconciled['spent'] = $spent;
+        }
+        return ['reconciled' => $reconciled, 'rows' => $rows, 'banked' => $banked];
     }
 
     // —— Words ——
