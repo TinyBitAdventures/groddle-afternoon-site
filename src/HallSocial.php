@@ -326,7 +326,7 @@ final readonly class HallSocial
                 $got[$c] = -$d;
             }
         }
-        if ($got !== []) {
+        if ($got !== [] || self::unstrungTree($was, $decor)) {
             $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'halls'], $now);
             return ['status' => 'refused', 'why' => 'halls', 'text' => self::TEXT_HALLS_OWN, 'job' => $hall['job']];
         }
@@ -599,16 +599,67 @@ final readonly class HallSocial
         if (count($placed) > self::DECOR_MAX_PIECES) {
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BIG, 400);
         }
+        $cleanPlaced = [];
         foreach ($placed as $row) {
             if (!is_array($row) || !is_string($row['classTsid'] ?? null) || preg_match('/^[a-z0-9_]{1,64}$/', $row['classTsid']) !== 1) {
                 throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
             }
+            if ($row['classTsid'] === 'glitchmas_tree') {
+                foreach (['lit', 'strung'] as $flag) {
+                    if (array_key_exists($flag, $row) && !is_bool($row[$flag])) {
+                        throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                    }
+                }
+            } else {
+                unset($row['lit'], $row['strung']);
+            }
+            $cleanPlaced[] = $row;
         }
-        $raw['placed'] = $placed;
+        $raw['placed'] = $cleanPlaced;
         if (strlen(self::encode($raw)) > self::DECOR_MAX_BYTES) {
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BIG, 400);
         }
         return $raw;
+    }
+
+    /**
+     * Once a String of Lights is strung on a Group Hall's Glitchmas Tree, it belongs to the hall:
+     * reject any decor change that removes or unstrings a previously strung glitchmas_tree.
+     */
+    private static function unstrungTree(array $was, array $decor): bool
+    {
+        $wasIds = [];
+        $wasCount = 0;
+        foreach ((array) ($was['placed'] ?? []) as $row) {
+            if (is_array($row) && ($row['classTsid'] ?? null) === 'glitchmas_tree' && ($row['strung'] ?? null) === true) {
+                $wasCount++;
+                if (is_int($row['id'] ?? null)) {
+                    $wasIds[$row['id']] = true;
+                }
+            }
+        }
+        if ($wasCount === 0) {
+            return false;
+        }
+        $nowIds = [];
+        $nowCount = 0;
+        foreach ((array) ($decor['placed'] ?? []) as $row) {
+            if (is_array($row) && ($row['classTsid'] ?? null) === 'glitchmas_tree' && ($row['strung'] ?? null) === true) {
+                $nowCount++;
+                if (is_int($row['id'] ?? null)) {
+                    $nowIds[$row['id']] = true;
+                }
+            }
+        }
+        if ($nowCount < $wasCount) {
+            return true;
+        }
+        foreach ($wasIds as $id => $_) {
+            if (!isset($nowIds[$id])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // —— Open house ——
@@ -1640,6 +1691,9 @@ final readonly class HallSocial
         $db = $this->minn->db;
         if (AdminConsole::banned($db, $me) !== null) {
             throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        if (in_array('chat', Moderation::silenced($db, $me), true)) {
+            throw new RestError('groddle_chat_silenced', 'Sorry, you\'re currently suspended from this chat.', 403);
         }
         $hall = self::hallOf($db, $gid);
         if ($hall === null) {

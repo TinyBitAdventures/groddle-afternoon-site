@@ -126,6 +126,12 @@ final readonly class HallLibrary
     public const TEXT_LIBRARY_OFFLINE = 'The Library can\'t be reached right now. Try again in a moment.';
     public const TEXT_NOT_OFFICER = 'Only the group\'s administrator and officers can name the bays.';
     public const TEXT_NO_BAY = 'The Library has three bays.';
+    public const TEXT_SHORT = 'You don\'t have a book to shelve.';
+    public const TEXT_BUSY = 'Slow down a little. Try again in a moment.';
+
+    /** Shelve and take calls one player may make per minute (ours). */
+    public const MOVE_LIMIT = 30;
+    public const MOVE_WINDOW = 60;
 
     public function __construct(private Seams $minn)
     {
@@ -189,6 +195,12 @@ final readonly class HallLibrary
     {
         HallFeatures::guard();
         $hall = $this->memberHall($job);
+        $me = $this->me();
+        $throttle = new Throttle($this->minn->db, 'groddle-afternoon.hall-book-shelve', self::MOVE_LIMIT, self::MOVE_WINDOW);
+        if ($throttle->retryAfter('u' . $me) !== null) {
+            throw new RestError('groddle_hall_book_busy', self::TEXT_BUSY, 429);
+        }
+        $throttle->hit('u' . $me);
         $body = $request->json();
         $op = $body['op'] ?? null;
         if (!is_string($op) || preg_match('/^hb-[0-9a-f]{16}$/', $op) !== 1 || !is_array($body['book'] ?? null)) {
@@ -208,7 +220,7 @@ final readonly class HallLibrary
                 return Response::json(self::refused('library', self::TEXT_NO_LIBRARY), 409);
             }
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->shelve($hall, $job, $op, $body['book'], $this->me(), time(), $bay, array_key_exists('bay', $body)));
+        $out = Ledger::atomically($this->minn->db, fn () => $this->shelve($hall, $job, $op, $body['book'], $me, time(), $bay, array_key_exists('bay', $body)));
         if ($out['status'] === 'shelved') {
             $this->tellLibrary($hall, $job);
         }
@@ -220,11 +232,17 @@ final readonly class HallLibrary
     {
         HallFeatures::guard();
         $hall = $this->memberHall($job);
+        $me = $this->me();
+        $throttle = new Throttle($this->minn->db, 'groddle-afternoon.hall-book-take', self::MOVE_LIMIT, self::MOVE_WINDOW);
+        if ($throttle->retryAfter('u' . $me) !== null) {
+            throw new RestError('groddle_hall_book_busy', self::TEXT_BUSY, 429);
+        }
+        $throttle->hit('u' . $me);
         $key = $request->json()['key'] ?? null;
         if (!self::isKey($key)) {
             throw new RestError('groddle_hall_book_invalid', 'Not a book.', 400);
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->take($hall, $job, $key, $this->me(), time()));
+        $out = Ledger::atomically($this->minn->db, fn () => $this->take($hall, $job, $key, $me, time()));
         if ($out['status'] === 'taken') {
             $this->tellLibrary($hall, $job);
         }
@@ -434,15 +452,30 @@ final readonly class HallLibrary
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $key = $sent['key'] ?? null;
         $back = self::isKey($key) ? $db->row("SELECT * FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]) : null;
-        if ($back !== null && in_array($back['status'], ['taken', Books::OUT], true)) {
-            // The book that was taken out, or published to travel, comes back with whoever holds it now:
-            // its words and writers are the site's (Austin 2026-12-12: a Book goes between players).
-            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ?, bay = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), $bay, $key]);
-        } else {
+        $returning = $back !== null && in_array($back['status'], ['taken', Books::OUT], true);
+        $words = null;
+        if (!$returning) {
             $words = self::words($sent);
             if ($words === null) {
                 return self::refused('empty', self::TEXT_EMPTY);
             }
+        }
+        // Symmetric book ledger accounting: shelving requires and deducts 1 book from the caller's ledger.
+        $ledger = Ledger::fromSeams($this->minn);
+        $state = $ledger->lock($me, $now);
+        if ((int) ($state['items'][CopyTags::BOOK] ?? 0) < 1) {
+            $waiting = $ledger->waitingFor($me, ['items' => [CopyTags::BOOK => 1], 'currants' => 0], 'shelve', $now);
+            $ledger->log($me, 'refuse', ['hall_book' => $op, 'why' => $waiting !== null ? 'waiting' : 'short'], $now);
+            return $waiting ?? self::refused('short', self::TEXT_SHORT);
+        }
+        $items = $state['items'];
+        $items[CopyTags::BOOK] = (int) $items[CopyTags::BOOK] - 1;
+        LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
+        if ($returning) {
+            // The book that was taken out, or published to travel, comes back with whoever holds it now:
+            // its words and writers are the site's (Austin 2026-12-12: a Book goes between players).
+            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ?, bay = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), $bay, $key]);
+        } else {
             $pages = self::pagesOf($db, $me, $words, self::isKey($sent['from'] ?? null) ? $db->row("SELECT pages FROM {$books} WHERE book_key = ?", [$sent['from']]) : null);
             $key = bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
@@ -452,6 +485,7 @@ final readonly class HallLibrary
         }
         $row = $this->bookRow($key);
         $db->execute("INSERT INTO {$log} (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (?, ?, ?, ?, ?, ?, 'shelved', ?)", [$op, $hall['group'], $job, $key, (string) $row['title'], $me, $stamp]);
+        $ledger->log($me, 'hall_book', ['op' => $op, 'group' => $hall['group'], 'key' => $key, 'gave' => [CopyTags::BOOK => 1]], $now);
         return ['status' => 'shelved', 'book' => self::full($row, $this->names(self::rowIds($row)))];
     }
 
@@ -468,12 +502,20 @@ final readonly class HallLibrary
             // Asking again for the same taker answers as recorded; anyone else hears it is gone.
             return (int) $row['taker_id'] === $me ? ['status' => 'taken', 'book' => self::full($row, $this->names(self::rowIds($row)))] : self::refused('gone', self::TEXT_GONE);
         }
+        if ($row['status'] !== 'shelved') {
+            return self::refused('gone', self::TEXT_GONE);
+        }
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $db->execute("UPDATE {$books} SET status = 'taken', taker_id = ?, taken_at = ? WHERE book_key = ?", [$me, $stamp, $key]);
         $db->execute('INSERT INTO ' . $db->table(self::LOG) . " (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (NULL, ?, ?, ?, ?, ?, 'took', ?)", [$hall['group'], $job, $key, (string) $row['title'], $me, $stamp]);
-        // A Book is a class the ledger carries (Austin 2026-12-12): the one taken out comes into the taker's
-        // save from no one's ledger, so its value goes into their budget, and that gain never waits on it.
-        Ledger::fromSeams($this->minn)->refund($me, Economy::shared()->value(CopyTags::BOOK), $now);
+        // Symmetric book ledger accounting: taking a book credits +1 book item to the taker's ledger
+        // (never refilling earning budget via Ledger::refund).
+        $ledger = Ledger::fromSeams($this->minn);
+        $state = $ledger->lock($me, $now);
+        $items = $state['items'];
+        $items[CopyTags::BOOK] = (int) ($items[CopyTags::BOOK] ?? 0) + 1;
+        LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
+        $ledger->log($me, 'hall_book', ['group' => $hall['group'], 'key' => $key, 'got' => [CopyTags::BOOK => 1]], $now);
         $row = $this->bookRow($key);
         return ['status' => 'taken', 'book' => self::full($row, $this->names(self::rowIds($row)))];
     }

@@ -74,6 +74,14 @@ final readonly class MultiplayerSave
 {
     public const TABLE = 'groddle_mp_saves';
 
+    /** Minimum Testers' Lab tier required for each untradeable Lab keepsake (js/tester-lab.js TESTER_LAB_KEEPSAKE_META). */
+    public const LAB_KEEPSAKE_TIERS = [
+        'artifact_roll_of_blueprints' => 1,
+        'artifact_goggles' => 2,
+        'gameserver' => 3,
+        'depression_button' => 4,
+    ];
+
     /** A page's name for itself (js/save-store.js): letters and digits. */
     private const WRITER = '/^[A-Za-z0-9]{8,32}$/';
 
@@ -236,8 +244,11 @@ final readonly class MultiplayerSave
             // G1329: what reapply added is in the stored copy only; the page must load it before it writes again.
             $reload = $did === 'takeover' && $entries !== $save['entries'];
             $checked = $ledger->write($user, $entries, time());
-            $json = SaveShape::encode(['entries' => $checked['entries']] + $save);
-            $level = self::levelOf($checked['entries']);
+            $finalEntries = self::hasTesterLabState($checked['entries'])
+                ? self::sanitizeTesterLab($checked['entries'], TesterLab::tierOf($db, (int) $user))
+                : $checked['entries'];
+            $json = SaveShape::encode(['entries' => $finalEntries] + $save);
+            $level = self::levelOf($finalEntries);
             $written = $held === null
                 ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, level, version, updated_at, writer, seq) VALUES (?, ?, ?, 1, ?, ?, ?)", [$user, $json, $level, $now, $writer, $seq])
                 : $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $level, $now, $writer, $seq, $user, $held]);
@@ -284,6 +295,112 @@ final readonly class MultiplayerSave
             'outdated' => new RestError('groddle_save_outdated', 'A newer version of the game saved this character. Reload to carry on.', 409, $data),
             default => new RestError('groddle_save_conflict', 'This character was saved somewhere else after this copy was loaded.', 409, $data),
         };
+    }
+
+    /** Whether the save's playerState carries a tester-lab feature slice or any Testers' Lab keepsake in inventory. */
+    public static function hasTesterLabState(array $entries): bool
+    {
+        if (!is_string($entries['playerState'] ?? null) || $entries['playerState'] === '') {
+            return false;
+        }
+        $state = json_decode($entries['playerState'], false, 128);
+        if (!$state instanceof \stdClass) {
+            return false;
+        }
+        $features = ($state->systems ?? null) instanceof \stdClass ? ($state->systems->features ?? null) : null;
+        if ($features instanceof \stdClass && property_exists($features, 'tester-lab')) {
+            return true;
+        }
+        $inv = $state->inventory ?? null;
+        if ($inv instanceof \stdClass) {
+            foreach (self::LAB_KEEPSAKE_TIERS as $keepsake => $_) {
+                if (property_exists($inv, $keepsake)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * PURE: sanitizes playerState.systems.features['tester-lab'] and playerState.inventory
+     * against the character's server-authenticated Testers' Lab tier (0..5): clamps unlockedTier,
+     * clears unearned flags (stylesUnlocked below Tier 1, wallJumpLab and architectPlaque below
+     * Tier 5), and strips keepsakes whose required tier exceeds $tier while leaving every earned
+     * keepsake of honest Tier 1-5 testers intact.
+     *
+     * @param array<string, string> $entries
+     * @return array<string, string>
+     */
+    public static function sanitizeTesterLab(array $entries, int $tier): array
+    {
+        if (!is_string($entries['playerState'] ?? null) || $entries['playerState'] === '') {
+            return $entries;
+        }
+        $state = json_decode($entries['playerState'], false, 128);
+        if (!$state instanceof \stdClass) {
+            return $entries;
+        }
+        $tier = max(0, min(5, $tier));
+        $changed = false;
+
+        $features = ($state->systems ?? null) instanceof \stdClass ? ($state->systems->features ?? null) : null;
+        if ($features instanceof \stdClass && property_exists($features, 'tester-lab')) {
+            $lab = $features->{'tester-lab'};
+            if ($lab instanceof \stdClass) {
+                if (property_exists($lab, 'unlockedTier')) {
+                    $raw = is_numeric($lab->unlockedTier) ? max(0, (int) floor((float) $lab->unlockedTier)) : 0;
+                    $clamped = min($raw, $tier);
+                    if ($lab->unlockedTier !== $clamped) {
+                        $lab->unlockedTier = $clamped;
+                        $changed = true;
+                    }
+                }
+                if ($tier < 1 && ($lab->stylesUnlocked ?? false) !== false) {
+                    $lab->stylesUnlocked = false;
+                    $changed = true;
+                }
+                if ($tier < 5 && ($lab->wallJumpLab ?? false) !== false) {
+                    $lab->wallJumpLab = false;
+                    $changed = true;
+                }
+                if ($tier < 5 && property_exists($lab, 'architectPlaque') && $lab->architectPlaque !== false) {
+                    unset($lab->architectPlaque);
+                    $changed = true;
+                }
+                if (property_exists($lab, 'keepsakes') && is_array($lab->keepsakes)) {
+                    $kept = [];
+                    foreach ($lab->keepsakes as $k) {
+                        if (is_string($k) && isset(self::LAB_KEEPSAKE_TIERS[$k]) && $tier >= self::LAB_KEEPSAKE_TIERS[$k] && !in_array($k, $kept, true)) {
+                            $kept[] = $k;
+                        }
+                    }
+                    if ($kept !== $lab->keepsakes) {
+                        $lab->keepsakes = $kept;
+                        $changed = true;
+                    }
+                }
+            } else {
+                unset($features->{'tester-lab'});
+                $changed = true;
+            }
+        }
+
+        $inv = $state->inventory ?? null;
+        if ($inv instanceof \stdClass) {
+            foreach (self::LAB_KEEPSAKE_TIERS as $keepsake => $needTier) {
+                if ($tier < $needTier && property_exists($inv, $keepsake)) {
+                    unset($inv->{$keepsake});
+                    $changed = true;
+                }
+            }
+        }
+
+        if (!$changed) {
+            return $entries;
+        }
+        $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return $entries;
     }
 
     /** A suspended account (AdminConsole bans) neither loads nor writes its multiplayer save. */

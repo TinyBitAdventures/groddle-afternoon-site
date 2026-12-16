@@ -7,6 +7,15 @@ namespace Groddle\Minn;
 use Minn\Blocks\Block;
 use Minn\Extension\Extension as MinnExtension;
 use Minn\Extension\Seams;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+use Minn\Http\RouteMiss;
+use Minn\RestError;
+use ReflectionClass;
+use ReflectionMethod;
 
 /**
  * Groddle Afternoon on Minn, the theme's own extension (its minn.json): on
@@ -115,9 +124,10 @@ final class Extension implements MinnExtension
         $minn->routes(new DonatePages($minn, $root));
         // /privacy goes to the privacy policy page.
         $minn->routes(new PrivacyLinks($minn));
-        $minn->rest(new Player($minn), new PlayerAccount($minn), new MultiplayerSave($minn), new SoloBackups($minn), new RealtimeTicket($minn), new Buddies($minn), new BuddiesOnline($minn), new Profiles($minn), new LedgerService($minn), new Groups($minn), new LedgerSpend($minn), new Neighbours($minn), new PlaceAccess($minn), new Greeters($minn), new ButlerParcels($minn), new ButlerGifts($minn), new HomeTending($minn), new HomeIcons($minn), new GardenPayout($minn), new PatchPayout($minn), new HomePool($minn), new HomeYard($minn), new HomeMachines($minn), new Radiance($minn), new Teleportation($minn), new LedgerGift($minn), new LedgerAuction($minn), new LedgerMail($minn), new LedgerCrowns($minn), new LedgerMayhem($minn), new LedgerCredits($minn), new LedgerUse($minn), new LedgerDrop($minn), new GroundNotes($minn), new LedgerBoard($minn), new BugReports($minn), new Tickets($minn), new StuckPresses($minn), new PlayerReports($minn), new PlayerPageListing($minn), new LedgerHall($minn), new HallSocial($minn), new HallExtras($minn), new HallGoals($minn), new HallShrine($minn), new HallLibrary($minn), new Books($minn), new GlitchmasCards($minn), new LedgerStarter($minn), new HomeSignpost($minn), new Quarter($minn), new HomeStreet($minn), new HomeRestored($minn), new LedgerFurniture($minn), new LedgerBoxes($minn), new BoxSellers($minn), new Snaps($minn), new SnapCards($minn), new SnapModeration($minn), new AdminTeleport($minn), new AdminConsole($minn), new AdminExplainer($minn), new AdminBirthday($minn), new StaffPlaque($minn), new PatchHoodie($minn), new PetCat($minn), new AdminTickets($minn), new AdminBoards($minn), new AdminAuctions($minn), new AdminButler($minn), new AdminSky($minn), new AdminGlitchmasTree($minn), new AdminAptTowers($minn), new AdminGreeters($minn), new AdminContribute($minn), new AdminStripe($minn), new StripeWebhook($minn), new Community($minn), new AdminCommunity($minn), new ChatHistory($minn), new PresenceSetting($minn), new PlayTime($minn), new ChatPeople($minn), new Notifications($minn), new AdminReportCredits($minn), new TesterLab($minn), new HostEvents($minn), new AdminBuilder($minn), new AdminBuilderAssets($minn), new AdminBuilderKeys($minn), new AdminBuilderAgent($minn), new PlayerMaps($minn), new MapVotes($minn), new MapKeys($minn), new AdminMapImport($minn), new Moderation($minn), new CharacterRoutes($minn), new CharacterName($minn), new LedgerWatch($minn), new Analytics($minn), new GoogleSignIn($minn));
-        // The Encyclopedia's street pages: what stands on each street now, a public cached count (G1277; no new outside host, RealtimeCall's own).
-        $minn->rest(new StreetLive($minn));
+        $rest = [new Player($minn), new PlayerAccount($minn), new MultiplayerSave($minn), new SoloBackups($minn), new RealtimeTicket($minn), new Buddies($minn), new BuddiesOnline($minn), new Profiles($minn), new LedgerService($minn), new Groups($minn), new LedgerSpend($minn), new Neighbours($minn), new PlaceAccess($minn), new Greeters($minn), new ButlerParcels($minn), new ButlerGifts($minn), new HomeTending($minn), new HomeIcons($minn), new GardenPayout($minn), new PatchPayout($minn), new HomePool($minn), new HomeYard($minn), new HomeMachines($minn), new Radiance($minn), new Teleportation($minn), new LedgerGift($minn), new LedgerAuction($minn), new LedgerMail($minn), new LedgerCrowns($minn), new LedgerMayhem($minn), new LedgerCredits($minn), new LedgerUse($minn), new LedgerDrop($minn), new GroundNotes($minn), new LedgerBoard($minn), new BugReports($minn), new Tickets($minn), new StuckPresses($minn), new PlayerReports($minn), new PlayerPageListing($minn), new LedgerHall($minn), new HallSocial($minn), new HallExtras($minn), new HallGoals($minn), new HallShrine($minn), new HallLibrary($minn), new Books($minn), new GlitchmasCards($minn), new LedgerStarter($minn), new HomeSignpost($minn), new Quarter($minn), new HomeStreet($minn), new HomeRestored($minn), new LedgerFurniture($minn), new LedgerBoxes($minn), new BoxSellers($minn), new Snaps($minn), new SnapCards($minn), new SnapModeration($minn), new AdminTeleport($minn), new AdminConsole($minn), new AdminExplainer($minn), new AdminBirthday($minn), new StaffPlaque($minn), new PatchHoodie($minn), new PetCat($minn), new AdminTickets($minn), new AdminBoards($minn), new AdminAuctions($minn), new AdminButler($minn), new AdminSky($minn), new AdminGlitchmasTree($minn), new AdminAptTowers($minn), new AdminGreeters($minn), new AdminContribute($minn), new AdminStripe($minn), new StripeWebhook($minn), new Community($minn), new AdminCommunity($minn), new ChatHistory($minn), new PresenceSetting($minn), new PlayTime($minn), new ChatPeople($minn), new Notifications($minn), new AdminReportCredits($minn), new TesterLab($minn), new HostEvents($minn), new AdminBuilder($minn), new AdminBuilderAssets($minn), new AdminBuilderKeys($minn), new AdminBuilderAgent($minn), new PlayerMaps($minn), new MapVotes($minn), new MapKeys($minn), new AdminMapImport($minn), new Moderation($minn), new CharacterRoutes($minn), new CharacterName($minn), new LedgerWatch($minn), new Analytics($minn), new GoogleSignIn($minn), new StreetLive($minn)];
+        // Central ban guard first: any mutating Access::SignedIn /groddle/v1/ route refuses banned accounts with 403 groddle_banned,
+        // exempting only logout and support/bug-report tickets so banned players can sign out and appeal.
+        $minn->rest(self::banGuard($minn, $rest), ...$rest);
         // House files (G1285): administrators may upload .json to the media library, for housefile play links.
         HouseFileUploads::register();
         Blocks::register($minn);
@@ -140,6 +150,87 @@ final class Extension implements MinnExtension
         // The page-not-found street (templates/404.html).
         Lost::register($minn);
         SiteNav::register($minn);
+    }
+
+    /**
+     * Paths a suspended account may still call with a mutating method: signing out
+     * (DELETE /groddle/v1/session, plus /groddle/v1/players/logout if aliased) and
+     * filing or replying to support/appeal tickets (/groddle/v1/tickets*, /groddle/v1/feedback).
+     */
+    public static function banExempt(string $path): bool
+    {
+        $path = rtrim($path, '/');
+        return $path === '/groddle/v1/session'
+            || $path === '/groddle/v1/players/logout'
+            || $path === '/groddle/v1/tickets'
+            || str_starts_with($path, '/groddle/v1/tickets/')
+            || $path === '/groddle/v1/feedback';
+    }
+
+    /**
+     * Central REST ban guard registered ahead of the extension's controllers: catches any
+     * mutating (POST, PUT, PATCH, DELETE) Access::SignedIn /groddle/v1/ route for a banned
+     * login and rejects with 403 groddle_banned (exempting only banExempt() paths). Uses
+     * policy: null and index: false so it never appears in the REST index, never widens Allow
+     * headers, and never intercepts anonymous callers before public routes or PolicyGate.
+     *
+     * @param list<object> $controllers
+     */
+    public static function banGuard(Seams $minn, array $controllers): object
+    {
+        return new class ($minn, $controllers) {
+            /** @var list<array{0: Method, 1: string}>|null */
+            private ?array $signedInMutating = null;
+
+            /** @param list<object> $controllers */
+            public function __construct(private readonly Seams $minn, private readonly array $controllers)
+            {
+            }
+
+            #[Route(Method::Post, '/groddle/v1/{path*}', index: false)]
+            #[Route(Method::Put, '/groddle/v1/{path*}', index: false)]
+            #[Route(Method::Patch, '/groddle/v1/{path*}', index: false)]
+            #[Route(Method::Delete, '/groddle/v1/{path*}', index: false)]
+            public function check(Request $request): Response
+            {
+                $userId = (int) $this->minn->reader->userId;
+                if ($userId <= 0 || Extension::banExempt($request->path)) {
+                    throw new RouteMiss();
+                }
+                if (AdminConsole::banned($this->minn->db, $userId) === null) {
+                    throw new RouteMiss();
+                }
+                if (!$this->matchesSignedInMutating($request->method, $request->path)) {
+                    throw new RouteMiss();
+                }
+                throw new RestError('groddle_banned', AdminConsole::SUSPENDED, 403);
+            }
+
+            private function matchesSignedInMutating(Method $method, string $path): bool
+            {
+                if ($this->signedInMutating === null) {
+                    $list = [];
+                    $mutating = [Method::Post, Method::Put, Method::Patch, Method::Delete];
+                    foreach ($this->controllers as $controller) {
+                        foreach ((new ReflectionClass($controller))->getMethods(ReflectionMethod::IS_PUBLIC) as $m) {
+                            foreach ($m->getAttributes(Route::class) as $attr) {
+                                $route = $attr->newInstance();
+                                if ($route->policy?->access === Access::SignedIn && in_array($route->method, $mutating, true)) {
+                                    $list[] = [$route->method, $route->regex()];
+                                }
+                            }
+                        }
+                    }
+                    $this->signedInMutating = $list;
+                }
+                foreach ($this->signedInMutating as [$routeMethod, $regex]) {
+                    if ($method->matches($routeMethod) && preg_match($regex, $path) === 1) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        };
     }
 
     /**

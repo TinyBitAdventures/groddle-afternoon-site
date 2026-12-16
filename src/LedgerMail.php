@@ -210,6 +210,7 @@ final readonly class LedgerMail
     public const TEXT_SELF = "You can't send mail to yourself.";
     public const TEXT_BLOCKED_BY = 'You are blocked by that player and cannot send them mail.';
     public const TEXT_BLOCKING = 'You are blocking that player and cannot send them mail.';
+    public const TEXT_SILENCED = 'A moderator has silenced your chat for now, so you cannot send mail.';
     public const TEXT_TYPE = "That can't be sent by mail."; // main.js 6665 "Item is not allowed to be mailed", AbstractMailUI.as:66
     public const TEXT_COUNT = 'Choose how many to send, from 1 to 999.';
     public const TEXT_CURRANTS = 'Enclose from 0 to 999,999 currants.';
@@ -357,6 +358,12 @@ final readonly class LedgerMail
         }
         if ($db->value("SELECT 1 FROM {$ignores} WHERE user_id = ? AND ignored_id = ?", [$me, $to]) !== null) {
             return self::refused('blocking', self::TEXT_BLOCKING);
+        }
+        if (Moderation::imRestricted($db, $me, $to)) {
+            return self::refused('restricted', Moderation::IM_PAUSED);
+        }
+        if (in_array('chat', Moderation::silenced($db, $me), true)) {
+            return self::refused('silenced', self::TEXT_SILENCED);
         }
         if ((int) $db->value("SELECT COUNT(*) FROM {$t} WHERE from_id = ? AND created_at >= ?", [$me, gmdate('Y-m-d H:i:s', $now - 3600)]) >= self::SEND_PER_HOUR) {
             return self::refused('busy', self::TEXT_BUSY);

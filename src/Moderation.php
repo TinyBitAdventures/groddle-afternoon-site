@@ -657,8 +657,8 @@ final readonly class Moderation
         $player = $this->target($actor, $body['player'] ?? null, 'ban');
         $reason = $this->reason($actor, $body, 'ban', $player['id']);
         $hours = 0;
-        if (array_key_exists('hours', $body) && $body['hours'] !== null && $body['hours'] !== 0) {
-            $hours = $this->hours($actor, $body['hours'], 'ban', $player['id']);
+        if ($actor['kind'] === 'token' || (array_key_exists('hours', $body) && $body['hours'] !== null && $body['hours'] !== 0)) {
+            $hours = $this->hours($actor, $body['hours'] ?? null, 'ban', $player['id']);
         }
         $this->tokenDaily($actor, $player['id'], 'ban');
         $db = $this->minn->db;
@@ -750,14 +750,13 @@ final readonly class Moderation
             throw new RestError('groddle_mod_line', 'Name a channel (global, help, trade, group-<id>) and a lid.', 400);
         }
         $author = (int) ($db->value('SELECT author_id FROM ' . $db->table(ChatHistory::LINES) . ' WHERE lid = ?', [$lid]) ?? 0);
-        if ($author > 0) {
-            $this->target($actor, $author, 'delete_line');
+        if ($author <= 0) {
+            $this->refused($actor, 'delete_line', 0, 'not_ingested');
+            throw new RestError('groddle_chat_no_line', 'That line is not stored yet or is not there any more. Try again in a moment.', 404);
         }
+        $this->target($actor, $author, 'delete_line');
         $reason = $this->reason($actor, $body, 'delete_line', $author);
         $done = (new ChatHistory($this->minn))->deleteAs($actor['by'], $actor['name'], $key, $lid);
-        if ($done['author'] > 0 && $author === 0) {
-            $this->target($actor, $done['author'], 'delete_line');
-        }
         $id = $this->log($actor, 'delete_line', $done['author'], $reason, ['channel' => $key, 'lid' => $lid, 'reply' => $done['parent'] > 0, 'again' => $done['again']], $done['live'] ? 'live' : 'down');
         $name = $done['author'] > 0 ? ((new Characters($db))->namesOf([$done['author']])[$done['author']] ?? '') : '';
         return $this->answer($id, ['id' => $done['author'], 'name' => $name], $done['live'] ? 'live' : 'down', 'The line is gone for everyone.');

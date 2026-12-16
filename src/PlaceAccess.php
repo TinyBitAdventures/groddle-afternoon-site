@@ -89,6 +89,7 @@ final readonly class PlaceAccess
             throw new RestError('groddle_access_place', self::TEXT_NO_PLACE, 404);
         }
         self::set($db, $me, $place, $state);
+        (new RealtimeCall($this->minn))->post('home_access', ['owner' => $me, 'at' => $place, 'access' => $state], 0.8);
         return Response::json($this->answer($me) + ['at' => $place, 'text' => self::changedText($place, $state), 'told' => $this->tell($me, $place, $state)]);
     }
 

@@ -107,6 +107,11 @@ final readonly class ChatHistory
     /** Entries one ingest takes (the server sends at most 200). */
     public const INGEST_MAX = 500;
     public const TEXT_MAX = 1000;
+    /** Edit rate limit per player per minute (aligned with chat/IM burst rates). */
+    public const EDIT_LIMIT = 12;
+    public const EDIT_WINDOW = 60;
+    /** Maximum stored revisions per line (matches chatedit.go / imedit.go). */
+    public const EDIT_REVISIONS_MAX = 50;
 
     /** The channels by the website's key: [the game's label, the server's channel word]. */
     public const CHANNELS = ['global' => 'Global Chat', 'help' => 'Live Help', 'trade' => 'Trade Channel'];
@@ -875,6 +880,10 @@ final readonly class ChatHistory
         if ($prevText !== '' && $prevText !== $newText) {
             $exists = $db->value("SELECT 1 FROM {$rev} WHERE lid = ? AND replaced_ms = ? LIMIT 1", [$lid, $editedMs]);
             if ($exists === null) {
+                $revCount = (int) ($db->value("SELECT COUNT(*) FROM {$rev} WHERE lid = ?", [$lid]) ?? 0);
+                if ($revCount >= self::EDIT_REVISIONS_MAX) {
+                    return 0;
+                }
                 $db->execute("INSERT INTO {$rev} (lid, text, written_ms, replaced_ms) VALUES (?, ?, ?, ?)", [$lid, $prevText, $prevAt, $editedMs]);
             }
         }
@@ -916,6 +925,11 @@ final readonly class ChatHistory
             || (($room === 'help' || $room === 'newbie') && in_array('help', $silence, true))) {
             throw new RestError('groddle_chat_silenced', 'Sorry, you\'re currently suspended from this chat.', 403);
         }
+        $throttle = new Throttle($db, 'groddle-afternoon.chat-edit', self::EDIT_LIMIT, self::EDIT_WINDOW);
+        if ($throttle->retryAfter('u' . $me) !== null) {
+            throw new RestError('groddle_chat_slow', 'Slow down a little.', 429);
+        }
+        $throttle->hit('u' . $me);
         $raw = $request->json()['text'] ?? '';
         $clean = is_string($raw) ? trim((string) preg_replace('/\s+/u', ' ', $raw)) : '';
         if ($clean === '') {
@@ -925,9 +939,16 @@ final readonly class ChatHistory
         $filtered = WordFilter::text($clean);
         $id = (int) $lid;
         $rooms = [$room];
-        $row = $db->row('SELECT room, author_id, text, at_ms, edited_ms, parent_lid, deleted_ms FROM ' . $db->table(self::LINES) . ' WHERE lid = ? AND room = ?', [$id, $room]);
+        $linesTable = $db->table(self::LINES);
+        $row = $db->row("SELECT room, author_id, text, at_ms, edited_ms, parent_lid, deleted_ms FROM {$linesTable} WHERE lid = ? AND room = ?", [$id, $room]);
         if ($row !== null && (int) $row['deleted_ms'] > 0) {
             throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+        }
+        if ($row !== null && (int) $row['parent_lid'] > 0) {
+            $parentOk = $db->value("SELECT 1 FROM {$linesTable} WHERE lid = ? AND room = ? AND deleted_ms = 0 LIMIT 1", [(int) $row['parent_lid'], $room]);
+            if ($parentOk === null) {
+                throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+            }
         }
         if ($row !== null && (int) $row['author_id'] !== $me) {
             throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403);
@@ -945,14 +966,16 @@ final readonly class ChatHistory
             'text' => $clean,
             'silence' => implode(',', $silence),
         ];
-        $revs = [];
+        $oldText = '';
+        $writtenMs = 0;
         if ($row !== null) {
+            $existingRevs = self::revisionsOf($db, $id);
+            if (count($existingRevs) >= self::EDIT_REVISIONS_MAX) {
+                throw new RestError('groddle_chat_edit_limit', 'This message has reached the edit limit.', 409);
+            }
             $oldText = (string) $row['text'];
             $writtenMs = (int) ($row['edited_ms'] ?? 0) > 0 ? (int) $row['edited_ms'] : (int) $row['at_ms'];
-            Ledger::atomically($db, function () use ($db, $id, $oldText, $filtered, $writtenMs, $editedMs): void {
-                self::applyEdit($db, $id, $oldText, $filtered, $writtenMs, $editedMs);
-            });
-            $revs = self::revisionsOf($db, $id);
+            $pendingRevs = [...$existingRevs, ['text' => $oldText, 'at' => $writtenMs, 'replacedAt' => $editedMs]];
             $call += [
                 'room' => (string) $row['room'],
                 'parent' => (int) $row['parent_lid'],
@@ -960,40 +983,60 @@ final readonly class ChatHistory
                 'prev' => $oldText,
                 'prev_at' => $writtenMs,
                 'edited' => $editedMs,
-                'revisions' => $revs,
+                'revisions' => $pendingRevs,
             ];
         }
+        // Call realtime BEFORE committing to MySQL so rate-limit/ban/silence/restriction refusals never persist.
         $answer = (new RealtimeCall($this->minn))->post('chat_edit', $call);
-        $status = $answer['status'] ?? null;
-        if ($row === null) {
-            return match ($status) {
-                'edited' => self::private(Response::json([
-                    'status' => 'edited',
-                    'lid' => $id,
-                    'parent' => max(0, (int) ($answer['parent'] ?? 0)),
-                    'text' => is_string($answer['text'] ?? null) ? $answer['text'] : $filtered,
-                    'edited' => max(1, (int) ($answer['edited'] ?? $editedMs)),
-                    'revisions' => is_array($answer['revisions'] ?? null) ? $answer['revisions'] : [],
-                    'live' => true,
-                ])),
+        $status = is_array($answer) ? ($answer['status'] ?? null) : null;
+        if ($answer !== null && $status !== 'edited') {
+            match ($status) {
                 'not_yours' => throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403),
                 'unchanged' => throw new RestError('groddle_chat_unchanged', 'Nothing changed.', 400),
-                'silenced' => throw new RestError('groddle_chat_silenced', is_string($answer['message'] ?? null) ? $answer['message'] : 'Sorry, you\'re currently suspended from this chat.', 403),
+                'silenced', 'restricted' => throw new RestError('groddle_chat_silenced', is_string($answer['message'] ?? null) ? $answer['message'] : 'Sorry, you\'re currently suspended from this chat.', 403),
                 'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
                 'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
                 'unknown' => throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404),
                 default => throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503),
             };
         }
+        if ($row === null) {
+            if ($status !== 'edited') {
+                throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503);
+            }
+            return self::private(Response::json([
+                'status' => 'edited',
+                'lid' => $id,
+                'parent' => max(0, (int) ($answer['parent'] ?? 0)),
+                'text' => is_string($answer['text'] ?? null) ? $answer['text'] : $filtered,
+                'edited' => max(1, (int) ($answer['edited'] ?? $editedMs)),
+                'revisions' => is_array($answer['revisions'] ?? null) ? $answer['revisions'] : [],
+                'live' => true,
+            ]));
+        }
         $live = $status === 'edited';
-        $outText = $live && is_string($answer['text'] ?? null) ? $answer['text'] : $filtered;
+        $commitText = $live && is_string($answer['text'] ?? null) ? $answer['text'] : $filtered;
+        $commitEdited = $live && is_int($answer['edited'] ?? null) && $answer['edited'] > 0 ? $answer['edited'] : $editedMs;
+        $revTable = $db->table(self::REVISIONS);
+        Ledger::atomically($db, function () use ($db, $linesTable, $revTable, $id, $oldText, $commitText, $writtenMs, $commitEdited): void {
+            $locked = $db->row("SELECT lid FROM {$linesTable} WHERE lid = ? AND deleted_ms = 0 FOR UPDATE", [$id]);
+            if ($locked === null) {
+                throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+            }
+            $revCount = (int) ($db->value("SELECT COUNT(*) FROM {$revTable} WHERE lid = ?", [$id]) ?? 0);
+            if ($revCount >= self::EDIT_REVISIONS_MAX) {
+                throw new RestError('groddle_chat_edit_limit', 'This message has reached the edit limit.', 409);
+            }
+            self::applyEdit($db, $id, $oldText, $commitText, $writtenMs, $commitEdited);
+        });
+        $revs = self::revisionsOf($db, $id);
         $outRevs = $live && is_array($answer['revisions'] ?? null) && $answer['revisions'] !== [] ? $answer['revisions'] : $revs;
         return self::private(Response::json([
             'status' => 'edited',
             'lid' => $id,
             'parent' => (int) $row['parent_lid'],
-            'text' => $outText,
-            'edited' => $editedMs,
+            'text' => $commitText,
+            'edited' => $commitEdited,
             'revisions' => $outRevs,
             'live' => $live,
         ]));
@@ -1016,6 +1059,12 @@ final readonly class ChatHistory
         $row = $db->row("SELECT l.* FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.lid = ? AND l.room = ? AND l.deleted_ms = 0", [(int) $lid, $room]);
         if ($row === null || isset($blocks[(int) $row['author_id']])) {
             throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+        }
+        if ((int) $row['parent_lid'] > 0) {
+            $parent = $db->row("SELECT l.author_id FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.lid = ? AND l.room = ? AND l.deleted_ms = 0", [(int) $row['parent_lid'], $room]);
+            if ($parent === null || isset($blocks[(int) $parent['author_id']])) {
+                throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+            }
         }
         $authorId = (int) $row['author_id'];
         $names = $this->names([$row]);
@@ -1343,6 +1392,10 @@ final readonly class ChatHistory
         if ($prevText !== '' && $prevText !== $newText) {
             $exists = $db->value("SELECT 1 FROM {$rev} WHERE a_id = ? AND b_id = ? AND line_id = ? AND line_at_ms = ? AND replaced_ms = ? LIMIT 1", [$a, $b, $lineId, $atMs, $editedMs]);
             if ($exists === null) {
+                $revCount = (int) ($db->value("SELECT COUNT(*) FROM {$rev} WHERE a_id = ? AND b_id = ? AND line_id = ? AND line_at_ms = ?", [$a, $b, $lineId, $atMs]) ?? 0);
+                if ($revCount >= self::EDIT_REVISIONS_MAX) {
+                    return 0;
+                }
                 $db->execute("INSERT INTO {$rev} (a_id, b_id, line_id, line_at_ms, text, written_ms, replaced_ms) VALUES (?, ?, ?, ?, ?, ?, ?)", [$a, $b, $lineId, $atMs, $prevText, $prevAt, $editedMs]);
             }
         }
@@ -1387,6 +1440,11 @@ final readonly class ChatHistory
         if ($db->value("SELECT 1 FROM {$ignores} WHERE (user_id = ? AND ignored_id = ?) OR (user_id = ? AND ignored_id = ?) LIMIT 1", [$me, $other, $other, $me]) !== null) {
             throw new RestError('groddle_im_blocked', 'That conversation is blocked.', 403);
         }
+        $throttle = new Throttle($db, 'groddle-afternoon.im-edit', self::EDIT_LIMIT, self::EDIT_WINDOW);
+        if ($throttle->retryAfter('u' . $me) !== null) {
+            throw new RestError('groddle_chat_slow', 'Slow down a little.', 429);
+        }
+        $throttle->hit('u' . $me);
         $body = $request->json();
         $raw = is_string($body['text'] ?? null) ? $body['text'] : '';
         $clean = trim((string) preg_replace('/\s+/u', ' ', self::stripImMarkup(trim((string) preg_replace('/\s+/u', ' ', $raw)))));
@@ -1415,41 +1473,35 @@ final readonly class ChatHistory
             'line' => $lineId,
             'text' => $clean,
         ];
-        $revs = [];
+        $atMs = 0;
+        $oldText = '';
+        $writtenMs = 0;
         if ($row !== null) {
             $atMs = (int) $row['at_ms'];
+            $existingRevs = self::imRevisionsOf($db, $a, $b, $lineId, $atMs);
+            if (count($existingRevs) >= self::EDIT_REVISIONS_MAX) {
+                throw new RestError('groddle_chat_edit_limit', 'This message has reached the edit limit.', 409);
+            }
             $oldText = (string) $row['text'];
             $writtenMs = (int) ($row['edited_ms'] ?? 0) > 0 ? (int) $row['edited_ms'] : $atMs;
-            Ledger::atomically($db, function () use ($db, $a, $b, $lineId, $atMs, $oldText, $filtered, $writtenMs, $editedMs): void {
-                self::applyImEdit($db, $a, $b, $lineId, $atMs, $oldText, $filtered, $writtenMs, $editedMs);
-            });
-            $revs = self::imRevisionsOf($db, $a, $b, $lineId, $atMs);
+            $pendingRevs = [...$existingRevs, ['text' => $oldText, 'at' => $writtenMs, 'replacedAt' => $editedMs]];
             $call += [
                 'parent' => (int) $row['parent_id'],
                 'at' => $atMs,
                 'prev' => $oldText,
                 'prev_at' => $writtenMs,
                 'edited' => $editedMs,
-                'revisions' => $revs,
+                'revisions' => $pendingRevs,
             ];
         }
+        // Call realtime BEFORE committing to MySQL so rate-limit/ban/silence/restriction refusals never persist.
         $answer = (new RealtimeCall($this->minn))->post('im_edit', $call);
-        $status = $answer['status'] ?? null;
-        if ($row === null) {
-            return match ($status) {
-                'edited' => self::private(Response::json([
-                    'status' => 'edited',
-                    'with' => $other,
-                    'line' => $lineId,
-                    'parent' => max(0, (int) ($answer['parent'] ?? 0)),
-                    'text' => is_string($answer['text'] ?? null) ? $answer['text'] : $filtered,
-                    'edited' => max(1, (int) ($answer['edited'] ?? $editedMs)),
-                    'revisions' => is_array($answer['revisions'] ?? null) ? $answer['revisions'] : [],
-                    'live' => true,
-                ])),
+        $status = is_array($answer) ? ($answer['status'] ?? null) : null;
+        if ($answer !== null && $status !== 'edited') {
+            match ($status) {
                 'not_yours' => throw new RestError('groddle_chat_not_yours', 'You can only edit your own messages.', 403),
                 'unchanged' => throw new RestError('groddle_chat_unchanged', 'Nothing changed.', 400),
-                'restricted' => throw new RestError('groddle_im_restricted', Moderation::IM_PAUSED, 403),
+                'restricted', 'silenced' => throw new RestError('groddle_im_restricted', Moderation::IM_PAUSED, 403),
                 'blocked' => throw new RestError('groddle_im_blocked', 'That conversation is blocked.', 403),
                 'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
                 'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
@@ -1457,16 +1509,46 @@ final readonly class ChatHistory
                 default => throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503),
             };
         }
+        if ($row === null) {
+            if ($status !== 'edited') {
+                throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503);
+            }
+            return self::private(Response::json([
+                'status' => 'edited',
+                'with' => $other,
+                'line' => $lineId,
+                'parent' => max(0, (int) ($answer['parent'] ?? 0)),
+                'text' => is_string($answer['text'] ?? null) ? $answer['text'] : $filtered,
+                'edited' => max(1, (int) ($answer['edited'] ?? $editedMs)),
+                'revisions' => is_array($answer['revisions'] ?? null) ? $answer['revisions'] : [],
+                'live' => true,
+            ]));
+        }
         $live = $status === 'edited';
-        $outText = $live && is_string($answer['text'] ?? null) ? $answer['text'] : $filtered;
+        $commitText = $live && is_string($answer['text'] ?? null) ? $answer['text'] : $filtered;
+        $commitEdited = $live && is_int($answer['edited'] ?? null) && $answer['edited'] > 0 ? $answer['edited'] : $editedMs;
+        $rowDbId = (int) $row['id'];
+        $revTable = $db->table(self::IM_REVISIONS);
+        Ledger::atomically($db, function () use ($db, $t, $revTable, $rowDbId, $a, $b, $lineId, $atMs, $oldText, $commitText, $writtenMs, $commitEdited): void {
+            $locked = $db->row("SELECT id FROM {$t} WHERE id = ? AND deleted_ms = 0 FOR UPDATE", [$rowDbId]);
+            if ($locked === null) {
+                throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+            }
+            $revCount = (int) ($db->value("SELECT COUNT(*) FROM {$revTable} WHERE a_id = ? AND b_id = ? AND line_id = ? AND line_at_ms = ?", [$a, $b, $lineId, $atMs]) ?? 0);
+            if ($revCount >= self::EDIT_REVISIONS_MAX) {
+                throw new RestError('groddle_chat_edit_limit', 'This message has reached the edit limit.', 409);
+            }
+            self::applyImEdit($db, $a, $b, $lineId, $atMs, $oldText, $commitText, $writtenMs, $commitEdited);
+        });
+        $revs = self::imRevisionsOf($db, $a, $b, $lineId, $atMs);
         $outRevs = $live && is_array($answer['revisions'] ?? null) && $answer['revisions'] !== [] ? $answer['revisions'] : $revs;
         return self::private(Response::json([
             'status' => 'edited',
             'with' => $other,
             'line' => $lineId,
             'parent' => (int) $row['parent_id'],
-            'text' => $outText,
-            'edited' => $editedMs,
+            'text' => $commitText,
+            'edited' => $commitEdited,
             'revisions' => $outRevs,
             'live' => $live,
         ]));

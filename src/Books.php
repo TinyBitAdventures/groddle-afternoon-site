@@ -87,6 +87,7 @@ final readonly class Books
         if ($row === null || $row['status'] === 'removed') {
             throw new RestError('groddle_book_missing', 'That book is no more.', 404);
         }
+        self::guardAccess($this->minn->db, $row, $this->minn->reader->userId);
         return Response::json($this->bookOut($row));
     }
 
@@ -103,17 +104,23 @@ final readonly class Books
         if ($done !== null) {
             $row = $db->row("SELECT * FROM {$books} WHERE book_key = ?", [(string) $done['book_key']]);
             if ($row !== null) {
+                self::guardAccess($db, $row, $me);
                 return ['status' => 'published', 'row' => $row];
             }
         }
         $key = HallLibrary::isKey($sent['key'] ?? null) ? (string) $sent['key'] : null;
         $row = $key === null ? null : $db->row("SELECT * FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]);
-        if ($row === null) {
+        if ($row !== null) {
+            self::guardAccess($db, $row, $me);
+        } else {
             $words = HallLibrary::words($sent);
             if ($words === null) {
                 return ['status' => 'refused', 'why' => 'empty', 'text' => HallLibrary::TEXT_EMPTY];
             }
-            $source = HallLibrary::isKey($sent['from'] ?? null) ? $db->row("SELECT pages FROM {$books} WHERE book_key = ?", [$sent['from']]) : null;
+            $source = HallLibrary::isKey($sent['from'] ?? null) ? $db->row("SELECT pages, status, group_id FROM {$books} WHERE book_key = ?", [$sent['from']]) : null;
+            if ($source !== null && !self::mayRead($db, $source, $me)) {
+                $source = null;
+            }
             $pages = HallLibrary::pagesOf($db, $me, $words, $source);
             $key ??= bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
@@ -124,6 +131,29 @@ final readonly class Books
         }
         $db->execute("INSERT INTO {$log} (op, group_id, job_id, book_key, title, user_id, what, at) VALUES (?, 0, '', ?, ?, ?, 'publish', ?)", [$op, $key, (string) $row['title'], $me, gmdate('Y-m-d H:i:s', $now)]);
         return ['status' => 'published', 'row' => $row];
+    }
+
+    /** Refuses removed books (404) and group-hall shelved books to non-members (403). */
+    private static function guardAccess(Db $db, array $row, int $me): void
+    {
+        if (($row['status'] ?? '') === 'removed') {
+            throw new RestError('groddle_book_missing', 'That book is no more.', 404);
+        }
+        if ((int) ($row['group_id'] ?? 0) > 0 && ($row['status'] ?? '') === 'shelved' && Groups::memberOf($db, (int) $row['group_id'], $me) === null) {
+            throw new RestError('groddle_hall_not_member', HallLibrary::TEXT_NOT_MEMBER, 403);
+        }
+    }
+
+    /** Whether $me may read $row's words (for source-copy attribution). */
+    private static function mayRead(Db $db, array $row, int $me): bool
+    {
+        if (($row['status'] ?? '') === 'removed') {
+            return false;
+        }
+        if ((int) ($row['group_id'] ?? 0) > 0 && ($row['status'] ?? '') === 'shelved') {
+            return Groups::memberOf($db, (int) $row['group_id'], $me) !== null;
+        }
+        return true;
     }
 
     /** A record as the game reads it (HallLibrary's Book), with its writers' names. */

@@ -614,6 +614,9 @@ final readonly class Community
         if ($viewer['admin']) {
             return null;
         }
+        if (in_array('chat', Moderation::silenced($db, (int) $viewer['id']), true)) {
+            return 'groddle_community_banned';
+        }
         $now ??= time();
         $created = $db->value('SELECT created_at FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$viewer['id']]);
         $new = is_string($created) && $now - self::unix($created) < CommunityText::NEW_FOR;

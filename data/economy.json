@@ -1232,6 +1232,7 @@
 "ezcooking_1":{"c":50},
 "ezcooking_make_level1_recipes":{"c":100,"p":["ezcooking_1/ezcooking_1"]},
 "ezcooking_make_level2_recipes":{"c":175,"p":["ezcooking_make_level1_recipes"]},
+"ezcooking_refrigerator":{"c":100,"i":{"bag_furniture_refrigerator":1}},
 "firefly_whistle":{"i":{"firefly_jar":1}},
 "fly_paradise":{"c":100},
 "focusedmeditation_get_mood_or_energy":{"c":150},

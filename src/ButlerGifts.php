@@ -305,7 +305,7 @@ final readonly class ButlerGifts
             return ['status' => 'none', 'gift' => null];
         }
         $economy = Economy::shared();
-        if (!$economy->tradeable($legacy['c'])) {
+        if (!$economy->tradeable($legacy['c']) || $economy->creditOnly($legacy['c']) || $economy->dayCap($legacy['c']) > 0) {
             return ['status' => 'refused', 'why' => 'type'];
         }
         $ledger = Ledger::fromSeams($this->minn);

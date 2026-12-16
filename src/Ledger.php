@@ -469,6 +469,13 @@ final readonly class Ledger
             $this->credit($user, LedgerMath::floorsBaseline(is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : null, $entries, $credited), $day, $now);
             $credited = $this->credited($user, $day);
         }
+        // N3 (#1408): settle any picked-up home machines (status = 'taken') listed in this save before
+        // LedgerMath::check() so their parts bank into BUILT exactly once and never drain earning budget.
+        $stateObj = is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState']) : null;
+        $takenMachines = HomeMachines::settleTaken($this->db, $user, is_object($stateObj) ? $stateObj : null, $now);
+        if ($takenMachines !== []) {
+            $credited = $this->credited($user, $day);
+        }
         $pending = $this->pending($user, LedgerMath::applied($entries), $now);
         // A character named to start empty: its first write after the reset gets no budget, so the save's old goods go.
         $zeroing = $state['seeded'] === 'zeroing';
@@ -476,7 +483,7 @@ final readonly class Ledger
         // Slice 3: what the realtime server credited and the save has not shown yet (LedgerCredits).
         $receipts = LedgerCredits::open($this->db, $user, $now);
         // G895: a cracked rock's pieces stand within the rocks the realtime server's Feat rewards gave (asked only then).
-        $c = LedgerMath::check($ledger, $credited, $pending, $entries, $budget, $this->capacity, $this->economy, $receipts['goods'], fn (): int => $this->featRewards($user), $now);
+        $c = LedgerMath::check($ledger, $credited, $pending, $entries, $budget, $this->capacity, $this->economy, $receipts['goods'], fn (): int => $this->featRewards($user), $now, $takenMachines);
         $r = $c['reconciled'];
         $this->store($user, $ledger, $c['after'], $zeroing ? min($this->capacity, $state['budget'] + self::NEW_BUDGET) : $r['budget'], $now);
         if ($zeroing) {

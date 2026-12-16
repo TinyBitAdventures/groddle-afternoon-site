@@ -37,9 +37,9 @@ namespace Groddle\Minn;
  *
  * G895 (#432) credits what the save's own records say it earned (earned: a
  * shrine's emblems, the Gameshow Tickets its donations gave and a cracked
- * Petrified Rock's pieces), as many as the write shows; tickets and pieces
- * with a daily count (one past it waits in the save outside the ledger),
- * emblems with none (G1299, as Glitch).
+ * Petrified Rock's pieces), as many as the write shows, each rule with a daily
+ * count (tickets and pieces wait past the count; emblems cap at EMBLEM_DAILY
+ * per UTC day across all Giants).
  */
 final class LedgerMath
 {
@@ -125,18 +125,15 @@ final class LedgerMath
     public const MARK_DAY = 'markday';
 
     /**
-     * Emblems (Austin 2026-11-25, G1299, #691): a shrine's emblem stands up to the number the save's
-     * shrine record shows earned (systems.shrines.emblems, js/shrines.js claimShrineEmblem;
-     * items/include/shrines.js give_emblem 78-166), all of them, with no daily count and no wait, as
-     * Glitch (items/emblem_alph.js has no limit). The record is the client's word: what bounds an
-     * emblem is that the record gained one since it was last credited (MARK "emblem:<giant>") and
-     * that the write shows it beyond the ledger's view. An emblem the record does not show goes
-     * through the budget like any gain. Honest play pays for each: an emblem costs 1,000 favor and up
-     * (100 more each time), donations give a tenth of the base cost as favor and at most one
-     * emblem's worth a Giant a game day (shrines.js 306-327), so each takes some 10,000 currants of
-     * donated goods. An emblem that waited under the old daily count (marked owed, in the pack outside
-     * the ledger) is credited by the next write, since the record still allows it.
+     * Emblems (G895 / #691 / C1): a shrine's emblem stands up to the number the save's shrine record
+     * shows earned (systems.shrines.emblems, js/shrines.js claimShrineEmblem; items/include/shrines.js
+     * give_emblem 78-166), up to EMBLEM_DAILY a UTC day for all Giants together (15 covers a full day
+     * of honest claims across all 11 Giants while bounding client-trusted shrine records so a forged
+     * save cannot mint unbounded emblems). Emblems past EMBLEM_DAILY go through the budget instead of
+     * waiting, and emblem / icon losses never refill the budget in reconcile() because they cannot be
+     * sold to vendors (Giant Icon crafting from 11 emblems is explained directly by explain()).
      */
+    public const EMBLEM_DAILY = 15;
 
     /**
      * Gameshow Tickets (G895): a shrine donation may give one (js/shrines.js donateToShrine 460-475,
@@ -751,8 +748,14 @@ final class LedgerMath
         }
         $x = self::explain($gain, $loss, $economy, $budget);
         // G742: the losses' value pays this write's gains first and is never banked (see above).
+        // C1: Giant Emblems and Giant Icons are not vendor-sellable (NO_VENDOR_ITEMS), so losing them
+        // must never refill $budget to fund currants or unrelated items (11 emblems -> 1 icon is handled
+        // directly by explain()).
         $kept = $budget;
         foreach ($loss as $c => $n) {
+            if (self::nonVendorLoss((string) $c)) {
+                continue;
+            }
             $budget += ($n - ($x['used'][$c] ?? 0)) * $economy->value((string) $c);
         }
         $gains = [];
@@ -844,6 +847,9 @@ final class LedgerMath
         $currantLoss = (float) max(0, -$dc);
         $itemLossValue = 0.0;
         foreach ($loss as $c => $n) {
+            if (self::nonVendorLoss((string) $c)) {
+                continue;
+            }
             $k = $n - ($x['used'][$c] ?? 0);
             if ($k > 0) {
                 $left[(string) $c] = $k;
@@ -907,7 +913,7 @@ final class LedgerMath
         $state = ['avail' => $loss, 'used' => [], 'budget' => $budget, 'runs' => []];
         foreach ($order as $c) {
             $c = (string) $c;
-            foreach ($economy->producing($c) as $t) {
+            foreach (self::transformsFor($c, $economy) as $t) {
                 if (($need[$c] ?? 0) <= 0) {
                     break;
                 }
@@ -973,7 +979,7 @@ final class LedgerMath
             if ($have < $k * $q && $depth > 0) {
                 // Make the shortfall from other losses: what is made stands in for a loss of this input.
                 $short = $k * $q - $have;
-                foreach ($economy->producing($i) as $sub) {
+                foreach (self::transformsFor($i, $economy) as $sub) {
                     if ($short <= 0) {
                         break;
                     }
@@ -1026,6 +1032,33 @@ final class LedgerMath
     }
 
     /**
+     * C1: transforms that produce $class — Economy::producing() plus Giant Icon crafting (11 emblems
+     * of a Giant -> 1 Icon of that Giant; js/giant-icons.js iconize, emblem_ti -> icon_tii).
+     *
+     * @return list<array{s: string, i: array<string,int>, o: array<string,int>, r?: int, w?: int}>
+     */
+    private static function transformsFor(string $class, Economy $economy): array
+    {
+        $list = $economy->producing($class);
+        if (str_starts_with($class, 'icon_')) {
+            $emblem = $class === 'icon_tii' ? 'emblem_ti' : 'emblem_' . substr($class, 5);
+            if ($economy->tradeable($class) && $economy->tradeable($emblem)) {
+                $list[] = ['s' => 'iconize:' . $class, 'i' => [$emblem => 11], 'o' => [$class => 1]];
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * C1: Giant Emblems and Giant Icons are not vendor-sellable for currants (store-catalog.js
+     * NO_VENDOR_ITEMS), so their loss must never refill $budget or $itemUnspent.
+     */
+    private static function nonVendorLoss(string $class): bool
+    {
+        return str_starts_with($class, 'emblem_') || str_starts_with($class, 'icon_');
+    }
+
+    /**
      * A whole save write against the ledger, as Ledger::write runs it: the
      * write's credits go into the ledger first, then the save is compared
      * with that (and with settled trades it has not applied yet). Returns
@@ -1047,7 +1080,7 @@ final class LedgerMath
      *
      * @return array{after: array, credits: array, reconciled: array, rows: list<array{0: string, 1: string, 2: int}>, allowed: array{items: array<string,int>, currants: int}, held: array{items: array<string,int>, currants: int}, inputs: array{items: array<string,int>, currants: int}}
      */
-    public static function check(array $ledger, array $credited, array $pending, array $entries, float $budget, float $capacity, Economy $economy, ?array $receipts = null, ?callable $feats = null, int $now = 0): array
+    public static function check(array $ledger, array $credited, array $pending, array $entries, float $budget, float $capacity, Economy $economy, ?array $receipts = null, ?callable $feats = null, int $now = 0, array $takenMachines = []): array
     {
         $now = $now > 0 ? $now : time();
         $credits = self::credits($entries, $credited, $economy);
@@ -1075,7 +1108,7 @@ final class LedgerMath
         }
         // G1334: what building a house's wall segments or a machine took, given back when it comes apart
         // (built: never more than was spent on it).
-        $built = self::built($view, $holdings, $entries, $credited);
+        $built = self::built($view, $holdings, $entries, $credited, $takenMachines);
         $builtIn = self::covered($view, $holdings, $built['goods']);
         $owed = self::add($owed, $builtIn);
         foreach ($builtIn['items'] as $c => $n) {
@@ -1465,7 +1498,14 @@ final class LedgerMath
             }
         };
         $cur = $goods['currants'];
+        $keptGiftIds = [];
         if ($state instanceof \stdClass) {
+            $giftBoxes = $state->systems->features->gifts->boxes ?? null;
+            foreach (is_array($giftBoxes) ? $giftBoxes : ($giftBoxes instanceof \stdClass ? get_object_vars($giftBoxes) : []) as $box) {
+                if ($box instanceof \stdClass && is_string($box->id ?? null) && $box->id !== '') {
+                    $keptGiftIds[$box->id] = true;
+                }
+            }
             if (($state->inventory ?? null) instanceof \stdClass) {
                 foreach (array_keys($want) as $c) {
                     $take($state->inventory, (string) $c, true);
@@ -1535,6 +1575,15 @@ final class LedgerMath
                             $inside[] = $it;
                         }
                         $row->contents = $inside;
+                    }
+                    // #1073: a standalone wrapped Gift Box dropped on a street (not in gifts.boxes) counts as bag_gift_box.
+                    if ($row instanceof \stdClass && ($row->classTsid ?? null) === 'bag_gift_box_wrapped' && self::count($row->count ?? 0) === 1
+                        && self::wrappedBoxKeptId($row, $keptGiftIds) === null && ($want['bag_gift_box'] ?? 0) > 0) {
+                        $want['bag_gift_box'] -= 1;
+                        if ($state instanceof \stdClass) {
+                            self::spill($state, $row->contents ?? null);
+                        }
+                        continue;
                     }
                     $c = $row->classTsid ?? null;
                     if (is_string($c) && ($want[$c] ?? 0) > 0) {
@@ -1619,6 +1668,15 @@ final class LedgerMath
                             unset($row->display);
                         }
                     }
+                    // #1073: a standalone wrapped Gift Box dropped on a street (not in gifts.boxes) counts as bag_gift_box.
+                    if ($row instanceof \stdClass && ($row->classTsid ?? null) === 'bag_gift_box_wrapped' && self::count($row->count ?? 0) === 1
+                        && self::wrappedBoxKeptId($row, $keptGiftIds) === null && ($want['bag_gift_box'] ?? 0) > 0) {
+                        $want['bag_gift_box'] -= 1;
+                        if ($state instanceof \stdClass) {
+                            self::spill($state, $row->contents ?? null);
+                        }
+                        continue;
+                    }
                     $c = $row->classTsid ?? null;
                     if (is_string($c) && ($want[$c] ?? 0) > 0) {
                         $want[$c] -= 1;
@@ -1637,6 +1695,376 @@ final class LedgerMath
                     $keep[] = $row;
                 }
                 $d->placed = $keep;
+            }
+            // H9: strip any remaining clamped quantities from all 10 feature containers counted by holdings().
+            $features = $state->systems->features ?? null;
+            if ($features instanceof \stdClass) {
+                $removedGiftIds = [];
+                // 1. gifts.boxes (wrapped items first, then bag_gift_box itself spilling any remaining items).
+                $gifts = $features->gifts ?? null;
+                if ($gifts instanceof \stdClass && (is_array($gifts->boxes ?? null) || ($gifts->boxes ?? null) instanceof \stdClass)) {
+                    $stripGiftBox = static function (\stdClass $box) use (&$want, &$keptGiftIds, &$removedGiftIds, $state): bool {
+                        if (is_array($box->items ?? null)) {
+                            $inside = [];
+                            foreach ($box->items as $it) {
+                                $ic = $it instanceof \stdClass ? ($it->c ?? null) : null;
+                                if (is_string($ic) && ($want[$ic] ?? 0) > 0) {
+                                    $have = self::count($it->n ?? 0);
+                                    $n = min($have, $want[$ic]);
+                                    $want[$ic] -= $n;
+                                    $it->n = $have - $n;
+                                    if ($it->n <= 0) {
+                                        continue;
+                                    }
+                                }
+                                $inside[] = $it;
+                            }
+                            $box->items = $inside;
+                        }
+                        if (($want['bag_gift_box'] ?? 0) > 0) {
+                            $want['bag_gift_box'] -= 1;
+                            foreach (is_array($box->items ?? null) ? $box->items : [] as $it) {
+                                $ic = $it instanceof \stdClass ? ($it->c ?? null) : null;
+                                if (is_string($ic) && self::count($it->n ?? 0) > 0) {
+                                    self::spillOne($state, $ic, self::count($it->n ?? 0));
+                                }
+                            }
+                            if (is_string($box->id ?? null) && $box->id !== '') {
+                                $removedGiftIds[$box->id] = true;
+                                unset($keptGiftIds[$box->id]);
+                            }
+                            return false;
+                        }
+                        return true;
+                    };
+                    if (is_array($gifts->boxes)) {
+                        $keepBoxes = [];
+                        foreach ($gifts->boxes as $box) {
+                            if ($box instanceof \stdClass && !$stripGiftBox($box)) {
+                                continue;
+                            }
+                            $keepBoxes[] = $box;
+                        }
+                        $gifts->boxes = $keepBoxes;
+                    } else {
+                        foreach (get_object_vars($gifts->boxes) as $bk => $box) {
+                            if ($box instanceof \stdClass && !$stripGiftBox($box)) {
+                                unset($gifts->boxes->{$bk});
+                            }
+                        }
+                    }
+                }
+                // Drop any droppedItems wrapped-box pointers referencing a gifts.boxes entry we just removed.
+                if ($removedGiftIds !== [] && $dropped instanceof \stdClass && ($dropped->streets ?? null) instanceof \stdClass) {
+                    foreach (get_object_vars($dropped->streets) as $street => $rows) {
+                        if (!is_array($rows)) {
+                            continue;
+                        }
+                        $keep = [];
+                        foreach ($rows as $row) {
+                            if ($row instanceof \stdClass && ($row->classTsid ?? null) === 'bag_gift_box_wrapped' && self::count($row->count ?? 0) === 1
+                                && self::wrappedBoxKeptId($row, $removedGiftIds) !== null) {
+                                self::spill($state, $row->contents ?? null);
+                                continue;
+                            }
+                            $keep[] = $row;
+                        }
+                        $dropped->streets->{$street} = $keep;
+                    }
+                }
+                // 2. moving-box.boxes (nested bag contents, wrapped gift boxes, item stacks, furniture map).
+                $mbox = $features->{'moving-box'} ?? null;
+                if ($mbox instanceof \stdClass && (is_array($mbox->boxes ?? null) || ($mbox->boxes ?? null) instanceof \stdClass)) {
+                    $boxIter = is_array($mbox->boxes) ? $mbox->boxes : get_object_vars($mbox->boxes);
+                    foreach ($boxIter as $box) {
+                        if (!$box instanceof \stdClass) {
+                            continue;
+                        }
+                        if (is_array($box->items ?? null)) {
+                            $keepItems = [];
+                            foreach ($box->items as $it) {
+                                if (!$it instanceof \stdClass) {
+                                    $keepItems[] = $it;
+                                    continue;
+                                }
+                                if (is_array($it->contents ?? null)) {
+                                    $inside = [];
+                                    foreach ($it->contents as $held) {
+                                        $hc = $held instanceof \stdClass ? ($held->classTsid ?? null) : null;
+                                        if (is_string($hc) && ($want[$hc] ?? 0) > 0) {
+                                            $have = self::count($held->count ?? 0);
+                                            $n = min($have, $want[$hc]);
+                                            $want[$hc] -= $n;
+                                            $held->count = $have - $n;
+                                            if (is_array($held->points ?? null)) {
+                                                $held->points = array_slice($held->points, 0, $held->count);
+                                            }
+                                            if ($held->count <= 0) {
+                                                continue;
+                                            }
+                                        }
+                                        $inside[] = $held;
+                                    }
+                                    $it->contents = $inside;
+                                }
+                                if (($it->classTsid ?? null) === 'bag_gift_box_wrapped' && self::count($it->count ?? 0) === 1) {
+                                    if (self::wrappedBoxKeptId($it, $removedGiftIds) !== null) {
+                                        self::spill($state, $it->contents ?? null);
+                                        continue;
+                                    }
+                                    if (self::wrappedBoxKeptId($it, $keptGiftIds) === null && ($want['bag_gift_box'] ?? 0) > 0) {
+                                        $want['bag_gift_box'] -= 1;
+                                        self::spill($state, $it->contents ?? null);
+                                        continue;
+                                    }
+                                }
+                                $ic = $it->classTsid ?? null;
+                                if (is_string($ic) && ($want[$ic] ?? 0) > 0) {
+                                    $have = self::count($it->count ?? 0);
+                                    $n = min($have, $want[$ic]);
+                                    $want[$ic] -= $n;
+                                    $it->count = $have - $n;
+                                    if (is_array($it->points ?? null)) {
+                                        $it->points = array_slice($it->points, 0, $it->count);
+                                    }
+                                    if ($it->count <= 0) {
+                                        self::spill($state, $it->contents ?? null);
+                                        continue;
+                                    }
+                                }
+                                $keepItems[] = $it;
+                            }
+                            $box->items = $keepItems;
+                        }
+                        if (($box->furniture ?? null) instanceof \stdClass) {
+                            foreach (array_keys($want) as $c) {
+                                $take($box->furniture, (string) $c);
+                            }
+                        }
+                    }
+                }
+                // 3. craftybot.queue[*].holder.{general,complete} (only entries with empty tsid, as holdings() counts).
+                $bot = $features->craftybot ?? null;
+                if ($bot instanceof \stdClass && (is_array($bot->queue ?? null) || ($bot->queue ?? null) instanceof \stdClass)) {
+                    $jobs = is_array($bot->queue) ? $bot->queue : get_object_vars($bot->queue);
+                    foreach ($jobs as $job) {
+                        if (!$job instanceof \stdClass || !($job->holder ?? null) instanceof \stdClass) {
+                            continue;
+                        }
+                        foreach (['general', 'complete'] as $h) {
+                            $rows = $job->holder->{$h} ?? null;
+                            if (!$rows instanceof \stdClass) {
+                                continue;
+                            }
+                            foreach (get_object_vars($rows) as $class => $row) {
+                                if (!$row instanceof \stdClass || ($want[$class] ?? 0) <= 0) {
+                                    continue;
+                                }
+                                $tsid = $row->tsid ?? null;
+                                $hasTsid = $tsid instanceof \stdClass ? get_object_vars($tsid) !== [] : !empty($tsid);
+                                if ($hasTsid) {
+                                    continue;
+                                }
+                                $have = self::count($row->count ?? 0);
+                                $n = min($have, $want[$class]);
+                                $want[$class] -= $n;
+                                if ($have - $n > 0) {
+                                    $row->count = $have - $n;
+                                } else {
+                                    unset($rows->{$class});
+                                }
+                            }
+                        }
+                    }
+                }
+                // 4. garden-gnome.placed (each row counts as 1 npc_garden_gnome).
+                $gnome = $features->{'garden-gnome'} ?? null;
+                if ($gnome instanceof \stdClass && ($want['npc_garden_gnome'] ?? 0) > 0) {
+                    if (is_array($gnome->placed ?? null)) {
+                        $keep = [];
+                        foreach ($gnome->placed as $row) {
+                            if (($row instanceof \stdClass || is_array($row)) && ($want['npc_garden_gnome'] ?? 0) > 0) {
+                                $want['npc_garden_gnome'] -= 1;
+                                continue;
+                            }
+                            $keep[] = $row;
+                        }
+                        $gnome->placed = $keep;
+                    } elseif (($gnome->placed ?? null) instanceof \stdClass) {
+                        foreach (get_object_vars($gnome->placed) as $gk => $row) {
+                            if (($row instanceof \stdClass || is_array($row)) && ($want['npc_garden_gnome'] ?? 0) > 0) {
+                                $want['npc_garden_gnome'] -= 1;
+                                unset($gnome->placed->{$gk});
+                            }
+                        }
+                    }
+                }
+                // 5. giant-icons.placed (street -> rows, each row with [a-z]+ giant counts as 1 icon_<giant>).
+                $icons = $features->{'giant-icons'} ?? null;
+                if ($icons instanceof \stdClass && (($icons->placed ?? null) instanceof \stdClass || is_array($icons->placed ?? null))) {
+                    $stripIconRows = static function (mixed $rows) use (&$want): mixed {
+                        if (is_array($rows)) {
+                            $keep = [];
+                            foreach ($rows as $row) {
+                                if ($row instanceof \stdClass && is_string($row->giant ?? null) && preg_match('/^[a-z]+$/', $row->giant) === 1) {
+                                    $ic = 'icon_' . $row->giant;
+                                    if (($want[$ic] ?? 0) > 0) {
+                                        $want[$ic] -= 1;
+                                        continue;
+                                    }
+                                }
+                                $keep[] = $row;
+                            }
+                            return $keep;
+                        }
+                        if ($rows instanceof \stdClass) {
+                            foreach (get_object_vars($rows) as $rk => $row) {
+                                if ($row instanceof \stdClass && is_string($row->giant ?? null) && preg_match('/^[a-z]+$/', $row->giant) === 1) {
+                                    $ic = 'icon_' . $row->giant;
+                                    if (($want[$ic] ?? 0) > 0) {
+                                        $want[$ic] -= 1;
+                                        unset($rows->{$rk});
+                                    }
+                                }
+                            }
+                        }
+                        return $rows;
+                    };
+                    if ($icons->placed instanceof \stdClass) {
+                        foreach (get_object_vars($icons->placed) as $street => $rows) {
+                            $icons->placed->{$street} = $stripIconRows($rows);
+                        }
+                    } else {
+                        foreach ($icons->placed as $street => $rows) {
+                            $icons->placed[$street] = $stripIconRows($rows);
+                        }
+                    }
+                }
+                // 6. home-street-mp.poles (posted note first, then note_pole spilling any un-clamped note to pack).
+                $hsmp = $features->{'home-street-mp'} ?? null;
+                if ($hsmp instanceof \stdClass && (is_array($hsmp->poles ?? null) || ($hsmp->poles ?? null) instanceof \stdClass)) {
+                    $stripPole = static function (mixed $row) use (&$want, $state): bool {
+                        if (!$row instanceof \stdClass && !is_array($row)) {
+                            return true;
+                        }
+                        $hasNote = $row instanceof \stdClass
+                            ? (($row->note ?? null) instanceof \stdClass || is_array($row->note ?? null))
+                            : (($row['note'] ?? null) instanceof \stdClass || is_array($row['note'] ?? null));
+                        if ($hasNote && ($want['note'] ?? 0) > 0) {
+                            $want['note'] -= 1;
+                            if ($row instanceof \stdClass) {
+                                $row->note = null;
+                            } else {
+                                $row['note'] = null;
+                            }
+                            $hasNote = false;
+                        }
+                        if (($want['note_pole'] ?? 0) > 0) {
+                            $want['note_pole'] -= 1;
+                            if ($hasNote) {
+                                self::spillOne($state, 'note', 1);
+                            }
+                            return false;
+                        }
+                        return true;
+                    };
+                    if (is_array($hsmp->poles)) {
+                        $keep = [];
+                        foreach ($hsmp->poles as $row) {
+                            if (!$stripPole($row)) {
+                                continue;
+                            }
+                            $keep[] = $row;
+                        }
+                        $hsmp->poles = $keep;
+                    } else {
+                        foreach (get_object_vars($hsmp->poles) as $pk => $row) {
+                            if (!$stripPole($row)) {
+                                unset($hsmp->poles->{$pk});
+                            }
+                        }
+                    }
+                }
+                // 7. seasons.placed (each row counts as 1 $row->cls).
+                $seasons = $features->seasons ?? null;
+                if ($seasons instanceof \stdClass) {
+                    if (is_array($seasons->placed ?? null)) {
+                        $keep = [];
+                        foreach ($seasons->placed as $row) {
+                            $sc = $row instanceof \stdClass ? ($row->cls ?? null) : null;
+                            if (is_string($sc) && ($want[$sc] ?? 0) > 0) {
+                                $want[$sc] -= 1;
+                                continue;
+                            }
+                            $keep[] = $row;
+                        }
+                        $seasons->placed = $keep;
+                    } elseif (($seasons->placed ?? null) instanceof \stdClass) {
+                        foreach (get_object_vars($seasons->placed) as $sk => $row) {
+                            $sc = $row instanceof \stdClass ? ($row->cls ?? null) : null;
+                            if (is_string($sc) && ($want[$sc] ?? 0) > 0) {
+                                $want[$sc] -= 1;
+                                unset($seasons->placed->{$sk});
+                            }
+                        }
+                    }
+                }
+                // 8. cubimal-race.out (list of cubimal classes; keep parallel outNames/outTags aligned).
+                $race = $features->{'cubimal-race'} ?? null;
+                if ($race instanceof \stdClass) {
+                    if (is_array($race->out ?? null)) {
+                        $keepOut = [];
+                        $keepNames = is_array($race->outNames ?? null) ? [] : null;
+                        $keepTags = is_array($race->outTags ?? null) ? [] : null;
+                        foreach ($race->out as $i => $class) {
+                            if (is_string($class) && ($want[$class] ?? 0) > 0) {
+                                $want[$class] -= 1;
+                                continue;
+                            }
+                            $keepOut[] = $class;
+                            if ($keepNames !== null && array_key_exists($i, $race->outNames)) {
+                                $keepNames[] = $race->outNames[$i];
+                            }
+                            if ($keepTags !== null && array_key_exists($i, $race->outTags)) {
+                                $keepTags[] = $race->outTags[$i];
+                            }
+                        }
+                        $race->out = $keepOut;
+                        if ($keepNames !== null) {
+                            $race->outNames = $keepNames;
+                        }
+                        if ($keepTags !== null) {
+                            $race->outTags = $keepTags;
+                        }
+                    } elseif (($race->out ?? null) instanceof \stdClass) {
+                        foreach (get_object_vars($race->out) as $rk => $class) {
+                            if (is_string($class) && ($want[$class] ?? 0) > 0) {
+                                $want[$class] -= 1;
+                                unset($race->out->{$rk});
+                            }
+                        }
+                    }
+                }
+                // 9. cubimal-battle.out ({ c: class }).
+                $battle = $features->{'cubimal-battle'} ?? null;
+                if ($battle instanceof \stdClass && ($battle->out ?? null) instanceof \stdClass) {
+                    $bc = $battle->out->c ?? null;
+                    if (is_string($bc) && ($want[$bc] ?? 0) > 0) {
+                        $want[$bc] -= 1;
+                        $battle->out = null;
+                    }
+                }
+                // 10. funpickle.out (boolean true when inventory has 0; also guard against shadow copy if inventory copy was clamped to 0).
+                $fp = $features->funpickle ?? null;
+                $fpClass = 'special_item_that_only_beta_testers_get';
+                if ($fp instanceof \stdClass && ($fp->out ?? null) === true && self::count($state->inventory->{$fpClass} ?? 0) === 0) {
+                    if (($want[$fpClass] ?? 0) > 0) {
+                        $want[$fpClass] -= 1;
+                        $fp->out = false;
+                    } elseif (($goods['items'][$fpClass] ?? 0) > 0) {
+                        $fp->out = false;
+                    }
+                }
             }
         }
         if ($state !== null) {
@@ -1659,11 +2087,34 @@ final class LedgerMath
             if (!is_string($ic) || self::count($it->count ?? 0) <= 0) {
                 continue;
             }
-            if (!($state->inventory ?? null) instanceof \stdClass) {
-                $state->inventory = new \stdClass();
-            }
-            $state->inventory->{$ic} = self::count($state->inventory->{$ic} ?? 0) + self::count($it->count ?? 0);
+            self::spillOne($state, $ic, self::count($it->count ?? 0));
         }
+    }
+
+    private static function spillOne(\stdClass $state, string $class, int $count): void
+    {
+        if ($count <= 0) {
+            return;
+        }
+        if (!($state->inventory ?? null) instanceof \stdClass) {
+            $state->inventory = new \stdClass();
+        }
+        $state->inventory->{$class} = self::count($state->inventory->{$class} ?? 0) + $count;
+    }
+
+    /** H9: returns the gift box id of a wrapped Gift Box row if it matches any key in $ids, else null. */
+    private static function wrappedBoxKeptId(\stdClass $row, array $ids): ?string
+    {
+        if ($ids === []) {
+            return null;
+        }
+        foreach (is_array($row->tags ?? null) ? $row->tags : [] as $tag) {
+            $id = $tag instanceof \stdClass && ($tag->gift ?? null) instanceof \stdClass ? ($tag->gift->id ?? null) : null;
+            if (is_string($id) && isset($ids[$id])) {
+                return $id;
+            }
+        }
+        return null;
     }
 
     /**
@@ -2059,15 +2510,17 @@ final class LedgerMath
                 $out['rows'][] = [self::MARK_DAY, $rule, (int) ($credited[self::MARK_DAY][$rule] ?? 0) + $used];
             }
         };
-        // Emblems (G1299): all the record gained, no daily count and nothing waits, as Glitch.
+        // Emblems (C1): every Giant's class shares EMBLEM_DAILY a UTC day; nothing waits past the cap.
+        $room = max(0, self::EMBLEM_DAILY - (int) ($credited[self::MARK_DAY]['emblem'] ?? 0));
+        $start = $room;
         foreach ($marks as $ref => $now) {
             $class = str_starts_with($ref, 'emblem:') ? 'emblem_' . substr($ref, 7) : '';
             if ($class !== '' && $economy->tradeable($class)) {
-                $room = PHP_INT_MAX;
                 $wait = 0;
                 $take($ref, $class, $now, $room, $wait);
             }
         }
+        $day('emblem', $start - $room);
         // Books (BOOKS_SEED): what the save held when the ledger began to carry them, once.
         // (The mark is written with the first Books credited: a save that held none has nothing to seed.)
         if (!isset($had[self::BOOKS_MARK]) && $economy->tradeable(self::BOOK_CLASS)) {
@@ -2682,7 +3135,7 @@ final class LedgerMath
      *
      * @return array{goods: array{items: array<string,int>, currants: int}, rows: list<array{0: string, 1: string, 2: int}>, detail: array}
      */
-    public static function built(array $view, array $holdings, array $entries, array $credited): array
+    public static function built(array $view, array $holdings, array $entries, array $credited, array $takenMachines = []): array
     {
         $now = self::builtCounts($entries);
         $had = (array) ($credited[self::BUILT_COUNT] ?? []);
@@ -2710,18 +3163,23 @@ final class LedgerMath
             if ($n !== $was || (!$known && $n > 0)) {
                 $rows[] = [self::BUILT_COUNT, $thing, $n];
             }
-            if ($n > $was) {
+            // N3 (#1408): machines picked up whole from groddle_home_machines (status = 'taken') and
+            // settled on this write were already built before entering the pack, so they raise this
+            // write's starting count ($base) without putting parts into $short or draining budget.
+            $taken = $thing !== self::BUILT_HOUSE ? max(0, (int) ($takenMachines[substr($thing, 2)] ?? 0)) : 0;
+            $base = $was + $taken;
+            if ($n > $base) {
                 // Built: bank what it took, as far as the write's own losses go.
                 $cost = [];
                 if ($thing === self::BUILT_HOUSE) {
-                    for ($w = $was; $w < $n; $w++) {
+                    for ($w = $base; $w < $n; $w++) {
                         foreach (self::wallCost($now['floors'], $w - 2) as $c => $k) {
                             $cost[$c] = ($cost[$c] ?? 0) + $k;
                         }
                     }
                 } else {
                     foreach (self::machineParts(substr($thing, 2)) as $c => $k) {
-                        $cost[$c] = $k * ($n - $was);
+                        $cost[$c] = $k * ($n - $base);
                     }
                 }
                 foreach ($cost as $c => $k) {
@@ -2738,13 +3196,13 @@ final class LedgerMath
                         $short[$thing][$c] = ($short[$thing][$c] ?? 0) + ($k - $put);
                     }
                 }
-            } elseif ($n < $was) {
+            } elseif ($n < $base) {
                 // Taken apart: what was banked for it stands as far as the write's gains show it.
                 $most = null;
                 if ($thing !== self::BUILT_HOUSE) {
                     $most = [];
                     foreach (self::machineParts(substr($thing, 2)) as $c => $k) {
-                        $most[$c] = $k * ($was - $n);
+                        $most[$c] = $k * ($base - $n);
                     }
                 }
                 foreach ($bank as $ref => $k) {

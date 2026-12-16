@@ -505,10 +505,8 @@ final readonly class HomeMachines
         $t = $db->table(self::TABLE);
         $applied = self::sliceList(Neighbours::state($db, $me), 'taken');
         if ($applied !== []) {
-            Ledger::atomically($db, function () use ($db, $t, $me, $applied): void {
-                $rows = $db->rows("SELECT class_tsid, unbacked FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?) FOR UPDATE", [$me, $applied]);
-                $this->keepParts($me, $rows);
-                $db->execute("DELETE FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?)", [$me, $applied]);
+            Ledger::atomically($db, function () use ($db, $me, $applied): void {
+                self::settleTakenOps($db, $me, $applied, time());
             });
         }
         $placed = array_map(static fn (array $r): array => ['id' => (string) $r['id'], 'class' => (string) $r['class_tsid']], $db->rows("SELECT id, class_tsid FROM {$t} WHERE owner_id = ? AND status = 'placed' ORDER BY created_at, id", [$me]));
@@ -1491,12 +1489,47 @@ final readonly class HomeMachines
         return array_filter($entries, 'is_string');
     }
 
-    /** R70: a machine picked up whole and now in the pack: what it was built of joins the bank of built things. */
-    private function keepParts(int $user, array $rows): void
+    /**
+     * N3 (#1408): settles any status='taken' rows whose taken_op the save lists in
+     * systems.features['home-machines'].taken — banking their backed parts into BUILT once and
+     * deleting the rows — and returns the settled count per machine class (e.g. ['metalmaker' => 1]).
+     * Called inside Ledger::write() before LedgerMath::check() so picking up a placed machine whole
+     * and saving before HomeMachines::mine() never drains earning budget or double-banks BUILT.
+     *
+     * @return array<string, int>
+     */
+    public static function settleTaken(Db $db, int $user, ?object $state, int $now): array
     {
-        $db = $this->minn->db;
+        $applied = self::sliceList($state, 'taken');
+        return $applied === [] ? [] : self::settleTakenOps($db, $user, $applied, $now);
+    }
+
+    /**
+     * @param list<string> $applied
+     * @return array<string, int>
+     */
+    private static function settleTakenOps(Db $db, int $user, array $applied, int $now): array
+    {
+        $t = $db->table(self::TABLE);
+        $rows = $db->rows("SELECT class_tsid, unbacked FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?) FOR UPDATE", [$user, $applied]);
+        if ($rows === []) {
+            return [];
+        }
+        self::keepPartsDb($db, $user, $rows, $now);
+        $db->execute("DELETE FROM {$t} WHERE taker_id = ? AND status = 'taken' AND taken_op IN (?)", [$user, $applied]);
+        $counts = [];
+        foreach ($rows as $r) {
+            $class = (string) $r['class_tsid'];
+            $counts[$class] = ($counts[$class] ?? 0) + 1;
+        }
+        return $counts;
+    }
+
+    /** R70: a machine picked up whole and now in the pack: what it was built of joins the bank of built things. */
+    private static function keepPartsDb(Db $db, int $user, array $rows, int $now): void
+    {
         $c = $db->table(Ledger::CREDITED);
-        $stamp = gmdate('Y-m-d H:i:s');
+        $stamp = gmdate('Y-m-d H:i:s', $now);
         foreach ($rows as $r) {
             $class = (string) $r['class_tsid'];
             $unbacked = self::unbackedOf($r['unbacked'] ?? null);

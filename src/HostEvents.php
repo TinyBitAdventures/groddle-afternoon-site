@@ -86,6 +86,9 @@ final readonly class HostEvents
     {
         $user = $this->signedInUser($request);
         $db = $this->minn->db;
+        if (in_array('chat', Moderation::silenced($db, $user->id), true)) {
+            throw new RestError('groddle_chat_silenced', 'You cannot host events while silenced from chat.', 403);
+        }
         $isAdmin = Player::isAdmin($db, $user->id);
         if (!$isAdmin && TesterLab::tierOf($db, $user->id) < 1) {
             throw new RestError('groddle_event_lab_only', "Host an Event is in Testers' Lab Beta (requires over 25 report points).", 403);
@@ -121,66 +124,82 @@ final readonly class HostEvents
         $minGuests = max(1, min($maxNeeded, (int) ($body['minGuests'] ?? 3)));
         $invite = ($body['invite'] ?? 'everyone') === 'link' ? 'link' : 'everyone';
 
-        // Enforce one active event per host at a time.
-        $t = $db->table(self::TABLE);
-        $active = $db->row("SELECT id, status FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') LIMIT 1", [$user->id]);
-        if ($active !== null) {
-            throw new RestError('groddle_event_busy', 'You already have an active event. Finish or cancel it first.', 409);
-        }
-
         $decor = self::cleanDecor($body['decor'] ?? null);
         $cost = self::price($style, $lengthMin, $isAdmin);
-        $spendOp = '';
-        if ($cost > 0) {
-            $spendOp = 'event-' . bin2hex(random_bytes(8));
-            $res = (new LedgerSpend($this->minn))->spendDirect($spendOp, $user->id, 'event', $cost);
-            if (($res['status'] ?? '') !== 'settled') {
-                throw new RestError('groddle_event_currants', "You don't have enough currants for this event.", 409);
-            }
-        }
-
-        $now = time();
-        $stamp = gmdate('Y-m-d H:i:s', $now);
-        $code = $this->uniqueCode();
-        $street = 'PARTY_EV_' . strtoupper(bin2hex(random_bytes(6)));
         $hostName = self::cleanText((string) ($user->displayName ?? 'Glitch'), 64) ?: 'Glitch';
+        $t = $db->table(self::TABLE);
+        $users = $db->table('users');
 
-        $db->execute(
-            "INSERT INTO {$t} (code, street, host_id, host_name, honoree_name, kind, title, message, style, venue, capacity, min_guests, length_s, fill_s, invite, status, created_at, cost, spend_op, decor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prep', ?, ?, ?, ?)",
-            [
-                $code,
-                $street,
-                $user->id,
-                $hostName,
-                $honoreeName,
-                $kind,
-                $title,
-                $message,
-                $style,
-                $venue,
-                $capacity,
-                $minGuests,
-                $lengthMin * 60,
-                $fillMin * 60,
-                $invite,
-                $stamp,
-                $cost,
-                $spendOp,
-                (string) json_encode($decor, JSON_UNESCAPED_SLASHES),
-            ]
-        );
-        $id = (int) $db->insertId();
-        $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
-        $view = self::view($row);
+        // Atomically serialize per-host creation, enforce single active event, charge currants, and insert.
+        $created = Ledger::atomically($db, function () use (
+            $db, $t, $users, $user, $hostName, $honoreeName, $kind, $title, $message,
+            $style, $venue, $capacity, $minGuests, $lengthMin, $fillMin, $invite, $decor, $cost
+        ): array {
+            $db->row("SELECT ID FROM {$users} WHERE ID = ? FOR UPDATE", [$user->id]);
+            $active = $db->row("SELECT id, status FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') LIMIT 1 FOR UPDATE", [$user->id]);
+            if ($active !== null) {
+                throw new RestError('groddle_event_busy', 'You already have an active event. Finish or cancel it first.', 409);
+            }
+            $spendOp = '';
+            if ($cost > 0) {
+                $spendOp = 'event-' . bin2hex(random_bytes(8));
+                $res = (new LedgerSpend($this->minn))->spendDirect($spendOp, $user->id, 'event', $cost);
+                if (($res['status'] ?? '') !== 'settled') {
+                    throw new RestError('groddle_event_currants', "You don't have enough currants for this event.", 409);
+                }
+            }
+            $now = time();
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $code = $this->uniqueCode();
+            $street = 'PARTY_EV_' . strtoupper(bin2hex(random_bytes(6)));
+            $db->execute(
+                "INSERT INTO {$t} (code, street, host_id, host_name, honoree_name, kind, title, message, style, venue, capacity, min_guests, length_s, fill_s, invite, status, created_at, cost, spend_op, decor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prep', ?, ?, ?, ?)",
+                [
+                    $code,
+                    $street,
+                    $user->id,
+                    $hostName,
+                    $honoreeName,
+                    $kind,
+                    $title,
+                    $message,
+                    $style,
+                    $venue,
+                    $capacity,
+                    $minGuests,
+                    $lengthMin * 60,
+                    $fillMin * 60,
+                    $invite,
+                    $stamp,
+                    $cost,
+                    $spendOp,
+                    (string) json_encode($decor, JSON_UNESCAPED_SLASHES),
+                ]
+            );
+            $id = (int) $db->insertId();
+            $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+            return ['id' => $id, 'view' => self::view($row), 'spendOp' => $spendOp, 'stamp' => $stamp];
+        });
+        $id = $created['id'];
+        $view = $created['view'];
+        $spendOp = $created['spendOp'];
+        $stamp = $created['stamp'];
 
         // Notify realtime server (best-effort; refund if down so player never loses currants).
         $rt = (new RealtimeCall($this->minn))->post('event_open', $view);
         if (!is_array($rt) || ($rt['status'] ?? '') !== 'ok') {
-            $db->execute("UPDATE {$t} SET status = 'cancelled', ended_at = ? WHERE id = ?", [$stamp, $id]);
-            if ($spendOp !== '') {
-                (new LedgerSpend($this->minn))->refundDirect($spendOp, $user->id);
-                $db->execute("UPDATE {$t} SET refund_op = ? WHERE id = ?", [$spendOp . '-r', $id]);
-            }
+            Ledger::atomically($db, function () use ($db, $t, $id, $stamp, $spendOp, $user): void {
+                $row = $db->row("SELECT id, refund_op FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+                if ($row === null) {
+                    return;
+                }
+                $refundOp = (string) ($row['refund_op'] ?? '');
+                if ($spendOp !== '' && $refundOp === '') {
+                    (new LedgerSpend($this->minn))->refundDirect($spendOp, $user->id);
+                    $refundOp = $spendOp . '-r';
+                }
+                $db->execute("UPDATE {$t} SET status = 'cancelled', ended_at = ?, refund_op = ? WHERE id = ?", [$stamp, $refundOp, $id]);
+            });
             throw new RestError('groddle_event_down', 'The realtime server is not answering right now. No currants were taken.', 503);
         }
 
@@ -228,59 +247,71 @@ final readonly class HostEvents
     public function invite(Request $request, string $id): Response
     {
         $user = $this->signedInUser($request);
-        $id = (int) $id;
-        $row = $this->ownedEvent($id, $user->id);
-        if ($row['status'] !== 'prep') {
-            throw new RestError('groddle_event_phase', 'Invites have already gone out for this event.', 409);
-        }
-
         $db = $this->minn->db;
+        if (in_array('chat', Moderation::silenced($db, $user->id), true)) {
+            throw new RestError('groddle_chat_silenced', 'You cannot invite players to events while silenced from chat.', 403);
+        }
+        $id = (int) $id;
         $t = $db->table(self::TABLE);
         $isAdmin = Player::isAdmin($db, $user->id);
         $body = $request->json();
-        $invite = is_string($body['invite'] ?? null)
-            ? ($body['invite'] === 'link' ? 'link' : 'everyone')
-            : (string) $row['invite'];
 
-        if ($invite === 'everyone' && !$isAdmin) {
-            // Limit: 1 Everyone invite per host per game day (4 real hours), allowing 1 retry if previous was unfilled.
-            $since = gmdate('Y-m-d H:i:s', time() - self::GAME_DAY_SECONDS);
-            $recent = $db->rows(
-                "SELECT id, status FROM {$t} WHERE host_id = ? AND invite = 'everyone' AND invited_at >= ? AND id <> ?",
-                [$user->id, $since, $id]
-            );
-            $nonRetryCount = 0;
-            $unfilledCount = 0;
-            foreach ($recent as $r) {
-                if (($r['status'] ?? '') === 'unfilled') {
-                    $unfilledCount++;
-                } else {
-                    $nonRetryCount++;
+        $invited = Ledger::atomically($db, function () use ($db, $t, $id, $user, $isAdmin, $body): array {
+            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            if ($row === null) {
+                throw new RestError('groddle_event_not_found', 'Event not found.', 404);
+            }
+            if ((int) $row['host_id'] !== $user->id && !$isAdmin) {
+                throw new RestError('groddle_event_owner', 'Only the host can change this event.', 403);
+            }
+            if ($row['status'] !== 'prep') {
+                throw new RestError('groddle_event_phase', 'Invites have already gone out for this event.', 409);
+            }
+
+            $invite = is_string($body['invite'] ?? null)
+                ? ($body['invite'] === 'link' ? 'link' : 'everyone')
+                : (string) $row['invite'];
+
+            if ($invite === 'everyone' && !$isAdmin) {
+                // Limit: 1 Everyone invite per host per game day (4 real hours), allowing 1 retry if previous was unfilled.
+                $since = gmdate('Y-m-d H:i:s', time() - self::GAME_DAY_SECONDS);
+                $recent = $db->rows(
+                    "SELECT id, status FROM {$t} WHERE host_id = ? AND invite = 'everyone' AND invited_at >= ? AND id <> ?",
+                    [$user->id, $since, $id]
+                );
+                $nonRetryCount = 0;
+                $unfilledCount = 0;
+                foreach ($recent as $r) {
+                    if (($r['status'] ?? '') === 'unfilled') {
+                        $unfilledCount++;
+                    } else {
+                        $nonRetryCount++;
+                    }
+                }
+                if ($nonRetryCount >= 1 || $unfilledCount >= 2) {
+                    throw new RestError('groddle_event_rate', 'You can send one Everyone invite per game day (4 hours). You can still invite with a link!', 429);
                 }
             }
-            if ($nonRetryCount >= 1 || $unfilledCount >= 2) {
-                throw new RestError('groddle_event_rate', 'You can send one Everyone invite per game day (4 hours). You can still invite with a link!', 429);
-            }
-        }
 
-        $liveCount = (int) (($db->row("SELECT COUNT(*) AS n FROM {$t} WHERE status IN ('gathering','running')") ?? [])['n'] ?? 0);
-        $nextStatus = $liveCount >= self::MAX_LIVE_WORLD ? 'queued' : 'gathering';
-        $now = time();
-        $stamp = gmdate('Y-m-d H:i:s', $now);
-        $db->execute(
-            "UPDATE {$t} SET invite = ?, status = ?, invited_at = ? WHERE id = ?",
-            [$invite, $nextStatus, $stamp, $id]
-        );
-        $fresh = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
-        $view = self::view($fresh);
+            $liveCount = (int) (($db->row("SELECT COUNT(*) AS n FROM {$t} WHERE status IN ('gathering','running')") ?? [])['n'] ?? 0);
+            $nextStatus = $liveCount >= self::MAX_LIVE_WORLD ? 'queued' : 'gathering';
+            $now = time();
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $db->execute(
+                "UPDATE {$t} SET invite = ?, status = ?, invited_at = ? WHERE id = ?",
+                [$invite, $nextStatus, $stamp, $id]
+            );
+            $fresh = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
+            return ['view' => self::view($fresh), 'invite' => $invite, 'status' => $nextStatus];
+        });
 
         $rt = (new RealtimeCall($this->minn))->post('event_invite_send', [
             'id' => $id,
-            'invite' => $invite,
-            'status' => $nextStatus,
+            'invite' => $invited['invite'],
+            'status' => $invited['status'],
         ]);
         return Response::json([
-            'event' => $view,
+            'event' => $invited['view'],
             'globalQueuedUntil' => is_array($rt) ? ($rt['globalQueuedUntil'] ?? 0) : 0,
         ])->withHeader('Cache-Control', 'private, no-store');
     }
@@ -290,26 +321,35 @@ final readonly class HostEvents
     {
         $user = $this->signedInUser($request);
         $id = (int) $id;
-        $row = $this->ownedEvent($id, $user->id);
-        if (!in_array($row['status'], ['prep', 'queued', 'gathering'], true)) {
-            throw new RestError('groddle_event_started', 'This event has already started and cannot be cancelled for a refund.', 409);
-        }
-        $now = time();
-        $stamp = gmdate('Y-m-d H:i:s', $now);
-        $refundOp = '';
-        $refunded = 0;
-        if (($row['spend_op'] ?? '') !== '' && ($row['refund_op'] ?? '') === '') {
-            (new LedgerSpend($this->minn))->refundDirect((string) $row['spend_op'], (int) $row['host_id']);
-            $refundOp = (string) $row['spend_op'] . '-r';
-            $refunded = (int) $row['cost'];
-        }
-        $t = $this->minn->db->table(self::TABLE);
-        $this->minn->db->execute(
-            "UPDATE {$t} SET status = 'cancelled', ended_at = ?, refund_op = ? WHERE id = ?",
-            [$stamp, $refundOp, $id]
-        );
-        (new RealtimeCall($this->minn))->post('event_cancel', ['id' => $id, 'refundOp' => $refundOp, 'refunded' => $refunded]);
-        return Response::json(['status' => 'cancelled', 'refundOp' => $refundOp, 'refunded' => $refunded])
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $result = Ledger::atomically($db, function () use ($db, $t, $id, $user): array {
+            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            if ($row === null) {
+                throw new RestError('groddle_event_not_found', 'Event not found.', 404);
+            }
+            if ((int) $row['host_id'] !== $user->id && !Player::isAdmin($db, $user->id)) {
+                throw new RestError('groddle_event_owner', 'Only the host can change this event.', 403);
+            }
+            if (!in_array($row['status'], ['prep', 'queued', 'gathering'], true)) {
+                throw new RestError('groddle_event_started', 'This event has already started and cannot be cancelled for a refund.', 409);
+            }
+            $stamp = gmdate('Y-m-d H:i:s', time());
+            $refundOp = (string) ($row['refund_op'] ?? '');
+            $refunded = 0;
+            if (($row['spend_op'] ?? '') !== '' && $refundOp === '') {
+                (new LedgerSpend($this->minn))->refundDirect((string) $row['spend_op'], (int) $row['host_id']);
+                $refundOp = (string) $row['spend_op'] . '-r';
+                $refunded = (int) $row['cost'];
+            }
+            $db->execute(
+                "UPDATE {$t} SET status = 'cancelled', ended_at = ?, refund_op = ? WHERE id = ?",
+                [$stamp, $refundOp, $id]
+            );
+            return ['refundOp' => $refundOp, 'refunded' => $refunded];
+        });
+        (new RealtimeCall($this->minn))->post('event_cancel', ['id' => $id, 'refundOp' => $result['refundOp'], 'refunded' => $result['refunded']]);
+        return Response::json(['status' => 'cancelled', 'refundOp' => $result['refundOp'], 'refunded' => $result['refunded']])
             ->withHeader('Cache-Control', 'private, no-store');
     }
 
@@ -392,35 +432,42 @@ final readonly class HostEvents
         }
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
-        $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
-        if ($row === null) {
-            return Response::json(['status' => 'missing']);
-        }
-        $now = time();
-        $stamp = gmdate('Y-m-d H:i:s', $now);
-        $startedAt = $row['started_at'];
-        $endsAt = $row['ends_at'];
-        $endedAt = $row['ended_at'];
-        if ($status === 'running' && $startedAt === null) {
-            $startedAt = $stamp;
-        }
-        if (isset($body['endsAt']) && is_numeric($body['endsAt']) && (int) $body['endsAt'] > 0) {
-            $endsAt = gmdate('Y-m-d H:i:s', (int) floor((float) $body['endsAt'] / 1000));
-        }
-        if (in_array($status, ['over', 'unfilled', 'cancelled', 'closed'], true) && $endedAt === null) {
-            $endedAt = $stamp;
-        }
-        $peak = max((int) $row['peak_guests'], (int) ($body['peakGuests'] ?? 0));
-        $refundOp = (string) $row['refund_op'];
-        if (in_array($status, ['unfilled', 'cancelled'], true) && ($row['spend_op'] ?? '') !== '' && $refundOp === '') {
-            (new LedgerSpend($this->minn))->refundDirect((string) $row['spend_op'], (int) $row['host_id']);
-            $refundOp = (string) $row['spend_op'] . '-r';
-        }
-        $db->execute(
-            "UPDATE {$t} SET status = ?, started_at = ?, ends_at = ?, ended_at = ?, peak_guests = ?, refund_op = ? WHERE id = ?",
-            [$status, $startedAt, $endsAt, $endedAt, $peak, $refundOp, $id]
-        );
-        return Response::json(['status' => 'ok', 'refundOp' => $refundOp]);
+        $out = Ledger::atomically($db, function () use ($db, $t, $id, $status, $body): array {
+            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            if ($row === null) {
+                return ['status' => 'missing'];
+            }
+            $curStatus = (string) $row['status'];
+            if (in_array($curStatus, ['cancelled', 'closed', 'over'], true) && in_array($status, ['prep', 'queued', 'gathering', 'running'], true)) {
+                return ['status' => 'ok', 'refundOp' => (string) $row['refund_op']];
+            }
+            $now = time();
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $startedAt = $row['started_at'];
+            $endsAt = $row['ends_at'];
+            $endedAt = $row['ended_at'];
+            if ($status === 'running' && $startedAt === null) {
+                $startedAt = $stamp;
+            }
+            if (isset($body['endsAt']) && is_numeric($body['endsAt']) && (int) $body['endsAt'] > 0) {
+                $endsAt = gmdate('Y-m-d H:i:s', (int) floor((float) $body['endsAt'] / 1000));
+            }
+            if (in_array($status, ['over', 'unfilled', 'cancelled', 'closed'], true) && $endedAt === null) {
+                $endedAt = $stamp;
+            }
+            $peak = max((int) $row['peak_guests'], (int) ($body['peakGuests'] ?? 0));
+            $refundOp = (string) $row['refund_op'];
+            if (in_array($status, ['unfilled', 'cancelled'], true) && $startedAt === null && ($row['spend_op'] ?? '') !== '' && $refundOp === '') {
+                (new LedgerSpend($this->minn))->refundDirect((string) $row['spend_op'], (int) $row['host_id']);
+                $refundOp = (string) $row['spend_op'] . '-r';
+            }
+            $db->execute(
+                "UPDATE {$t} SET status = ?, started_at = ?, ends_at = ?, ended_at = ?, peak_guests = ?, refund_op = ? WHERE id = ?",
+                [$status, $startedAt, $endsAt, $endedAt, $peak, $refundOp, $id]
+            );
+            return ['status' => 'ok', 'refundOp' => $refundOp];
+        });
+        return Response::json($out);
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/events/{id:\d+}/close', policy: new Policy(Access::Cap, self::ADMIN))]

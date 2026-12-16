@@ -165,6 +165,7 @@ final readonly class Buddies
         $db->execute('INSERT IGNORE INTO ' . $db->table(self::IGNORES) . ' (user_id, ignored_id, added_at) VALUES (?, ?, ?)', [$me, $id, gmdate('Y-m-d H:i:s')]);
         ModReports::afterBlock($db, $id); // several players blocking one in a day is a moderation signal (no words)
         Greeters::afterComplaint($this->minn, $me, $id, 'blocked'); // a new player blocking the greeter who came: no more badge (ours)
+        (new RealtimeCall($this->minn))->post('buddy_block', ['owner' => $me, 'visitor' => $id], 0.8);
         return Response::json($this->answer() + ['ignored' => $id]);
     }
 

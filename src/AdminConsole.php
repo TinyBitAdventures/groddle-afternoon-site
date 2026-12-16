@@ -1033,13 +1033,18 @@ final readonly class AdminConsole
         return "EXISTS (SELECT 1 FROM {$bans} bb WHERE (bb.user_id = {$login} OR bb.user_id IN (SELECT bs.user_id FROM {$logins} bs WHERE bs.login_id = {$login})) AND (bb.expires_at IS NULL OR bb.expires_at > UTC_TIMESTAMP()))";
     }
 
-    /** Bans the login a character belongs to (one row, on the login; $hours > 0 sets a temporary ban): the login's id. */
+    /** Bans the login a character belongs to (one row, on the login; $hours > 0 sets a temporary ban) and revokes active sessions for every character of the login: the login's id. */
     public static function banLogin(Db $db, int $player, string $reason, int $by, int $hours = 0): int
     {
-        $login = (new Logins($db))->loginOf($player);
+        $logins = new Logins($db);
+        $login = $logins->loginOf($player);
         $now = gmdate('Y-m-d H:i:s');
         $until = $hours > 0 ? gmdate('Y-m-d H:i:s', time() + $hours * 3600) : null;
         $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id), created_at = VALUES(created_at), expires_at = VALUES(expires_at)', [$login, $reason, $by, $now, $until]);
+        $sessions = new \Minn\Auth\Sessions(new \Minn\Content\Users($db));
+        foreach ($logins->siblings($player) as $id) {
+            $sessions->destroyAll($id);
+        }
         return $login;
     }
 
