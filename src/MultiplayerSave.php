@@ -85,6 +85,16 @@ final readonly class MultiplayerSave
     /** A page's name for itself (js/save-store.js): letters and digits. */
     private const WRITER = '/^[A-Za-z0-9]{8,32}$/';
 
+    /** H10: credited kind tracking each writer's last server-confirmed Unix timestamp (not in DAILY_KINDS). */
+    public const WRITER_KIND = 'writer';
+    public const WRITER_KEEP = 16;
+
+    /** H3: official Dametime calendar constants (js/game-day.js). */
+    private const GAME_EPOCH_S = 1238562000;
+    private const GAME_DAY_S = 14400;
+    private const GAME_YEAR_S = 4435200;
+    private const MONTH_LENGTHS = [29, 3, 53, 17, 73, 19, 13, 37, 5, 47, 11, 1];
+
     /**
      * The level to store beside a save, from the entries written (0 when the player state names
      * none; Profiles::levelIn). Every UPDATE or INSERT of a save's data writes it in the same statement.
@@ -138,41 +148,50 @@ final readonly class MultiplayerSave
         if ($request->query('peek') === '1') {
             $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ?", [$user]);
             return $row === null
-                ? Response::json(['version' => 0, 'updatedAt' => null, 'data' => null])
-                : Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'data' => SaveShape::decode((string) $row['data'])]);
+                ? Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'data' => null])
+                : Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'serverNow' => self::serverNowMs(), 'data' => SaveShape::decode((string) $row['data'])]);
         }
         $writer = self::writerOf($request->query('writer'));
         $row = Ledger::atomically($db, function () use ($db, $table, $user, $writer): ?array {
             $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
+            $nowTs = time();
             if ($row === null) {
+                if ($writer !== '') {
+                    self::recordWriter($db, (int) $user, $writer, $nowTs);
+                }
                 return null;
             }
             $save = SaveShape::decode((string) $row['data']);
             $entries = $save === null ? [] : array_filter((array) $save->entries, 'is_string');
             $ledger = Ledger::fromSeams($this->minn);
-            $caught = $ledger->catchUp($user, $entries, time());
+            $caught = $ledger->catchUp($user, $entries, $nowTs);
             // G1224: on the first load, the save's old house and Tower floor drops go to the shared floor (HouseFloors).
-            $floors = $save === null ? ['changed' => false] : HouseFloors::onLoad($db, $ledger, (int) $user, $caught['entries'], time());
+            $floors = $save === null ? ['changed' => false] : HouseFloors::onLoad($db, $ledger, (int) $user, $caught['entries'], $nowTs);
             if ($floors['changed']) {
                 $caught = ['entries' => $floors['entries'], 'changed' => true];
             }
             if ($caught['changed'] && $save !== null) {
-                $now = gmdate('Y-m-d H:i:s');
+                $now = gmdate('Y-m-d H:i:s', $nowTs);
                 $json = SaveShape::encode(SaveShape::with($save, $caught['entries']));
                 // The caught-up copy is nobody's page: only the reader that claims it may write over it unasked.
                 $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = 0 WHERE user_id = ?", [$json, self::levelOf($caught['entries']), $now, $writer, $user]);
+                if ($writer !== '') {
+                    self::recordWriter($db, (int) $user, $writer, $nowTs);
+                }
                 return ['data' => $json, 'version' => (int) $row['version'] + 1, 'updated_at' => $now];
             }
             if ($writer !== '') {
                 // The newest window plays: the page that loads the save now is the one that writes it.
                 $db->execute("UPDATE {$table} SET writer = ?, seq = 0 WHERE user_id = ?", [$writer, $user]);
+                $rowTs = strtotime((string) $row['updated_at'] . ' UTC');
+                self::recordWriter($db, (int) $user, $writer, is_int($rowTs) && $rowTs > 0 ? $rowTs : $nowTs);
             }
             return $row;
         });
         if ($row === null) {
-            return Response::json(['version' => 0, 'updatedAt' => null, 'data' => null]);
+            return Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'data' => null]);
         }
-        return Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'data' => SaveShape::decode((string) $row['data'])]);
+        return Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'serverNow' => self::serverNowMs(), 'data' => SaveShape::decode((string) $row['data'])]);
     }
 
     /**
@@ -180,18 +199,21 @@ final readonly class MultiplayerSave
      * write (the version it names, or the claiming page's newer write), superseded (an
      * older write of the claiming page: nothing changes), elsewhere (another page claimed
      * the save since this one loaded), conflict (someone else wrote over the version it
-     * names), takeover (the player keeps this window's game).
+     * names), takeover (the player keeps this window's game on a real conflict).
      */
     public static function decide(?int $held, string $storedWriter, int $storedSeq, int $version, string $writer, int $seq, bool $takeover): string
     {
         if ($held === null) {
             return $version === 0 || ($takeover && $writer !== '') ? 'write' : 'conflict';
         }
-        if ($writer !== '' && $takeover) {
-            return 'takeover';
-        }
         if ($writer !== '' && $writer === $storedWriter) {
             return $seq > $storedSeq ? 'write' : 'superseded';
+        }
+        if ($storedWriter === '' && $held === $version) {
+            return 'write';
+        }
+        if ($writer !== '' && $takeover) {
+            return 'takeover';
         }
         if ($writer !== '' && $storedWriter !== '') {
             return 'elsewhere';
@@ -213,13 +235,13 @@ final readonly class MultiplayerSave
         $writer = self::writerOf($body['writer'] ?? null);
         $seq = $writer !== '' && is_int($body['seq'] ?? null) && $body['seq'] > 0 ? (int) $body['seq'] : 0;
         $takeover = $writer !== '' && ($body['takeover'] ?? false) === true;
-        $since = is_string($body['since'] ?? null) ? strtotime((string) $body['since']) : false;
         $save = SaveShape::check($body['data'] ?? null, SaveShape::MULTIPLAYER);
         $db = $this->minn->db;
         $table = $db->table(self::TABLE);
         $user = $this->minn->reader->userId;
-        $now = gmdate('Y-m-d H:i:s');
-        $out = Ledger::atomically($db, function () use ($db, $table, $user, $version, $writer, $seq, $takeover, $since, $save, $now): array {
+        $nowTs = time();
+        $now = gmdate('Y-m-d H:i:s', $nowTs);
+        $out = Ledger::atomically($db, function () use ($db, $table, $user, $version, $writer, $seq, $takeover, $save, $now, $nowTs): array {
             // The save row first (its lock orders this write after any other), then the ledger.
             $row = $db->row("SELECT version, writer, seq, updated_at, data FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
             $held = $row === null ? null : (int) $row['version'];
@@ -237,16 +259,27 @@ final readonly class MultiplayerSave
             $ledger = Ledger::fromSeams($this->minn);
             $entries = $save['entries'];
             if ($did === 'takeover') {
-                // Kept over a copy saved elsewhere: what trades moved since this copy was last saved comes first.
-                // The client names when this copy was last saved; never later than the stored copy's own save.
-                $entries = $ledger->reapply($user, $entries, Ledger::takeoverSince(is_int($since) ? $since : 0, $row === null ? null : (string) $row['updated_at']), time());
+                // H10: server-tracked writer timestamp only (never trust client-supplied `since`).
+                $serverSince = self::writerSince($db, (int) $user, $writer);
+                if ($serverSince === null) {
+                    throw self::refusal('elsewhere', $row);
+                }
+                $entries = $ledger->reapply($user, $entries, Ledger::takeoverSince($serverSince, $row === null ? null : (string) $row['updated_at']), $nowTs);
             }
             // G1329: what reapply added is in the stored copy only; the page must load it before it writes again.
             $reload = $did === 'takeover' && $entries !== $save['entries'];
-            $checked = $ledger->write($user, $entries, time());
+            $checked = $ledger->write($user, $entries, $nowTs);
+            $storedEntries = null;
+            if ($row !== null) {
+                $storedSave = SaveShape::decode((string) $row['data']);
+                if ($storedSave !== null && is_object($storedSave->entries ?? null)) {
+                    $storedEntries = array_filter((array) $storedSave->entries, 'is_string');
+                }
+            }
             $finalEntries = self::hasTesterLabState($checked['entries'])
                 ? self::sanitizeTesterLab($checked['entries'], TesterLab::tierOf($db, (int) $user))
                 : $checked['entries'];
+            $finalEntries = self::enforceMonotonicGameDay($finalEntries, $storedEntries, $nowTs);
             $json = SaveShape::encode(['entries' => $finalEntries] + $save);
             $level = self::levelOf($finalEntries);
             $written = $held === null
@@ -255,13 +288,16 @@ final readonly class MultiplayerSave
             if ($written === 0) {
                 throw self::refusal('conflict', $db->row("SELECT version, writer, seq, updated_at, data FROM {$table} WHERE user_id = ?", [$user]));
             }
+            if ($writer !== '') {
+                self::recordWriter($db, (int) $user, $writer, $nowTs);
+            }
             return ['json' => $json, 'checked' => $checked, 'version' => ($held ?? 0) + 1, 'took' => $did === 'takeover', 'reload' => $reload];
         });
         if (isset($out['superseded'])) {
-            return Response::json(['version' => $out['version'], 'updatedAt' => SaveShape::time($out['updated_at']), 'superseded' => true]);
+            return Response::json(['version' => $out['version'], 'updatedAt' => SaveShape::time($out['updated_at']), 'serverNow' => self::serverNowMs(), 'superseded' => true]);
         }
         $checked = $out['checked'];
-        $answer = ['version' => $out['version'], 'updatedAt' => SaveShape::time($now), 'size' => strlen($out['json'])];
+        $answer = ['version' => $out['version'], 'updatedAt' => SaveShape::time($now), 'serverNow' => self::serverNowMs(), 'size' => strlen($out['json'])];
         if ($out['took']) {
             $answer['took'] = true;
         }
@@ -289,7 +325,7 @@ final readonly class MultiplayerSave
             $state = is_string($stored?->entries?->playerState ?? null) ? json_decode((string) $stored->entries->playerState, true) : null;
             $savedAt = is_array($state) && is_numeric($state['savedAt'] ?? null) ? (int) $state['savedAt'] : 0;
         }
-        $data = ['version' => (int) ($row['version'] ?? 0), 'updatedAt' => $row === null ? null : SaveShape::time((string) $row['updated_at']), 'savedAt' => $savedAt];
+        $data = ['version' => (int) ($row['version'] ?? 0), 'updatedAt' => $row === null ? null : SaveShape::time((string) $row['updated_at']), 'savedAt' => $savedAt, 'serverNow' => self::serverNowMs()];
         return match ($why) {
             'elsewhere' => new RestError('groddle_save_elsewhere', 'This character was opened in another window or device after this copy was loaded.', 409, $data),
             'outdated' => new RestError('groddle_save_outdated', 'A newer version of the game saved this character. Reload to carry on.', 409, $data),
@@ -401,6 +437,197 @@ final readonly class MultiplayerSave
         }
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return $entries;
+    }
+
+    /** H3: current server wall clock in milliseconds. */
+    private static function serverNowMs(): int
+    {
+        return (int) round(microtime(true) * 1000);
+    }
+
+    /** H10: records a page writer's last server-confirmed Unix timestamp (pruning beyond WRITER_KEEP). */
+    public static function recordWriter(Db $db, int $user, string $writer, int $at): void
+    {
+        if ($writer === '' || $at <= 0) {
+            return;
+        }
+        $t = $db->table(Ledger::CREDITED);
+        $db->execute(
+            "INSERT INTO {$t} (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = VALUES(n), at = VALUES(at)",
+            [$user, self::WRITER_KIND, $writer, $at, gmdate('Y-m-d H:i:s', $at)]
+        );
+        $rows = $db->rows(
+            "SELECT ref FROM {$t} WHERE user_id = ? AND kind = ? ORDER BY n DESC, ref ASC",
+            [$user, self::WRITER_KIND]
+        );
+        if (count($rows) > self::WRITER_KEEP) {
+            $drop = array_map(static fn (array $r): string => (string) $r['ref'], array_slice($rows, self::WRITER_KEEP));
+            $placeholders = implode(', ', array_fill(0, count($drop), '?'));
+            $db->execute(
+                "DELETE FROM {$t} WHERE user_id = ? AND kind = ? AND ref IN ({$placeholders})",
+                [$user, self::WRITER_KIND, ...$drop]
+            );
+        }
+    }
+
+    /** H10: looks up a writer's last server-confirmed Unix timestamp, or null when unknown/forged. */
+    public static function writerSince(Db $db, int $user, string $writer): ?int
+    {
+        if ($writer === '') {
+            return null;
+        }
+        $v = $db->value(
+            'SELECT n FROM ' . $db->table(Ledger::CREDITED) . ' WHERE user_id = ? AND kind = ? AND ref = ?',
+            [$user, self::WRITER_KIND, $writer]
+        );
+        return $v === null ? null : (int) $v;
+    }
+
+    /** H3: official Dametime key ("Y-MM-DD") for a Unix timestamp in seconds. */
+    public static function gameDayKey(int $nowSec): string
+    {
+        $elapsed = $nowSec - self::GAME_EPOCH_S;
+        $year = (int) floor($elapsed / self::GAME_YEAR_S);
+        $withinYear = $elapsed - $year * self::GAME_YEAR_S;
+        $dayOfYear = (int) floor($withinYear / self::GAME_DAY_S);
+        $cumulative = 0;
+        $monthNumber = 12;
+        $monthDay = 1;
+        foreach (self::MONTH_LENGTHS as $i => $len) {
+            $cumulative += $len;
+            if ($cumulative > $dayOfYear) {
+                $monthNumber = $i + 1;
+                $monthDay = $dayOfYear + 1 - ($cumulative - $len);
+                break;
+            }
+        }
+        return sprintf('%d-%02d-%02d', $year, $monthNumber, $monthDay);
+    }
+
+    /**
+     * H3: parses a "Y-MM-DD" Dametime key into [year, month, day], or null when malformed.
+     *
+     * @return array{0: int, 1: int, 2: int}|null
+     */
+    private static function parseGameDayKey(?string $key): ?array
+    {
+        if (!is_string($key) || preg_match('/^(-?\d+)-(\d{1,2})-(\d{1,2})$/', trim($key), $m) !== 1) {
+            return null;
+        }
+        $year = (int) $m[1];
+        $month = (int) $m[2];
+        $day = (int) $m[3];
+        if ($month < 1 || $month > 12 || $day < 1 || $day > self::MONTH_LENGTHS[$month - 1]) {
+            return null;
+        }
+        return [$year, $month, $day];
+    }
+
+    /**
+     * @param array{0: int, 1: int, 2: int} $a
+     * @param array{0: int, 1: int, 2: int} $b
+     */
+    private static function compareGameDayTuple(array $a, array $b): int
+    {
+        return ($a[0] <=> $b[0]) ?: (($a[1] <=> $b[1]) ?: ($a[2] <=> $b[2]));
+    }
+
+    /** H3: highest legitimate Glitchmas season year as of $nowSec (America/Los_Angeles). */
+    public static function currentGlitchmasYear(int $nowSec): int
+    {
+        $dt = (new \DateTimeImmutable('@' . $nowSec))->setTimezone(new \DateTimeZone('America/Los_Angeles'));
+        $y = (int) $dt->format('Y');
+        $m = (int) $dt->format('n');
+        return $m === 12 ? $y : $y - 1;
+    }
+
+    /**
+     * H3 (PURE): enforces a monotonic high-water mark and server-time ceiling on lastNewDayKey /
+     * lastNewDayTs, and strips any future-year keys from playerState.systems.features.seasons.yetiMail.
+     *
+     * @param array<string, string> $incomingEntries
+     * @param array<string, string>|null $storedEntries
+     * @return array<string, string>
+     */
+    public static function enforceMonotonicGameDay(array $incomingEntries, ?array $storedEntries, int $nowSec): array
+    {
+        $serverKey = self::gameDayKey($nowSec);
+        $serverParsed = self::parseGameDayKey($serverKey);
+        $serverTsMs = $nowSec * 1000;
+
+        $extract = static function (?array $entries): array {
+            if ($entries === null) {
+                return [null, null];
+            }
+            $rawKey = is_string($entries['lastNewDayKey'] ?? null) ? trim($entries['lastNewDayKey']) : '';
+            $parsed = self::parseGameDayKey($rawKey);
+            if ($parsed !== null) {
+                return [sprintf('%d-%02d-%02d', $parsed[0], $parsed[1], $parsed[2]), $parsed];
+            }
+            $rawTs = $entries['lastNewDayTs'] ?? null;
+            if (is_string($rawTs) && is_numeric(trim($rawTs))) {
+                $ms = (float) trim($rawTs);
+                if (is_finite($ms) && $ms > 0) {
+                    $derived = self::gameDayKey((int) floor($ms / 1000));
+                    return [$derived, self::parseGameDayKey($derived)];
+                }
+            }
+            return [null, null];
+        };
+
+        [$storedKey, $storedParsed] = $extract($storedEntries);
+        [, $incomingParsed] = $extract($incomingEntries);
+
+        if ($storedParsed !== null) {
+            if ($incomingParsed === null || self::compareGameDayTuple($incomingParsed, $storedParsed) < 0) {
+                $incomingEntries['lastNewDayKey'] = $storedKey;
+                $incomingParsed = $storedParsed;
+                if (is_string($storedEntries['lastNewDayTs'] ?? null) && $storedEntries['lastNewDayTs'] !== '') {
+                    $incomingEntries['lastNewDayTs'] = $storedEntries['lastNewDayTs'];
+                }
+            }
+        }
+
+        if ($incomingParsed !== null && $serverParsed !== null && self::compareGameDayTuple($incomingParsed, $serverParsed) > 0) {
+            $incomingEntries['lastNewDayKey'] = $serverKey;
+            $incomingEntries['lastNewDayTs'] = (string) $serverTsMs;
+        } elseif (is_string($incomingEntries['lastNewDayTs'] ?? null) && is_numeric(trim($incomingEntries['lastNewDayTs']))) {
+            $inTs = (float) trim($incomingEntries['lastNewDayTs']);
+            if ($inTs > ($nowSec + 60) * 1000) {
+                $incomingEntries['lastNewDayTs'] = (string) $serverTsMs;
+            }
+        }
+
+        if (is_string($incomingEntries['playerState'] ?? null) && $incomingEntries['playerState'] !== '') {
+            $state = json_decode($incomingEntries['playerState'], false, 128);
+            if ($state instanceof \stdClass) {
+                $seasons = ($state->systems ?? null) instanceof \stdClass && ($state->systems->features ?? null) instanceof \stdClass
+                    ? ($state->systems->features->seasons ?? null)
+                    : null;
+                if ($seasons instanceof \stdClass && is_array($seasons->yetiMail ?? null)) {
+                    $maxYear = self::currentGlitchmasYear($nowSec);
+                    $kept = [];
+                    $changed = false;
+                    foreach ($seasons->yetiMail as $k) {
+                        if (!is_string($k)) {
+                            $changed = true;
+                            continue;
+                        }
+                        if (preg_match('/^(?:[a-z_]+:)?(\d{4,})$/', $k, $m) === 1 && (int) $m[1] > $maxYear) {
+                            $changed = true;
+                            continue;
+                        }
+                        $kept[] = $k;
+                    }
+                    if ($changed) {
+                        $seasons->yetiMail = $kept;
+                        $incomingEntries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    }
+                }
+            }
+        }
+
+        return $incomingEntries;
     }
 
     /** A suspended account (AdminConsole bans) neither loads nor writes its multiplayer save. */

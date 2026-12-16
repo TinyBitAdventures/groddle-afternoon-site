@@ -36,6 +36,9 @@ final class Economy
     /** @var array<string, true>|null classes a timed transform takes */
     private ?array $timedInputs = null;
 
+    /** @var array<string, true>|null classes a timed garden:* transform takes */
+    private ?array $gardenSeeds = null;
+
     /** @var array<string, mixed> the rules for a copy's words, by kind (CopyTags) */
     private array $tags;
 
@@ -74,6 +77,19 @@ final class Economy
     {
         $v = (float) ($this->items[$class]['v'] ?? $this->fallback);
         return $v > 0 ? $v : (float) $this->fallback;
+    }
+
+    /** C2: max vendor sell value of one, in currants (0 when vendors never buy it). */
+    public function sellValue(string $class): float
+    {
+        $row = $this->items[$class] ?? null;
+        if (is_array($row) && array_key_exists('sv', $row)) {
+            return max(0.0, (float) $row['sv']);
+        }
+        if (str_starts_with($class, 'emblem_') || str_starts_with($class, 'icon_')) {
+            return 0.0;
+        }
+        return $this->value($class);
     }
 
     /** Only an exact credit (a trade receipt) may add this class. */
@@ -142,6 +158,22 @@ final class Economy
             }
         }
         return isset($this->timedInputs[$class]);
+    }
+
+    /** C2: whether a timed garden:* transform takes this class as input. */
+    public function gardenSeed(string $class): bool
+    {
+        if ($this->gardenSeeds === null) {
+            $this->gardenSeeds = [];
+            foreach ($this->transforms as $t) {
+                if (!empty($t['w']) && str_starts_with((string) ($t['s'] ?? ''), 'garden:')) {
+                    foreach (array_keys($t['i']) as $c) {
+                        $this->gardenSeeds[(string) $c] = true;
+                    }
+                }
+            }
+        }
+        return isset($this->gardenSeeds[$class]);
     }
 
     /** G905: whether a timed transform (w) makes this class (a machine's output, a garden's crop). */

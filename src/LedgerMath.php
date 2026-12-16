@@ -253,8 +253,14 @@ final class LedgerMath
     /** js/newxp.js STAGES, in order. */
     public const NEWXP_STAGES = ['clouds', 'training1', 'training2', 'house', 'skill', 'island', 'done'];
 
-    /** Credited kinds that count per day (Ledger keeps today's only): capped gains, card purchases, level-ups, progression currants, earned records, what waits today. */
-    public const DAILY_KINDS = ['cap', 'cardday', 'lvlday', self::PROG_DAY, self::MARK_DAY, self::WAIT_DAY];
+    /** Credited kinds that count per day (Ledger keeps today's only): capped gains, card purchases, level-ups, progression currants, earned records, what waits today, transform surplus. */
+    public const DAILY_KINDS = ['cap', 'cardday', 'lvlday', self::PROG_DAY, self::MARK_DAY, self::WAIT_DAY, self::TRANSFORM_DAY];
+
+    /** C2: daily credited kind tracking net positive transform value surplus (ref "surplus") per UTC day. */
+    public const TRANSFORM_DAY = 'xfday';
+    public const TRANSFORM_SURPLUS_DAILY = 20000.0;
+    /** C2: minimum age (seconds) for a pooled garden seed before its crop can stand (allows double-Guano Spinach). */
+    public const GARDEN_MIN_AGE = 15;
 
     /**
      * #691: the daily credited kind that remembers what the last write let stand in the save outside
@@ -722,7 +728,7 @@ final class LedgerMath
      *
      * @return array{delta: array{items: array<string,int>, currants: int}, clamped: array{items: array<string,int>, currants: int}, held: array<string,int>, budget: float, gained: float, made: array<string,int>, runs: array<string,int>, capped: array<string,int>, spent: array<string,int>}
      */
-    public static function reconcile(array $view, array $holdings, float $budget, float $capacity, Economy $economy, ?array $capsLeft = null, array $waited = [], array $bankedLoss = []): array
+    public static function reconcile(array $view, array $holdings, float $budget, float $capacity, Economy $economy, ?array $capsLeft = null, array $waited = [], array $bankedLoss = [], ?float &$surplusRoom = null): array
     {
         $delta = ['items' => [], 'currants' => 0];
         $clamped = ['items' => [], 'currants' => 0];
@@ -746,17 +752,21 @@ final class LedgerMath
                 $gain[$c] = $d;
             }
         }
-        $x = self::explain($gain, $loss, $economy, $budget);
+        $room = $surplusRoom ?? self::TRANSFORM_SURPLUS_DAILY;
+        // C2: block same-write garden:* transforms (garden seeds must mature in the timed pool).
+        $sameWriteOnly = static fn (array $t): bool => !str_starts_with((string) ($t['s'] ?? ''), 'garden:');
+        $x = self::explain($gain, $loss, $economy, $budget, $sameWriteOnly, $room);
+        if ($surplusRoom !== null) {
+            $surplusRoom = $room;
+        }
         // G742: the losses' value pays this write's gains first and is never banked (see above).
-        // C1: Giant Emblems and Giant Icons are not vendor-sellable (NO_VENDOR_ITEMS), so losing them
-        // must never refill $budget to fund currants or unrelated items (11 emblems -> 1 icon is handled
-        // directly by explain()).
+        // C1 / C2: item losses refund at max vendor sell value (0 for NO_VENDOR_ITEMS / unsellable classes).
         $kept = $budget;
         foreach ($loss as $c => $n) {
             if (self::nonVendorLoss((string) $c)) {
                 continue;
             }
-            $budget += ($n - ($x['used'][$c] ?? 0)) * $economy->value((string) $c);
+            $budget += ($n - ($x['used'][$c] ?? 0)) * $economy->sellValue((string) $c);
         }
         $gains = [];
         foreach ($gain as $c => $n) {
@@ -853,7 +863,7 @@ final class LedgerMath
             $k = $n - ($x['used'][$c] ?? 0);
             if ($k > 0) {
                 $left[(string) $c] = $k;
-                $itemLossValue += $k * $economy->value((string) $c);
+                $itemLossValue += $k * $economy->sellValue((string) $c);
             }
         }
         $lossValue = $currantLoss + $itemLossValue;
@@ -901,7 +911,7 @@ final class LedgerMath
      *
      * @return array{made: array<string,int>, used: array<string,int>, runs: array<string,int>}
      */
-    public static function explain(array $gain, array $loss, Economy $economy, float &$budget, ?callable $only = null): array
+    public static function explain(array $gain, array $loss, Economy $economy, float &$budget, ?callable $only = null, ?float &$surplusRoom = null): array
     {
         $out = ['made' => [], 'used' => [], 'runs' => []];
         if ($gain === [] || $loss === []) {
@@ -910,7 +920,7 @@ final class LedgerMath
         $order = array_keys($gain);
         usort($order, static fn ($a, $b) => $gain[$b] * $economy->value((string) $b) <=> $gain[$a] * $economy->value((string) $a) ?: strcmp((string) $a, (string) $b));
         $need = $gain;
-        $state = ['avail' => $loss, 'used' => [], 'budget' => $budget, 'runs' => []];
+        $state = ['avail' => $loss, 'used' => [], 'budget' => $budget, 'surplusRoom' => $surplusRoom, 'runs' => []];
         foreach ($order as $c) {
             $c = (string) $c;
             foreach (self::transformsFor($c, $economy) as $t) {
@@ -939,6 +949,9 @@ final class LedgerMath
             }
         }
         $budget = $state['budget'];
+        if ($surplusRoom !== null) {
+            $surplusRoom = $state['surplusRoom'];
+        }
         ksort($out['made']);
         ksort($state['used']);
         ksort($state['runs']);
@@ -951,22 +964,31 @@ final class LedgerMath
      * Runs a transform up to $want times from the state's losses (making a
      * short input from other losses while $depth lasts), taking what it uses.
      * Returns the runs made. The state: avail (losses left), used (losses
-     * taken), budget, runs.
+     * taken), budget, surplusRoom, runs.
      */
     private static function run(array $t, int $want, array &$state, Economy $economy, int $depth, ?callable $only = null): int
     {
         $k = $want;
-        // A roll worth more than its inputs pays the difference from the budget.
-        if (!empty($t['r'])) {
-            $premium = 0.0;
+        $isRoll = !empty($t['r']);
+        $surplus = 0.0;
+        if ($isRoll || $state['surplusRoom'] !== null) {
+            $outVal = 0.0;
             foreach ($t['o'] as $o => $q) {
-                $premium += (int) $q * $economy->value((string) $o);
+                $outVal += (int) $q * $economy->value((string) $o);
             }
+            $inVal = 0.0;
             foreach ($t['i'] as $i => $q) {
-                $premium -= (int) $q * $economy->value((string) $i);
+                $inVal += (int) $q * $economy->value((string) $i);
             }
-            if ($premium > 0) {
-                $k = min($k, (int) floor(($state['budget'] + 1e-9) / $premium));
+            $surplus = max(0.0, $outVal - $inVal);
+            if ($surplus > 0.0) {
+                if ($isRoll) {
+                    // A roll worth more than its inputs pays the difference directly from the budget.
+                    $k = min($k, (int) floor(($state['budget'] + 1e-9) / $surplus));
+                } else {
+                    // C2: non-roll transform surplus draws from the daily surplus room first, then budget.
+                    $k = min($k, (int) floor(($state['surplusRoom'] + $state['budget'] + 1e-9) / $surplus));
+                }
             }
         }
         if ($k <= 0) {
@@ -998,6 +1020,13 @@ final class LedgerMath
             }
             $k = min($k, intdiv((int) ($state['avail'][$i] ?? 0) + (int) ($state['made'][$i] ?? 0), $q));
         }
+        if ($surplus > 0.0) {
+            if ($isRoll) {
+                $k = min($k, (int) floor(($state['budget'] + 1e-9) / $surplus));
+            } else {
+                $k = min($k, (int) floor(($state['surplusRoom'] + $state['budget'] + 1e-9) / $surplus));
+            }
+        }
         if ($k <= 0) {
             return 0;
         }
@@ -1015,16 +1044,17 @@ final class LedgerMath
                 $state['used'][$i] = ($state['used'][$i] ?? 0) + $fromLoss;
             }
         }
-        if (!empty($t['r'])) {
-            $premium = 0.0;
-            foreach ($t['o'] as $o => $q) {
-                $premium += (int) $q * $economy->value((string) $o);
-            }
-            foreach ($t['i'] as $i => $q) {
-                $premium -= (int) $q * $economy->value((string) $i);
-            }
-            if ($premium > 0) {
-                $state['budget'] -= $k * $premium;
+        if ($surplus > 0.0) {
+            $cost = $k * $surplus;
+            if ($isRoll) {
+                $state['budget'] = max(0.0, $state['budget'] - $cost);
+            } else {
+                $fromRoom = min($state['surplusRoom'], $cost);
+                $state['surplusRoom'] -= $fromRoom;
+                $rem = $cost - $fromRoom;
+                if ($rem > 0.0) {
+                    $state['budget'] = max(0.0, $state['budget'] - $rem);
+                }
             }
         }
         $state['runs'][$t['s']] = ($state['runs'][$t['s']] ?? 0) + $k;
@@ -1181,8 +1211,12 @@ final class LedgerMath
             $credits['detail']['made from receipts'] = (object) $fromReceipts['goods']['items'];
         }
         // G905: the output of timed production whose inputs an earlier write spent (the pool).
+        // C2: daily surplus room bounds net value created by non-roll transforms (timed pool + same-write).
+        $surplusUsed = (int) ($credited[self::TRANSFORM_DAY]['surplus'] ?? 0);
+        $surplusRoom = max(0.0, self::TRANSFORM_SURPLUS_DAILY - $surplusUsed);
+        $startSurplus = $surplusRoom;
         $pool = self::poolOf($credited, $now);
-        $timed = self::fromPool($view, $holdings, $pool['avail'], $economy);
+        $timed = self::fromPool($view, $holdings, $pool['avail'], $economy, true, $surplusRoom);
         $owed = self::add($owed, $timed['goods']);
         foreach ($timed['goods']['items'] as $c => $n) {
             $view['items'][$c] = ($view['items'][$c] ?? 0) + $n;
@@ -1194,7 +1228,7 @@ final class LedgerMath
         foreach ((array) ($credited[self::WAITED] ?? []) as $c => $n) {
             $waited[(string) $c] = (int) $n;
         }
-        $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited, $built['bankedLoss']);
+        $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited, $built['bankedLoss'], $surplusRoom);
         // #1408: machine parts bought from a Hardware Vendor and assembled in the same save write have
         // 0 net item loss ($loss[$c] = 0). Credit them into BUILT if this write's unspent currant/item
         // spend or remaining earning budget covers their vendor cost (Economy::value).
@@ -1210,6 +1244,9 @@ final class LedgerMath
             }
         }
         $rows = array_merge($credits['rows'], self::waitRows((array) ($credited[self::WAIT_DAY] ?? []), $held));
+        if ($startSurplus - $surplusRoom > 0.0) {
+            $rows[] = [self::TRANSFORM_DAY, 'surplus', $surplusUsed + (int) ceil($startSurplus - $surplusRoom)];
+        }
         // G905: what waits now is remembered for the next write (0 once it no longer waits).
         foreach (array_unique(array_merge(array_keys($waited), array_keys($r['held']))) as $c) {
             $n = (int) ($r['held'][$c] ?? 0);
@@ -1303,22 +1340,36 @@ final class LedgerMath
     {
         $out = ['avail' => [], 'buckets' => [], 'stale' => []];
         $from = gmdate('YmdH', $now - self::POOL_HOURS * 3600);
+        $minTs = $now - self::POOL_HOURS * 3600;
         $rows = (array) ($credited[self::POOL] ?? []);
         ksort($rows);
         foreach ($rows as $ref => $n) {
             $ref = (string) $ref;
-            if (preg_match('/^([a-z0-9_]{1,64})@(\d{10})$/', $ref, $m) !== 1 || (int) $n <= 0) {
+            if (preg_match('/^([a-z0-9_]{1,64})@(?:(\d{10})|t(\d{9,12}))$/', $ref, $m) !== 1 || (int) $n <= 0) {
                 continue;
             }
-            if (strcmp($m[2], $from) < 0) {
-                $out['stale'][] = $ref;
-                continue;
+            if ($m[2] !== '') {
+                if (strcmp($m[2], $from) < 0) {
+                    $out['stale'][] = $ref;
+                    continue;
+                }
+                $ts = gmmktime((int) substr($m[2], 8, 2), 0, 0, (int) substr($m[2], 4, 2), (int) substr($m[2], 6, 2), (int) substr($m[2], 0, 4));
+                $out['buckets'][$m[1]][] = [$ref, (int) $n, $ts];
+                $out['avail'][$m[1]] = ($out['avail'][$m[1]] ?? 0) + (int) $n;
+            } else {
+                $ts = (int) $m[3];
+                if ($ts < $minTs) {
+                    $out['stale'][] = $ref;
+                    continue;
+                }
+                $out['buckets'][$m[1]][] = [$ref, (int) $n, $ts];
+                if ($now - $ts >= self::GARDEN_MIN_AGE) {
+                    $out['avail'][$m[1]] = ($out['avail'][$m[1]] ?? 0) + (int) $n;
+                }
             }
-            $out['buckets'][$m[1]][] = [$ref, (int) $n, $m[2]];
-            $out['avail'][$m[1]] = ($out['avail'][$m[1]] ?? 0) + (int) $n;
         }
         foreach ($out['buckets'] as $c => $list) {
-            usort($list, static fn ($a, $b) => strcmp($a[2], $b[2]));
+            usort($list, static fn ($a, $b) => $a[2] <=> $b[2] ?: strcmp($a[0], $b[0]));
             $out['buckets'][$c] = array_map(static fn ($b) => [$b[0], $b[1]], $list);
         }
         ksort($out['avail']);
@@ -1335,7 +1386,7 @@ final class LedgerMath
      * @param array<string,int> $avail
      * @return array{goods: array{items: array<string,int>, currants: int}, used: array<string,int>}
      */
-    public static function fromPool(array $view, array $holdings, array $avail, Economy $economy, bool $pool = true): array
+    public static function fromPool(array $view, array $holdings, array $avail, Economy $economy, bool $pool = true, ?float &$surplusRoom = null): array
     {
         $out = ['goods' => ['items' => [], 'currants' => 0], 'used' => []];
         if ($avail === []) {
@@ -1349,7 +1400,12 @@ final class LedgerMath
             }
         }
         $none = 0.0;
-        $x = self::explain($gain, $avail, $economy, $none, $pool ? static fn (array $t): bool => !empty($t['w']) : static fn (array $t): bool => empty($t['r']));
+        if ($pool) {
+            $x = self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => !empty($t['w']), $surplusRoom);
+        } else {
+            $exempt = null;
+            $x = self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => empty($t['r']), $exempt);
+        }
         foreach ($x['made'] as $c => $n) {
             $out['goods']['items'][$c] = $n;
             $gain[$c] -= $n;
@@ -1374,7 +1430,7 @@ final class LedgerMath
 
     /**
      * G905: the pool's rows after a write: what it used comes out oldest first, the timed inputs this
-     * write spent go into this hour's bucket, and stale buckets go to 0.
+     * write spent go into this hour's bucket (or @t<unix_ts> for garden seeds, C2), and stale buckets go to 0.
      *
      * @return list<array{0: string, 1: string, 2: int}>
      */
@@ -1393,8 +1449,9 @@ final class LedgerMath
         }
         $hour = gmdate('YmdH', $now);
         foreach ($spent as $c => $k) {
-            if ($k > 0 && $economy->timedInput((string) $c)) {
-                $ref = "{$c}@{$hour}";
+            $c = (string) $c;
+            if ($k > 0 && $economy->timedInput($c)) {
+                $ref = $economy->gardenSeed($c) ? "{$c}@t{$now}" : "{$c}@{$hour}";
                 $was = 0;
                 foreach ($pool['buckets'][$c] ?? [] as [$r, $have]) {
                     if ($r === $ref) {

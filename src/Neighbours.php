@@ -887,6 +887,15 @@ final readonly class Neighbours
                 if (is_int($row->on ?? null) && $row->on > 0) {
                     $one['on'] = $row->on;
                 }
+                if (is_int($row->rot ?? null) && $row->rot >= -90 && $row->rot <= 90 && $row->rot !== 0) {
+                    $one['rot'] = $row->rot;
+                }
+                if (($row->flip ?? null) === true) {
+                    $one['flip'] = true;
+                }
+                if (is_string($row->band ?? null) && in_array($row->band, ['bookshelf', 'chair', 'front'], true)) {
+                    $one['band'] = $row->band;
+                }
                 // A Book the owner set down shows its cover and opens for a visitor (Austin 2026-12-12: a Book
                 // goes everywhere a normal item goes): its key, as a Book travels (CopyTags `book`), whose
                 // words the visitor reads from Books. Other classes' words stay the owner's. ('book' is CopyTags::BOOK.)

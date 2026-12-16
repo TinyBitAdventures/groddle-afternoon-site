@@ -621,19 +621,61 @@ final readonly class Ledger
         $this->lock($user, $now);
         $from = gmdate('Y-m-d H:i:s', $since > 0 ? min($since, $now) - 2 : $now - self::PENDING_FOR);
         $t = $this->db->table(self::TRADES);
-        $cols = 'trade_id, a_id, b_id, a_gave, b_gave, created_at';
+        $cols = 'trade_id, a_id, b_id, a_gave, b_gave, a_applied_at, b_applied_at, created_at';
         $rows = $this->db->rows("SELECT {$cols} FROM {$t} WHERE a_id = ? AND a_applied_at >= ? AND status = 'settled' UNION SELECT {$cols} FROM {$t} WHERE b_id = ? AND b_applied_at >= ? AND status = 'settled' ORDER BY created_at, trade_id", [$user, $from, $user, $from]);
         $listed = array_flip(LedgerMath::applied($entries));
         foreach ($rows as $r) {
             $id = (string) $r['trade_id'];
-            if (isset($listed[$id])) {
-                continue;
-            }
             $gaveA = LedgerMath::goods(json_decode((string) $r['a_gave'], true));
             $gaveB = LedgerMath::goods(json_decode((string) $r['b_gave'], true));
+            $appliedCol = (int) $r['a_id'] === $user ? ($r['a_applied_at'] ?? null) : ($r['b_applied_at'] ?? null);
+            $appliedAt = is_string($appliedCol) && $appliedCol !== '' ? strtotime($appliedCol . ' UTC') : false;
+            // H10: for trades carrying an unpriced item applied strictly after $since + 2s, never let a
+            // client-forged trade.applied entry skip reapplying it.
+            $forceUnpriced = $since > 0
+                && is_int($appliedAt)
+                && $appliedAt > $since + 2
+                && LedgerMail::waitsForSave($id, $gaveA, $gaveB, $this->economy);
+            if (isset($listed[$id]) && !$forceUnpriced) {
+                continue;
+            }
+            if ($forceUnpriced && isset($listed[$id])) {
+                $entries = self::unapplyId($entries, $id);
+            }
             $p = (int) $r['a_id'] === $user ? ['trade' => $id, 'gave' => $gaveA, 'got' => $gaveB] : ['trade' => $id, 'gave' => $gaveB, 'got' => $gaveA];
             $entries = $this->applyOne($entries, $user, $p);
             $this->log($user, 'credit', ['trade' => $id, 'applied' => 'on takeover'], $now);
+        }
+        return $entries;
+    }
+
+    /** H10: strips a forged trade id from playerState applied lists so applyOne/applyTrade force-applies it. */
+    private static function unapplyId(array $entries, string $trade): array
+    {
+        if (!is_string($entries['playerState'] ?? null) || $entries['playerState'] === '') {
+            return $entries;
+        }
+        $state = json_decode($entries['playerState'], false, 128);
+        if (!$state instanceof \stdClass) {
+            return $entries;
+        }
+        $features = ($state->systems ?? null) instanceof \stdClass ? ($state->systems->features ?? null) : null;
+        if (!$features instanceof \stdClass) {
+            return $entries;
+        }
+        $changed = false;
+        foreach ([LedgerMath::TRADE_SLICE, LedgerMath::PROJECT_SLICE, LedgerMath::FEAT_SLICE] as $sliceId) {
+            $slice = $features->{$sliceId} ?? null;
+            if ($slice instanceof \stdClass && is_array($slice->applied ?? null)) {
+                $next = array_values(array_filter($slice->applied, static fn ($v) => $v !== $trade));
+                if (count($next) !== count($slice->applied)) {
+                    $slice->applied = $next;
+                    $changed = true;
+                }
+            }
+        }
+        if ($changed) {
+            $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }
         return $entries;
     }
