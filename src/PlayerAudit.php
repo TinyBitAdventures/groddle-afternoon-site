@@ -38,7 +38,7 @@ final readonly class PlayerAudit
      *
      * @return array{days: int, filter: string, players: list<array<string, mixed>>, totals: array<string, int>}
      */
-    public static function overview(Db $db, int $days = self::DEFAULT_DAYS, string $filter = 'all', string $query = '', int $limit = 100): array
+    public static function overview(Db $db, int $days = self::DEFAULT_DAYS, string $filter = 'all', string $query = '', int $limit = 100, ?int $onlyUserId = null): array
     {
         $days = max(1, min(self::MAX_DAYS, $days));
         $limit = max(1, min(200, $limit));
@@ -224,7 +224,10 @@ final readonly class PlayerAudit
 
         // Also include recently active players & anyone with a review/watch entry or search match
         $q = trim($query);
-        if ($q !== '') {
+        $exactUid = $onlyUserId !== null && $onlyUserId > 0 ? $onlyUserId : null;
+        if ($exactUid !== null) {
+            $ensure($exactUid);
+        } elseif ($q !== '') {
             if (ctype_digit($q)) {
                 $ensure((int) $q);
             } else {
@@ -366,7 +369,11 @@ final readonly class PlayerAudit
 
         foreach ($uids as $uid) {
             $name = (string) ($names[$uid] ?? "#{$uid}");
-            if ($qLower !== '' && !str_contains(mb_strtolower($name), $qLower) && (string) $uid !== $q) {
+            if ($exactUid !== null) {
+                if ($uid !== $exactUid) {
+                    continue;
+                }
+            } elseif ($qLower !== '' && !str_contains(mb_strtolower($name), $qLower) && (string) $uid !== $q) {
                 continue;
             }
             $s = $stats[$uid];
@@ -401,7 +408,7 @@ final readonly class PlayerAudit
                 $totals['watch']++;
             }
 
-            if ($q === '') {
+            if ($q === '' && $exactUid === null) {
                 if ($filter === 'unreviewed' && ($snoozed || $trusted || ($score === 0 && !$watching))) {
                     continue;
                 }
@@ -574,14 +581,8 @@ final readonly class PlayerAudit
             return null;
         }
 
-        $overview = self::overview($db, $days, 'all', (string) $uid, 5);
-        $summary = null;
-        foreach ($overview['players'] as $row) {
-            if ((int) $row['player']['id'] === $uid) {
-                $summary = $row;
-                break;
-            }
-        }
+        $overview = self::overview($db, $days, 'all', '', 1, $uid);
+        $summary = $overview['players'][0] ?? null;
 
         $loginsObj = new Logins($db);
         $loginId = $loginsObj->loginOf($uid);

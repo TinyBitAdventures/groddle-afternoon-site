@@ -209,7 +209,12 @@ final readonly class AdminConsole
     {
         $call = new RealtimeCall($this->minn);
         if ($request->query('sync') === '1') {
-            $call->post('bans', ['players' => self::bannedLogins($this->minn->db)]);
+            $sync = self::bannedSync($this->minn->db);
+            $payload = ['players' => $sync['players']];
+            if ($sync['expires'] !== []) {
+                $payload['expires'] = (object) $sync['expires'];
+            }
+            $call->post('bans', $payload);
         }
         $answer = $call->post('online', []);
         if (!is_array($answer['players'] ?? null)) {
@@ -860,7 +865,7 @@ final readonly class AdminConsole
         // A ban is the login's (Logins): stored on the login's id and sent to the realtime server as it, whichever
         // character it was given from; the server boots whichever character plays and refuses them all (the ticket's acct).
         $login = $logins->loginOf($player['id']);
-        $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id)', [$login, $reason, $admin->id, gmdate('Y-m-d H:i:s')]);
+        $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at, expires_at) VALUES (?, ?, ?, ?, NULL) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id), created_at = VALUES(created_at), expires_at = NULL', [$login, $reason, $admin->id, gmdate('Y-m-d H:i:s')]);
         $answer = (new RealtimeCall($this->minn))->post('ban', ['player' => $login, 'reason' => $reason]);
         $delivery = ($answer['status'] ?? null) === 'sent' ? 'live' : 'stored';
         $this->record($admin, $player['id'], 'ban', ['reason' => $reason] + ($login === $player['id'] ? [] : ['login' => $login]), $delivery);
@@ -1053,9 +1058,47 @@ final readonly class AdminConsole
      */
     public static function bannedLogins(Db $db): array
     {
+        return self::bannedSync($db)['players'];
+    }
+
+    /**
+     * Active banned logins and optional temp-ban expiry timestamps (login_id_str => unix_ms)
+     * for the realtime server's bans sync (admin.go adminBans). A permanent ban on any
+     * character of a login overrides any temp-ban row on a sibling character.
+     *
+     * @return array{players: list<int>, expires: array<string, int>}
+     */
+    public static function bannedSync(Db $db): array
+    {
         $now = gmdate('Y-m-d H:i:s');
-        $ids = array_map(static fn (array $r): int => (int) $r['user_id'], $db->rows('SELECT user_id FROM ' . $db->table(self::BANS) . ' WHERE expires_at IS NULL OR expires_at > ?', [$now]));
-        return array_values(array_unique(array_values((new Logins($db))->loginsOf($ids))));
+        $rows = $db->rows('SELECT user_id, expires_at FROM ' . $db->table(self::BANS) . ' WHERE expires_at IS NULL OR expires_at > ?', [$now]);
+        if ($rows === []) {
+            return ['players' => [], 'expires' => []];
+        }
+        $ids = array_map(static fn (array $r): int => (int) $r['user_id'], $rows);
+        $loginOf = (new Logins($db))->loginsOf($ids);
+        $players = [];
+        $perm = [];
+        $expires = [];
+        foreach ($rows as $r) {
+            $uid = (int) $r['user_id'];
+            $login = $loginOf[$uid] ?? $uid;
+            $players[$login] = true;
+            if ($r['expires_at'] === null) {
+                $perm[$login] = true;
+                unset($expires[(string) $login]);
+            } elseif (!isset($perm[$login])) {
+                $ts = strtotime((string) $r['expires_at'] . ' UTC');
+                if ($ts !== false && $ts > 0) {
+                    $ms = $ts * 1000;
+                    $key = (string) $login;
+                    if (!isset($expires[$key]) || $ms > $expires[$key]) {
+                        $expires[$key] = $ms;
+                    }
+                }
+            }
+        }
+        return ['players' => array_keys($players), 'expires' => $expires];
     }
 
     /** One audit line (every console action and the teleport). */

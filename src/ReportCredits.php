@@ -384,7 +384,7 @@ final readonly class ReportCredits
             . ' FROM ' . $db->table(self::TABLE) . ' c'
             . ' JOIN ' . $db->table(TicketStore::TABLE) . ' t ON t.id = c.ticket_id'
             . ' JOIN ' . $db->table('users') . ' u ON u.ID = c.player_user_id'
-            . ' LEFT JOIN ' . $db->table(AdminConsole::BANS) . ' b ON b.user_id = c.player_user_id'
+            . ' LEFT JOIN ' . $db->table(AdminConsole::BANS) . ' b ON b.user_id = c.player_user_id AND (b.expires_at IS NULL OR b.expires_at > UTC_TIMESTAMP())'
             . ' GROUP BY c.player_user_id');
         $team = array_flip(Team::of($db, array_map(static fn (array $r): int => (int) $r['id'], $rows)));
         return array_map(static fn (array $r): array => [

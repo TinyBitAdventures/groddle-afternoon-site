@@ -1638,6 +1638,9 @@ final readonly class HallSocial
         $me = $this->me();
         Logins::guard($request, $me);
         $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         $hall = self::hallOf($db, $gid);
         if ($hall === null) {
             throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
@@ -1683,6 +1686,9 @@ final readonly class HallSocial
         $me = $this->me();
         Logins::guard($request, $me);
         $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         $hall = self::hallOf($db, $gid);
         if ($hall === null) {
             throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
