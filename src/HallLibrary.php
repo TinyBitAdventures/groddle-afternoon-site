@@ -155,6 +155,7 @@ final readonly class HallLibrary
             $ids[] = (int) $l['user_id'];
         }
         $names = $this->names($ids);
+        $withText = (string) ($request->query('catalog') ?? '') === '1';
         return Response::json([
             'job' => $job,
             'group' => ['id' => $hall['group'], 'name' => $hall['name']],
@@ -163,7 +164,7 @@ final readonly class HallLibrary
             'officer' => $hall['role'] !== 'member',
             'capacity' => self::CAPACITY,
             'bays' => self::bays($db, $hall['group'], $job, $rows),
-            'books' => array_map(static fn (array $r): array => self::card($r, $names), $rows),
+            'books' => array_map(static fn (array $r): array => self::card($r, $names, $withText), $rows),
             'log' => array_map(static fn (array $l): array => [
                 'what' => $l['what'] === 'took' ? 'took' : 'shelved',
                 'key' => (string) $l['book_key'],
@@ -836,9 +837,29 @@ final readonly class HallLibrary
         return rtrim(mb_substr($first, 0, max(1, $max - 3))) . '...';
     }
 
-    private static function card(array $r, array $names): array
+    /** PURE (#1422): extract page headings & bodies for Card Catalog full-text indexing. */
+    public static function pageTexts(mixed $pagesJson): array
     {
-        return [
+        $pages = is_string($pagesJson) ? json_decode($pagesJson, true) : (is_array($pagesJson) ? $pagesJson : null);
+        if (!is_array($pages)) {
+            return [];
+        }
+        $out = [];
+        foreach (array_slice($pages, 0, self::PAGES) as $p) {
+            if (!is_array($p)) {
+                continue;
+            }
+            $out[] = [
+                'title' => (string) ($p['title'] ?? ''),
+                'body' => (string) ($p['body'] ?? ''),
+            ];
+        }
+        return $out;
+    }
+
+    public static function card(array $r, array $names, bool $withText = false): array
+    {
+        $out = [
             'key' => (string) $r['book_key'],
             'title' => (string) $r['title'],
             'authors' => array_map(static fn (int $a): array => self::person($a, $names), self::authorIds((string) $r['authors'])),
@@ -850,6 +871,10 @@ final readonly class HallLibrary
             // The Library's bay (1 for the Bookcase's, and for a Book of no other bay).
             'bay' => self::bay((int) ($r['bay'] ?? 1)) ?: 1,
         ];
+        if ($withText) {
+            $out['pageTexts'] = self::pageTexts($r['pages'] ?? null);
+        }
+        return $out;
     }
 
     public static function full(array $r, array $names): array
