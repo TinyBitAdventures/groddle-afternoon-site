@@ -74,6 +74,11 @@ final readonly class HallSocial
     public const TABLE = 'groddle_hall_social';
     public const BOXES_TABLE = 'groddle_hall_boxes';
     public const OPS = 'groddle_hall_ops';
+    public const NOTES_TABLE = 'groddle_hall_notes';
+
+    /** #1357: Member Notes on the Group Hall Bulletin Board. */
+    public const NOTES_MAX = 20;
+    public const NOTE_MAX_CHARS = 280;
 
     public const ROUTE_CABINET = '/groddle/v1/ledger/hall-cabinet';
     public const ROUTE_SDB = '/groddle/v1/ledger/hall-sdb';
@@ -136,6 +141,11 @@ final readonly class HallSocial
     public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden, mining or library.';
     public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
     public const TEXT_UPGRADE_OFFLINE = "The hall can't be reached right now. Try again in a moment.";
+    public const TEXT_NOTE_MEMBER = "Only the group's members can read or post bulletin board notes.";
+    public const TEXT_NOTE_EMPTY = 'Write a short note before posting it to the board.';
+    public const TEXT_NOTE_FULL = 'The bulletin board is full (20 notes). Remove an older note first.';
+    public const TEXT_NOTE_MISSING = 'That note is no longer on the board.';
+    public const TEXT_NOTE_DELETE = "Only the note's author or a group officer can remove this note.";
 
     /** The hall's upgrades: the levels', in the order they are built, and the Library beside them (the game's js/group-hall-upgrades.js HALL_UPGRADES, HALL_LIBRARY). */
     public const UPGRADES = ['garden', 'mining', 'library'];
@@ -1068,6 +1078,7 @@ final readonly class HallSocial
         $db->execute("DELETE FROM {$t} WHERE group_id = ?", [$gid]);
         $db->execute("DELETE FROM {$boxes} WHERE group_id = ?", [$gid]);
         $db->execute("DELETE FROM {$pool} WHERE group_id = ?", [$gid]);
+        $db->execute('DELETE FROM ' . $db->table(self::NOTES_TABLE) . ' WHERE group_id = ?', [$gid]);
         if ($bank > 0) {
             $db->execute("UPDATE {$extras} SET balance = 0, updated_at = ? WHERE group_id = ?", [$stamp, $gid]);
             $db->execute('INSERT INTO ' . $db->table(HallExtras::BANK_LOG) . ' (group_id, actor_id, kind, amount, balance, why, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [$gid, $to, 'released', $bank, 0, 'The hall was released: mailed to its last member.', $stamp]);
@@ -1592,6 +1603,134 @@ final readonly class HallSocial
             (new RealtimeCall($this->minn))->post($call, $body);
         } catch (\Throwable) {
         }
+    }
+
+    // —— Member Notes on the Hall Bulletin Board (#1357) ——
+
+    /** PURE: clean a community bulletin note body (strip tags/controls, word-filter, cap length). */
+    public static function cleanBoardNote(mixed $raw): string
+    {
+        return LedgerGift::text($raw, self::NOTE_MAX_CHARS, true);
+    }
+
+    #[Route(Method::Get, '/groddle/v1/halls/{id:\d+}/notes', policy: new Policy(Access::SignedIn))]
+    public function notesRoute(Request $request, string $id): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $me = $this->me();
+        $db = $this->minn->db;
+        if (self::hallOf($db, $gid) === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_note_member', self::TEXT_NOTE_MEMBER, 403);
+        }
+        return Response::json(self::boardNotesPayload($db, $gid, $me, $place['role'] !== 'member'));
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/notes', policy: new Policy(Access::SignedIn))]
+    public function postNoteRoute(Request $request, string $id): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_note_member', self::TEXT_NOTE_MEMBER, 403);
+        }
+        $body = self::cleanBoardNote($request->json()['body'] ?? '');
+        if ($body === '') {
+            throw new RestError('groddle_hall_note_empty', self::TEXT_NOTE_EMPTY, 400);
+        }
+        $isLead = $place['role'] !== 'member';
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $me, $body, $isLead): array {
+            $table = $db->table(self::NOTES_TABLE);
+            $count = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ? FOR UPDATE", [$gid]) ?? 0);
+            if ($count >= self::NOTES_MAX) {
+                throw new RestError('groddle_hall_note_full', self::TEXT_NOTE_FULL, 409);
+            }
+            $stamp = gmdate('Y-m-d H:i:s');
+            $db->execute("INSERT INTO {$table} (group_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", [$gid, $me, $body, $stamp]);
+            $noteId = (int) $db->value('SELECT LAST_INSERT_ID()');
+            $payload = self::boardNotesPayload($db, $gid, $me, $isLead);
+            $created = null;
+            foreach ($payload['notes'] as $n) {
+                if ((int) $n['id'] === $noteId) {
+                    $created = $n;
+                    break;
+                }
+            }
+            return ['note' => $created] + $payload;
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_notes']);
+        return Response::json($out, 201);
+    }
+
+    #[Route(Method::Delete, '/groddle/v1/halls/{id:\d+}/notes/{noteId:\d+}', policy: new Policy(Access::SignedIn))]
+    public function deleteNoteRoute(Request $request, string $id, string $noteId): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $nid = (int) $noteId;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_note_member', self::TEXT_NOTE_MEMBER, 403);
+        }
+        $isLead = $place['role'] !== 'member';
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $nid, $me, $isLead): array {
+            $table = $db->table(self::NOTES_TABLE);
+            $row = $db->row("SELECT id, author_id FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$nid, $gid]);
+            if ($row === null) {
+                throw new RestError('groddle_hall_note_missing', self::TEXT_NOTE_MISSING, 404);
+            }
+            if ((int) $row['author_id'] !== $me && !$isLead) {
+                throw new RestError('groddle_hall_note_delete', self::TEXT_NOTE_DELETE, 403);
+            }
+            $db->execute("DELETE FROM {$table} WHERE id = ? AND group_id = ?", [$nid, $gid]);
+            return ['deleted' => $nid] + self::boardNotesPayload($db, $gid, $me, $isLead);
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_notes']);
+        return Response::json($out, 200);
+    }
+
+    /** @return array{notes: list<array<string, mixed>>, max: int, maxChars: int, canPost: bool} */
+    public static function boardNotesPayload(Db $db, int $gid, int $me, bool $isLead): array
+    {
+        $table = $db->table(self::NOTES_TABLE);
+        $rows = $db->rows("SELECT id, author_id, body, created_at FROM {$table} WHERE group_id = ? ORDER BY created_at DESC, id DESC LIMIT " . self::NOTES_MAX, [$gid]);
+        $ids = array_values(array_unique(array_filter(array_map(static fn (array $r): int => (int) $r['author_id'], $rows), static fn (int $i): bool => $i > 0)));
+        $names = $ids === [] ? [] : (new Characters($db))->namesOf($ids);
+        $notes = array_map(static function (array $r) use ($names, $me, $isLead): array {
+            $aid = (int) $r['author_id'];
+            return [
+                'id' => (int) $r['id'],
+                'body' => (string) $r['body'],
+                'author' => ['id' => $aid, 'name' => $names[$aid] ?? Groups::UNNAMED_PLAYER],
+                'at' => SaveShape::time((string) $r['created_at']),
+                'canDelete' => $aid === $me || $isLead,
+            ];
+        }, $rows);
+        return [
+            'notes' => $notes,
+            'max' => self::NOTES_MAX,
+            'maxChars' => self::NOTE_MAX_CHARS,
+            'canPost' => true,
+        ];
     }
 
     private function nameOf(int $id): string

@@ -367,6 +367,15 @@
       "KEY group_id (group_id)",
       "KEY actor_id (actor_id)"
     ],
+    "groddle_hall_notes": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "group_id bigint(20) unsigned NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "body text NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY group_created (group_id,created_at)"
+    ],
     "groddle_group_extras": [
       "group_id bigint(20) unsigned NOT NULL",
       "balance bigint(20) unsigned NOT NULL DEFAULT 0",

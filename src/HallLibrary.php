@@ -139,7 +139,7 @@ final readonly class HallLibrary
         HallFeatures::guard();
         $hall = $this->memberHall($job);
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT book_key, title, authors, page_count, poster_id, shelved_at, cover, bay FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . (self::CAPACITY * self::BAYS), [$hall['group'], $job]);
+        $rows = $db->rows('SELECT book_key, title, authors, page_count, pages, poster_id, shelved_at, cover, bay FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . (self::CAPACITY * self::BAYS), [$hall['group'], $job]);
         $log = $db->rows('SELECT what, book_key, title, user_id, at FROM ' . $db->table(self::LOG) . ' WHERE group_id = ? AND job_id = ? ORDER BY at DESC, id DESC LIMIT ' . self::LOG_SHOWN, [$hall['group'], $job]);
         $ids = [];
         foreach ($rows as $r) {
@@ -756,6 +756,44 @@ final readonly class HallLibrary
         return $id > 0 ? ['id' => $id, 'name' => $names[$id] ?? 'Someone'] : null;
     }
 
+    /** PURE (#1385): short single-line blurb / first line from a book's stored pages JSON. */
+    public static function blurb(mixed $pagesJson, int $max = 120): string
+    {
+        $pages = is_string($pagesJson) ? json_decode($pagesJson, true) : (is_array($pagesJson) ? $pagesJson : null);
+        if (!is_array($pages)) {
+            return '';
+        }
+        $raw = '';
+        foreach ($pages as $p) {
+            if (!is_array($p)) {
+                continue;
+            }
+            $body = trim((string) ($p['body'] ?? ''));
+            if ($body !== '') {
+                $raw = $body;
+                break;
+            }
+        }
+        if ($raw === '' && is_array($pages[0] ?? null)) {
+            $raw = trim((string) ($pages[0]['title'] ?? ''));
+        }
+        if ($raw === '') {
+            return '';
+        }
+        $first = '';
+        foreach (preg_split('/\r\n?|\n/', $raw) ?: [] as $line) {
+            $clean = trim((string) preg_replace('/[\x00-\x1f\x7f\s]+/u', ' ', $line));
+            if ($clean !== '') {
+                $first = $clean;
+                break;
+            }
+        }
+        if ($first === '' || mb_strlen($first) <= $max) {
+            return $first;
+        }
+        return rtrim(mb_substr($first, 0, max(1, $max - 3))) . '...';
+    }
+
     private static function card(array $r, array $names): array
     {
         return [
@@ -763,6 +801,7 @@ final readonly class HallLibrary
             'title' => (string) $r['title'],
             'authors' => array_map(static fn (int $a): array => self::person($a, $names), self::authorIds((string) $r['authors'])),
             'pages' => (int) $r['page_count'],
+            'blurb' => self::blurb($r['pages'] ?? null),
             'shelvedBy' => self::person((int) $r['poster_id'], $names),
             'at' => SaveShape::time((string) $r['shelved_at']),
             'cover' => self::cover($r['cover'] ?? null),
