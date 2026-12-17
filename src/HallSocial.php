@@ -1787,14 +1787,23 @@ final readonly class HallSocial
         if ($body === '') {
             throw new RestError('groddle_hall_note_empty', self::TEXT_NOTE_EMPTY, 400);
         }
-        $isLead = $place['role'] !== 'member';
-        $out = Ledger::atomically($db, static function () use ($db, $gid, $me, $body, $isLead): array {
+        $now = time();
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $hall, $me, $body, $now): array {
+            self::lock($db, $gid, $hall['job'], $now);
+            if (self::hallOf($db, $gid) === null) {
+                throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+            }
+            $place = Groups::memberOf($db, $gid, $me);
+            if ($place === null) {
+                throw new RestError('groddle_hall_note_member', self::TEXT_NOTE_MEMBER, 403);
+            }
+            $isLead = $place['role'] !== 'member';
             $table = $db->table(self::NOTES_TABLE);
-            $count = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ? FOR UPDATE", [$gid]) ?? 0);
+            $count = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ?", [$gid]) ?? 0);
             if ($count >= self::NOTES_MAX) {
                 throw new RestError('groddle_hall_note_full', self::TEXT_NOTE_FULL, 409);
             }
-            $stamp = gmdate('Y-m-d H:i:s');
+            $stamp = gmdate('Y-m-d H:i:s', $now);
             $db->execute("INSERT INTO {$table} (group_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", [$gid, $me, $body, $stamp]);
             $noteId = (int) $db->value('SELECT LAST_INSERT_ID()');
             $payload = self::boardNotesPayload($db, $gid, $me, $isLead);
@@ -1900,7 +1909,7 @@ final readonly class HallSocial
         }
         $out = [];
         $seen = [];
-        foreach ($raw as $o) {
+        foreach (array_slice($raw, 0, 20) as $o) {
             $clean = LedgerGift::text($o, self::MOTION_OPTION_MAX_CHARS, false);
             if ($clean === '') {
                 continue;
@@ -1994,12 +2003,20 @@ final readonly class HallSocial
             throw new RestError('groddle_hall_motion_options', self::TEXT_MOTION_OPTIONS, 400);
         }
         $hours = self::cleanMotionDuration($req['durationHours'] ?? ($req['duration'] ?? 0));
-        $isLead = $place['role'] !== 'member';
         $now = time();
-        $out = Ledger::atomically($db, static function () use ($db, $gid, $me, $title, $body, $options, $hours, $isLead, $now): array {
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $hall, $me, $title, $body, $options, $hours, $now): array {
+            self::lock($db, $gid, $hall['job'], $now);
+            if (self::hallOf($db, $gid) === null) {
+                throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+            }
+            $place = Groups::memberOf($db, $gid, $me);
+            if ($place === null) {
+                throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+            }
+            $isLead = $place['role'] !== 'member';
             $table = $db->table(self::MOTIONS_TABLE);
             $stamp = gmdate('Y-m-d H:i:s', $now);
-            $count = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ? FOR UPDATE", [$gid]) ?? 0);
+            $count = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ?", [$gid]) ?? 0);
             if ($count >= self::MOTIONS_MAX) {
                 throw new RestError('groddle_hall_motion_full', self::TEXT_MOTION_FULL, 409);
             }
@@ -2115,14 +2132,16 @@ final readonly class HallSocial
         $now = time();
         $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $isLead, $now): array {
             $table = $db->table(self::MOTIONS_TABLE);
-            $row = $db->row("SELECT id, author_id, status FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
+            $row = $db->row("SELECT id, author_id, status, closes_at FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
             if ($row === null) {
                 throw new RestError('groddle_hall_motion_missing', self::TEXT_MOTION_MISSING, 404);
             }
             if ((int) $row['author_id'] !== $me && !$isLead) {
                 throw new RestError('groddle_hall_motion_close', self::TEXT_MOTION_CLOSE, 403);
             }
-            if ((string) ($row['status'] ?? '') === 'open') {
+            $closesUnix = self::unix($row['closes_at'] ?? null);
+            $isOpen = (string) ($row['status'] ?? '') === 'open' && ($closesUnix === null || $closesUnix > $now);
+            if ($isOpen) {
                 $stamp = gmdate('Y-m-d H:i:s', $now);
                 $db->execute(
                     "UPDATE {$table} SET status = 'closed', closed_at = ?, closed_by = ? WHERE id = ? AND group_id = ?",
