@@ -280,14 +280,19 @@ final readonly class ChatHistory
         }
         $t = $db->table(self::LINES);
         $rev = $db->table(self::REVISIONS);
+        // Never wipe deleted chat text or revisions for any account under an active Safety Hold.
+        $held = Moderation::heldUserIds($db);
+        $notHeldL = $held === [] ? '' : ' AND l.author_id NOT IN (' . implode(',', $held) . ')';
+        $notHeldR = $held === [] ? '' : ' AND r.author_id NOT IN (' . implode(',', $held) . ') AND p.author_id NOT IN (' . implode(',', $held) . ')';
+        $notHeld = $held === [] ? '' : ' AND author_id NOT IN (' . implode(',', $held) . ')';
         // Clear revision histories of deleted lines (and hidden replies under deleted parents) too, if the table exists.
         if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$rev]) !== null) {
-            $db->execute("DELETE v FROM {$rev} v JOIN {$t} r ON r.lid = v.lid JOIN {$t} p ON p.room = r.room AND p.lid = r.parent_lid WHERE p.deleted_ms > 0 AND p.deleted_ms <= ? AND r.parent_lid > 0", [$cutoff]);
-            $db->execute("DELETE v FROM {$rev} v JOIN {$t} l ON l.lid = v.lid WHERE l.deleted_ms > 0 AND l.deleted_ms <= ?", [$cutoff]);
+            $db->execute("DELETE v FROM {$rev} v JOIN {$t} r ON r.lid = v.lid JOIN {$t} p ON p.room = r.room AND p.lid = r.parent_lid WHERE p.deleted_ms > 0 AND p.deleted_ms <= ? AND r.parent_lid > 0{$notHeldR}", [$cutoff]);
+            $db->execute("DELETE v FROM {$rev} v JOIN {$t} l ON l.lid = v.lid WHERE l.deleted_ms > 0 AND l.deleted_ms <= ?{$notHeldL}", [$cutoff]);
         }
         // The replies under a deleted line, hidden with it (they keep their own deleted_ms: the line above is the deleted one).
-        $replies = $db->execute("UPDATE {$t} r JOIN {$t} p ON p.room = r.room AND p.lid = r.parent_lid SET r.text = '' WHERE p.deleted_ms > 0 AND p.deleted_ms <= ? AND r.parent_lid > 0 AND r.text <> ''", [$cutoff]);
-        $lines = $db->execute("UPDATE {$t} SET text = '' WHERE deleted_ms > 0 AND deleted_ms <= ? AND text <> ''", [$cutoff]);
+        $replies = $db->execute("UPDATE {$t} r JOIN {$t} p ON p.room = r.room AND p.lid = r.parent_lid SET r.text = '' WHERE p.deleted_ms > 0 AND p.deleted_ms <= ? AND r.parent_lid > 0 AND r.text <> ''{$notHeldR}", [$cutoff]);
+        $lines = $db->execute("UPDATE {$t} SET text = '' WHERE deleted_ms > 0 AND deleted_ms <= ? AND text <> ''{$notHeld}", [$cutoff]);
         // The console's record of each deletion (deleteLine's recordAction) kept the first words.
         $a = $db->table(AdminConsole::ACTIONS);
         $actions = 0;
@@ -795,6 +800,132 @@ final readonly class ChatHistory
         }
         $out = array_map(static fn (array $r): array => self::imOut($r, $names) + (isset($th[(int) $r['line_id']]) ? ['th' => $th[(int) $r['line_id']]] : []), $rows);
         return self::private(Response::json(['lines' => $out, 'more' => $more, 'blocked' => false]));
+    }
+
+    /**
+     * Participant-consented IM snapshot for PlayerReports (called ONLY when $reporterId explicitly
+     * reports $reportedId from their own IM conversation). Returns oldest-first lines including any
+     * stored edit revisions from groddle_im_line_revisions.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function imReportSnapshot(\Minn\Db $db, int $reporterId, int $reportedId, int $limit = 30): array
+    {
+        if ($reporterId <= 0 || $reportedId <= 0 || $reporterId === $reportedId) {
+            return [];
+        }
+        $limit = max(1, min(50, $limit));
+        [$a, $b] = $reporterId < $reportedId ? [$reporterId, $reportedId] : [$reportedId, $reporterId];
+        $t = $db->table(self::IMS);
+        $rows = $db->rows(
+            "SELECT line_id, from_id, text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE a_id = ? AND b_id = ? ORDER BY at_ms DESC, id DESC LIMIT {$limit}",
+            [$a, $b]
+        );
+        if ($rows === []) {
+            return [];
+        }
+        $rows = array_reverse($rows);
+        $names = (new Characters($db))->namesOf([$a, $b]);
+        $revMap = [];
+        $revTable = $db->table(self::IM_REVISIONS);
+        if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$revTable]) !== null) {
+            $lineIds = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['line_id'], $rows)));
+            if ($lineIds !== []) {
+                $in = implode(',', $lineIds);
+                foreach ($db->rows("SELECT line_id, line_at_ms, text, written_ms FROM {$revTable} WHERE a_id = ? AND b_id = ? AND line_id IN ({$in}) ORDER BY id ASC", [$a, $b]) as $rv) {
+                    $k = ((int) $rv['line_id']) . ':' . ((int) $rv['line_at_ms']);
+                    $revMap[$k][] = [
+                        'at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(max(0, (int) $rv['written_ms']), 1000)),
+                        'text' => BugReports::clean((string) $rv['text'], self::TEXT_MAX, false),
+                    ];
+                }
+            }
+        }
+        $where = "im:{$a}:{$b}";
+        $out = [];
+        foreach ($rows as $r) {
+            $from = (int) $r['from_id'];
+            $atMs = max(0, (int) $r['at_ms']);
+            $k = ((int) $r['line_id']) . ':' . $atMs;
+            $item = [
+                'at' => gmdate('Y-m-d\TH:i:s\Z', intdiv($atMs, 1000)),
+                'kind' => 'im',
+                'where' => $where,
+                'id' => $from,
+                'name' => BugReports::clean((string) ($names[$from] ?? "#{$from}"), 64, false),
+                'text' => BugReports::clean((string) $r['text'], self::TEXT_MAX, false),
+                'shown' => '',
+                'deleted' => ((int) ($r['deleted_ms'] ?? 0)) > 0,
+                'reported' => $from === $reportedId,
+            ];
+            if (isset($revMap[$k])) {
+                $item['revisions'] = $revMap[$k];
+            }
+            $out[] = $item;
+        }
+        return $out;
+    }
+
+    /**
+     * Group chat snapshot for PlayerReports (caller must verify reporter membership in $groupId first).
+     * Returns oldest-first lines including any stored edit revisions from groddle_chat_line_revisions.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function groupReportSnapshot(\Minn\Db $db, int $groupId, int $reportedId, int $limit = 30): array
+    {
+        if ($groupId <= 0) {
+            return [];
+        }
+        $limit = max(1, min(50, $limit));
+        $room = "group:{$groupId}";
+        $t = $db->table(self::LINES);
+        $rows = $db->rows(
+            "SELECT lid, author_id, text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE room = ? ORDER BY lid DESC LIMIT {$limit}",
+            [$room]
+        );
+        if ($rows === []) {
+            return [];
+        }
+        $rows = array_reverse($rows);
+        $authors = array_values(array_unique(array_filter(array_map(static fn (array $r): int => (int) $r['author_id'], $rows))));
+        $names = $authors === [] ? [] : (new Characters($db))->namesOf($authors);
+        $revMap = [];
+        $revTable = $db->table(self::REVISIONS);
+        if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$revTable]) !== null) {
+            $lids = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['lid'], $rows)));
+            if ($lids !== []) {
+                $in = implode(',', $lids);
+                foreach ($db->rows("SELECT lid, text, written_ms FROM {$revTable} WHERE lid IN ({$in}) ORDER BY id ASC") as $rv) {
+                    $revMap[(int) $rv['lid']][] = [
+                        'at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(max(0, (int) $rv['written_ms']), 1000)),
+                        'text' => BugReports::clean((string) $rv['text'], self::TEXT_MAX, false),
+                    ];
+                }
+            }
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $from = (int) $r['author_id'];
+            $atMs = max(0, (int) $r['at_ms']);
+            $lid = (int) $r['lid'];
+            $item = [
+                'at' => gmdate('Y-m-d\TH:i:s\Z', intdiv($atMs, 1000)),
+                'kind' => 'group',
+                'where' => $room,
+                'id' => $from,
+                'name' => BugReports::clean((string) ($names[$from] ?? "#{$from}"), 64, false),
+                'text' => BugReports::clean((string) $r['text'], self::TEXT_MAX, false),
+                'shown' => '',
+                'deleted' => ((int) ($r['deleted_ms'] ?? 0)) > 0,
+                'reported' => $from === $reportedId,
+            ];
+            if (isset($revMap[$lid])) {
+                $item['revisions'] = $revMap[$lid];
+            }
+            $out[] = $item;
+        }
+        return $out;
     }
 
     /** An IM line as one of its two players gets it. @param array<string, mixed> $r @param array<int, string> $names */

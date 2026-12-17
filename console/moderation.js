@@ -26,7 +26,7 @@ export const OUTCOME_WORDS = Object.freeze({
 
 /** What an action line says, in words. */
 export const ACTION_WORDS = Object.freeze({
-  silence: 'Silenced', im_restrict: 'Restricted IMs', lift: 'Lifted', ban: 'Banned', unban: 'Unbanned', delete_line: 'Deleted a line',
+  silence: 'Silenced', im_restrict: 'Restricted IMs', lift: 'Lifted', ban: 'Banned', unban: 'Unbanned', hold: 'Placed Safety Hold', unhold: 'Released Safety Hold', delete_line: 'Deleted a line',
   purge: 'Purged', notice: 'Sent a notice', resolve: 'Resolved a flag', review: 'Reviewed', undo: 'Undid', token_create: 'Made a token', token_revoke: 'Revoked a token',
 });
 
@@ -227,6 +227,7 @@ function boot() {
     const head = el('div', { class: 'mod-detail-head' },
       el('div', {},
         el('h3', {}, `${p.name} `, el('span', { class: `console-chip ${tierChipClass(d.tier)}`, text: `Score ${d.score} (${d.tier})` }),
+          d.safetyHold ? el('span', { class: 'console-chip console-chip-urgent', title: d.safetyHold.reason, text: 'SAFETY HOLD (Preserved)' }) : null,
           d.ban ? el('span', { class: 'console-chip mod-tier-high', text: d.ban.until ? `Temp banned until ${when(d.ban.until)}` : 'Permanently banned' }) : null),
         el('p', { class: 'console-sub', text: `ID #${p.id} · Level ${p.level} · ${p.accountDays} days old · ${p.playHours} h played · ${p.saveVersion} saves${p.region ? ` · Region ${p.region}` : ''}${p.lastActive ? ` · Last active ${when(p.lastActive)}` : ''}` })),
       el('div', { class: 'console-draft-acts' }, chatLink, closeBtn));
@@ -342,7 +343,10 @@ function boot() {
         }
       } }, 'Apply ban'),
       d.ban ? el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask(`Reason to unban ${p.name}:`, 'Ban lifted'); if (reason) act('unban', { player: p.id, reason }, () => { inspectPlayer(p.id); loadAudit(); }); } }, 'Unban') : null,
-      el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask(`Reason to purge last 24h of ${p.name}'s messages (FINAL):`, 'Abuse purge'); if (reason && globalThis.confirm?.(`Purge everything ${p.name} said in the last 24 hours? This cannot be undone.`)) act('purge', { player: p.id, hours: 24, reason }); } }, 'Purge 24h'),
+      d.safetyHold
+        ? el('button', { type: 'button', class: 'console-small', onclick: () => { const reason = ask(`Reason to release Safety Hold on ${p.name}:`, 'Hold review complete'); if (reason && globalThis.confirm?.(`Release Safety Hold on ${p.name}? Their account stays banned unless you also unban them.`)) act('unhold', { player: p.id, reason }, () => { inspectPlayer(p.id); loadAudit(); }); } }, 'Release Safety Hold')
+        : el('button', { type: 'button', class: 'console-small console-danger', onclick: () => { const reason = ask(`Reason to place Safety Hold on ${p.name} (freezes login and preserves all chat/IM records):`, 'Child safety / legal preservation'); if (reason && globalThis.confirm?.(`Place Safety Hold on ${p.name}? This freezes their account immediately and locks their chat/IM records against purging or auto-pruning.`)) act('hold', { player: p.id, reason }, () => { inspectPlayer(p.id); loadAudit(); }); } }, 'Safety Hold (Freeze & Preserve)'),
+      el('button', { type: 'button', class: 'console-small', disabled: Boolean(d.safetyHold), title: d.safetyHold ? 'Blocked while Safety Hold is active' : null, onclick: () => { const reason = ask(`Reason to purge last 24h of ${p.name}'s messages (FINAL):`, 'Abuse purge'); if (reason && globalThis.confirm?.(`Purge everything ${p.name} said in the last 24 hours? This cannot be undone.`)) act('purge', { player: p.id, hours: 24, reason }); } }, 'Purge 24h'),
     );
 
     const actionBlock = el('div', { class: 'mod-detail-block' },

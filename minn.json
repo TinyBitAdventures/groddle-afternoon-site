@@ -616,6 +616,9 @@
       "reporter_id bigint(20) unsigned NOT NULL",
       "reporter_login bigint(20) unsigned NOT NULL",
       "reported_id bigint(20) unsigned NOT NULL",
+      "category varchar(24) NOT NULL DEFAULT 'general'",
+      "source varchar(16) NOT NULL DEFAULT 'public'",
+      "context_ref varchar(64) NOT NULL DEFAULT ''",
       "lines_status varchar(8) NOT NULL DEFAULT 'ok'",
       "chat_lines mediumtext NOT NULL",
       "created_at datetime NOT NULL",
@@ -1512,6 +1515,17 @@
       "snooze_until datetime NULL DEFAULT NULL",
       "PRIMARY KEY  (user_id)",
       "KEY status (status)"
+    ],
+    "groddle_mod_holds": [
+      "login_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "reason varchar(500) NOT NULL DEFAULT ''",
+      "placed_by bigint(20) unsigned NOT NULL",
+      "placed_at datetime NOT NULL",
+      "released_by bigint(20) unsigned NULL DEFAULT NULL",
+      "released_at datetime NULL DEFAULT NULL",
+      "PRIMARY KEY  (login_id)",
+      "KEY released_at (released_at)"
     ],
     "groddle_play_batches": [
       "id varchar(40) NOT NULL",

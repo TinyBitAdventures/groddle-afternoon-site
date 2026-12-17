@@ -160,13 +160,22 @@ final readonly class Buddies
     {
         $me = $this->me();
         $id = $this->target($request->json()['id'] ?? null, 'You can\'t block yourself.');
-        $db = $this->minn->db;
-        $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND buddy_id = ?', [$me, $id]);
-        $db->execute('INSERT IGNORE INTO ' . $db->table(self::IGNORES) . ' (user_id, ignored_id, added_at) VALUES (?, ?, ?)', [$me, $id, gmdate('Y-m-d H:i:s')]);
-        ModReports::afterBlock($db, $id); // several players blocking one in a day is a moderation signal (no words)
-        Greeters::afterComplaint($this->minn, $me, $id, 'blocked'); // a new player blocking the greeter who came: no more badge (ours)
-        (new RealtimeCall($this->minn))->post('buddy_block', ['owner' => $me, 'visitor' => $id], 0.8);
+        self::blockPlayer($this->minn, $me, $id);
         return Response::json($this->answer() + ['ignored' => $id]);
+    }
+
+    /** Shared atomic block action used by Buddies::ignore() and PlayerReports::report(alsoBlock: true). */
+    public static function blockPlayer(Seams $minn, int $me, int $target): void
+    {
+        if ($me <= 0 || $target <= 0 || $me === $target) {
+            return;
+        }
+        $db = $minn->db;
+        $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND buddy_id = ?', [$me, $target]);
+        $db->execute('INSERT IGNORE INTO ' . $db->table(self::IGNORES) . ' (user_id, ignored_id, added_at) VALUES (?, ?, ?)', [$me, $target, gmdate('Y-m-d H:i:s')]);
+        ModReports::afterBlock($db, $target);
+        Greeters::afterComplaint($minn, $me, $target, 'blocked');
+        (new RealtimeCall($minn))->post('buddy_block', ['owner' => $me, 'visitor' => $target], 0.8);
     }
 
     /** Stops ignoring a player (buddies_remove_ignore). */

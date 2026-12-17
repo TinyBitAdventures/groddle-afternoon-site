@@ -256,8 +256,13 @@ final readonly class AdminTickets
         $row = (array) $store->find($id);
         $names = (new Characters($this->minn->db))->namesOf([(int) $row['player_user_id']]);
         $report = PlayerReports::forTicket($this->minn->db, $id, $this->streetIndex());
+        $rowReport = $report === null ? [] : [$id => $report['reported'] + [
+            'category' => $report['category'] ?? 'general',
+            'source' => $report['source'] ?? 'public',
+            'urgent' => ($report['urgent'] ?? false) === true,
+        ]];
         return Response::json($extra + [
-            'ticket' => $this->row($row, $names, $report === null ? [] : [$id => $report['reported']], Team::of($this->minn->db, [(int) $row['player_user_id']])),
+            'ticket' => $this->row($row, $names, $rowReport, Team::of($this->minn->db, [(int) $row['player_user_id']])),
             'messages' => (new TicketReactions($this->minn->db))->attach($id, TicketStore::messagesOut($store->messages($id), $store->revisions($id), $store->messagePictures($id), $store->messageFiles($id), TicketStore::contextOf($row), (int) ($store->first($id)['id'] ?? 0)), (int) ($this->minn->user()?->id ?? 0)),
             'context' => (object) TicketStore::contextOf($row),
             'picture' => $store->pictureOut($id),
@@ -280,7 +285,12 @@ final readonly class AdminTickets
             'player' => ['id' => $player, 'name' => (string) ($names[$player] ?? "#{$player}"), 'admin' => in_array($player, $team, true)],
             'closedBy' => $closedBy,
             'closedAt' => $closedBy !== null && ($r['closed_at'] ?? null) ? SaveShape::time((string) $r['closed_at']) : null,
-        ] + ($about === null ? [] : ['playerReport' => ['reported' => $about]]);
+        ] + ($about === null ? [] : ['playerReport' => [
+            'reported' => ['id' => (int) $about['id'], 'name' => (string) $about['name']],
+            'category' => (string) ($about['category'] ?? 'general'),
+            'source' => (string) ($about['source'] ?? 'public'),
+            'urgent' => ($about['urgent'] ?? false) === true,
+        ]]);
     }
 
     /** The game's street index (names for the places a report's lines were said). */

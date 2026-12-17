@@ -51,9 +51,25 @@ final readonly class PlayerReports
     public const PER_TARGET_SECONDS = 3600;
     /** Lines kept with a report (reports.go reportMaxLines). */
     public const LINES_MAX = 50;
-    /** The chat kinds a report may carry: never an IM. */
+    /** The chat kinds a public realtime report may carry: never an IM. */
     public const KINDS = ['local', 'channel', 'party'];
-    /** The channels it may name (reports.go reportChannels): no group chat. */
+    /** All chat kinds that linesOut() can render in the console (including participant-flagged IM and Group snapshots). */
+    public const ALL_KINDS = ['local', 'channel', 'party', 'im', 'group'];
+    /** Allowed report sources. */
+    public const SOURCES = ['public', 'im', 'group'];
+    /** Allowed report reason categories. */
+    public const CATEGORIES = [
+        'general' => 'Other / General report',
+        'harassment' => 'Harassment or spam',
+        'inappropriate' => 'Inappropriate content',
+        'child_safety' => 'Child safety / minor at risk',
+        'urgent_harm' => 'Self-harm or urgent threat',
+    ];
+    /** Urgent safety categories that trigger an immediate admin email alert and moderation queue flag. */
+    public const URGENT_CATEGORIES = ['child_safety', 'urgent_harm'];
+    /** Emergency daily cap when filing urgent safety reports. */
+    public const URGENT_PER_DAY = 20;
+    /** The channels a public realtime report may name (reports.go reportChannels): no group chat. */
     public const CHANNELS = ['global', 'help', 'newbie', 'trade'];
     /** The window the realtime server reads, in seconds (reports.go reportWindow). */
     public const WINDOW = 1800;
@@ -82,35 +98,144 @@ final readonly class PlayerReports
         $now = time();
         $login = $logins->loginOf($user->id);
         $t = $db->table(self::TABLE);
+        $body = $request->json();
+        $category = self::cleanCategory($body['category'] ?? null);
+        $urgent = self::isUrgent($category);
+        $source = self::cleanSource($body['source'] ?? null);
+        $groupId = is_int($body['groupId'] ?? null) ? $body['groupId'] : (is_string($body['groupId'] ?? null) && ctype_digit($body['groupId']) ? (int) $body['groupId'] : 0);
+        $alsoBlock = ($body['alsoBlock'] ?? false) === true;
+
         $today = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND created_at >= ?", [$login, gmdate('Y-m-d H:i:s', $now - 86400)]);
         $again = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND reported_id = ? AND created_at >= ?", [$login, $reported, gmdate('Y-m-d H:i:s', $now - self::PER_TARGET_SECONDS)]);
         $store = new TicketStore($db);
         $tickets = $store->openedSince($user->id, BugReports::WINDOW, $now) >= BugReports::PER_WINDOW || $store->openedSince($user->id, 86400, $now) >= BugReports::PER_DAY;
-        $refused = self::refusal($today, $again, $tickets);
+        $refused = self::refusal($today, $again, $tickets, $urgent);
         if ($refused !== null) {
             throw new RestError($refused, self::refusalText($refused, $name), 429);
         }
-        $body = $request->json();
         $note = BugReports::clean(is_string($body['note'] ?? null) ? $body['note'] : '', self::NOTE_MAX, true);
-        $answer = (new RealtimeCall($this->minn))->post('report_lines', ['reporter' => $user->id, 'reported' => $reported, 'name' => $name]);
-        $got = self::lines($answer);
-        $ticket = $store->open($user->id, self::message($name, $note), BugReports::context(['page' => "player-report:{$reported}"]), $now);
+        $contextRef = '';
+        if ($source === 'im') {
+            [$a, $b] = $user->id < $reported ? [$user->id, $reported] : [$reported, $user->id];
+            $contextRef = "im:{$a}:{$b}";
+            $got = ['status' => 'im', 'lines' => ChatHistory::imReportSnapshot($db, $user->id, $reported, 30)];
+        } elseif ($source === 'group') {
+            if ($groupId <= 0 || !Groups::memberOf($db, $groupId, $user->id)) {
+                throw new RestError('groddle_report_group', 'You can only report group chat for a group you belong to.', 403);
+            }
+            $contextRef = "group:{$groupId}";
+            $got = ['status' => 'group', 'lines' => ChatHistory::groupReportSnapshot($db, $groupId, $reported, 30)];
+        } else {
+            $answer = (new RealtimeCall($this->minn))->post('report_lines', ['reporter' => $user->id, 'reported' => $reported, 'name' => $name]);
+            $got = self::lines($answer);
+        }
+        $ticket = $store->open($user->id, self::message($name, $note, $category, $source), BugReports::context(['page' => "player-report:{$reported}:{$source}"]), $now);
         if ($ticket <= 0) {
             throw new RestError('groddle_feedback_failed', 'That didn\'t send. Try again in a moment.', 500);
         }
-        $db->execute("INSERT INTO {$t} (ticket_id, reporter_id, reporter_login, reported_id, lines_status, chat_lines, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
-            $ticket, $user->id, $login, $reported, $got['status'],
-            json_encode($got['lines'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), gmdate('Y-m-d H:i:s', $now),
-        ]);
+        $linesJson = json_encode($got['lines'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        if (self::hasMetaColumns($db)) {
+            $db->execute("INSERT INTO {$t} (ticket_id, reporter_id, reporter_login, reported_id, category, source, context_ref, lines_status, chat_lines, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                $ticket, $user->id, $login, $reported, $category, $source, $contextRef, $got['status'], $linesJson, $stamp,
+            ]);
+        } else {
+            $db->execute("INSERT INTO {$t} (ticket_id, reporter_id, reporter_login, reported_id, lines_status, chat_lines, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+                $ticket, $user->id, $login, $reported, $got['status'], $linesJson, $stamp,
+            ]);
+        }
+        $blocked = false;
+        if ($alsoBlock) {
+            Buddies::blockPlayer($this->minn, $user->id, $reported);
+            $blocked = true;
+        }
+        if ($urgent) {
+            ModReports::flag($db, $reported, 'urgent_safety', 1, 86400);
+            $reporterName = (new Characters($db))->namesOf([$user->id])[$user->id] ?? "#{$user->id}";
+            $this->alertAdminUrgent($ticket, $category, $source, $reporterName, $name);
+        }
         Greeters::afterComplaint($this->minn, $user->id, $reported, 'reported'); // a new player reporting the greeter who came: no more badge (ours)
-        return Response::json(['status' => 'reported', 'ticket' => $ticket, 'lines' => count($got['lines'])], 201);
+        return Response::json([
+            'status' => 'reported',
+            'ticket' => $ticket,
+            'lines' => count($got['lines']),
+            'category' => $category,
+            'source' => $source,
+            'urgent' => $urgent,
+            'blocked' => $blocked,
+        ], 201);
+    }
+
+    /** PURE: normalizes a report category to one of CATEGORIES (default 'general'). */
+    public static function cleanCategory(mixed $raw): string
+    {
+        $c = is_string($raw) ? strtolower(trim($raw)) : '';
+        return isset(self::CATEGORIES[$c]) ? $c : 'general';
+    }
+
+    /** PURE: true for urgent safety categories (child_safety, urgent_harm). */
+    public static function isUrgent(string $category): bool
+    {
+        return in_array($category, self::URGENT_CATEGORIES, true);
+    }
+
+    /** PURE: normalizes a report source to one of SOURCES (default 'public'). */
+    public static function cleanSource(mixed $raw): string
+    {
+        $s = is_string($raw) ? strtolower(trim($raw)) : '';
+        return in_array($s, self::SOURCES, true) ? $s : 'public';
+    }
+
+    /** Sends an immediate high-priority email to admin_email for urgent safety reports (no raw chat text in email). */
+    private function alertAdminUrgent(int $ticket, string $category, string $source, string $reporterName, string $reportedName): void
+    {
+        $to = trim((string) ($this->minn->site->option('admin_email') ?? ''));
+        if ($to === '' || filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
+            return;
+        }
+        $home = rtrim((string) ($this->minn->site->option('home') ?? 'https://groddleafternoon.com'), '/');
+        $from = (string) ($this->minn->site->option('groddle_mail_from') ?? '');
+        $catLabel = self::CATEGORIES[$category] ?? $category;
+        $url = "{$home}/console/reports/{$ticket}/";
+        $subject = "[URGENT SAFETY] Report #{$ticket}: {$catLabel}";
+        $esc = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $html = '<p><strong>Urgent safety report filed on Groddle Afternoon</strong></p>'
+            . '<ul>'
+            . '<li><strong>Ticket:</strong> #' . $ticket . '</li>'
+            . '<li><strong>Category:</strong> ' . $esc($catLabel) . '</li>'
+            . '<li><strong>Source:</strong> ' . $esc($source) . '</li>'
+            . '<li><strong>Reporter:</strong> ' . $esc($reporterName) . '</li>'
+            . '<li><strong>Reported player:</strong> ' . $esc($reportedName) . '</li>'
+            . '</ul>'
+            . '<p>Review the report and attached context in the admin console:<br><a href="' . $esc($url) . '">' . $esc($url) . '</a></p>'
+            . '<p><small>Message text is omitted from email for privacy and security.</small></p>';
+        $headers = ['Content-Type: text/html; charset=UTF-8'];
+        if ($from !== '') {
+            $headers[] = "From: {$from}";
+        }
+        try {
+            SiteMail::send($this->minn, $to, $subject, $html, $headers);
+        } catch (\Throwable) {
+            // Never fail saving a safety report if email delivery glitches.
+        }
+    }
+
+    private static function hasMetaColumns(Db $db): bool
+    {
+        return $db->value(
+            'SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1',
+            [$db->table(self::TABLE), 'category']
+        ) !== null;
     }
 
     /** PURE: why a report is refused (a RestError code), or null: the day's count, the same player within the hour, the tickets' limits. */
-    public static function refusal(int $today, int $sameTarget, bool $ticketsFull): ?string
+    public static function refusal(int $today, int $sameTarget, bool $ticketsFull, bool $urgent = false): ?string
     {
         if ($sameTarget > 0) {
             return 'groddle_report_again';
+        }
+        if ($urgent) {
+            return $today >= self::URGENT_PER_DAY ? 'groddle_report_slow' : null;
         }
         if ($today >= self::PER_DAY || $ticketsFull) {
             return 'groddle_report_slow';
@@ -126,15 +251,27 @@ final readonly class PlayerReports
     }
 
     /** PURE: the report's first message (its first line is the ticket's subject): who, and the reporter's words. */
-    public static function message(string $name, string $note): string
+    public static function message(string $name, string $note, string $category = 'general', string $source = 'public'): string
     {
-        return implode("\n", [
-            "Reporting a player: {$name}",
-            '',
-            $note === '' ? '(No note.)' : $note,
-            '',
-            'The public chat you could see goes with it (street chat, Global, Live Help, Trade and party lines from the last 30 minutes). IMs never do.',
-        ]);
+        $cat = self::cleanCategory($category);
+        $src = self::cleanSource($source);
+        $prefix = self::isUrgent($cat) ? '[URGENT SAFETY] ' : '';
+        $headline = "{$prefix}Reporting a player: {$name}";
+        $meta = $cat !== 'general' ? ('Reason: ' . (self::CATEGORIES[$cat] ?? $cat)) : '';
+        $footer = match ($src) {
+            'im' => 'The recent messages from this IM conversation (including recent edits) go with this report for administrator review.',
+            'group' => 'The recent messages from this group chat (including recent edits) go with this report for administrator review.',
+            default => 'The public chat you could see goes with it (street chat, Global, Live Help, Trade and party lines from the last 30 minutes). IMs never do.',
+        };
+        $parts = [$headline];
+        if ($meta !== '') {
+            $parts[] = $meta;
+        }
+        $parts[] = '';
+        $parts[] = $note === '' ? '(No note.)' : $note;
+        $parts[] = '';
+        $parts[] = $footer;
+        return implode("\n", $parts);
     }
 
     /**
@@ -198,12 +335,22 @@ final readonly class PlayerReports
         if ($tickets === []) {
             return [];
         }
-        $rows = $db->rows('SELECT ticket_id, reported_id FROM ' . $db->table(self::TABLE) . ' WHERE ticket_id IN (?)', [$tickets]);
+        $hasMeta = self::hasMetaColumns($db);
+        $cols = $hasMeta ? 'ticket_id, reported_id, category, source' : 'ticket_id, reported_id';
+        $rows = $db->rows("SELECT {$cols} FROM " . $db->table(self::TABLE) . ' WHERE ticket_id IN (?)', [$tickets]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['reported_id'], $rows));
         $out = [];
         foreach ($rows as $r) {
             $id = (int) $r['reported_id'];
-            $out[(int) $r['ticket_id']] = ['id' => $id, 'name' => (string) ($names[$id] ?? "#{$id}")];
+            $cat = self::cleanCategory($r['category'] ?? 'general');
+            $src = self::cleanSource($r['source'] ?? 'public');
+            $out[(int) $r['ticket_id']] = [
+                'id' => $id,
+                'name' => (string) ($names[$id] ?? "#{$id}"),
+                'category' => $cat,
+                'source' => $src,
+                'urgent' => self::isUrgent($cat),
+            ];
         }
         // A report of a Snap (SnapModeration) is of this kind too: it reports the Snap's owner.
         return $out + SnapModeration::reportedOf($db, $tickets);
@@ -212,7 +359,7 @@ final readonly class PlayerReports
     /**
      * A ticket's player report for the console's thread, or null when it is not one (a Snap report,
      * SnapModeration::forTicket, is one too: linesStatus "snap", no lines, and "snap"): who was reported
-     * (as the game names them now), whether the lines came (linesStatus ok, off, down) and the lines,
+     * (as the game names them now), whether the lines came (linesStatus ok, off, down, im, group) and the lines,
      * oldest first, each with where it was said in words ($streets: the game's street index).
      *
      * @param array<string, mixed> $streets
@@ -228,8 +375,14 @@ final readonly class PlayerReports
         $reported = (int) $row['reported_id'];
         $names = (new Characters($db))->namesOf([$reported]);
         $lines = json_decode((string) $row['chat_lines'], true);
+        $cat = self::cleanCategory($row['category'] ?? 'general');
+        $src = self::cleanSource($row['source'] ?? 'public');
         return [
             'reported' => ['id' => $reported, 'name' => (string) ($names[$reported] ?? "#{$reported}")],
+            'category' => $cat,
+            'categoryLabel' => self::CATEGORIES[$cat] ?? $cat,
+            'source' => $src,
+            'urgent' => self::isUrgent($cat),
             'linesStatus' => (string) $row['lines_status'],
             'windowMinutes' => intdiv(self::WINDOW, 60),
             'lines' => self::linesOut(is_array($lines) ? $lines : [], $streets),
@@ -246,15 +399,20 @@ final readonly class PlayerReports
     {
         $out = [];
         foreach ($lines as $l) {
-            if (!is_array($l) || !in_array($l['kind'] ?? null, self::KINDS, true)) {
+            if (!is_array($l) || !in_array($l['kind'] ?? null, self::ALL_KINDS, true)) {
                 continue;
             }
             $kind = (string) $l['kind'];
             $where = (string) ($l['where'] ?? '');
-            $out[] = [
+            $place = match ($kind) {
+                'im' => 'Instant Message',
+                'group' => 'Group Chat',
+                default => AdminConsole::chatWhere($kind, $where, $streets, []),
+            };
+            $row = [
                 'at' => (string) ($l['at'] ?? ''),
                 'kind' => $kind,
-                'place' => AdminConsole::chatWhere($kind, $where, $streets, []),
+                'place' => $place,
                 'id' => (int) ($l['id'] ?? 0),
                 'name' => (string) ($l['name'] ?? ''),
                 'text' => (string) ($l['text'] ?? ''),
@@ -262,6 +420,18 @@ final readonly class PlayerReports
                 'deleted' => ($l['deleted'] ?? false) === true,
                 'reported' => ($l['reported'] ?? false) === true,
             ];
+            if (is_array($l['revisions'] ?? null) && $l['revisions'] !== []) {
+                $revs = [];
+                foreach ($l['revisions'] as $rv) {
+                    if (is_array($rv) && is_string($rv['text'] ?? null)) {
+                        $revs[] = ['at' => (string) ($rv['at'] ?? ''), 'text' => (string) $rv['text']];
+                    }
+                }
+                if ($revs !== []) {
+                    $row['revisions'] = $revs;
+                }
+            }
+            $out[] = $row;
         }
         return $out;
     }

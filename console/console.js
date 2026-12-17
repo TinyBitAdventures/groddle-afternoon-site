@@ -383,12 +383,21 @@ export function playerReportNote(rep) {
   const name = r.reported?.name || 'the player';
   const mins = Number(r.windowMinutes) || 30;
   const n = Array.isArray(r.lines) ? r.lines.length : 0;
+  const cat = r.categoryLabel && r.category && r.category !== 'general' ? `Reason: ${r.categoryLabel}. ` : '';
   // A report of a Snap (src/SnapModeration.php): no chat goes with it; the Snap's picture is the report's.
   if (r.linesStatus === 'snap') return `A report of one of ${name}'s snaps. No chat goes with it; the snap's picture is the report's picture.`;
-  if (r.linesStatus === 'off') return 'The realtime server keeps no chat log, so no chat came with it.';
-  if (r.linesStatus === 'down') return 'The realtime server did not answer, so no chat came with it.';
-  if (n === 0) return `No public chat the reporter could see in the ${mins} minutes before.`;
-  return `${n === 1 ? '1 public chat line' : `${n} public chat lines`} the reporter could see in the ${mins} minutes before (street, channel and party chat; never IMs). ${name}'s lines are marked.`;
+  if (r.linesStatus === 'im') {
+    if (n === 0) return `${cat}Reported from IM conversation with ${name}; no stored IM messages were found.`;
+    return `${cat}${n === 1 ? '1 IM message' : `${n} IM messages`} from the reported conversation with ${name} (including any edit history). ${name}'s lines are marked.`;
+  }
+  if (r.linesStatus === 'group') {
+    if (n === 0) return `${cat}Reported from group chat; no recent group chat lines were found.`;
+    return `${cat}${n === 1 ? '1 group chat line' : `${n} group chat lines`} from the reported group chat (including any edit history). ${name}'s lines are marked.`;
+  }
+  if (r.linesStatus === 'off') return `${cat}The realtime server keeps no chat log, so no chat came with it.`;
+  if (r.linesStatus === 'down') return `${cat}The realtime server did not answer, so no chat came with it.`;
+  if (n === 0) return `${cat}No public chat the reporter could see in the ${mins} minutes before.`;
+  return `${cat}${n === 1 ? '1 public chat line' : `${n} public chat lines`} the reporter could see in the ${mins} minutes before (street, channel and party chat; never IMs). ${name}'s lines are marked.`;
 }
 
 export const COPY = Object.freeze({
@@ -2082,7 +2091,8 @@ function boot() {
         // The chips start the line under the title, so the title has the row's width (up to two lines).
         el('span', { class: 'console-sub console-ticket-meta' },
           chip(t.status),
-          t.playerReport ? el('span', { class: 'console-chip console-chip-player', text: 'Player report' }) : null,
+          t.playerReport?.urgent ? el('span', { class: 'console-chip console-chip-urgent', text: 'URGENT SAFETY' }) : null,
+          t.playerReport ? el('span', { class: 'console-chip console-chip-player', text: t.playerReport.source === 'im' ? 'IM report' : t.playerReport.source === 'group' ? 'Group report' : 'Player report' }) : null,
           `#${t.id} · `, ...marked(t.player.name), t.player.admin ? el('span', { class: 'console-tag', text: 'Admin' }) : null, ` · ${t.lastAuthor === 'admin' ? 'you replied' : 'they wrote'} ${when(t.lastMessageAt)}`),
         matchLine(t, tickets.q) ? el('span', { class: 'console-sub console-ticket-match' }, ...marked(matchLine(t, tickets.q))) : null);
       const more = el('button', { type: 'button', class: 'console-menu-btn console-ticket-menu', 'aria-haspopup': 'menu', 'aria-label': `Actions for report #${t.id}`, onclick: (e) => openReportMenu(t, e.currentTarget, null) }, '⋯');
@@ -2239,7 +2249,8 @@ function boot() {
     const box = $('[data-console-player-report]');
     box.hidden = !rep;
     if (!rep) return;
-    $('[data-console-player-report-title]').textContent = `${rep.snap ? 'Snap report' : 'Player report'}: ${rep.reported?.name || ''}`;
+    const kindLabel = rep.snap ? 'Snap report' : rep.source === 'im' ? 'IM safety report' : rep.source === 'group' ? 'Group chat report' : 'Player report';
+    $('[data-console-player-report-title]').textContent = `${rep.urgent ? '[URGENT SAFETY] ' : ''}${kindLabel}: ${rep.reported?.name || ''}`;
     $('[data-console-player-report-note]').textContent = playerReportNote(rep);
     renderReportSnap(rep);
     const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
@@ -2249,7 +2260,8 @@ function boot() {
       el('b', { text: l.name }),
       el('span', { class: 'console-report-text', text: l.text }),
       l.shown ? el('span', { class: 'console-sub', text: ` (shown as “${l.shown}”)` }) : null,
-      l.deleted ? el('span', { class: 'console-sub', text: ' (deleted since)' }) : null)));
+      l.deleted ? el('span', { class: 'console-sub', text: ' (deleted since)' }) : null,
+      Array.isArray(l.revisions) && l.revisions.length ? el('span', { class: 'console-sub', text: ` [earlier: ${l.revisions.map((rv) => `“${rv.text}”`).join(' → ')}]` }) : null)));
   }
   /** calls1203: a reported Auction House listing as it is now, with Take down right there (src/AdminAuctions.php). */
   function renderAuctionReport(a) {

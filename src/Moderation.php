@@ -79,6 +79,7 @@ final readonly class Moderation
 {
     public const RESTRICTIONS = 'groddle_mod_restrictions';
     public const ACTIONS = 'groddle_mod_actions';
+    public const HOLDS = 'groddle_mod_holds';
 
     public const IM_PAUSED = 'A moderator has paused your IMs for now.';
 
@@ -460,6 +461,7 @@ final readonly class Moderation
                 'accountDays' => $reg === null ? null : (int) floor((time() - (int) strtotime((string) $reg . ' UTC')) / 86400),
                 'admin' => $caps->can($pid, self::ADMIN),
                 'banned' => AdminConsole::banned($db, $pid) !== null,
+                'safetyHold' => self::activeHold($db, $pid),
                 'silence' => $s['silence'] === [] ? null : ['scope' => implode(',', $s['silence']), 'until' => $s['silenceUntil'] ?: null],
                 'im' => $s['im'] === '' ? null : ['scope' => $s['im'], 'until' => $s['imUntil'] ?: null],
                 'openFlags' => (int) $db->value("SELECT COUNT(*) FROM {$r} WHERE reported_id = ? AND status = 'open' AND kind = 'flag'", [$pid]),
@@ -774,6 +776,10 @@ final readonly class Moderation
             throw new RestError('groddle_mod_hours', 'hours goes from 1 to ' . self::PURGE_HOURS_MAX . ', or 0 for everything.', 400);
         }
         $reason = $this->reason($actor, $body, 'purge', $player['id']);
+        if (self::activeHold($this->minn->db, $player['id']) !== null) {
+            $this->refused($actor, 'purge', $player['id'], 'safety_hold');
+            throw new RestError('groddle_mod_held', 'Cannot purge: this account is under an active Safety Hold so its records stay preserved.', 409);
+        }
         $this->tokenDaily($actor, $player['id'], 'purge');
         $since = $hours === 0 ? 0 : (int) (microtime(true) * 1000) - $hours * 3_600_000;
         $site = ChatHistory::purge($this->minn->db, $player['id'], $since, $actor['by']);
@@ -869,6 +875,92 @@ final readonly class Moderation
         $done = (new ModTokens($this->minn->db))->revoke($id);
         $this->log($actor, 'token_revoke', 0, '', ['token' => $id], $done ? 'ok' : 'none');
         return self::private(Response::json(['status' => $done ? 'revoked' : 'none']));
+    }
+
+    // —— Safety / Legal Hold (admin session only: freezes login and blocks purging/pruning of records) ——
+
+    /** Returns the active Safety Hold for $userId's login, or null. @return array{loginId: int, reason: string, placedAt: string}|null */
+    public static function activeHold(Db $db, int $userId): ?array
+    {
+        if ($userId <= 0) {
+            return null;
+        }
+        $t = $db->table(self::HOLDS);
+        if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$t]) === null) {
+            return null;
+        }
+        $login = (new Logins($db))->loginOf($userId);
+        $row = $db->row("SELECT login_id, reason, placed_at FROM {$t} WHERE login_id = ? AND released_at IS NULL LIMIT 1", [$login]);
+        if ($row === null) {
+            return null;
+        }
+        return [
+            'loginId' => (int) $row['login_id'],
+            'reason' => (string) $row['reason'],
+            'placedAt' => SaveShape::time((string) $row['placed_at']),
+        ];
+    }
+
+    /** Every character user_id belonging to any login under an active Safety Hold. @return list<int> */
+    public static function heldUserIds(Db $db): array
+    {
+        $t = $db->table(self::HOLDS);
+        if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$t]) === null) {
+            return [];
+        }
+        $rows = $db->rows("SELECT login_id FROM {$t} WHERE released_at IS NULL");
+        if ($rows === []) {
+            return [];
+        }
+        $logins = new Logins($db);
+        $ids = [];
+        foreach ($rows as $r) {
+            foreach ($logins->siblings((int) $r['login_id']) as $sid) {
+                if ($sid > 0) {
+                    $ids[$sid] = $sid;
+                }
+            }
+        }
+        return array_values($ids);
+    }
+
+    /** Places a Safety / Legal Hold: immediately bans/freezes the login and protects all chat/IM records from purge or auto-pruning. */
+    #[Route(Method::Post, '/groddle/v1/mod/hold', policy: new Policy(Access::Public))]
+    public function placeHold(Request $request): Response
+    {
+        $actor = $this->actor($request, null); // admin session only
+        $body = $request->json();
+        $player = $this->target($actor, $body['player'] ?? null, 'hold');
+        $reason = $this->reason($actor, $body, 'hold', $player['id']);
+        $db = $this->minn->db;
+        $login = AdminConsole::banLogin($db, $player['id'], "Safety Hold: {$reason}", $actor['by'], 0);
+        $t = $db->table(self::HOLDS);
+        $now = gmdate('Y-m-d H:i:s');
+        $db->execute(
+            "INSERT INTO {$t} (login_id, user_id, reason, placed_by, placed_at, released_by, released_at) VALUES (?, ?, ?, ?, ?, NULL, NULL)
+             ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), reason = VALUES(reason), placed_by = VALUES(placed_by), placed_at = VALUES(placed_at), released_by = NULL, released_at = NULL",
+            [$login, $player['id'], $reason, $actor['by'], $now]
+        );
+        $answer = (new RealtimeCall($this->minn))->post('ban', ['player' => $login, 'reason' => 'Account suspended under safety review.']);
+        $delivery = ($answer['status'] ?? null) === 'sent' ? 'live' : 'stored';
+        $id = $this->log($actor, 'hold', $player['id'], $reason, ['login' => $login], $delivery);
+        return $this->answer($id, $player, $delivery, "Placed Safety Hold on {$player['name']}: account frozen and chat/IM records protected from purge.", ['safetyHold' => ['loginId' => $login, 'reason' => $reason, 'placedAt' => SaveShape::time($now)]]);
+    }
+
+    /** Releases a Safety / Legal Hold (does not unban automatically). */
+    #[Route(Method::Post, '/groddle/v1/mod/unhold', policy: new Policy(Access::Public))]
+    public function releaseHold(Request $request): Response
+    {
+        $actor = $this->actor($request, null); // admin session only
+        $body = $request->json();
+        $player = $this->target($actor, $body['player'] ?? null, 'unhold');
+        $reason = $this->reason($actor, $body, 'unhold', $player['id']);
+        $db = $this->minn->db;
+        $login = (new Logins($db))->loginOf($player['id']);
+        $t = $db->table(self::HOLDS);
+        $changed = $db->execute("UPDATE {$t} SET released_by = ?, released_at = ? WHERE login_id = ? AND released_at IS NULL", [$actor['by'], gmdate('Y-m-d H:i:s'), $login]);
+        $id = $this->log($actor, 'unhold', $player['id'], $reason, ['login' => $login, 'released' => $changed > 0], 'ok');
+        return $this->answer($id, $player, 'ok', $changed > 0 ? "Released Safety Hold on {$player['name']} (account remains banned until explicitly unbanned)." : "{$player['name']} was not under a Safety Hold.");
     }
 
     // —— Shared ——

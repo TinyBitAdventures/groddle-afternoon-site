@@ -29,19 +29,20 @@ final readonly class ModReports
     public const NOTE_MAX = 500;
 
     /** "blocked": this many different players blocking one player within BLOCK_WINDOW seconds. */
-    public const BLOCK_FLAG = 3;
-    public const BLOCK_WINDOW = 86400;
+    public const BLOCK_FLAG = 2;
+    public const BLOCK_WINDOW = 7 * 86400;
     /** An account younger than this (days) is new: its flags say so. */
     public const NEW_ACCOUNT_DAYS = 7;
 
-    /** The signals a flag may carry (modsignals.go, and "blocked" from here). */
+    /** The signals a flag may carry (modsignals.go, PlayerReports, and "blocked" from here). */
     public const SIGNALS = [
         'im_fanout' => 'IMs to many players in a short time',
         'im_refused' => 'Many IMs refused (unread pile-up or too fast)',
         'im_filtered' => 'Many IMs the word filter changed',
         'chat_refused' => 'Many chat lines refused (too fast or silenced)',
-        'blocked' => 'Blocked by several players in a day',
+        'blocked' => 'Blocked by multiple players',
         'knock_spam' => 'Repeated door knocking or pushing past door limits',
+        'urgent_safety' => 'Urgent safety report (child safety or threat of harm)',
     ];
 
     /** A moderator's note on a resolved row: one line, at most NOTE_MAX. */

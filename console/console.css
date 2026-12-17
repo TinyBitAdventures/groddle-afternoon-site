@@ -256,6 +256,7 @@ a.console-hint { color: var(--fg); }
 .console-msg-context { margin: 6px 0 0; padding: 2px 8px; border-radius: 8px; font-size: 12px; }
 .console-msg-context summary { font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
 .console-chip-player { background: #8f2d4a; color: #fff; }
+.console-chip-urgent { background: #c21d1d; color: #fff; font-weight: 700; letter-spacing: 0.02em; }
 .console-player-report { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--row-line); border-radius: 12px; background: var(--surface); }
 .console-player-report h3 { margin: 0 0 2px; font-size: 14px; color: var(--lead); }
 .console-player-report p { margin: 0 0 6px; }

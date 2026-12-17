@@ -19,6 +19,7 @@ use Minn\Http\Route;
 final readonly class PrivacyLinks
 {
     public const PATH = '/privacy-policy/';
+    public const RULES_PATH = '/community-rules/';
 
     public function __construct(private Seams $minn)
     {
@@ -34,5 +35,29 @@ final readonly class PrivacyLinks
     public function slash(Request $request): Response
     {
         return Response::redirect(self::PATH, 301);
+    }
+
+    #[Route(Method::Get, '/rules', policy: new Policy(Access::Public))]
+    public function rulesBare(Request $request): Response
+    {
+        return Response::redirect(self::RULES_PATH, 301);
+    }
+
+    #[Route(Method::Get, '/rules/', policy: new Policy(Access::Public))]
+    public function rulesSlash(Request $request): Response
+    {
+        return Response::redirect(self::RULES_PATH, 301);
+    }
+
+    #[Route(Method::Get, '/safety', policy: new Policy(Access::Public))]
+    public function safetyBare(Request $request): Response
+    {
+        return Response::redirect(self::RULES_PATH, 301);
+    }
+
+    #[Route(Method::Get, '/safety/', policy: new Policy(Access::Public))]
+    public function safetySlash(Request $request): Response
+    {
+        return Response::redirect(self::RULES_PATH, 301);
     }
 }

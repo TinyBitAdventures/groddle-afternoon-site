@@ -805,6 +805,7 @@ final readonly class PlayerAudit
             'signals' => $summary['signals'] ?? [],
             'stats' => $summary['stats'] ?? null,
             'ban' => AdminConsole::banned($db, $uid),
+            'safetyHold' => Moderation::activeHold($db, $uid),
             'restrictions' => $activeRestrictions,
             'publicChat' => [
                 'byRoom' => array_map(static fn (array $r): array => ['room' => (string) $r['room'], 'count' => (int) $r['n']], $chatByRoom),
