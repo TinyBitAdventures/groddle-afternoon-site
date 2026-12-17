@@ -376,6 +376,29 @@
       "PRIMARY KEY  (id)",
       "KEY group_created (group_id,created_at)"
     ],
+    "groddle_hall_motions": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "group_id bigint(20) unsigned NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "title varchar(160) NOT NULL",
+      "body text NOT NULL",
+      "options_json text NOT NULL",
+      "status varchar(12) NOT NULL DEFAULT 'open'",
+      "closes_at datetime NULL",
+      "closed_at datetime NULL",
+      "closed_by bigint(20) unsigned NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY group_created (group_id,created_at)"
+    ],
+    "groddle_hall_motion_votes": [
+      "motion_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "choice tinyint(3) unsigned NOT NULL",
+      "voted_at datetime NOT NULL",
+      "PRIMARY KEY  (motion_id,user_id)",
+      "KEY motion_choice (motion_id,choice)"
+    ],
     "groddle_group_extras": [
       "group_id bigint(20) unsigned NOT NULL",
       "balance bigint(20) unsigned NOT NULL DEFAULT 0",

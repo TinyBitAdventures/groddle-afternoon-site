@@ -75,10 +75,22 @@ final readonly class HallSocial
     public const BOXES_TABLE = 'groddle_hall_boxes';
     public const OPS = 'groddle_hall_ops';
     public const NOTES_TABLE = 'groddle_hall_notes';
+    public const MOTIONS_TABLE = 'groddle_hall_motions';
+    public const MOTION_VOTES_TABLE = 'groddle_hall_motion_votes';
 
     /** #1357: Member Notes on the Group Hall Bulletin Board. */
     public const NOTES_MAX = 20;
     public const NOTE_MAX_CHARS = 280;
+
+    /** #1454 (I521): Group Hall Governance & General Member Voting on the Bulletin Board. */
+    public const MOTIONS_MAX = 20;
+    public const MOTIONS_OPEN_MAX = 5;
+    public const MOTION_TITLE_MAX_CHARS = 120;
+    public const MOTION_BODY_MAX_CHARS = 500;
+    public const MOTION_OPTION_MAX_CHARS = 80;
+    public const MOTION_OPTIONS_MIN = 2;
+    public const MOTION_OPTIONS_MAX = 5;
+    public const MOTION_DURATIONS = [0, 24, 72, 168, 336];
 
     public const ROUTE_CABINET = '/groddle/v1/ledger/hall-cabinet';
     public const ROUTE_SDB = '/groddle/v1/ledger/hall-sdb';
@@ -146,6 +158,16 @@ final readonly class HallSocial
     public const TEXT_NOTE_FULL = 'The bulletin board is full (20 notes). Remove an older note first.';
     public const TEXT_NOTE_MISSING = 'That note is no longer on the board.';
     public const TEXT_NOTE_DELETE = "Only the note's author or a group officer can remove this note.";
+    public const TEXT_MOTION_MEMBER = "Only the group's members can view or vote on hall motions.";
+    public const TEXT_MOTION_TITLE = 'Give your motion a short title before starting a vote.';
+    public const TEXT_MOTION_OPTIONS = 'Provide between 2 and 5 distinct choices for this vote.';
+    public const TEXT_MOTION_FULL = 'This hall already has 20 motions on the board. Delete an older motion first.';
+    public const TEXT_MOTION_OPEN_FULL = 'This hall already has 5 open votes. Close an open vote before starting another.';
+    public const TEXT_MOTION_MISSING = 'That motion is no longer on the board.';
+    public const TEXT_MOTION_CLOSED = 'Voting on that motion has already closed.';
+    public const TEXT_MOTION_CHOICE = 'Pick one of the listed choices to cast your vote.';
+    public const TEXT_MOTION_CLOSE = "Only the motion's proposer or a group officer can close this vote.";
+    public const TEXT_MOTION_DELETE = "Only the motion's proposer or a group officer can delete this motion.";
 
     /** The hall's upgrades: the levels', in the order they are built, and the Library beside them (the game's js/group-hall-upgrades.js HALL_UPGRADES, HALL_LIBRARY). */
     public const UPGRADES = ['garden', 'mining', 'library'];
@@ -1184,6 +1206,10 @@ final readonly class HallSocial
         $db->execute("DELETE FROM {$boxes} WHERE group_id = ?", [$gid]);
         $db->execute("DELETE FROM {$pool} WHERE group_id = ?", [$gid]);
         $db->execute('DELETE FROM ' . $db->table(self::NOTES_TABLE) . ' WHERE group_id = ?', [$gid]);
+        $motionsTable = $db->table(self::MOTIONS_TABLE);
+        $votesTable = $db->table(self::MOTION_VOTES_TABLE);
+        $db->execute("DELETE FROM {$votesTable} WHERE motion_id IN (SELECT id FROM {$motionsTable} WHERE group_id = ?)", [$gid]);
+        $db->execute("DELETE FROM {$motionsTable} WHERE group_id = ?", [$gid]);
         if ($bank > 0) {
             $db->execute("UPDATE {$extras} SET balance = 0, updated_at = ? WHERE group_id = ?", [$stamp, $gid]);
             $db->execute('INSERT INTO ' . $db->table(HallExtras::BANK_LOG) . ' (group_id, actor_id, kind, amount, balance, why, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [$gid, $to, 'released', $bank, 0, 'The hall was released: mailed to its last member.', $stamp]);
@@ -1844,6 +1870,409 @@ final readonly class HallSocial
             'max' => self::NOTES_MAX,
             'maxChars' => self::NOTE_MAX_CHARS,
             'canPost' => true,
+        ];
+    }
+
+    // -- Group Hall Motions & Votes (#1454 / I521) --
+
+    /** PURE: clean a hall motion title (single line, stripped, word-filtered, capped). */
+    public static function cleanMotionTitle(mixed $raw): string
+    {
+        return LedgerGift::text($raw, self::MOTION_TITLE_MAX_CHARS, false);
+    }
+
+    /** PURE: clean a hall motion body (multiline, stripped, word-filtered, capped). */
+    public static function cleanMotionBody(mixed $raw): string
+    {
+        return LedgerGift::text($raw, self::MOTION_BODY_MAX_CHARS, true);
+    }
+
+    /**
+     * PURE: clean hall motion ballot choices (single line each, non-empty, case-insensitively
+     * deduplicated preserving order, capped at MOTION_OPTIONS_MAX).
+     *
+     * @return list<string>
+     */
+    public static function cleanMotionOptions(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        $seen = [];
+        foreach ($raw as $o) {
+            $clean = LedgerGift::text($o, self::MOTION_OPTION_MAX_CHARS, false);
+            if ($clean === '') {
+                continue;
+            }
+            $key = mb_strtolower($clean, 'UTF-8');
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = $clean;
+            if (count($out) >= self::MOTION_OPTIONS_MAX) {
+                break;
+            }
+        }
+        return $out;
+    }
+
+    /** PURE: validate motion duration in hours (0 = manual close, or an allowed preset). */
+    public static function cleanMotionDuration(mixed $raw): int
+    {
+        if (!is_int($raw) && !(is_string($raw) && ctype_digit($raw))) {
+            return 0;
+        }
+        $hours = (int) $raw;
+        return in_array($hours, self::MOTION_DURATIONS, true) ? $hours : 0;
+    }
+
+    /** @return list<string> */
+    private static function decodeMotionOptions(mixed $json): array
+    {
+        $raw = self::json($json);
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        foreach ($raw as $o) {
+            if (is_string($o) && $o !== '') {
+                $out[] = $o;
+            }
+        }
+        return $out;
+    }
+
+    #[Route(Method::Get, '/groddle/v1/halls/{id:\d+}/motions', policy: new Policy(Access::SignedIn))]
+    public function motionsRoute(Request $request, string $id): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $me = $this->me();
+        $db = $this->minn->db;
+        if (self::hallOf($db, $gid) === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+        }
+        return Response::json(self::motionsPayload($db, $gid, $me, $place['role'] !== 'member', time()));
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/motions', policy: new Policy(Access::SignedIn))]
+    public function createMotionRoute(Request $request, string $id): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        if (in_array('chat', Moderation::silenced($db, $me), true)) {
+            throw new RestError('groddle_chat_silenced', "Sorry, you're currently suspended from this chat.", 403);
+        }
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+        }
+        $req = $request->json();
+        $title = self::cleanMotionTitle($req['title'] ?? '');
+        if ($title === '') {
+            throw new RestError('groddle_hall_motion_title', self::TEXT_MOTION_TITLE, 400);
+        }
+        $body = self::cleanMotionBody($req['body'] ?? '');
+        $options = self::cleanMotionOptions($req['options'] ?? null);
+        if (count($options) < self::MOTION_OPTIONS_MIN || count($options) > self::MOTION_OPTIONS_MAX) {
+            throw new RestError('groddle_hall_motion_options', self::TEXT_MOTION_OPTIONS, 400);
+        }
+        $hours = self::cleanMotionDuration($req['durationHours'] ?? ($req['duration'] ?? 0));
+        $isLead = $place['role'] !== 'member';
+        $now = time();
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $me, $title, $body, $options, $hours, $isLead, $now): array {
+            $table = $db->table(self::MOTIONS_TABLE);
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $count = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ? FOR UPDATE", [$gid]) ?? 0);
+            if ($count >= self::MOTIONS_MAX) {
+                throw new RestError('groddle_hall_motion_full', self::TEXT_MOTION_FULL, 409);
+            }
+            $openCount = (int) ($db->value("SELECT COUNT(*) FROM {$table} WHERE group_id = ? AND status = 'open' AND (closes_at IS NULL OR closes_at > ?)", [$gid, $stamp]) ?? 0);
+            if ($openCount >= self::MOTIONS_OPEN_MAX) {
+                throw new RestError('groddle_hall_motion_open_full', self::TEXT_MOTION_OPEN_FULL, 409);
+            }
+            $closesAt = $hours > 0 ? gmdate('Y-m-d H:i:s', $now + $hours * 3600) : null;
+            $db->execute(
+                "INSERT INTO {$table} (group_id, author_id, title, body, options_json, status, closes_at, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)",
+                [$gid, $me, $title, $body, self::encode($options), $closesAt, $stamp]
+            );
+            $motionId = (int) $db->value('SELECT LAST_INSERT_ID()');
+            $payload = self::motionsPayload($db, $gid, $me, $isLead, $now);
+            $created = null;
+            foreach ($payload['motions'] as $m) {
+                if ((int) $m['id'] === $motionId) {
+                    $created = $m;
+                    break;
+                }
+            }
+            return ['motion' => $created] + $payload;
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        return Response::json($out, 201);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/motions/{motionId:\d+}/vote', policy: new Policy(Access::SignedIn))]
+    public function voteMotionRoute(Request $request, string $id, string $motionId): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $mid = (int) $motionId;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        if (in_array('chat', Moderation::silenced($db, $me), true)) {
+            throw new RestError('groddle_chat_silenced', "Sorry, you're currently suspended from this chat.", 403);
+        }
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+        }
+        $choice = $request->json()['choice'] ?? null;
+        if (!is_int($choice) || $choice < 0) {
+            throw new RestError('groddle_hall_motion_choice', self::TEXT_MOTION_CHOICE, 400);
+        }
+        $isLead = $place['role'] !== 'member';
+        $now = time();
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $choice, $isLead, $now): array {
+            $table = $db->table(self::MOTIONS_TABLE);
+            $votesTable = $db->table(self::MOTION_VOTES_TABLE);
+            $row = $db->row("SELECT id, status, options_json, closes_at FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
+            if ($row === null) {
+                throw new RestError('groddle_hall_motion_missing', self::TEXT_MOTION_MISSING, 404);
+            }
+            $closesUnix = self::unix($row['closes_at'] ?? null);
+            $isOpen = (string) ($row['status'] ?? '') === 'open' && ($closesUnix === null || $closesUnix > $now);
+            if (!$isOpen) {
+                throw new RestError('groddle_hall_motion_closed', self::TEXT_MOTION_CLOSED, 409);
+            }
+            $options = self::decodeMotionOptions($row['options_json'] ?? '');
+            if ($choice < 0 || $choice >= count($options)) {
+                throw new RestError('groddle_hall_motion_choice', self::TEXT_MOTION_CHOICE, 400);
+            }
+            $stamp = gmdate('Y-m-d H:i:s', $now);
+            $db->execute(
+                "INSERT INTO {$votesTable} (motion_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE choice = VALUES(choice), voted_at = VALUES(voted_at)",
+                [$mid, $me, $choice, $stamp]
+            );
+            $payload = self::motionsPayload($db, $gid, $me, $isLead, $now);
+            $updated = null;
+            foreach ($payload['motions'] as $m) {
+                if ((int) $m['id'] === $mid) {
+                    $updated = $m;
+                    break;
+                }
+            }
+            return ['motion' => $updated] + $payload;
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        return Response::json($out, 200);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/motions/{motionId:\d+}/close', policy: new Policy(Access::SignedIn))]
+    public function closeMotionRoute(Request $request, string $id, string $motionId): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $mid = (int) $motionId;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+        }
+        $isLead = $place['role'] !== 'member';
+        $now = time();
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $isLead, $now): array {
+            $table = $db->table(self::MOTIONS_TABLE);
+            $row = $db->row("SELECT id, author_id, status FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
+            if ($row === null) {
+                throw new RestError('groddle_hall_motion_missing', self::TEXT_MOTION_MISSING, 404);
+            }
+            if ((int) $row['author_id'] !== $me && !$isLead) {
+                throw new RestError('groddle_hall_motion_close', self::TEXT_MOTION_CLOSE, 403);
+            }
+            if ((string) ($row['status'] ?? '') === 'open') {
+                $stamp = gmdate('Y-m-d H:i:s', $now);
+                $db->execute(
+                    "UPDATE {$table} SET status = 'closed', closed_at = ?, closed_by = ? WHERE id = ? AND group_id = ?",
+                    [$stamp, $me, $mid, $gid]
+                );
+            }
+            $payload = self::motionsPayload($db, $gid, $me, $isLead, $now);
+            $updated = null;
+            foreach ($payload['motions'] as $m) {
+                if ((int) $m['id'] === $mid) {
+                    $updated = $m;
+                    break;
+                }
+            }
+            return ['motion' => $updated] + $payload;
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        return Response::json($out, 200);
+    }
+
+    #[Route(Method::Delete, '/groddle/v1/halls/{id:\d+}/motions/{motionId:\d+}', policy: new Policy(Access::SignedIn))]
+    public function deleteMotionRoute(Request $request, string $id, string $motionId): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $mid = (int) $motionId;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+        }
+        $isLead = $place['role'] !== 'member';
+        $now = time();
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $isLead, $now): array {
+            $table = $db->table(self::MOTIONS_TABLE);
+            $votesTable = $db->table(self::MOTION_VOTES_TABLE);
+            $row = $db->row("SELECT id, author_id FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
+            if ($row === null) {
+                throw new RestError('groddle_hall_motion_missing', self::TEXT_MOTION_MISSING, 404);
+            }
+            if ((int) $row['author_id'] !== $me && !$isLead) {
+                throw new RestError('groddle_hall_motion_delete', self::TEXT_MOTION_DELETE, 403);
+            }
+            $db->execute("DELETE FROM {$votesTable} WHERE motion_id = ?", [$mid]);
+            $db->execute("DELETE FROM {$table} WHERE id = ? AND group_id = ?", [$mid, $gid]);
+            return ['deleted' => $mid] + self::motionsPayload($db, $gid, $me, $isLead, $now);
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        return Response::json($out, 200);
+    }
+
+    /** @return array{motions: list<array<string, mixed>>, openCount: int, max: int, maxOpen: int, maxTitleChars: int, maxBodyChars: int, maxOptionChars: int, maxOptions: int, canPropose: bool} */
+    public static function motionsPayload(Db $db, int $gid, int $me, bool $isLead, int $now): array
+    {
+        $table = $db->table(self::MOTIONS_TABLE);
+        $votesTable = $db->table(self::MOTION_VOTES_TABLE);
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $rows = $db->rows(
+            "SELECT id, author_id, title, body, options_json, status, closes_at, closed_at, closed_by, created_at FROM {$table} WHERE group_id = ? ORDER BY (CASE WHEN status = 'open' AND (closes_at IS NULL OR closes_at > ?) THEN 0 ELSE 1 END) ASC, created_at DESC, id DESC LIMIT " . self::MOTIONS_MAX,
+            [$gid, $stamp]
+        );
+        $mids = [];
+        $userIds = [];
+        foreach ($rows as $r) {
+            $mids[] = (int) $r['id'];
+            if ((int) $r['author_id'] > 0) {
+                $userIds[] = (int) $r['author_id'];
+            }
+            if ((int) ($r['closed_by'] ?? 0) > 0) {
+                $userIds[] = (int) $r['closed_by'];
+            }
+        }
+        $counts = [];
+        $mine = [];
+        if ($mids !== []) {
+            $ph = implode(',', array_fill(0, count($mids), '?'));
+            foreach ($db->rows("SELECT motion_id, choice, COUNT(*) AS n FROM {$votesTable} WHERE motion_id IN ({$ph}) GROUP BY motion_id, choice", $mids) as $vc) {
+                $counts[(int) $vc['motion_id']][(int) $vc['choice']] = (int) $vc['n'];
+            }
+            foreach ($db->rows("SELECT motion_id, choice FROM {$votesTable} WHERE user_id = ? AND motion_id IN ({$ph})", [$me, ...$mids]) as $mv) {
+                $mine[(int) $mv['motion_id']] = (int) $mv['choice'];
+            }
+        }
+        $userIds = array_values(array_unique($userIds));
+        $names = $userIds === [] ? [] : (new Characters($db))->namesOf($userIds);
+        $openCount = 0;
+        $motions = [];
+        foreach ($rows as $r) {
+            $mid = (int) $r['id'];
+            $aid = (int) $r['author_id'];
+            $options = self::decodeMotionOptions($r['options_json'] ?? '');
+            $tallies = array_fill(0, count($options), 0);
+            foreach ($counts[$mid] ?? [] as $choiceIdx => $n) {
+                if ($choiceIdx >= 0 && $choiceIdx < count($options)) {
+                    $tallies[$choiceIdx] = $n;
+                }
+            }
+            $totalVotes = array_sum($tallies);
+            $myVote = isset($mine[$mid]) && $mine[$mid] >= 0 && $mine[$mid] < count($options) ? $mine[$mid] : null;
+            $closesUnix = self::unix($r['closes_at'] ?? null);
+            $isOpen = (string) ($r['status'] ?? '') === 'open' && ($closesUnix === null || $closesUnix > $now);
+            if ($isOpen) {
+                $openCount++;
+            }
+            $closedAt = null;
+            if (!$isOpen) {
+                if (is_string($r['closed_at'] ?? null) && $r['closed_at'] !== '') {
+                    $closedAt = (string) $r['closed_at'];
+                } elseif (is_string($r['closes_at'] ?? null) && $r['closes_at'] !== '') {
+                    $closedAt = (string) $r['closes_at'];
+                }
+            }
+            $closedById = (int) ($r['closed_by'] ?? 0);
+            $motions[] = [
+                'id' => $mid,
+                'title' => (string) $r['title'],
+                'body' => (string) $r['body'],
+                'options' => $options,
+                'tallies' => $tallies,
+                'totalVotes' => $totalVotes,
+                'myVote' => $myVote,
+                'status' => $isOpen ? 'open' : 'closed',
+                'author' => ['id' => $aid, 'name' => $names[$aid] ?? Groups::UNNAMED_PLAYER],
+                'at' => SaveShape::time((string) $r['created_at']),
+                'closesAt' => $r['closes_at'] !== null ? SaveShape::time((string) $r['closes_at']) : null,
+                'closedAt' => $closedAt !== null ? SaveShape::time($closedAt) : null,
+                'closedBy' => $closedById > 0 ? ['id' => $closedById, 'name' => $names[$closedById] ?? Groups::UNNAMED_PLAYER] : null,
+                'canClose' => $isOpen && ($aid === $me || $isLead),
+                'canDelete' => $aid === $me || $isLead,
+            ];
+        }
+        return [
+            'motions' => $motions,
+            'openCount' => $openCount,
+            'max' => self::MOTIONS_MAX,
+            'maxOpen' => self::MOTIONS_OPEN_MAX,
+            'maxTitleChars' => self::MOTION_TITLE_MAX_CHARS,
+            'maxBodyChars' => self::MOTION_BODY_MAX_CHARS,
+            'maxOptionChars' => self::MOTION_OPTION_MAX_CHARS,
+            'maxOptions' => self::MOTION_OPTIONS_MAX,
+            'canPropose' => true,
         ];
     }
 
