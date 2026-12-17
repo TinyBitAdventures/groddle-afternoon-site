@@ -167,7 +167,7 @@ final readonly class HomeYard
     public const WAITING_MAX = 200;
 
     public const KINDS = ['animal', 'plot', 'tree', 'rock', 'node'];
-    public const ANIMAL_VERBS = ['npc_piggy' => ['pet', 'nibble'], 'npc_butterfly' => ['massage', 'milk'], 'npc_chicken' => ['squeeze']];
+    public const ANIMAL_VERBS = ['npc_piggy' => ['pet', 'nibble'], 'npc_butterfly' => ['massage', 'milk', 'sing_to'], 'npc_chicken' => ['squeeze']];
     public const PLOT_VERBS = ['dig', 'tend', 'pet', 'plant'];
     public const TREE_VERBS = ['pet', 'water', 'harvest'];
     public const WOOD_VERBS = ['pet', 'water', 'harvest'];
@@ -250,7 +250,7 @@ final readonly class HomeYard
             throw new RestError('groddle_yard_invalid', 'Name the bean.', 400);
         }
         if (!is_string($op) || preg_match('/^yd-[0-9a-f]{16}$/', $op) !== 1 || !is_int($owner) || !is_int($visitor) || $owner <= 0 || $visitor <= 0
-            || !in_array($kind, self::KINDS, true) || !self::validId($kind, $id) || !is_string($verb) || preg_match('/^[a-z]{2,8}$/', $verb) !== 1) {
+            || !in_array($kind, self::KINDS, true) || !self::validId($kind, $id) || !is_string($verb) || preg_match('/^[a-z_]{2,8}$/', $verb) !== 1) {
             throw new RestError('groddle_yard_invalid', 'Name the act.', 400);
         }
         if ($owner === $visitor) {
@@ -724,6 +724,13 @@ final readonly class HomeYard
             }
             if ($row === null || !in_array($verb, self::ANIMAL_VERBS[$row->classId] ?? [], true)) {
                 return ['why' => 'gone', 'text' => self::TEXT_GONE];
+            }
+            if ($row->classId === 'npc_butterfly' && $verb === 'sing_to') {
+                $used = $uses[$verb . ':' . $id] ?? 0;
+                if ($used >= 1) {
+                    return ['why' => 'limit', 'text' => 'You already sang to this Butterfly enough today.'];
+                }
+                return ['pool' => '', 'got' => []];
             }
             $rank = self::akRank($skills);
             $pkg = $rules['ak'][$row->classId . ':' . $verb][$rank] ?? ['l' => 1, 'b' => 0];
@@ -1780,7 +1787,7 @@ final readonly class HomeYard
     {
         $out = [];
         foreach ($db->rows('SELECT mark FROM ' . $db->table(HomePool::MARKS) . " WHERE owner_id = ? AND visitor_id = ? AND day = ? AND mark LIKE 'y-%'", [$owner, $visitor, $day]) as $r) {
-            if (preg_match('/^y-([a-z]{2,8})-(.+)-\d+$/', (string) $r['mark'], $m) === 1) {
+            if (preg_match('/^y-([a-z_]{2,8})-(.+)-\d+$/', (string) $r['mark'], $m) === 1) {
                 $out[$m[1] . ':' . $m[2]] = ($out[$m[1] . ':' . $m[2]] ?? 0) + 1;
             }
         }

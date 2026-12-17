@@ -649,6 +649,34 @@ final readonly class HallLibrary
         return LedgerGift::text($s, self::MEMBER_TITLE, false);
     }
 
+    /**
+     * PURE (#1453): group charter publications per author id, deduplicating copies of the same book
+     * shelved across multiple halls by normalized title (preserving earliest shelved_at / book_key order).
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<int, list<array{key: string, title: string}>>
+     */
+    public static function charterWrittenBooks(array $rows): array
+    {
+        $written = [];
+        $seen = [];
+        foreach ($rows as $b) {
+            $title = (string) ($b['title'] ?? '');
+            $trimmed = trim($title);
+            $norm = function_exists('mb_strtolower') ? mb_strtolower($trimmed, 'UTF-8') : strtolower($trimmed);
+            foreach (self::authorIds((string) ($b['authors'] ?? '')) as $a) {
+                if ($norm !== '' && isset($seen[$a][$norm])) {
+                    continue;
+                }
+                if ($norm !== '') {
+                    $seen[$a][$norm] = true;
+                }
+                $written[$a][] = ['key' => (string) ($b['book_key'] ?? ''), 'title' => $title];
+            }
+        }
+        return $written;
+    }
+
     private function charterOf(array $hall, string $job): array
     {
         $db = $this->minn->db;
@@ -659,12 +687,10 @@ final readonly class HallLibrary
             $titles[(int) $t['user_id']] = (string) $t['title'];
         }
         // Publications: every book of the group's halls a member wrote a page of, shelved or out.
-        $written = [];
-        foreach ($db->rows('SELECT book_key, title, authors FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND status <> 'removed' ORDER BY shelved_at ASC, book_key ASC", [$hall['group']]) as $b) {
-            foreach (self::authorIds((string) $b['authors']) as $a) {
-                $written[$a][] = ['key' => (string) $b['book_key'], 'title' => (string) $b['title']];
-            }
-        }
+        // #1453: deduplicate books shelved in multiple halls of the group by normalized title per author.
+        $written = self::charterWrittenBooks(
+            $db->rows('SELECT book_key, title, authors FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND status <> 'removed' ORDER BY shelved_at ASC, book_key ASC", [$hall['group']])
+        );
         $founder = (int) ($group['created_by'] ?? 0);
         $names = $this->names([$founder, ...array_map(static fn (array $m): int => (int) $m['user_id'], $members)]);
         $list = array_map(static fn (array $m): array => [

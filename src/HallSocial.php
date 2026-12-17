@@ -114,8 +114,8 @@ final readonly class HallSocial
     public const TEXT_DECORATE = 'Only members the group lets decorate can change the hall.';
     /** Nudgery III, Steward (ours, the game's js/nudgery.js): a member who has learned it may arrange the hall. */
     public const STEWARD = 'nudgery_3';
-    /** What arranging may change on a piece (the game's js/home-arrange.js FURNITURE_FIELDS, but `yard`). */
-    public const ARRANGE_FIELDS = ['x', 'y', 'on', 'plat', 'sink', 'facingRight', 'z', 'tilt'];
+    /** What arranging may change on a piece (the game's js/home-arrange.js FURNITURE_FIELDS, but `yard`; #1442 adds `light`). */
+    public const ARRANGE_FIELDS = ['x', 'y', 'on', 'plat', 'sink', 'facingRight', 'z', 'tilt', 'light'];
     public const TEXT_ARRANGE = 'Arranging only moves what is already in the hall. Placing, picking up and the walls are for the members the group lets decorate.';
     public const TEXT_REV = 'Someone else changed the hall. Have another look.';
     public const TEXT_DECOR_BIG = 'That hall layout is too big.';
@@ -307,10 +307,12 @@ final readonly class HallSocial
         // does not let decorate, who has learned it, may arrange: the same pieces with the same everything,
         // only where they stand (and the vault and the cabinet). Anything else needs the decorate right.
         if (!$place['decorate']) {
-            if (!self::steward($db, $me)) {
+            // #1442: any group member may toggle or dim existing hall/library lamps once the room is set out.
+            $lightOnly = self::lightOnly($was, $decor);
+            if (!$lightOnly && !self::steward($db, $me)) {
                 throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
             }
-            if (!self::arrangeOnly($was, $decor)) {
+            if (!$lightOnly && !self::arrangeOnly($was, $decor)) {
                 throw new RestError('groddle_hall_arrange', self::TEXT_ARRANGE, 403);
             }
         }
@@ -426,7 +428,52 @@ final readonly class HallSocial
         if (array_key_exists('facingRight', $row) && !is_bool($row['facingRight'])) {
             return false;
         }
+        if (array_key_exists('light', $row) && $row['light'] !== null && !self::validLightLevel($row['light'])) {
+            return false;
+        }
         return !array_key_exists('tilt', $row) || (is_int($row['tilt']) && abs($row['tilt']) <= 8);
+    }
+
+    /** #1442: a lamp's dimmer level is a finite number in [0, 1]. */
+    private static function validLightLevel(mixed $v): bool
+    {
+        return (is_int($v) || is_float($v)) && is_finite((float) $v) && (float) $v >= 0.0 && (float) $v <= 1.0;
+    }
+
+    /**
+     * #1442: whether `$now` only changes `light` levels on existing placed pieces of `$was`, leaving
+     * everything else (positions, pieces, fixtures, walls, storage, styles) unchanged.
+     */
+    public static function lightOnly(array $was, array $now): bool
+    {
+        if (!empty($was['fresh'])) {
+            return false;
+        }
+        $strip = static function (array $d): ?array {
+            $rows = [];
+            foreach ((array) ($d['placed'] ?? []) as $row) {
+                $id = is_array($row) ? ($row['id'] ?? null) : null;
+                if (!is_int($id) || isset($rows[$id])) {
+                    return null;
+                }
+                unset($row['light']);
+                $rows[$id] = self::canon($row);
+            }
+            ksort($rows);
+            unset($d['placed']);
+            return ['rest' => self::canon($d), 'rows' => $rows];
+        };
+        foreach ((array) ($now['placed'] ?? []) as $row) {
+            if (!is_array($row)) {
+                return false;
+            }
+            if (array_key_exists('light', $row) && $row['light'] !== null && !self::validLightLevel($row['light'])) {
+                return false;
+            }
+        }
+        $a = $strip($was);
+        $b = $strip($now);
+        return $a !== null && $b !== null && self::encode($a) === self::encode($b);
     }
 
     /** A value with every object's keys in order, so two layouts compare by what they hold. */
@@ -612,6 +659,13 @@ final readonly class HallSocial
                 }
             } else {
                 unset($row['lit'], $row['strung']);
+            }
+            if (array_key_exists('light', $row)) {
+                if ($row['light'] === null) {
+                    unset($row['light']);
+                } elseif (!self::validLightLevel($row['light'])) {
+                    throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                }
             }
             $cleanPlaced[] = $row;
         }
