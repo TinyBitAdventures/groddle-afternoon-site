@@ -94,7 +94,7 @@ final readonly class Snaps
     public const HIDDEN_LOCATION = 'Somewhere in Ur';
 
     /** Ours: Snaps kept per character; a full album refuses the next until one is deleted. */
-    public const KEEP_MAX = 60;
+    public const KEEP_MAX = 120;
 
     /** Ours: Snaps saved in any 24 hours. */
     public const DAY_MAX = 40;
