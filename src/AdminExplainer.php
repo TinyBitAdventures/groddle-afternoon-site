@@ -202,7 +202,7 @@ final readonly class AdminExplainer
         foreach ($raw as $r) {
             $s = trim((string) $r);
             if ($s !== '' && !in_array($s, $out, true)) {
-                $out[] = mb_substr($s, 0, 32, 'UTF-8');
+                $out[] = mb_substr($s, 0, 80, 'UTF-8');
             }
         }
         return array_slice($out, 0, 12);
@@ -480,7 +480,7 @@ final readonly class AdminExplainer
                 }
                 $sortOrder = isset($c['sortOrder']) ? (int) $c['sortOrder'] : ($idx + 1);
                 $tag = mb_substr(trim((string) ($c['tag'] ?? '')), 0, 60, 'UTF-8');
-                $size = mb_substr(trim((string) ($c['size'] ?? '')), 0, 40, 'UTF-8');
+                $size = mb_substr(trim((string) ($c['size'] ?? '')), 0, 80, 'UTF-8');
                 $refsJson = (string) json_encode(self::cleanRefs($c['refs'] ?? []), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                 $happening = trim((string) ($c['happening'] ?? ''));
                 $found = trim((string) ($c['found'] ?? ''));

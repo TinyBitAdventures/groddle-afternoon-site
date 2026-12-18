@@ -113,7 +113,9 @@ function init(shell) {
       a.title = `Open report ${ref} in Console`;
       return a;
     }
-    return el('span', 'exp-chip', ref);
+    const chip = el('span', 'exp-chip', ref);
+    chip.title = ref;
+    return chip;
   }
 
   function actionSummary(h) {
@@ -181,7 +183,7 @@ function init(shell) {
       acceptBtn.disabled = openUndecided === 0;
       acceptBtn.textContent = openUndecided > 0 ? `Accept ${openUndecided} recommended` : 'All decided';
     }
-    if (statusSel) statusSel.value = round.status;
+    if (statusSel) { statusSel.value = round.status; statusSel.dataset.status = round.status; }
 
     const inList = state.rounds.find((x) => x.id === round.id);
     if (inList) {
@@ -235,7 +237,7 @@ function init(shell) {
     cardEl.classList.add(`is-${call.status}`);
 
     const statusSel = cardEl.querySelector('[data-exp-call-status]');
-    if (statusSel) statusSel.value = call.status;
+    if (statusSel) { statusSel.value = call.status; statusSel.dataset.status = call.status; }
 
     for (const btn of cardEl.querySelectorAll('[data-exp-opt]')) {
       const key = btn.dataset.expOpt;
@@ -281,8 +283,8 @@ function init(shell) {
 
     const chips = el('div', 'exp-card-chips');
     for (const ref of call.refs || []) chips.append(renderRefChip(ref));
-    if (call.tag) chips.append(el('span', 'exp-chip', call.tag));
-    if (call.size) chips.append(el('span', 'exp-chip', `Size: ${call.size}`));
+    if (call.tag) chips.append(renderRefChip(call.tag));
+    if (call.size) chips.append(renderRefChip(`Size: ${call.size}`));
     if (chips.childElementCount) titleGroup.append(chips);
 
     const headRight = el('div', 'exp-card-head-right');
@@ -295,7 +297,9 @@ function init(shell) {
       if (call.status === st) opt.selected = true;
       statusSel.append(opt);
     }
+    statusSel.dataset.status = call.status;
     statusSel.addEventListener('change', () => {
+      statusSel.dataset.status = statusSel.value;
       saveCallPatch(call, { status: statusSel.value }, card);
     });
     headRight.append(statusSel);
@@ -472,7 +476,9 @@ function init(shell) {
       if (round.status === st) opt.selected = true;
       statusSel.append(opt);
     }
+    statusSel.dataset.status = round.status;
     statusSel.addEventListener('change', async () => {
+      statusSel.dataset.status = statusSel.value;
       setGlobalSave('saving', 'Saving...');
       try {
         const data = await api(`/rounds/${round.id}`, { method: 'PUT', body: { status: statusSel.value } });

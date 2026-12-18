@@ -38,7 +38,9 @@ body.explainer-page {
   background: var(--bg); color: var(--fg);
 }
 .exp-shell [hidden] { display: none !important; }
-.exp-shell button, .exp-shell input, .exp-shell select, .exp-shell textarea { font: inherit; color: inherit; }
+:where(.exp-shell) :where(button, input, select, textarea) { font: inherit; color: inherit; }
+/* One typeface: the Notes pages' serif display face falls back to Times on Linux and clashes with the rail. */
+.exp-shell :is(h1, h2, h3, h4) { font-family: inherit; }
 .exp-shell :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Left Rail */
@@ -57,12 +59,15 @@ body.explainer-page {
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
   font-size: 13.5px;
 }
-.exp-filters { display: flex; flex-wrap: wrap; gap: 5px; }
-.exp-filter {
-  padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
-  background: var(--bg); color: var(--muted); font-size: 12.5px; font-weight: 800; cursor: pointer;
+.exp-filters {
+  display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 11px; background: var(--track);
 }
-.exp-filter:hover { border-color: var(--accent); color: var(--fg); }
+.exp-filter {
+  flex: 1 1 auto; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 800; text-align: center; cursor: pointer;
+  white-space: nowrap; transition: background 120ms ease, color 120ms ease;
+}
+.exp-filter:hover { color: var(--fg); background: color-mix(in srgb, var(--bg) 60%, transparent); }
 .exp-filter.is-active { background: var(--accent); border-color: var(--accent); color: var(--play-fg); }
 
 .exp-round-list { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; }
@@ -95,9 +100,9 @@ body.explainer-page {
 .exp-round-head {
   position: sticky; top: 0; z-index: 10;
   margin: 0 -28px 20px; padding: 18px 28px 14px;
-  background: color-mix(in srgb, var(--bg) 94%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--bg);
   border-bottom: 1px solid var(--border);
+  box-shadow: 0 6px 14px -12px rgba(0, 0, 0, 0.35);
 }
 .exp-round-head-inner { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
 .exp-round-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
@@ -112,7 +117,7 @@ body.explainer-page {
 
 /* Buttons & Pills */
 .exp-btn {
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; box-sizing: border-box; padding: 6px 13px; line-height: 1.2;
   border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
   color: var(--fg); font-size: 13px; font-weight: 800; cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
@@ -122,12 +127,25 @@ body.explainer-page {
 .exp-btn:disabled { opacity: 0.48; cursor: default; }
 .exp-btn-primary { background: var(--play-bg); border-color: var(--play-bg); color: var(--play-fg); }
 .exp-btn-primary:hover:not(:disabled) { background: var(--play-hover); border-color: var(--play-hover); }
-.exp-btn-subtle { background: transparent; padding: 5px 10px; font-size: 12.5px; }
+.exp-btn-subtle { background: transparent; min-height: 30px; padding: 4px 10px; font-size: 12.5px; }
 
 .exp-select {
-  padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px;
-  background: var(--surface); color: var(--fg); font-size: 13px; font-weight: 800; cursor: pointer;
+  appearance: none; -webkit-appearance: none; box-sizing: border-box; min-height: 34px; min-width: 112px;
+  padding: 6px 32px 6px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background-color: var(--surface); color: var(--fg); font-size: 13px; font-weight: 800; line-height: 1.2; cursor: pointer;
+  /* A chevron in the text colour, drawn with two gradients so it follows the theme. */
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%;
+  background-size: 5px 5px; background-repeat: no-repeat;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
+.exp-select:hover { border-color: var(--accent); }
+.exp-select option { background: var(--surface); color: var(--fg); }
+/* The status a select holds, tinted like the status pills. */
+.exp-select[data-status="open"] { background-color: var(--sun-soft); border-color: color-mix(in srgb, var(--sun) 40%, var(--border)); color: var(--sun); }
+.exp-select[data-status="decided"] { background-color: var(--moss-soft); border-color: color-mix(in srgb, var(--moss) 40%, var(--border)); color: var(--moss); }
+.exp-select[data-status="built"] { background-color: var(--cx-soft); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent); }
+.exp-select[data-status]:hover { border-color: var(--accent); }
 
 .exp-save-pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
@@ -182,7 +200,8 @@ body.explainer-page {
 .exp-card-title { margin: 0; font-size: 17.5px; font-weight: 900; line-height: 1.25; }
 .exp-card-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .exp-chip {
-  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  display: inline-block; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px 8px; border-radius: 999px;
   background: var(--track); color: var(--lead); font-size: 12px; font-weight: 800; text-decoration: none;
 }
 a.exp-chip { background: var(--cx-soft); color: var(--accent); }
@@ -200,9 +219,9 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-context-block p { margin: 0; font-size: 14px; color: var(--lead); white-space: pre-line; }
 
 /* Option Cards */
-.exp-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.exp-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 10px; padding-top: 6px; }
 .exp-opt {
-  position: relative; text-align: left; padding: 13px 14px; border: 2px solid var(--border); border-radius: 13px;
+  position: relative; text-align: left; padding: 15px 14px 13px; border: 2px solid var(--border); border-radius: 13px;
   background: var(--bg); cursor: pointer; display: flex; flex-direction: column; gap: 6px;
   transition: border-color 120ms ease, background 120ms ease, transform 80ms ease;
 }
@@ -213,24 +232,25 @@ a.exp-chip:hover { text-decoration: underline; }
   background: color-mix(in srgb, var(--moss-soft) 58%, var(--bg));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--moss) 22%, transparent);
 }
-.exp-opt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.exp-opt-key-wrap { display: flex; align-items: center; gap: 8px; }
+.exp-opt-top { display: block; }
+.exp-opt-key-wrap { display: flex; align-items: flex-start; gap: 9px; }
 .exp-opt-key {
-  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-top: -2px;
   border-radius: 8px; background: var(--track); color: var(--fg); font-size: 13.5px; font-weight: 900;
 }
-.exp-opt.is-chosen .exp-opt-key { background: var(--moss); color: #fff; }
-.exp-opt-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.exp-opt.is-chosen .exp-opt-key { background: var(--moss); color: var(--bg); }
+.exp-opt-badges { position: absolute; top: -10px; right: 12px; display: flex; align-items: center; gap: 5px; }
+.exp-opt-badges:empty { display: none; }
 .exp-opt-rec {
-  padding: 2px 8px; border-radius: 999px; background: var(--cx-soft); color: var(--accent);
-  font-size: 11px; font-weight: 900; letter-spacing: 0.02em;
+  padding: 1px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--cx-soft); color: var(--accent); font-size: 11px; font-weight: 900; letter-spacing: 0.02em;
 }
 .exp-opt-picked {
-  padding: 2px 8px; border-radius: 999px; background: var(--moss); color: #fff;
+  padding: 1px 8px; border-radius: 999px; border: 1px solid var(--moss); background: var(--moss); color: var(--bg);
   font-size: 11px; font-weight: 900;
 }
-.exp-opt-title { font-size: 14px; font-weight: 800; color: var(--fg); }
-.exp-opt-body { font-size: 13.5px; color: var(--lead); line-height: 1.42; }
+.exp-opt-title { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 800; line-height: 1.3; color: var(--fg); }
+.exp-opt-body { padding-left: 35px; font-size: 13.5px; color: var(--lead); line-height: 1.42; }
 
 .exp-alt-picks { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .exp-alt-btn {
@@ -238,7 +258,7 @@ a.exp-chip:hover { text-decoration: underline; }
   background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 800; cursor: pointer;
 }
 .exp-alt-btn:hover { border-color: var(--accent); color: var(--fg); }
-.exp-alt-btn.is-chosen { background: var(--moss); border-color: var(--moss); color: #fff; }
+.exp-alt-btn.is-chosen { background: var(--moss); border-color: var(--moss); color: var(--bg); }
 
 /* Call Notes & History */
 .exp-notes-block { display: flex; flex-direction: column; gap: 5px; }
@@ -294,4 +314,6 @@ a.exp-chip:hover { text-decoration: underline; }
   .exp-card { padding: 14px; }
   .exp-context { grid-template-columns: minmax(0, 1fr); }
   .exp-options { grid-template-columns: minmax(0, 1fr); }
+  .exp-card-head-right { width: 100%; }
+  .exp-card-head-right .exp-select { width: 100%; }
 }
