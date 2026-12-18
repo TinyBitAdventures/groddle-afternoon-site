@@ -1129,7 +1129,7 @@ final readonly class Neighbours
                     'y' => (int) round(max(-1000000.0, min(1000000.0, (float) $r->y))),
                     'actions' => is_numeric($r->actions ?? null) ? max(0, min(10000, (int) $r->actions)) : 0,
                     'tither' => is_int($r->tither ?? null) && $r->tither > 0 ? $r->tither : null,
-                ];
+                ] + (($r->float ?? false) === true ? ['float' => true] : []);
             }
         }
         return $out;
