@@ -37,13 +37,13 @@ use Minn\RestError;
  *   POST groddle/v1/hall-library/{job}/take          {"key":"<16 hex>"}
  *        200 {"status":"taken","book":Book} | 409 {"status":"refused","why":"gone","text"}
  *   POST groddle/v1/hall-library/books/{key}/report  {"why"}  201 {"status":"reported","ticket"} | 200 {"status":"already"}
- *   POST groddle/v1/hall-library/books/{key}/unbind  the taker unbound it: 200 {"status":"ended"} (its record is gone) | 409 {"status":"refused","why":"kept","text"}
+ *   POST groddle/v1/hall-library/books/{key}/unbind  the taker unbound it: 200 {"status":"ended"} (its record is gone) | 409 {"status":"refused","why":"kept|locked","text"}
  *   GET  groddle/v1/hall-charter/{job}               {job, group: {id, name, founded, founder}, builtAt, upgrades, members: [Member], admin}
  *   PUT  groddle/v1/hall-charter/{job}/titles/{user} {"title"}   the group's administrators only; '' takes it away
  *
  *   Card: {key, title, authors: [{id, name}], pages, shelvedBy: {id, name}, at, cover, bay}
  *   Bay: {bay, name, count}  (name '' when none was given: the game calls it "Bay 1")
- *   Book: Card + {pages: [{title, body, author: {id, name} | null, copier?: {id, name}}]}  (pages is then the list; copier on a copied page)
+ *   Book: Card + {pages: [{title, body, author: {id, name} | null, copier?: {id, name}}], locked, boundBy: {id, name} | null}  (pages is then the list; copier on a copied page)
  *   Line: {what: shelved|took, key, title, who: {id, name}, at}
  *   Member: {id, name, role: admin|member, title, books: [{key, title}]}
  *
@@ -188,6 +188,7 @@ final readonly class HallLibrary
         if ((int) $row['taker_id'] !== $me || $row['status'] !== 'taken') {
             $this->requireMember((int) $row['group_id']);
         }
+        $row = self::withBinder($this->minn->db, $row);
         return Response::json(self::full($row, $this->names(self::rowIds($row))));
     }
 
@@ -350,6 +351,7 @@ final readonly class HallLibrary
      * library keeps no entry marked taken for good. Only its taker ends it; a book on a shelf, or out with
      * someone else, stays. The log keeps its lines (who shelved and took it, as happened). A record already
      * gone answers as ended, so a retry is safe. No membership asked: the taker may have left the group.
+     * #1545: a Book its binder locked is refused to anyone else ("locked"), whoever holds it and wherever it is.
      */
     #[Route(Method::Post, '/groddle/v1/hall-library/books/{key:[0-9a-f]{16}}/unbind', policy: new Policy(Access::SignedIn))]
     public function unbindRoute(Request $request, string $key): Response
@@ -363,9 +365,12 @@ final readonly class HallLibrary
     public static function unbound(Db $db, string $key, int $me): array
     {
         $books = $db->table(self::BOOKS);
-        $row = $db->row("SELECT status, taker_id FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]);
+        $row = $db->row("SELECT book_key, status, taker_id, locked, binder_id FROM {$books} WHERE book_key = ? FOR UPDATE", [$key]);
         if ($row === null) {
             return ['status' => 'ended'];
+        }
+        if (!self::mayChange($db, $row, $me)) {
+            return self::refused('locked', Books::TEXT_LOCKED);
         }
         if ($row['status'] !== 'taken' || (int) $row['taker_id'] !== $me) {
             return self::refused('kept', self::TEXT_KEPT);
@@ -480,8 +485,9 @@ final readonly class HallLibrary
             $pages = self::pagesOf($db, $me, $words, self::isKey($sent['from'] ?? null) ? $db->row("SELECT pages FROM {$books} WHERE book_key = ?", [$sent['from']]) : null);
             $key = bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
-            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, bay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?, ?)", [
-                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp, $words['cover'], $bay,
+            // #1545: its binder is whoever shelves it new (binderOf).
+            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, bay, binder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?, ?, ?)", [
+                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp, $words['cover'], $bay, $me,
             ]);
         }
         $row = $this->bookRow($key);
@@ -817,7 +823,7 @@ final readonly class HallLibrary
     {
         $pages = json_decode((string) ($row['pages'] ?? ''), true);
         $copiers = is_array($pages) ? array_map(static fn (mixed $p): int => is_array($p) ? (int) ($p['copier'] ?? 0) : 0, $pages) : [];
-        return [(int) $row['poster_id'], ...self::authorIds((string) $row['authors']), ...$copiers];
+        return [(int) $row['poster_id'], (int) ($row['binder_id'] ?? 0), ...self::authorIds((string) $row['authors']), ...$copiers];
     }
 
     private static function person(int $id, array $names): ?array
@@ -912,7 +918,41 @@ final readonly class HallLibrary
             'body' => (string) ($p['body'] ?? ''),
             'author' => self::person((int) ($p['author'] ?? 0), $names),
         ] + (((int) ($p['copier'] ?? 0)) > 0 ? ['copier' => self::person((int) $p['copier'], $names)] : []), is_array($pages) ? array_values(array_filter($pages, 'is_array')) : []);
+        // #1545: its binder's lock, and who bound it (binderOf; null when the site never knew).
+        $out['locked'] = (int) ($r['locked'] ?? 0) === 1;
+        $out['boundBy'] = self::person((int) ($r['binder_id'] ?? 0), $names);
         return $out;
+    }
+
+    /**
+     * #1545 (Austin 2026-12-18, pick A): who bound a Book, its "author" for the lock. A Book's pages each
+     * name their own writer (often several: "By Ada, Bo and you"), so the one Lock belongs to the player
+     * who bound it, kept as binder_id when its record is made (Books::publish, shelve): online the game
+     * publishes a new Book from its binder's pack before it can go to anyone (the game's
+     * js/book-travel.js, BOOK_WAIT), and a Copy is a new Book its copier bound. A record made before the
+     * column has 0 there: its first publish or shelving in the log names the same player.
+     */
+    public static function binderOf(Db $db, array $row): int
+    {
+        $id = (int) ($row['binder_id'] ?? 0);
+        if ($id > 0 || !self::isKey($row['book_key'] ?? null)) {
+            return max(0, $id);
+        }
+        $first = $db->value('SELECT user_id FROM ' . $db->table(self::LOG) . " WHERE book_key = ? AND what IN ('publish', 'shelved') ORDER BY id ASC LIMIT 1", [(string) $row['book_key']]);
+        return $first === null ? 0 : (int) $first;
+    }
+
+    /** #1545: a record with its binder found (binderOf), so full() names them. */
+    public static function withBinder(Db $db, array $row): array
+    {
+        $row['binder_id'] = self::binderOf($db, $row);
+        return $row;
+    }
+
+    /** #1545: whether $me may change or unbind a Book: unlocked, or $me bound it. */
+    public static function mayChange(Db $db, array $row, int $me): bool
+    {
+        return (int) ($row['locked'] ?? 0) !== 1 || ($me > 0 && self::binderOf($db, $row) === $me);
     }
 
     /**
