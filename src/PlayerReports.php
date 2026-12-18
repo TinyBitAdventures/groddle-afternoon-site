@@ -31,8 +31,11 @@ use Minn\RestError;
  * the reporter could see in the last half hour, which the realtime server answers from its chat log
  * (groddle-afternoon-server reports.go, the signed report_lines call: street chat where the reporter
  * stood, the Global, Live Help and Trade channels they are in, party lines sent to them). The chat log
- * never holds an IM, and lines() keeps only those three kinds, so no IM's words reach a report, an
- * administrator or Grok Bot (Austin 2026-11-09, register G607). The lines are kept apart from the
+ * never holds an IM, and lines() keeps only those three kinds. A report made from an IM conversation
+ * (source im) is the one way an IM reaches anyone else: it carries the reporter's whole conversation
+ * with that player (ChatHistory::imReportSnapshot), for the administrators only, never Grok Bot's token
+ * (Austin 2026-12-18, replacing 2026-11-09's "never IMs"; the privacy policy and the report window say
+ * so). The lines are kept apart from the
  * message so the reporter's edit of their words (Tickets edit) never touches them, and only the
  * administrators see them (AdminTickets thread "playerReport"); the reporter's own Reports sheet shows
  * their words. Names only: no email, IP or login reaches what is shown.
@@ -118,7 +121,10 @@ final readonly class PlayerReports
         if ($source === 'im') {
             [$a, $b] = $user->id < $reported ? [$user->id, $reported] : [$reported, $user->id];
             $contextRef = "im:{$a}:{$b}";
-            $got = ['status' => 'im', 'lines' => ChatHistory::imReportSnapshot($db, $user->id, $reported, 30)];
+            // The whole conversation (Austin 2026-12-18: "I don't think the last 30 messages is enough";
+            // reporting grants the administrators the review of every IM with this player, the privacy
+            // policy says so and the report window tells the reporter before they send).
+            $got = ['status' => 'im', 'lines' => ChatHistory::imReportSnapshot($db, $user->id, $reported)];
         } elseif ($source === 'group') {
             if ($groupId <= 0 || !Groups::memberOf($db, $groupId, $user->id)) {
                 throw new RestError('groddle_report_group', 'You can only report group chat for a group you belong to.', 403);
@@ -259,7 +265,7 @@ final readonly class PlayerReports
         $headline = "{$prefix}Reporting a player: {$name}";
         $meta = $cat !== 'general' ? ('Reason: ' . (self::CATEGORIES[$cat] ?? $cat)) : '';
         $footer = match ($src) {
-            'im' => 'The recent messages from this IM conversation (including recent edits) go with this report for administrator review.',
+            'im' => "Your whole IM conversation with {$name} (including edits) goes with this report for the administrators to review.",
             'group' => 'The recent messages from this group chat (including recent edits) go with this report for administrator review.',
             default => 'The public chat you could see goes with it (street chat, Global, Live Help, Trade and party lines from the last 30 minutes). IMs never do.',
         };

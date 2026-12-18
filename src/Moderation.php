@@ -67,9 +67,9 @@ use Minn\RestError;
  * administrator; what; the player; the reason; what came of it), shown in the console's Moderation tab with
  * Grok Bot's lines marked and an Undo where one exists. Refusals of a token's calls are logged too.
  *
- * IMs: nothing here reads an IM, reported or not (Austin 2026-11-09: "maybe scrap looking at IMs. I
- * don't want to deal with privacy changes"; the privacy policy promises only an IM's two players read
- * it, administrators included). IM spam is handled from the content-free flags (ModReports), the
+ * IMs: nothing here reads an IM (Austin 2026-11-09). The one way an IM reaches anyone else is a player
+ * reporting someone from their own IM conversation (PlayerReports, Austin 2026-12-18): that whole
+ * conversation goes to the administrators' Reports tab, never to a token here. IM spam is handled from the content-free flags (ModReports), the
  * players' blocks and the IM pause, and a purge: it empties the player's own IM rows' words by player
  * id, and the realtime server takes them out of its own copy and every window (moderation.go), with
  * counts in the answer and nobody seeing a word. Restrictions reach the realtime server

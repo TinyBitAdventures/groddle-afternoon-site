@@ -802,19 +802,24 @@ final readonly class ChatHistory
         return self::private(Response::json(['lines' => $out, 'more' => $more, 'blocked' => false]));
     }
 
+    /** An IM report carries at most this many lines, the newest (a conversation's whole history, in practice). */
+    public const IM_REPORT_MAX = 5000;
+
     /**
      * Participant-consented IM snapshot for PlayerReports (called ONLY when $reporterId explicitly
-     * reports $reportedId from their own IM conversation). Returns oldest-first lines including any
-     * stored edit revisions from groddle_im_line_revisions.
+     * reports $reportedId from their own IM conversation): the whole conversation (Austin 2026-12-18:
+     * reporting grants the administrators the review of every IM with that player), up to IM_REPORT_MAX
+     * of the newest lines. Returns oldest-first lines including any stored edit revisions from
+     * groddle_im_line_revisions.
      *
      * @return list<array<string, mixed>>
      */
-    public static function imReportSnapshot(\Minn\Db $db, int $reporterId, int $reportedId, int $limit = 30): array
+    public static function imReportSnapshot(\Minn\Db $db, int $reporterId, int $reportedId, int $limit = self::IM_REPORT_MAX): array
     {
         if ($reporterId <= 0 || $reportedId <= 0 || $reporterId === $reportedId) {
             return [];
         }
-        $limit = max(1, min(50, $limit));
+        $limit = max(1, min(self::IM_REPORT_MAX, $limit));
         [$a, $b] = $reporterId < $reportedId ? [$reporterId, $reportedId] : [$reportedId, $reporterId];
         $t = $db->table(self::IMS);
         $rows = $db->rows(
