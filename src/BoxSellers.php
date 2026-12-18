@@ -43,7 +43,8 @@ use Minn\RestError;
  * to sell (groddle_home_boxes selling and a price, uid at or past
  * LedgerBoxes::TOWER_UID_BASE) and has the item in it now
  * (LedgerBoxes::stockOf: the owner's stored save, less the purchases their
- * save has not applied, never more than their ledger holds), the price the
+ * save has not applied, never more than their ledger holds, less the owner's
+ * Keep back, #1528), the price the
  * site keeps, the owner's character name, the floor, and the Tower floor's
  * street (TOWER_<owner>_<floor>, which the game reaches through the owner's
  * home street, as houses_visit did). No other part of anyone's house, save
@@ -104,7 +105,7 @@ final readonly class BoxSellers
         $logins = $db->table(Logins::TABLE);
         $ignores = $db->table(Buddies::IGNORES);
         $banned = AdminConsole::bannedSql($db, 'b.owner_id');
-        $rows = $db->rows("SELECT b.owner_id, b.uid, b.price, c.name FROM {$boxes} b
+        $rows = $db->rows("SELECT b.owner_id, b.uid, b.price, b.keep_back, c.name FROM {$boxes} b
             JOIN {$players} c ON c.user_id = b.owner_id
             LEFT JOIN {$logins} l ON l.user_id = b.owner_id
             WHERE b.class_tsid = ? AND b.selling = 1 AND b.price > 0 AND b.uid >= ? AND c.name <> '' AND l.retired_at IS NULL
@@ -130,7 +131,8 @@ final readonly class BoxSellers
             if (($tower->built ?? false) !== true || $at['tower'] >= (int) ($tower->floors ?? 0)) {
                 continue;
             }
-            $qty = LedgerBoxes::stockOf($db, $owner, $states[$owner], $uid, $class);
+            // #1528: what is for sale, the owner's Keep back left out (all of it kept: not a seller).
+            $qty = LedgerBoxes::stockOf($db, $owner, $states[$owner], $uid, $class, (int) $r['keep_back']);
             if ($qty <= 0) {
                 continue;
             }

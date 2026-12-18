@@ -660,6 +660,7 @@
       "selling tinyint(1) unsigned NOT NULL DEFAULT 0",
       "income bigint(20) unsigned NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
+      "keep_back int(10) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (owner_id,uid)",
       "KEY class_selling (class_tsid,selling,price)"
     ],
