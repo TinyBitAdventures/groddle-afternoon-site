@@ -148,9 +148,18 @@ final readonly class HomeMachines
     public const PLACE_HOUSE = 'house';
     /** The machine rooms' places (the game's js/home-machines.js MACHINE_ROOM_PLACES). */
     public const ROOMS = ['meadow', 'besara', 'forest'];
+    /** #1507: built-in Community Machine Room machines (status 'fixed', owner_id 0, id 'rm-...'). */
+    public const STATUS_FIXED = 'fixed';
+    public const FIXED_VERBS = ['use', 'collect', 'refuel', 'music', 'check'];
+    /** #1507: the ten built Group Halls with a Community Machine Room (HallSocial::STREETS). */
+    public const HALL_JOBS = ['689', '690', '691', '692', '693', '694', '695', '696', '697', '698'];
     public const ENGINEERING = 'engineering_1';
     /** The furthest from the house a machine may stand (ours: past any yard). */
     public const RX_MAX = 20000;
+
+    /** #1507: fixed room machines cannot be picked up, moved, or disassembled. */
+    public const TEXT_FIXED = 'That community machine cannot be picked up or taken apart.';
+    public const TEXT_HALL_DENIED = 'You do not have access to this Group Hall machine room.';
 
     // fuelmaker.js and machine_stand.js where marked; ours otherwise.
     public const TEXT_GONE = 'That is not there any more.';
@@ -213,21 +222,37 @@ final readonly class HomeMachines
         $owner = $b['owner'] ?? null;
         $actor = $b['actor'] ?? null;
         $verb = $b['verb'] ?? null;
-        if (!self::opId($op) || !is_int($owner) || !is_int($actor) || $owner <= 0 || $actor <= 0 || !in_array($verb, self::VERBS, true)
-            || ($verb !== 'place' && $verb !== 'check' && !self::opId($b['id'] ?? null))
-            || (($verb === 'add' || $verb === 'assemble_full') && (!is_string($b['class'] ?? null) || !preg_match('/^[a-z][a-z_]{2,40}$/', $b['class'])))) {
+        $place = $b['place'] ?? self::PLACE_STREET;
+        $isFixed = $owner === 0;
+        if (!self::opId($op) || !is_int($owner) || !is_int($actor) || $owner < 0 || $actor <= 0 || !in_array($verb, self::VERBS, true)
+            || !self::placeId($place)) {
             throw new RestError('groddle_machine_invalid', 'Name the act.', 400);
         }
-        $place = $b['place'] ?? self::PLACE_STREET;
-        if (!self::placeId($place)) {
-            throw new RestError('groddle_machine_invalid', 'Name the place.', 400);
+        if ($isFixed) {
+            if (!self::isAnyRoom($place) || !self::fixedId($b['id'] ?? null)) {
+                throw new RestError('groddle_machine_invalid', 'Name the act.', 400);
+            }
+            if (!in_array($verb, self::FIXED_VERBS, true)) {
+                return Response::json(['status' => 'refused', 'why' => 'fixed', 'text' => self::TEXT_FIXED, 'now' => self::nowMs()], 409);
+            }
+        } else {
+            if (($verb !== 'place' && $verb !== 'check' && !self::opId($b['id'] ?? null))
+                || (($verb === 'add' || $verb === 'assemble_full') && (!is_string($b['class'] ?? null) || !preg_match('/^[a-z][a-z_]{2,40}$/', $b['class'])))) {
+                throw new RestError('groddle_machine_invalid', 'Name the act.', 400);
+            }
+            if (self::isHallRoom($place)) {
+                return Response::json(['status' => 'refused', 'why' => 'room', 'text' => self::TEXT_BLOCKED, 'now' => self::nowMs()], 409);
+            }
         }
-        if ($owner !== $actor && $this->blocked($owner, $actor)) {
+        if (self::isHallRoom($place) && !$this->canAccessHallRoom($place, $actor)) {
+            return Response::json(['status' => 'refused', 'why' => 'denied', 'text' => self::TEXT_HALL_DENIED, 'now' => self::nowMs()], 409);
+        }
+        if ($owner > 0 && $owner !== $actor && $this->blocked($owner, $actor)) {
             return Response::json(['status' => 'refused', 'why' => 'blocked', 'text' => self::TEXT_BLOCKED, 'now' => self::nowMs()], 409);
         }
         $b['place'] = $place;
         // A machine room has no key-holders: only the owner picks one up there.
-        $mayTake = ($verb === 'take' || in_array($verb, self::APART_VERBS, true) || in_array($verb, self::BUILD_VERBS, true)) && ($owner === $actor || (!self::isRoom($place) && (new Neighbours($this->minn))->holdsKeyTo($owner, $actor)));
+        $mayTake = !$isFixed && ($verb === 'take' || in_array($verb, self::APART_VERBS, true) || in_array($verb, self::BUILD_VERBS, true)) && ($owner === $actor || (!self::isRoom($place) && (new Neighbours($this->minn))->holdsKeyTo($owner, $actor)));
         $out = Ledger::atomically($this->minn->db, fn (): array => $this->run($op, $owner, $actor, $verb, $b, $mayTake));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -240,8 +265,16 @@ final readonly class HomeMachines
         $now = self::nowMs();
         $t = $db->table(self::TABLE);
         $rows = [];
-        foreach ($db->rows("SELECT * FROM {$t} WHERE owner_id = ? FOR UPDATE", [$owner]) as $r) {
-            $rows[(string) $r['id']] = self::rowOf($r);
+        if ($owner === 0) {
+            $place = (string) $b['place'];
+            $this->ensureFixedRoom($place, $rules);
+            foreach ($db->rows("SELECT * FROM {$t} WHERE owner_id = 0 AND place = ? AND status = ? FOR UPDATE", [$place, self::STATUS_FIXED]) as $r) {
+                $rows[(string) $r['id']] = self::rowOf($r);
+            }
+        } else {
+            foreach ($db->rows("SELECT * FROM {$t} WHERE owner_id = ? FOR UPDATE", [$owner]) as $r) {
+                $rows[(string) $r['id']] = self::rowOf($r);
+            }
         }
         $paid = $this->settleAll($rules, $owner, $rows, $now);
         $answer = fn (string $status, array $extra = []): array => ['status' => $status, 'now' => $now, 'paid' => $paid] + $extra;
@@ -324,7 +357,8 @@ final readonly class HomeMachines
 
         if ($verb === 'check') {
             $id = $b['id'] ?? null;
-            return $answer('settled', ['machine' => is_string($id) && isset($rows[$id]) && $rows[$id]['status'] === 'placed' && $rows[$id]['place'] === $b['place'] ? self::view($rows[$id]) : null]);
+            $okRow = is_string($id) && isset($rows[$id]) && ($rows[$id]['status'] === 'placed' || $rows[$id]['status'] === self::STATUS_FIXED) && $rows[$id]['place'] === $b['place'];
+            return $answer('settled', ['machine' => $okRow ? self::view($rows[$id]) : null]);
         }
 
         $id = (string) $b['id'];
@@ -343,8 +377,11 @@ final readonly class HomeMachines
         }
         $row = $rows[$id] ?? null;
         // The actor stands where the machine does (the verbs' ok_states "in_location").
-        if ($row === null || $row['status'] !== 'placed' || $row['place'] !== $b['place']) {
+        if ($row === null || ($row['status'] !== 'placed' && $row['status'] !== self::STATUS_FIXED) || $row['place'] !== $b['place']) {
             return $refuse('gone', self::TEXT_GONE);
+        }
+        if (self::isFixed($row) && !in_array($verb, self::FIXED_VERBS, true)) {
+            return $refuse('fixed', self::TEXT_FIXED, $row);
         }
         $label = self::label($rules, $row['class']);
         // #781: a machine part way apart, or the stand left standing, has only the taking-apart acts.
@@ -517,21 +554,28 @@ final readonly class HomeMachines
         return Response::json(['placed' => $placed, 'taken' => $taken]);
     }
 
-    /** Every player's machine in a machine room as it stands now, each with its owner and their name. */
+    /** Every machine in a Community Machine Room (player-placed in `machines`, built-in in `fixed`). */
     #[Route(Method::Get, '/groddle/v1/machine-rooms/{room:[a-z]+}/machines', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Get, '/groddle/v1/machine-rooms/{room:h\d{3,5}}/machines', policy: new Policy(Access::SignedIn))]
     public function room(Request $request, string $room): Response
     {
         $place = 'mr:' . $room;
-        if (!self::isRoom($place)) {
+        if (!self::isAnyRoom($place)) {
             throw new RestError('groddle_machines_room', 'No such room.', 404);
+        }
+        $me = $this->minn->reader->userId;
+        if (self::isHallRoom($place) && !$this->canAccessHallRoom($place, $me)) {
+            throw new RestError('groddle_machines_hall_denied', self::TEXT_HALL_DENIED, 403);
         }
         $db = $this->minn->db;
         $rules = self::rules();
         $out = Ledger::atomically($db, function () use ($db, $rules, $place): array {
             $now = self::nowMs();
             $t = $db->table(self::TABLE);
+            $this->ensureFixedRoom($place, $rules);
             $rows = [];
-            foreach ($db->rows("SELECT * FROM {$t} WHERE place = ? AND status = 'placed' ORDER BY created_at, id FOR UPDATE", [$place]) as $r) {
+            $fixed = [];
+            foreach ($db->rows("SELECT * FROM {$t} WHERE place = ? AND status IN ('placed', ?) ORDER BY created_at, id FOR UPDATE", [$place, self::STATUS_FIXED]) as $r) {
                 $row = self::rowOf($r);
                 // A room pays no pool: settle only finishes jobs and lets old output go.
                 [$next] = self::settle($rules, $row, $row['owner'], $now);
@@ -539,13 +583,66 @@ final readonly class HomeMachines
                     $db->execute("UPDATE {$t} SET fuel = ?, job = ?, contents = ?, updated_at = ? WHERE id = ?",
                         [$next['fuel'], $next['job'] === null ? null : json_encode($next['job'], JSON_UNESCAPED_SLASHES), self::contentsJson($next['contents']), gmdate('Y-m-d H:i:s'), $next['id']]);
                 }
-                $rows[] = $next;
+                if (self::isFixed($next)) {
+                    $fixed[] = $next;
+                } else {
+                    $rows[] = $next;
+                }
             }
-            return ['now' => $now, 'rows' => $rows];
+            return ['now' => $now, 'rows' => $rows, 'fixed' => $fixed];
         });
-        $names = (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => $r['owner'], $out['rows']))));
+        $ownerIds = array_values(array_unique(array_filter(array_map(static fn (array $r): int => $r['owner'], $out['rows']), static fn (int $id): bool => $id > 0)));
+        $names = $ownerIds !== [] ? (new Characters($db))->namesOf($ownerIds) : [];
         $machines = array_map(static fn (array $r): array => self::view($r) + ['ownerName' => $names[$r['owner']] ?? ''], $out['rows']);
-        return Response::json(['now' => $out['now'], 'room' => $room, 'machines' => $machines]);
+        $fixed = array_map(self::view(...), $out['fixed']);
+        return Response::json(['now' => $out['now'], 'room' => $room, 'machines' => $machines, 'fixed' => $fixed]);
+    }
+
+    /** #1507: auto-provision a Community Machine Room's built-in fixed machines (idempotent, race-safe). */
+    private function ensureFixedRoom(string $place, array $rules): void
+    {
+        $defs = self::fixedRoomDefs($place);
+        if ($defs === []) {
+            return;
+        }
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $fresh = (int) $rules['fresh'];
+        $stamp = gmdate('Y-m-d H:i:s');
+        foreach ($defs as $def) {
+            $db->execute(
+                "INSERT IGNORE INTO {$t} (id, owner_id, class_tsid, place, rx, fuel, music, job, contents, status, step, loose, unbacked, created_at, updated_at) VALUES (?, 0, ?, ?, ?, ?, 1, NULL, '{}', ?, 4, 0, NULL, ?, ?)",
+                [$def['id'], $def['class'], $place, $def['rx'], $fresh, self::STATUS_FIXED, $stamp, $stamp]
+            );
+        }
+    }
+
+    /** #1507: a Group Hall machine room is open to the owning group's members, or to anyone during Open House. */
+    private function canAccessHallRoom(string $place, int $userId): bool
+    {
+        $job = self::hallRoomJob($place);
+        if ($job === '') {
+            return true;
+        }
+        $db = $this->minn->db;
+        $gid = (int) ($db->value(
+            'SELECT group_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND status = 'built' AND orphan_at IS NULL ORDER BY built_at DESC, claim_id DESC LIMIT 1",
+            [$job]
+        ) ?? 0);
+        if ($gid <= 0) {
+            return false;
+        }
+        if (Groups::memberOf($db, $gid, $userId) !== null) {
+            return true;
+        }
+        $openUntil = $db->value('SELECT open_until FROM ' . $db->table(HallSocial::TABLE) . ' WHERE group_id = ?', [$gid]);
+        if (is_string($openUntil) && $openUntil !== '') {
+            $ts = strtotime($openUntil . ' UTC');
+            if ($ts !== false && $ts > time()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // —— The rules (pure; tests: php -r) ——
@@ -560,6 +657,64 @@ final readonly class HomeMachines
     public static function opId(mixed $op): bool
     {
         return is_string($op) && preg_match('/^hm-[0-9a-f]{16}$/', $op) === 1;
+    }
+
+    /** #1507: a built-in Community Machine Room machine id ('rm-<localId>'). */
+    public static function fixedId(mixed $id): bool
+    {
+        return is_string($id) && preg_match('/^rm-[A-Za-z0-9_-]{1,32}$/', $id) === 1;
+    }
+
+    /** #1507: whether a machine row is a fixed built-in Community Machine Room machine. */
+    public static function isFixed(array $row): bool
+    {
+        return ($row['status'] ?? '') === self::STATUS_FIXED
+            || ((int) ($row['owner'] ?? -1) === 0 && self::fixedId($row['id'] ?? ''));
+    }
+
+    /**
+     * #1507: deterministic fixed built-in machines for all 13 Community Machine Rooms (3 public + 10 Group Halls),
+     * matching the game's js/machine-rooms.js MACHINE_ROOM_LAYOUTS and hallRoomLayout().
+     *
+     * @return list<array{id: string, class: string, rx: int}>
+     */
+    public static function fixedRoomDefs(string $place): array
+    {
+        if ($place === 'mr:meadow') {
+            return [
+                ['id' => 'rm-IA56S8OHNQ52CNI', 'class' => 'blockmaker', 'rx' => -494],
+                ['id' => 'rm-IDOM9CJS0UJ2SQ6', 'class' => 'blockmaker', 'rx' => -247],
+                ['id' => 'rm-IDOOVGC4SRJ2PBN', 'class' => 'fuelmaker', 'rx' => -39],
+                ['id' => 'rm-IA5RL1JTRQS2J4J', 'class' => 'woodworker', 'rx' => 169],
+                ['id' => 'rm-IA5A0MC9AHV27GT', 'class' => 'metalmaker', 'rx' => 496],
+            ];
+        }
+        if ($place === 'mr:besara') {
+            return [
+                ['id' => 'rm-IHV17TANAHV25N4', 'class' => 'fuelmaker', 'rx' => -490],
+                ['id' => 'rm-IA9LA103LQA2J8U', 'class' => 'blockmaker', 'rx' => -249],
+                ['id' => 'rm-IHV10AAIAHV2S0H', 'class' => 'metalmaker', 'rx' => -29],
+                ['id' => 'rm-IHV13PMKAHV2IEG', 'class' => 'woodworker', 'rx' => 194],
+            ];
+        }
+        if ($place === 'mr:forest') {
+            return [
+                ['id' => 'rm-forest-0', 'class' => 'fuelmaker', 'rx' => -486],
+                ['id' => 'rm-forest-1', 'class' => 'blockmaker', 'rx' => -29],
+                ['id' => 'rm-forest-2', 'class' => 'fuelmaker', 'rx' => 496],
+            ];
+        }
+        $job = self::hallRoomJob($place);
+        if ($job !== '') {
+            return [
+                ['id' => "rm-hall{$job}-0", 'class' => 'blockmaker', 'rx' => -494],
+                ['id' => "rm-hall{$job}-1", 'class' => 'blockmaker', 'rx' => -247],
+                ['id' => "rm-hall{$job}-2", 'class' => 'fuelmaker', 'rx' => -39],
+                ['id' => "rm-hall{$job}-3", 'class' => 'woodworker', 'rx' => 169],
+                ['id' => "rm-hall{$job}-4", 'class' => 'metalmaker', 'rx' => 496],
+            ];
+        }
+        return [];
     }
 
     public static function label(array $rules, string $class): string
@@ -591,13 +746,32 @@ final readonly class HomeMachines
 
     public static function placeId(mixed $place): bool
     {
-        return is_string($place) && preg_match('/^(street|house|house:[12]|tower:[0-8]|mr:(meadow|besara|forest))$/', $place) === 1;
+        return (is_string($place) && preg_match('/^(street|house|house:[12]|tower:[0-8]|mr:(meadow|besara|forest))$/', $place) === 1)
+            || self::isHallRoom($place);
     }
 
-    /** A Community Machine Room's place ("mr:meadow", "mr:besara", "mr:forest"). */
+    /** A public Community Machine Room's place ("mr:meadow", "mr:besara", "mr:forest"). */
     public static function isRoom(mixed $place): bool
     {
         return is_string($place) && preg_match('/^mr:(meadow|besara|forest)$/', $place) === 1;
+    }
+
+    /** #1507: a Group Hall Community Machine Room's place ("mr:h689".."mr:h698"). */
+    public static function isHallRoom(mixed $place): bool
+    {
+        return is_string($place) && str_starts_with($place, 'mr:h') && in_array(substr($place, 4), self::HALL_JOBS, true);
+    }
+
+    /** #1507: the hall job id for a Group Hall machine room place, or ''. */
+    public static function hallRoomJob(mixed $place): string
+    {
+        return self::isHallRoom($place) ? substr((string) $place, 4) : '';
+    }
+
+    /** #1507: any of the 13 Community Machine Rooms (3 public + 10 Group Hall rooms). */
+    public static function isAnyRoom(mixed $place): bool
+    {
+        return self::isRoom($place) || self::isHallRoom($place);
     }
 
     /** A machine room's ends in room x (data machineRooms: the rooms' bounds, -700..700). @return array{0: int, 1: int}|false */
@@ -899,7 +1073,7 @@ final readonly class HomeMachines
             $row['job'] = null;
         }
         // expireOldContents 1146-1158: only a POL's owner keeps theirs; a machine room is no POL.
-        $keepOwner = !self::isRoom($row['place'] ?? self::PLACE_STREET);
+        $keepOwner = !self::isAnyRoom($row['place'] ?? self::PLACE_STREET) && !self::isFixed($row);
         foreach ($row['contents'] as $user => $c) {
             $diff = $nowMs - (int) $c['at'];
             if ((!$keepOwner || (string) $user !== (string) $owner) && $diff >= 0 && (int) round($diff / (int) $rules['dayMs']) > (int) $rules['storeDays']) {
@@ -1209,7 +1383,7 @@ final readonly class HomeMachines
             // Lane partsback: who assembled the stand under it and who began taking it apart (the items' assembler, disassembler).
             'assembler' => isset($row['assembler']) && (int) $row['assembler'] > 0 ? (int) $row['assembler'] : null,
             'disassembler' => isset($row['disassembler']) && (int) $row['disassembler'] > 0 ? (int) $row['disassembler'] : null,
-        ];
+        ] + (self::isFixed($row) ? ['fixed' => true] : []);
     }
 
     /** A table row as the rules take it. */
@@ -1293,7 +1467,7 @@ final readonly class HomeMachines
         $t = $db->table(self::TABLE);
         $paid = [];
         foreach ($rows as $id => $row) {
-            if ($row['status'] !== 'placed') {
+            if ($row['status'] !== 'placed' && $row['status'] !== self::STATUS_FIXED) {
                 continue;
             }
             [$next, $pay] = self::settle($rules, $row, $owner, $now);

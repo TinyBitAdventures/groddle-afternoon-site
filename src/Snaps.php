@@ -174,8 +174,8 @@ final readonly class Snaps
      * Saves a Snap: {image, caption, street, x, y, whole?, meteor?, place?} (whole: a whole-home Snap, G1284;
      * meteor: a shooting star was in the sky as it was taken, the game's js/meteor-shower.js, ours:
      * its page shows a "Shooting star" tag; place: 'birthday' (taken in the birthday party's room,
-     * lane bdayfun: named from the event it is running) or 'tester_lab' ("The Testers' Lab"), never
-     * from the game's words).
+     * lane bdayfun: named from the event it is running), 'tester_lab' ("The Testers' Lab"), or
+     * 'host_event' / 'GIEVENTHALL0001' / 'GIEVENTSTAFF001' (Host an Event venues), never from the game's words).
      */
     #[Route(Method::Post, '/groddle/v1/snaps', policy: new Policy(Access::SignedIn))]
     public function save(Request $request): Response
@@ -570,7 +570,8 @@ final readonly class Snaps
 
     /**
      * The place a Snap off the streets records: 'birthday' (lane bdayfun, named by the site from the
-     * party the console is running, AdminBirthday::placeName) or 'tester_lab' ("The Testers' Lab"),
+     * party the console is running, AdminBirthday::placeName), 'tester_lab' ("The Testers' Lab"), or
+     * 'host_event' / 'GIEVENTHALL0001' ("Party Hall") / 'GIEVENTSTAFF001' ("Staff Room"),
      * so no player's words land here; anything else is ''. It never leads anywhere (street stays '').
      */
     public static function place(Seams $minn, mixed $v): string
@@ -580,6 +581,12 @@ final readonly class Snaps
         }
         if ($v === 'tester_lab') {
             return "The Testers' Lab";
+        }
+        if ($v === 'host_event' || $v === 'GIEVENTHALL0001') {
+            return 'Party Hall';
+        }
+        if ($v === 'GIEVENTSTAFF001') {
+            return 'Staff Room';
         }
         return '';
     }
@@ -944,7 +951,11 @@ final readonly class Snaps
         if ($value === '' || $value === null) {
             return '';
         }
-        if (!is_string($value) || $value === 'GIFTESTERSLAB01' || preg_match(self::STREET, $value) !== 1) {
+        if (
+            !is_string($value)
+            || in_array($value, ['GIFTESTERSLAB01', 'GIEVENTHALL0001', 'GIEVENTSTAFF001'], true)
+            || preg_match(self::STREET, $value) !== 1
+        ) {
             throw new RestError('groddle_snap_street', 'That is not a street a snap can lead to.', 400);
         }
         return $value;
