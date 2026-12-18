@@ -90,6 +90,9 @@ final readonly class Snaps
     /** The caption's cap in characters (GlitchrSnapshotView.as 153 input_submit.maxChars). */
     public const CAPTION_MAX = 500;
 
+    /** #1496: shown in place of a Snap's street and region when its owner chose "Hide location". */
+    public const HIDDEN_LOCATION = 'Somewhere in Ur';
+
     /** Ours: Snaps kept per character; a full album refuses the next until one is deleted. */
     public const KEEP_MAX = 60;
 
@@ -185,6 +188,7 @@ final readonly class Snaps
         $x = self::coordinate($body['x'] ?? 0);
         $y = self::coordinate($body['y'] ?? 0);
         $meteor = self::meteor($body['meteor'] ?? false);
+        $hideLocation = self::hideLocationFlag($body) ?? false;
         $place = $street === '' ? self::place($this->minn, $body['place'] ?? null) : '';
         $owned = $this->mayStart($me);
         $this->withinLimits($me);
@@ -225,8 +229,8 @@ final readonly class Snaps
         $db = $this->minn->db;
         // Private: `public` is left to its default, 0 (Austin 2026-11-24).
         $db->execute(
-            'INSERT INTO ' . $db->table(self::TABLE) . ' (user_id, file, street, x, y, caption, width, height, bytes, created_at, meteor, place, original, recipe) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$me, $file, $street, $x, $y, $caption, $image['width'], $image['height'], strlen($image['bytes']), gmdate('Y-m-d H:i:s'), $meteor ? 1 : 0, $place, $originalFile, $recipe === null ? '' : self::recipeJson($recipe)]
+            'INSERT INTO ' . $db->table(self::TABLE) . ' (user_id, file, street, x, y, caption, width, height, bytes, created_at, meteor, place, original, recipe, hide_location) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$me, $file, $street, $x, $y, $caption, $image['width'], $image['height'], strlen($image['bytes']), gmdate('Y-m-d H:i:s'), $meteor ? 1 : 0, $place, $originalFile, $recipe === null ? '' : self::recipeJson($recipe), $hideLocation ? 1 : 0]
         );
         $id = $db->insertId();
         return Response::json($this->withSnap($me, $id), 201);
@@ -317,6 +321,11 @@ final readonly class Snaps
         if (array_key_exists('caption', $body)) {
             $sets[] = 'caption = ?';
             $params[] = self::caption($body['caption']);
+        }
+        $hideLocation = self::hideLocationFlag($body);
+        if ($hideLocation !== null) {
+            $sets[] = 'hide_location = ?';
+            $params[] = $hideLocation ? 1 : 0;
         }
         if (array_key_exists('image', $body)) {
             $recipe = self::recipe($body['edit'] ?? null, $owned);
@@ -434,7 +443,7 @@ final readonly class Snaps
         $snaps = $db->table(self::TABLE);
         $players = $db->table(Characters::TABLE);
         $ignores = $db->table(Buddies::IGNORES);
-        $where = "s.public = 1 AND s.hidden = 0 AND s.user_id <> ? AND s.street <> '' AND s.street <> ?"
+        $where = "s.public = 1 AND s.hidden = 0 AND s.hide_location = 0 AND s.user_id <> ? AND s.street <> '' AND s.street <> ?"
             . " AND NOT EXISTS (SELECT 1 FROM {$ignores} i WHERE (i.user_id = ? AND i.ignored_id = s.user_id) OR (i.user_id = s.user_id AND i.ignored_id = ?))"
             // Never a suspended player's Snap (a ban on any character of the login).
             . ' AND NOT ' . AdminConsole::bannedSql($db, 's.user_id');
@@ -445,7 +454,7 @@ final readonly class Snaps
         }
         $offset = random_int(0, $count - 1);
         $row = $db->row(
-            "SELECT s.id, s.user_id, s.file, s.street, s.x, s.y, s.caption, s.width, s.height, s.created_at, s.public, s.meteor, s.place, s.edited_at, p.name FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where} ORDER BY s.id LIMIT 1 OFFSET {$offset}",
+            "SELECT s.id, s.user_id, s.file, s.street, s.x, s.y, s.caption, s.width, s.height, s.created_at, s.public, s.meteor, s.place, s.edited_at, s.hide_location, p.name FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where} ORDER BY s.id LIMIT 1 OFFSET {$offset}",
             $params
         );
         if (!is_array($row)) {
@@ -502,7 +511,7 @@ final readonly class Snaps
     private function album(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, original, recipe, edited_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
+        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, original, recipe, edited_at, hide_location FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
         $slug = Profiles::slugs($db)[$me] ?? null;
         return [
             // I342: the owner's album also says where the Darkroom starts (darkroom()).
@@ -523,6 +532,7 @@ final readonly class Snaps
         $owner = (int) $row['user_id'];
         $id = (int) $row['id'];
         $public = (int) ($row['public'] ?? 0) === 1;
+        $hideLocation = self::isLocationHidden($row);
         // I342: an edited Snap's pictures carry their version, so nothing keeps showing the old picture.
         $v = self::version($row);
         return [
@@ -530,9 +540,10 @@ final readonly class Snaps
             'url' => self::url($owner, $id, 'picture', $v),
             'small' => is_file(self::dir() . '/' . self::smallName((string) $row['file'])) ? self::url($owner, $id, 'small', $v) : self::url($owner, $id, 'picture', $v),
             'download' => self::url($owner, $id, 'download'),
-            'street' => (string) $row['street'],
-            'x' => (int) $row['x'],
-            'y' => (int) $row['y'],
+            // #1496: when hide_location is set, never expose street, coordinates, or private place name.
+            'street' => $hideLocation ? '' : (string) $row['street'],
+            'x' => $hideLocation ? 0 : (int) $row['x'],
+            'y' => $hideLocation ? 0 : (int) $row['y'],
             'caption' => (string) $row['caption'],
             'width' => (int) $row['width'],
             'height' => (int) $row['height'],
@@ -541,7 +552,8 @@ final readonly class Snaps
             'page' => $public && !self::isHidden($row) && $slug !== null ? self::page($slug, $id) : null,
             'meteor' => (int) ($row['meteor'] ?? 0) === 1,
             // A private place the site named (place()): "Flask's birthday party"; '' for a street or anywhere else.
-            'place' => (string) ($row['place'] ?? ''),
+            'place' => $hideLocation ? self::HIDDEN_LOCATION : (string) ($row['place'] ?? ''),
+            'hideLocation' => $hideLocation,
             // Hidden by moderators (SnapModeration): only its owner reads this album.
             'hidden' => self::isHidden($row),
         ];
@@ -573,8 +585,38 @@ final readonly class Snaps
     }
 
     /**
+     * #1496: whether a Snap hides its location (shows "Somewhere in Ur" instead of its street/region).
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function isLocationHidden(array $row): bool
+    {
+        return (int) ($row['hide_location'] ?? 0) === 1;
+    }
+
+    /**
+     * #1496: reads an optional hideLocation / hide_location boolean from a request body.
+     *
+     * @param array<string, mixed> $body
+     */
+    public static function hideLocationFlag(array $body): ?bool
+    {
+        foreach (['hideLocation', 'hide_location'] as $key) {
+            if (!array_key_exists($key, $body)) {
+                continue;
+            }
+            if (!is_bool($body[$key])) {
+                throw new RestError('groddle_snap_hide_location', 'Say whether to hide the snap location (true or false).', 400);
+            }
+            return $body[$key];
+        }
+        return null;
+    }
+
+    /**
      * Where a Snap was, as its card, page and file name say it: its street and region from the game's
      * street index, else the private place the site named (a birthday party), with no region.
+     * #1496: when hide_location is set, always returns "Somewhere in Ur" with no region.
      *
      * @param array<string, mixed> $row
      * @param array<string, mixed> $index
@@ -582,6 +624,9 @@ final readonly class Snaps
      */
     public static function where(array $row, array $index): array
     {
+        if (self::isLocationHidden($row)) {
+            return ['street' => self::HIDDEN_LOCATION, 'hub' => ''];
+        }
         $at = BuddiesOnline::where((string) ($row['street'] ?? ''), $index);
         $place = trim((string) ($row['place'] ?? ''));
         return $at['street'] === '' && $place !== '' ? ['street' => $place, 'hub' => ''] : $at;
@@ -719,7 +764,7 @@ final readonly class Snaps
      */
     public static function find(\Minn\Db $db, int $owner, int $id): ?array
     {
-        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, hidden_at, original, recipe, edited_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
+        return $db->row('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, hidden_at, original, recipe, edited_at, hide_location FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND user_id = ?', [$id, $owner]);
     }
 
     /**
@@ -774,7 +819,7 @@ final readonly class Snaps
         if (self::blocked($db, $reader, $owner)) {
             return [];
         }
-        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, edited_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
+        return $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, edited_at, hide_location FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND public = 1 AND hidden = 0 ORDER BY id DESC', [$owner]);
     }
 
     /**

@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-27';
+    public const ASSET_KEY = 'skin-28';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -113,6 +113,8 @@ final readonly class AdminConsolePage
     public const XMAS_ASSET_KEY = 'xmas-1';
     /** Bumped when console/apt-towers.js changes (the Players tab's Apartment towers card, AdminAptTowers, lane apttower). */
     public const APT_TOWERS_ASSET_KEY = 'apt-towers-1';
+    /** Bumped when console/upkeep.js changes (the Players tab's Daily cleanups card, AdminUpkeep, lane upkeep). */
+    public const UPKEEP_ASSET_KEY = 'upkeep-1';
 
     /** Bumped when console/greeters.js changes (the Players tab's Greeters panel, AdminGreeters). */
     public const GREETERS_ASSET_KEY = 'greeters-1';
@@ -234,6 +236,8 @@ final readonly class AdminConsolePage
             . "<script type=\"module\" src=\"{$a}glitchmas-tree.js?v=" . self::XMAS_ASSET_KEY . "\"></script>\n"
             // The Players tab's Apartment towers card (console/apt-towers.js, AdminAptTowers): start each tower's restoration.
             . "<script type=\"module\" src=\"{$a}apt-towers.js?v=" . self::APT_TOWERS_ASSET_KEY . "\"></script>\n"
+            // The Players tab's Daily cleanups card (console/upkeep.js, AdminUpkeep): status, pause/resume, start/force-start.
+            . "<script type=\"module\" src=\"{$a}upkeep.js?v=" . self::UPKEEP_ASSET_KEY . "\"></script>\n"
             // The Players tab's Greeters panel (console/greeters.js, AdminGreeters): graduate, revoke, clear a bar.
             . "<script type=\"module\" src=\"{$a}greeters.js?v=" . self::GREETERS_ASSET_KEY . "\"></script>\n"
             // The Stuck tab (console/stuck.js, StuckPresses): where players pressed I'm stuck, by street and spot.

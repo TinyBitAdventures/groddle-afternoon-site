@@ -114,8 +114,9 @@ final readonly class SnapModeration
         }
         $body = $request->json();
         $why = BugReports::clean(is_string($body['why'] ?? null) ? $body['why'] : '', self::WHY_MAX, true);
-        $street = (string) $row['street'];
-        $label = $street === '' ? '' : GroundNotes::placeLabel($street, (new LedgerBoard($this->minn))->streetIndex());
+        $hideLocation = Snaps::isLocationHidden($row);
+        $street = $hideLocation ? '' : (string) $row['street'];
+        $label = $hideLocation ? Snaps::HIDDEN_LOCATION : ($street === '' ? '' : GroundNotes::placeLabel($street, (new LedgerBoard($this->minn))->streetIndex()));
         $ownerName = $names->namesOf([$who])[$who] ?? "#{$who}";
         $slug = Profiles::slugs($db)[$who] ?? null;
         $message = self::reportMessage((int) $row['id'], $ownerName, $who, (string) $row['caption'], $label, $slug === null ? null : Snaps::page($slug, (int) $row['id']), $why);
@@ -232,7 +233,7 @@ final readonly class SnapModeration
             'hidden' => ['s.hidden = 1', 's.hidden_at DESC, s.id DESC'],
             default => ["{$n} > 0", "(s.hidden = 0 AND s.public = 1) DESC, {$last} DESC, s.id DESC"],
         };
-        $rows = $db->rows("SELECT s.id, s.user_id, s.file, s.street, s.caption, s.width, s.height, s.created_at, s.public, s.hidden, s.hidden_at, {$n} AS n FROM {$s} s WHERE {$where} ORDER BY {$order} LIMIT " . self::LIST_MAX);
+        $rows = $db->rows("SELECT s.id, s.user_id, s.file, s.street, s.caption, s.width, s.height, s.created_at, s.public, s.hidden, s.hidden_at, s.hide_location, {$n} AS n FROM {$s} s WHERE {$where} ORDER BY {$order} LIMIT " . self::LIST_MAX);
         $owners = array_values(array_unique(array_map(static fn (array $x): int => (int) $x['user_id'], $rows)));
         $names = $owners === [] ? [] : (new Characters($db))->namesOf($owners);
         $slugs = $owners === [] ? [] : Profiles::slugs($db);
@@ -268,6 +269,7 @@ final readonly class SnapModeration
             'owner' => ['id' => $owner, 'name' => (string) ($names[$owner] ?? "#{$owner}")],
             'caption' => (string) ($row['caption'] ?? ''),
             'street' => ['tsid' => $street, 'label' => $street === '' ? '' : GroundNotes::placeLabel($street, $streets)],
+            'hideLocation' => Snaps::isLocationHidden($row),
             'public' => $public,
             'hidden' => $hidden,
             'reports' => max(0, (int) ($row['n'] ?? 0)),

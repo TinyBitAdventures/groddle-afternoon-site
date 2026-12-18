@@ -951,6 +951,8 @@ export function logWords(line) {
     case 'xmas_tree': return xmasTreeLogWords(d, line.delivery);
     // Lane apttower: the Apartment towers card (console/apt-towers.js, src/AdminAptTowers.php).
     case 'apt_tower': return aptTowerLogWords(d, line.delivery);
+    // Lane upkeep: the Daily cleanups card (console/upkeep.js, src/AdminUpkeep.php).
+    case 'upkeep': return upkeepLogWords(d, line.delivery);
     // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
     case 'greeter': return greeterLogWords(who, d, line.delivery);
     // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
@@ -1031,6 +1033,17 @@ export function aptTowerLogWords(d = {}, delivery = 'live') {
   if (delivery === 'live') return `started restoring ${name}`;
   if (delivery === 'started') return `tried to start restoring ${name}, but it was already started`;
   return `tried to start restoring ${name} (realtime server not answering)`;
+}
+
+/** PURE: a Daily cleanups card press in the activity log (kind upkeep; detail op start|pause|resume, job, force, running, label; delivery live | blocked | unrest | bad | none | down). */
+export function upkeepLogWords(d = {}, delivery = 'live') {
+  if (d.op === 'pause') return delivery === 'live' ? 'paused automatic daily cleanups' : 'tried to pause daily cleanups (realtime server not answering)';
+  if (d.op === 'resume') return delivery === 'live' ? 'resumed automatic daily cleanups' : 'tried to resume daily cleanups (realtime server not answering)';
+  const who = d.label ? `Clean Up ${d.label}` : d.job || d.running || 'a daily cleanup';
+  const verb = d.force ? 'force-started' : 'started';
+  if (delivery === 'live') return `${verb} ${who}`;
+  const why = { blocked: 'another featured project is unfinished', unrest: 'the tower is not restored yet', bad: 'unknown cleanup', none: 'projects are disabled', down: 'realtime server not answering' }[delivery] || delivery;
+  return `tried to ${d.force ? 'force-start' : 'start'} ${who} (${why})`;
 }
 
 /** PURE: a Greeters panel press in the activity log (kind greeter; detail op graduate | revoke | clear; delivery live | offline | down). */

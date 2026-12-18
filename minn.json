@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.100",
+  "version": "0.5.101",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -993,6 +993,7 @@
       "original varchar(40) NOT NULL DEFAULT ''",
       "recipe varchar(160) NOT NULL DEFAULT ''",
       "edited_at datetime DEFAULT NULL",
+      "hide_location tinyint(1) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (id)",
       "KEY user_id (user_id,created_at)",
       "KEY street (street)"

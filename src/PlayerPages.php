@@ -1137,7 +1137,8 @@ final readonly class PlayerPages
         $body = self::masthead($who, 'snaps')
             . "<main class=\"band profile profile-page-snap\">\n  <div class=\"wrap\">\n" . $main . "  </div>\n</main>";
         $title = $caption !== '' ? "{$caption}: a snap by {$name}" : "A snap by {$name}";
-        $description = trim(($where !== '' ? "Taken on {$where}" : 'Taken') . ($at ? ' on ' . gmdate('F j, Y', $at) : '') . " by {$name} in Groddle Afternoon.");
+        $taken = Snaps::isLocationHidden($row) ? 'Taken ' . Snaps::HIDDEN_LOCATION : ($where !== '' ? "Taken on {$where}" : 'Taken');
+        $description = trim($taken . ($at ? ' on ' . gmdate('F j, Y', $at) : '') . " by {$name} in Groddle Afternoon.");
         // The link preview is the Snap itself (SocialTags leaves a page that has its own og:image alone).
         $origin = rtrim((string) ($this->minn->site->option('home') ?? ''), '/');
         $head = '';
