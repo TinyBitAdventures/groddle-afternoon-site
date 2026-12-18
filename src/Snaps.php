@@ -139,6 +139,32 @@ final readonly class Snaps
     private const STREET = '/^[GL][A-Z0-9]{8,20}$/';
 
     /**
+     * Private/retired streets that Snaps may never store or offer to Snap Travel:
+     * The Testers' Lab, Host an Event rooms, and the #1501 Old Groddle Vault (15 Hub 28 streets + Old Main Street).
+     */
+    private const BLOCKED_STREETS = [
+        'GIFTESTERSLAB01',
+        'GIEVENTHALL0001',
+        'GIEVENTSTAFF001',
+        'GLI12K8HL87171B',
+        'GLI14JA80B71JPF',
+        'GLI11SO07871QPM',
+        'GLI2V8CKHRD1JKQ',
+        'GLI14321RA71QC7',
+        'GLI1018LOKA18M6',
+        'GLI11VQR8871IPQ',
+        'GLI12LNGM871KU0',
+        'GLI11B92BD71UJA',
+        'GLI14LBT3B71VLS',
+        'GLI145VJTA71TU6',
+        'GLI104NPBDC1DC2',
+        'GLI144CHSA71ALA',
+        'GLI14KAI2B71CB8',
+        'GLI11TJJ7871GF3',
+        'GM4103L52ID23',
+    ];
+
+    /**
      * A kept file's name: random hex, .jpg (nothing else is ever written or
      * deleted). 32 hex digits since G1240 (never sent to a client); 24 for a
      * file saved before, whose address the game was given (sealOld renames it).
@@ -951,11 +977,11 @@ final readonly class Snaps
         if ($value === '' || $value === null) {
             return '';
         }
-        if (
-            !is_string($value)
-            || in_array($value, ['GIFTESTERSLAB01', 'GIEVENTHALL0001', 'GIEVENTSTAFF001'], true)
-            || preg_match(self::STREET, $value) !== 1
-        ) {
+        if (!is_string($value) || preg_match(self::STREET, $value) !== 1) {
+            throw new RestError('groddle_snap_street', 'That is not a street a snap can lead to.', 400);
+        }
+        $canonical = str_starts_with($value, 'L') ? 'G' . substr($value, 1) : $value;
+        if (in_array($canonical, self::BLOCKED_STREETS, true)) {
             throw new RestError('groddle_snap_street', 'That is not a street a snap can lead to.', 400);
         }
         return $value;
