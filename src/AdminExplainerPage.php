@@ -27,7 +27,7 @@ final readonly class AdminExplainerPage
 {
     public const PATH = '/explainer';
     private const ASSETS = '/wp-content/themes/groddle/explainer/';
-    public const ASSET_KEY = 'exp-4';
+    public const ASSET_KEY = 'exp-5';
 
     public function __construct(private Seams $minn)
     {

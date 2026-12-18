@@ -129,23 +129,59 @@ body.explainer-page {
 .exp-btn-primary:hover:not(:disabled) { background: var(--play-hover); border-color: var(--play-hover); }
 .exp-btn-subtle { background: transparent; min-height: 30px; padding: 4px 10px; font-size: 12.5px; }
 
-.exp-select {
-  appearance: none; -webkit-appearance: none; box-sizing: border-box; min-height: 34px; min-width: 112px;
-  padding: 6px 32px 6px 12px; border: 1px solid var(--border); border-radius: 10px;
-  background-color: var(--surface); color: var(--fg); font-size: 13px; font-weight: 800; line-height: 1.2; cursor: pointer;
-  /* A chevron in the text colour, drawn with two gradients so it follows the theme. */
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%;
-  background-size: 5px 5px; background-repeat: no-repeat;
+.exp-combo { position: relative; display: inline-block; }
+.exp-combo, .exp-combo-opt { --dot: var(--muted); }
+.exp-combo[data-status="open"], .exp-combo-opt[data-status="open"] { --dot: var(--sun); }
+.exp-combo[data-status="decided"], .exp-combo-opt[data-status="decided"] { --dot: var(--moss); }
+.exp-combo[data-status="built"], .exp-combo-opt[data-status="built"] { --dot: var(--accent); }
+.exp-combo-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--dot, var(--muted)); }
+.exp-combo-btn {
+  display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 34px; min-width: 124px;
+  padding: 6px 32px 6px 12px; border: 1px solid var(--border); border-radius: 10px; position: relative;
+  background: var(--surface); color: var(--fg); font-size: 13px; font-weight: 800; line-height: 1.2; text-align: left; cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
-.exp-select:hover { border-color: var(--accent); }
-.exp-select option { background: var(--surface); color: var(--fg); }
-/* The status a select holds, tinted like the status pills. */
-.exp-select[data-status="open"] { background-color: var(--sun-soft); border-color: color-mix(in srgb, var(--sun) 40%, var(--border)); color: var(--sun); }
-.exp-select[data-status="decided"] { background-color: var(--moss-soft); border-color: color-mix(in srgb, var(--moss) 40%, var(--border)); color: var(--moss); }
-.exp-select[data-status="built"] { background-color: var(--cx-soft); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); color: var(--accent); }
-.exp-select[data-status]:hover { border-color: var(--accent); }
+/* The header's dropdown chevron: a turned corner in the text colour. */
+.exp-combo-btn::after {
+  content: ''; position: absolute; right: 13px; top: 50%; width: 6px; height: 6px; margin-top: -5px;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg);
+  transition: transform 140ms ease, margin-top 140ms ease;
+}
+.exp-combo.is-open .exp-combo-btn::after { transform: rotate(225deg); margin-top: -1px; }
+.exp-combo-btn:hover, .exp-combo.is-open .exp-combo-btn { border-color: var(--accent); }
+.exp-combo[data-status="open"] .exp-combo-btn { background: var(--sun-soft); border-color: color-mix(in srgb, var(--sun) 40%, var(--border)); }
+.exp-combo[data-status="decided"] .exp-combo-btn { background: var(--moss-soft); border-color: color-mix(in srgb, var(--moss) 40%, var(--border)); }
+.exp-combo[data-status="built"] .exp-combo-btn { background: var(--cx-soft); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.exp-combo[data-status] .exp-combo-btn:hover, .exp-combo.is-open .exp-combo-btn { border-color: var(--accent); }
+
+/* The panel: the site header's dropdown (site-nav.css .site-nav-panel). */
+.exp-combo-panel {
+  position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: 236px; box-sizing: border-box;
+  padding: 6px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--surface); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.45);
+}
+.exp-combo-panel[hidden] { display: none; }
+.exp-combo.is-up .exp-combo-panel { top: auto; bottom: calc(100% + 6px); }
+.exp-combo-input {
+  width: 100%; box-sizing: border-box; padding: 7px 10px; margin-bottom: 2px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg);
+  font-size: 13px; font-weight: 700;
+}
+.exp-combo-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.exp-combo-input::-webkit-search-cancel-button { display: none; }
+.exp-combo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; }
+.exp-combo-opt {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+}
+.exp-combo-opt.is-active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.exp-combo-opt-words { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.exp-combo-opt-name { font-size: 14px; font-weight: 800; color: var(--fg); line-height: 1.2; }
+.exp-combo-opt-sub { font-size: 12px; font-weight: 600; color: var(--muted); line-height: 1.25; }
+.exp-combo-check { flex: none; width: 12px; height: 7px; margin-top: -4px; }
+.exp-combo-opt[aria-selected="true"] .exp-combo-check { border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
+.exp-combo-none { margin: 0; padding: 8px 10px; font-size: 13px; color: var(--muted); }
 
 .exp-save-pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
@@ -315,5 +351,6 @@ a.exp-chip:hover { text-decoration: underline; }
   .exp-context { grid-template-columns: minmax(0, 1fr); }
   .exp-options { grid-template-columns: minmax(0, 1fr); }
   .exp-card-head-right { width: 100%; }
-  .exp-card-head-right .exp-select { width: 100%; }
+  .exp-card-head-right .exp-combo, .exp-card-head-right .exp-combo-btn { width: 100%; }
+  .exp-card-head-right .exp-combo-panel { left: 0; right: 0; width: auto; }
 }
