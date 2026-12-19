@@ -104,11 +104,14 @@ final readonly class AdminReportCredits
     private function answer(array $row, array $extra = []): Response
     {
         $player = (int) $row['player_user_id'];
-        $found = (new ReportCredits($this->minn->db))->find((int) $row['id']);
+        $store = new ReportCredits($this->minn->db);
+        $found = $store->find((int) $row['id']);
         $names = (new Characters($this->minn->db))->namesOf([$player]);
         return Response::json($extra + [
             'ticket' => ['id' => (int) $row['id'], 'subject' => (string) $row['subject'], 'status' => (string) $row['status'], 'player' => ['id' => $player, 'name' => (string) ($names[$player] ?? "#{$player}")]],
             'credit' => $found === null ? null : ReportCredits::out($found),
+            // #1551: the Credit box's pre-tick on a first score; a hint from the player-sent context, never the flag.
+            'labSuggested' => $store->labSuggested((int) $row['id']),
             'kinds' => ReportCredits::KINDS,
             'cap' => ReportCredits::CAP,
         ])->withHeader('Cache-Control', 'no-store');

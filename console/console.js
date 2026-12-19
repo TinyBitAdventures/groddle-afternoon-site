@@ -205,8 +205,9 @@ export function creditWords(c) {
 }
 
 /**
- * The PUT body from the Credit box's fields. labTested (#1551) goes only when it is true or false:
- * left out, the site keeps an earlier score's flag or reads a first score's from the report.
+ * The PUT body from the Credit box's fields. labTested (#1551) goes only when it is true or false
+ * (the Credit box always sends it): left out, the site keeps an earlier score's flag, or a first
+ * score is not Lab tested.
  */
 export function creditBody({ kind = '', points = '', reason = '', refs = '', labTested } = {}) {
   const n = Number(points);
@@ -2606,17 +2607,13 @@ function boot() {
   // == A report's credit (src/AdminReportCredits.php) ==
   const creditForm = $('[data-console-credit-form]');
   let creditFor = 0;
-  // #1551: the Lab tested box (when the page has it). Sent once the credit exists or Austin ticks or clears it;
-  // otherwise the site reads a first score's flag from the report.
+  // #1551: the Lab tested box (when the page has it), sent on every save: only Austin's save sets the bonus.
+  // A first score pre-ticks it from the report's context (the GET's labSuggested, a hint the player could
+  // have written), so Austin sees the tick and confirms or clears it by saving.
   const labBox = creditForm.elements.namedItem('lab_tested');
-  let creditExists = false;
-  let labTouched = false;
-  labBox?.addEventListener('change', () => { labTouched = true; });
   function renderCredit(r) {
     const c = r.credit;
-    creditExists = !!c;
-    labTouched = false;
-    if (labBox) labBox.checked = c?.labTested === true;
+    if (labBox) labBox.checked = c ? c.labTested === true : r.labSuggested === true;
     $('[data-console-credit-summary]').textContent = creditWords(c);
     const now = $('[data-console-credit-now]');
     now.hidden = !c;
@@ -2639,7 +2636,7 @@ function boot() {
   creditForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!creditFor) return;
-    const body = creditBody({ kind: creditForm.kind.value, points: creditForm.points.value, reason: creditForm.reason.value, refs: creditForm.refs.value, labTested: labBox && (creditExists || labTouched) ? labBox.checked : undefined });
+    const body = creditBody({ kind: creditForm.kind.value, points: creditForm.points.value, reason: creditForm.reason.value, refs: creditForm.refs.value, labTested: labBox ? labBox.checked : undefined });
     const save = $('[data-console-credit-save]');
     save.disabled = true;
     try {

@@ -66,9 +66,11 @@ final readonly class ReportCredits
      * earns LAB_BONUS on top of its credit, and only when that credit is more than 0: the bonus
      * rewards Lab testing that led to a change, never filing from the Lab alone. It rides on top
      * of CAP (a report is worth at most CAP + LAB_BONUS), so a report scored at the cap keeps it.
-     * The flag is kept per credit (lab_tested): the console's Credit box sets it, and when a score
-     * does not say, an earlier score's flag stays or, for a first score, the report's own context
-     * decides (labTested()).
+     * The flag is kept per credit (lab_tested) and only an administrator sets it: the console's
+     * Credit box sends it on every save, pre-ticked on a first score from the report's context
+     * (labSuggested()). The game writes that context, so it is only ever a hint: a score that does
+     * not say keeps an earlier score's flag, and a first score that does not say is not Lab tested
+     * (v0.115.0 red team: a player could write a Lab street into a report and earn the bonus).
      */
     public const LAB_BONUS = 4;
 
@@ -138,7 +140,7 @@ final readonly class ReportCredits
      * given; points alone name their kind when they are one kind's points.
      * Points run 0 to CAP, and no points is exactly kind none. "lab_tested"
      * (#1551) is true or false, or left out (null): put() then keeps an
-     * earlier score's flag or, for a first score, reads the report's context.
+     * earlier score's flag or, for a first score, leaves it off.
      *
      * @return array{kind: string, points: int, reason: string, refs: list<string>, by: string, lab_tested: ?bool}
      */
@@ -225,8 +227,8 @@ final readonly class ReportCredits
     /**
      * #1551: whether a report tested a Testers' Lab feature, from its context (BugReports::context,
      * TicketStore::contextOf): sent from a Lab street, with a Lab feature in its panels line, or
-     * from the map maker's pages. The game sends the context, so this only proposes the flag: the
-     * bonus needs Austin's credit too (worth()).
+     * from the map maker's pages. The game sends the context, so this only proposes the flag (the
+     * Credit box's pre-tick, labSuggested()): put() never reads it.
      *
      * @param array<string, mixed> $context
      */
@@ -299,23 +301,26 @@ final readonly class ReportCredits
 
     /**
      * Scores a ticket, replacing any earlier score. $credit is input()'s; a lab_tested it leaves
-     * out (null) keeps the earlier score's flag, or for a first score comes from the report's
-     * context (labTested()).
+     * out (null) keeps the earlier score's flag, or for a first score is false. Only an explicit
+     * true from an administrator's save marks a report Lab tested, never the report's context.
      */
     public function put(int $ticket, int $player, array $credit, int $now): void
     {
         $lab = $credit['lab_tested'] ?? null;
         if (!is_bool($lab)) {
             $was = $this->find($ticket);
-            $lab = $was !== null ? (int) ($was['lab_tested'] ?? 0) === 1 : $this->contextSaysLab($ticket);
+            $lab = $was !== null && (int) ($was['lab_tested'] ?? 0) === 1;
         }
         $this->db->execute('REPLACE INTO ' . $this->db->table(self::TABLE) . ' (ticket_id, player_user_id, points, kind, reason, refs, scored_by, scored_at, lab_tested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
             $ticket, $player, $credit['points'], $credit['kind'], $credit['reason'], json_encode($credit['refs'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $credit['by'], gmdate('Y-m-d H:i:s', $now), $lab ? 1 : 0,
         ]);
     }
 
-    /** #1551: whether a ticket's own context (the report as sent) says it tested a Lab feature. */
-    private function contextSaysLab(int $ticket): bool
+    /**
+     * #1551: whether a ticket's own context (the report as sent) says it tested a Lab feature: the
+     * credit GET's labSuggested, the Credit box's pre-tick on a first score. A hint for Austin only.
+     */
+    public function labSuggested(int $ticket): bool
     {
         $raw = $this->db->value('SELECT context FROM ' . $this->db->table(TicketStore::TABLE) . ' WHERE id = ?', [$ticket]);
         return self::labTested(TicketStore::contextOf(['context' => $raw]));
