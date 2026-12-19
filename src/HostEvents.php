@@ -40,6 +40,10 @@ final readonly class HostEvents
     private const MAX_LIVE_WORLD = 12;
     private const GAME_DAY_SECONDS = 4 * 3600;
     private const PREP_HOLD_SECONDS = 3600;
+    /** The realtime server's eventMaxTotal: base length plus Party ATM time. */
+    private const MAX_TOTAL_SECONDS = 3 * 3600;
+    /** Slack for the realtime server pushing deadlines back after downtime. */
+    private const STALE_GRACE_SECONDS = 600;
     private const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
     private const KINDS = ['birthday', 'together', 'dance', 'meeting', 'games', 'other'];
@@ -136,9 +140,13 @@ final readonly class HostEvents
             $style, $venue, $capacity, $minGuests, $lengthMin, $fillMin, $invite, $decor, $cost
         ): array {
             $db->row("SELECT ID FROM {$users} WHERE ID = ? FOR UPDATE", [$user->id]);
-            $active = $db->row("SELECT id, status FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') LIMIT 1 FOR UPDATE", [$user->id]);
-            if ($active !== null) {
-                throw new RestError('groddle_event_busy', 'You already have an active event. Finish or cancel it first.', 409);
+            $active = $db->rows("SELECT id, status, invited_at, fill_s, started_at, ends_at FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') FOR UPDATE", [$user->id]);
+            $nowCheck = time();
+            foreach ($active as $r) {
+                // A running row past its end is over (#1508); a stale gathering row still blocks so the host can cancel it for the refund.
+                if (self::effectiveStatus($r, $nowCheck) !== 'over') {
+                    throw new RestError('groddle_event_busy', 'You already have an active event. Finish or cancel it first.', 409);
+                }
             }
             $spendOp = '';
             if ($cost > 0) {
@@ -293,9 +301,10 @@ final readonly class HostEvents
                 }
             }
 
-            $liveCount = (int) (($db->row("SELECT COUNT(*) AS n FROM {$t} WHERE status IN ('gathering','running')") ?? [])['n'] ?? 0);
-            $nextStatus = $liveCount >= self::MAX_LIVE_WORLD ? 'queued' : 'gathering';
             $now = time();
+            $live = $db->rows("SELECT status, invited_at, fill_s, started_at, ends_at FROM {$t} WHERE status IN ('gathering','running')");
+            $liveCount = count(array_filter($live, static fn (array $r): bool => !self::expired($r, $now)));
+            $nextStatus = $liveCount >= self::MAX_LIVE_WORLD ? 'queued' : 'gathering';
             $stamp = gmdate('Y-m-d H:i:s', $now);
             $db->execute(
                 "UPDATE {$t} SET invite = ?, status = ?, invited_at = ? WHERE id = ?",
@@ -359,7 +368,7 @@ final readonly class HostEvents
         $user = $this->signedInUser($request);
         $id = (int) $id;
         $row = $this->ownedEvent($id, $user->id);
-        if (!in_array($row['status'], ['prep', 'queued', 'gathering', 'running'], true)) {
+        if (!in_array(self::effectiveStatus($row, time()), ['prep', 'queued', 'gathering', 'running'], true)) {
             throw new RestError('groddle_event_over', 'This event has already ended.', 409);
         }
         $code = $this->uniqueCode();
@@ -375,10 +384,18 @@ final readonly class HostEvents
         $user = $this->signedInUser($request);
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
-        $active = $db->row(
-            "SELECT * FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') ORDER BY id DESC LIMIT 1",
+        $now = time();
+        $active = null;
+        $rows = $db->rows(
+            "SELECT * FROM {$t} WHERE host_id = ? AND status IN ('prep','queued','gathering','running') ORDER BY id DESC LIMIT 10",
             [$user->id]
         );
+        foreach ($rows as $row) {
+            if (self::effectiveStatus($row, $now) !== 'over') {
+                $active = $row;
+                break;
+            }
+        }
         $draft = $db->row(
             "SELECT * FROM {$t} WHERE host_id = ? AND status = 'unfilled' ORDER BY id DESC LIMIT 1",
             [$user->id]
@@ -395,8 +412,10 @@ final readonly class HostEvents
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
         $rows = $db->rows(
-            "SELECT * FROM {$t} WHERE status IN ('gathering','running') AND invite = 'everyone' AND hidden_by IS NULL ORDER BY id DESC LIMIT 20"
+            "SELECT * FROM {$t} WHERE status IN ('gathering','running') AND invite = 'everyone' AND hidden_by IS NULL ORDER BY id DESC LIMIT 200"
         );
+        $now = time();
+        $rows = array_slice(array_values(array_filter($rows, static fn (array $r): bool => !self::expired($r, $now))), 0, 20);
         $events = array_map(static fn (array $r): array => self::view($r), $rows);
         return Response::json(['events' => $events])->withHeader('Cache-Control', 'private, no-store');
     }
@@ -576,9 +595,67 @@ final readonly class HostEvents
         return ['pieces' => $pieces, 'swatches' => $swatches];
     }
 
+    /**
+     * #1508: the realtime server can lose an event (its save file) and never
+     * report the end, leaving the row 'gathering' or 'running' for good. Read
+     * such a row as finished once it is past any time the server could still
+     * hold it: a running row past its end, a gathering row past its fill
+     * window. Read only: nothing is written and nothing is refunded.
+     *
+     * @param array<string, mixed> $r
+     */
+    public static function expired(array $r, int $now): bool
+    {
+        $status = (string) ($r['status'] ?? '');
+        if ($status === 'running') {
+            $end = self::utc($r['ends_at'] ?? null);
+            if ($end === null) {
+                $start = self::utc($r['started_at'] ?? null);
+                if ($start === null) {
+                    return false;
+                }
+                $end = $start + self::MAX_TOTAL_SECONDS;
+            }
+            return $now > $end + self::STALE_GRACE_SECONDS;
+        }
+        if ($status === 'gathering') {
+            $invited = self::utc($r['invited_at'] ?? null);
+            if ($invited === null) {
+                return false;
+            }
+            return $now > $invited + max(60, (int) ($r['fill_s'] ?? 0)) + self::STALE_GRACE_SECONDS;
+        }
+        return false;
+    }
+
+    /**
+     * The status to show and gate on. Only a running row reads as 'over': a
+     * stale gathering row keeps its status so the host still sees it and can
+     * cancel it for the refund (cancel() works from 'gathering').
+     *
+     * @param array<string, mixed> $r
+     */
+    public static function effectiveStatus(array $r, int $now): string
+    {
+        $status = (string) ($r['status'] ?? '');
+        return $status === 'running' && self::expired($r, $now) ? 'over' : $status;
+    }
+
+    /** Unix seconds from a UTC 'Y-m-d H:i:s' column, null when unset. */
+    private static function utc(mixed $v): ?int
+    {
+        if (!is_string($v) || $v === '' || str_starts_with($v, '0000')) {
+            return null;
+        }
+        $d = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', substr($v, 0, 19), new \DateTimeZone('UTC'));
+        return $d === false ? null : $d->getTimestamp();
+    }
+
     /** @param array<string, mixed> $r @return array<string, mixed> */
     public static function view(array $r): array
     {
+        $now = time();
+        $invited = self::utc($r['invited_at'] ?? null);
         $decor = json_decode((string) ($r['decor'] ?? ''), true);
         if (!is_array($decor)) {
             $decor = ['pieces' => [], 'swatches' => null];
@@ -600,7 +677,8 @@ final readonly class HostEvents
             'lengthSeconds' => (int) $r['length_s'],
             'fillSeconds' => (int) $r['fill_s'],
             'invite' => (string) $r['invite'],
-            'phase' => (string) $r['status'],
+            'phase' => self::effectiveStatus($r, $now),
+            'expired' => self::expired($r, $now),
             'cost' => (int) $r['cost'],
             'spendOp' => (string) ($r['spend_op'] ?? ''),
             'refundOp' => (string) ($r['refund_op'] ?? ''),
@@ -611,6 +689,7 @@ final readonly class HostEvents
             'invitedAt' => $r['invited_at'],
             'startedAt' => $r['started_at'],
             'endsAt' => $r['ends_at'],
+            'fillUntil' => $invited !== null ? ($invited + max(60, (int) ($r['fill_s'] ?? 0))) * 1000 : 0,
         ];
     }
 }
