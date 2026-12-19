@@ -149,6 +149,8 @@ final readonly class HallSocial
     public const TEXT_RELEASE_MINE = 'That box is yours: take its things out or collect its takings.';
     public const TEXT_RELEASE_FREE = 'That box is free already.';
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
+    /** #1559: a save that would give a room more of its own kit than it has (the kit never comes from a pack). */
+    public const TEXT_KIT_HAVE = 'The hall already has that piece. Reopen the hall to see it as it is.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
     public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden, mining or library.';
     public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
@@ -360,6 +362,14 @@ final readonly class HallSocial
                 return ['status' => 'refused', 'why' => 'cant', 'text' => self::TEXT_HALL_CANT, 'job' => $hall['job']];
             }
         }
+        // #1559: the halls' own kit pieces are in no pack (they never leave a hall), so nobody can give one.
+        // A room holds at most what it had, or its kit (a room saved before the kit, js/group-hall-social.js
+        // hallSavedStorage, gets the pieces it lacks once). More was a game that put the kit back in storage
+        // when the room's storage had been saved empty: refused, as it would be a free copy.
+        if (self::kitOver($before, $after, $room) !== []) {
+            $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'kit'], $now);
+            return ['status' => 'refused', 'why' => 'kit', 'text' => self::TEXT_KIT_HAVE, 'job' => $hall['job']];
+        }
         // A class the ledger carries moves through it (the decorator must hold it); one it does not
         // carry (much furniture, trophies: not in data/economy.json) moves in the trade row only, which
         // the save applies once, as LedgerMath::holdings trusts the save for those.
@@ -393,6 +403,25 @@ final readonly class HallSocial
         return $out + ['job' => $hall['job']];
     }
 
+    /**
+     * #1559: the halls' kit classes (HALL_KIT, LIBRARY_KIT) of which `$after` holds more than
+     * max(`$before`, the room's own kit): {class: how many over}. Holdings as holdings() counts them.
+     *
+     * @return array<string, int>
+     */
+    public static function kitOver(array $before, array $after, string $room = 'hall'): array
+    {
+        $kit = $room === 'library' ? self::LIBRARY_KIT : self::HALL_KIT;
+        $over = [];
+        foreach (array_keys(self::HALL_KIT + self::LIBRARY_KIT) as $c) {
+            $most = max($before[$c] ?? 0, $kit[$c] ?? 0);
+            if (($after[$c] ?? 0) > $most) {
+                $over[$c] = ($after[$c] ?? 0) - $most;
+            }
+        }
+        return $over;
+    }
+
     /** Whether the player has learned Nudgery III, Steward (the learned skills of their stored save). */
     public static function steward(Db $db, int $me): bool
     {
@@ -420,6 +449,9 @@ final readonly class HallSocial
             }
             ksort($rows);
             unset($d['placed'], $d['fixtures']);
+            if (empty($d['storage'])) {
+                unset($d['storage']); // #1559: an empty storage kept is the same as none
+            }
             return ['rest' => self::canon($d), 'rows' => $rows];
         };
         foreach ((array) ($now['placed'] ?? []) as $row) {
@@ -483,6 +515,9 @@ final readonly class HallSocial
             }
             ksort($rows);
             unset($d['placed']);
+            if (empty($d['storage'])) {
+                unset($d['storage']); // #1559: an empty storage kept is the same as none
+            }
             return ['rest' => self::canon($d), 'rows' => $rows];
         };
         foreach ((array) ($now['placed'] ?? []) as $row) {
@@ -571,6 +606,9 @@ final readonly class HallSocial
         }
         // The hall's own pieces not standing in the room (picked up): a house room's storage.
         $storage = $raw['storage'] ?? [];
+        // #1559: a storage sent, even empty, is kept (an empty one says every piece is out in the room,
+        // not "never saved": a game that reads a missing storage as the starting kit would copy it).
+        $sentStorage = isset($raw['storage']);
         if ($storage === [] || $storage === null) {
             $storage = [];
         } elseif (!is_array($storage) || array_is_list($storage) || count($storage) > self::DECOR_MAX_PIECES) {
@@ -655,7 +693,7 @@ final readonly class HallSocial
         if ($cleanCabinetHistory !== []) {
             $raw['cabinetHistory'] = $cleanCabinetHistory;
         }
-        if ($kept !== []) {
+        if ($kept !== [] || $sentStorage) {
             $raw['storage'] = $kept;
         }
         if ($styles !== []) {
@@ -1146,7 +1184,7 @@ final readonly class HallSocial
      * A hall with no members, released (lane hallrules, Austin 2026-12-08: "Anything inside the hall is
      * mailed to the last member"): everything in it goes to $to by mail, letters from nobody delivered at
      * once (LedgerHall::mail): the room's placed furniture and what it holds and the hall's storage
-     * (holdings()), less the hall's own starter pieces (HALL_KIT, never anyone's), the group cabinet, the
+     * (holdings()), less every hall kit class (HALL_KIT, LIBRARY_KIT: never anyone's, #1559), the group cabinet, the
      * shop boxes' stock and takings, the hopper (its fuel as Fuel Cells, a part cell rounded up) and the
      * group bank (the bookcase's books are HallLibrary::release's). The
      * rows are emptied. Returns {items, currants, letters}. Runs inside Ledger::atomically, under
@@ -1158,19 +1196,21 @@ final readonly class HallSocial
     {
         $items = [];
         $currants = 0;
-        $add = static function (string $c, int $n) use (&$items): void {
-            if ($n > 0 && preg_match('/^[a-z0-9_]{1,64}$/', $c) === 1) {
+        // #1559: no hall kit class is ever mailed. Kit pieces are in no pack (decorate refuses a give of one,
+        // kitOver), so nobody gave one: any past the kit are copies the phantom-kit bug made, not anyone's.
+        $kitClasses = self::HALL_KIT + self::LIBRARY_KIT;
+        $add = static function (string $c, int $n) use (&$items, $kitClasses): void {
+            if ($n > 0 && preg_match('/^[a-z0-9_]{1,64}$/', $c) === 1 && !isset($kitClasses[$c])) {
                 $items[$c] = ($items[$c] ?? 0) + $n;
             }
         };
         $t = $db->table(self::TABLE);
         $row = $db->row("SELECT decor, library_decor, cabinet FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]);
         if ($row !== null) {
-            // Both rooms' furniture and storage (the Library's too, lane library408), less each room's own kit.
-            foreach (['hall' => self::HALL_KIT, 'library' => self::LIBRARY_KIT] as $room => $kit) {
+            // Both rooms' furniture and storage (the Library's too, lane library408), less the kit ($add skips it).
+            foreach (['hall', 'library'] as $room) {
                 foreach (self::holdings(self::decorOf($row, $room)) as $c => $n) {
-                    $keep = min($n, $kit[$c] ?? 0);
-                    $add((string) $c, $n - $keep);
+                    $add((string) $c, $n);
                 }
             }
             foreach (LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) as $slot) {
