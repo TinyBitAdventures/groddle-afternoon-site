@@ -217,6 +217,12 @@ final readonly class HallSocial
     public const FIXTURES = ['vault', 'cabinet'];
     public const FIXTURE_X_MAX = 3000;
 
+    /**
+     * #1595: the depths they may stand at, back to front, kept as `vaultPlat` / `cabinetPlat` beside their x
+     * (none: the back wall; the game's HALL_FIXTURE_PLATS).
+     */
+    public const FIXTURE_PLATS = ['bookshelf', 'chair', 'front'];
+
     public function __construct(private Seams $minn)
     {
     }
@@ -597,7 +603,8 @@ final readonly class HallSocial
      * A layout as sent: an object with a list of at most DECOR_MAX_PIECES pieces, and the hall's
      * own storage as a house room keeps it (storage {class: n}, each 0 to STORED_MAX, at most
      * DECOR_MAX_PIECES classes; styles {class: style}, the same classes' upgraded styles), and where
-     * the Hall Room's vault and cabinet stand (fixtures {vault, cabinet}: x 0 to FIXTURE_X_MAX).
+     * the Hall Room's vault and cabinet stand (fixtures {vault, cabinet}: x 0 to FIXTURE_X_MAX; #1595: and
+     * {vaultPlat, cabinetPlat}: one of FIXTURE_PLATS).
      */
     public static function cleanDecor(mixed $raw): array
     {
@@ -643,6 +650,16 @@ final readonly class HallSocial
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
         }
         foreach ($fixtures as $id => $x) {
+            // #1595: a fixture's depth ('bookshelf', the back wall, is kept as none).
+            if (is_string($id) && str_ends_with($id, 'Plat') && in_array(substr($id, 0, -4), self::FIXTURES, true)) {
+                if (!is_string($x) || !in_array($x, self::FIXTURE_PLATS, true)) {
+                    throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                }
+                if ($x === 'bookshelf') {
+                    unset($fixtures[$id]);
+                }
+                continue;
+            }
             if (!in_array($id, self::FIXTURES, true) || !is_int($x) || $x < 0 || $x > self::FIXTURE_X_MAX) {
                 throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
             }
