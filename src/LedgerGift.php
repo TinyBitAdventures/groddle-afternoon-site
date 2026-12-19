@@ -90,6 +90,9 @@ final readonly class LedgerGift
     public const TEXT_TYPE = "That can't be given to another player.";
     public const TEXT_BAG = "Something in this bag can't be given. Take it out first.";
 
+    /** Red-team 12-19: a class with points whose new copy holds none (js/tools.js newPoints: firefly_jar contents, empty 0); any other, its points. */
+    private const NEW_EMPTY = ['firefly_jar' => 0];
+
     /** #1586: the bags slice (features/bags-feature.js), the pack's slots (js/pack-slots.js PACK_CAPACITY) and a given bag's most slots. */
     public const BAGS_SLICE = 'bags';
     public const PACK_SLOTS = 16;
@@ -210,7 +213,7 @@ final readonly class LedgerGift
         $gifts = $db->table(self::TABLE);
         $trades = $db->table(Ledger::TRADES);
         $level = fn (): int => self::level(Neighbours::state($db, $gift['to']));
-        $answer = fn (): array => ['status' => 'settled', 'level' => $level()] + self::noteAnswer($db, $gift['op']);
+        $answer = fn (): array => ['status' => 'settled', 'level' => $level()] + self::noteAnswer($db, $gift['op']) + self::itemsAnswer($db, $gift['op']);
         if ($db->value("SELECT 1 FROM {$gifts} WHERE id = ?", [$gift['op']]) !== null) {
             return $answer();
         }
@@ -235,6 +238,8 @@ final readonly class LedgerGift
                 return ($gift['bag'] ?? null) !== null && $it !== $gift['items'][0] ? $refuse('type', self::TEXT_BAG) : $refuse('type', self::TEXT_TYPE);
             }
         }
+        // Red-team 12-19: a give never raises a tool's points; the giver's stored save says what each tool has left (heldWear).
+        $gift['items'] = self::heldWear(Neighbours::storedState($db, $gift['from']), $gift['items'], $gift['box'], $gift['ref']);
         // notes2: who wrote the note, from the site's own records (NoteTrail), before the give is recorded.
         $author = null;
         if ($gift['note'] !== null) {
@@ -259,6 +264,105 @@ final readonly class LedgerGift
         ]);
         $ledger->log($gift['from'], 'gift', ['gift' => $gift['op'], 'to' => $gift['to'], 'box' => $gift['box'], 'note' => $gift['note'] !== null] + ($author === null ? [] : ['author' => $author]) + (($gift['bag'] ?? null) === null ? [] : ['bag' => true]), $now);
         return $answer();
+    }
+
+    /**
+     * Red-team 12-19: a settled give's items as recorded, the wear heldWear allowed on each tool, for the
+     * realtime server to hand both games (gifts.go siteWear) in place of the giver's claim.
+     *
+     * @return array{items?: list<array{c: string, n: int, r?: int}>}
+     */
+    private static function itemsAnswer(Db $db, string $op): array
+    {
+        $goods = json_decode((string) $db->value('SELECT goods FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$op]), true);
+        if (!is_array($goods)) {
+            return [];
+        }
+        $items = [];
+        foreach ($goods as $it) {
+            if (!is_array($it) || !is_string($it['c'] ?? null)) {
+                return [];
+            }
+            $items[] = ['c' => $it['c'], 'n' => LedgerMath::count($it['n'] ?? 0)] + (is_int($it['r'] ?? null) ? ['r' => $it['r']] : []);
+        }
+        return ['items' => $items];
+    }
+
+    /**
+     * PURE (red-team 12-19): a give never raises a tool's points. The ledger keeps counts only and "r"
+     * (points left) is the giver's game's word, so a nearly broken tool given as full (or with no "r",
+     * which the receiver's game reads as new: js/tools.js clampPoints) arrived repaired. Each tool given
+     * takes the LOWER of its claim and a copy the giver's stored save holds (systems.tools.condition
+     * [class].copies, in pack order, an older save's one `remaining` the first copy's, a copy it names no
+     * value for new: js/tools.js ensureToolCondition), the most worn copies first, the lowest claim
+     * paired with the most worn copy. A wrapped box's tools are the stored box's (the gifts slice, by
+     * its ref) when the save has it. A copy the save never saw (it came after the last write) keeps its
+     * claim, at most the class's points. A class with no points (Economy::points) is left as it is.
+     * Ours: which copy a stack is the site can't tell, so giving a fresher copy while keeping a more worn
+     * one of the class hands on the worn one's points (never more than the giver had).
+     *
+     * @param list<array{c: string, n: int, r?: int}> $items
+     * @return list<array{c: string, n: int, r?: int}>
+     */
+    public static function heldWear(?object $state, array $items, bool $box = false, string $ref = ''): array
+    {
+        $eco = Economy::shared();
+        $by = [];
+        foreach ($items as $i => $it) {
+            if ($eco->points($it['c']) > 0) {
+                $by[$it['c']][] = $i;
+            }
+        }
+        if ($by === [] || !$state instanceof \stdClass) {
+            return $items;
+        }
+        $wrapped = null;
+        if ($box && $ref !== '') {
+            $boxes = $state->systems->features->{self::SLICE}->boxes ?? null;
+            foreach (is_array($boxes) ? $boxes : [] as $b) {
+                if (is_object($b) && ($b->id ?? null) === $ref && is_array($b->items ?? null)) {
+                    $wrapped = $b->items;
+                }
+            }
+        }
+        foreach ($by as $c => $at) {
+            $cap = $eco->points($c);
+            $new = self::NEW_EMPTY[$c] ?? $cap;
+            $pool = [];
+            if ($wrapped !== null) {
+                foreach ($wrapped as $w) {
+                    $w = (array) $w;
+                    if (($w['c'] ?? null) === $c) {
+                        for ($k = 0; $k < min(9999, LedgerMath::count($w['n'] ?? 0)); $k++) {
+                            $pool[] = is_numeric($w['r'] ?? null) ? max(0, min($cap, (int) $w['r'])) : $new;
+                        }
+                    }
+                }
+            } else {
+                $row = $state->systems->tools->condition->{$c} ?? null;
+                $copies = [];
+                if (is_object($row) && is_array($row->copies ?? null)) {
+                    $copies = array_values($row->copies);
+                } elseif (is_object($row) && is_numeric($row->remaining ?? null)) {
+                    $copies = [($row->broken ?? false) === true ? 0 : $row->remaining];
+                }
+                $held = min(9999, LedgerMath::count($state->inventory->{$c} ?? 0));
+                for ($k = 0; $k < $held; $k++) {
+                    $pool[] = is_numeric($copies[$k] ?? null) ? max(0, min($cap, (int) $copies[$k])) : $new;
+                }
+            }
+            sort($pool);
+            $claim = static fn (int $i): int => min($cap, is_int($items[$i]['r'] ?? null) ? $items[$i]['r'] : $new);
+            usort($at, static fn (int $a, int $b): int => $claim($a) <=> $claim($b));
+            foreach ($at as $i) {
+                $known = array_splice($pool, 0, $items[$i]['n']);
+                $r = $known === [] ? $claim($i) : min($claim($i), min($known));
+                if (isset($items[$i]['r']) || $r !== $new) {
+                    $items[$i]['r'] = $r;
+                }
+            }
+        }
+        return $items;
     }
 
     /** notes2: a settled give's note as both games get it, its writer named ([] when it gave no note). */
