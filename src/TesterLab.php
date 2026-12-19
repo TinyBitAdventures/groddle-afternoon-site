@@ -27,6 +27,15 @@ use Minn\RestError;
  *        200 {"links":[{"user":{"id","name"},"main":{"id","name"},"altOf":int}]}
  *   PUT  groddle/v1/admin/tester-lab/alt-link {"user_id":int,"main_user_id":int} (manage_options; 0 clears)
  *        200 {"user":{"id","name"},"main":{"id","name"}|null,"altOf":int,"text":string}
+ *   GET  groddle/v1/admin/tester-lab/lab-tested  (manage_options; reads only)
+ *        200 {"bonus":4,"reports":[{"ticket","player","points","worth"}],"appliedAt":string|null}
+ *   POST groddle/v1/admin/tester-lab/lab-tested  (manage_options) the same, marked: the one-time #1551 backfill
+ *        200 {"bonus":4,"reports":[…],"appliedAt":string,"text":string} | 409 groddle_lab_tested_done (it ran once already)
+ *
+ * Lab tested (#1551, ReportCredits::LAB_BONUS): a credited report that tested a Lab feature is worth
+ * 4 more, so Lab points (loginPoints) and the tier the realtime ticket signs rise with it. The
+ * backfill marks the scored reports whose own context says they came from the Lab (ReportCredits::
+ * labTested); the GET is its preview.
  *
  * Alt-character Lab access (#1374 Option C): an administrator may link an alt character (separate
  * login) to a main character via usermeta ALT_OF_META (int main user_id). Lab access tier uses
@@ -44,6 +53,9 @@ final readonly class TesterLab
     public const HONOR_ROLL_ROUTE = '/groddle/v1/tester-lab/honor-roll';
     public const PLAQUE_ROUTE = '/groddle/v1/tester-lab/plaque';
     public const ALT_LINK_ROUTE = '/groddle/v1/admin/tester-lab/alt-link';
+    public const LAB_TESTED_ROUTE = '/groddle/v1/admin/tester-lab/lab-tested';
+    /** When the #1551 backfill ran (UTC), so it runs once: a report Austin clears afterwards is never marked again. */
+    public const LAB_TESTED_OPTION = 'groddle_lab_tested_backfilled';
 
     public function __construct(private Seams $minn)
     {
@@ -348,5 +360,38 @@ final readonly class TesterLab
         }
         return Response::json(self::setAltLink($this->minn->db, $admin->id, $userId, $mainUserId))
             ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /** #1551: the scored reports the Lab tested backfill would mark, and what each would be worth (reads only). */
+    #[Route(Method::Get, self::LAB_TESTED_ROUTE, policy: new Policy(Access::Cap, Team::CAP))]
+    public function labTestedPreview(Request $request): Response
+    {
+        return Response::json([
+            'bonus' => ReportCredits::LAB_BONUS,
+            'reports' => (new ReportCredits($this->minn->db))->labTestedBackfill(false),
+            'appliedAt' => $this->minn->site->option(self::LAB_TESTED_OPTION),
+        ])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /** #1551: marks them, once (409 after that), logged like other admin actions. */
+    #[Route(Method::Post, self::LAB_TESTED_ROUTE, policy: new Policy(Access::Cap, Team::CAP))]
+    public function labTestedBackfill(Request $request): Response
+    {
+        $admin = $this->minn->user() ?? throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
+        $db = $this->minn->db;
+        if ($this->minn->site->option(self::LAB_TESTED_OPTION) !== null) {
+            throw new RestError('groddle_lab_tested_done', 'The Lab tested backfill already ran; mark any other report in its Credit box.', 409);
+        }
+        $at = gmdate('Y-m-d H:i:s');
+        $this->minn->site->setOption(self::LAB_TESTED_OPTION, $at, 'no');
+        $marked = (new ReportCredits($db))->labTestedBackfill(true);
+        AdminConsole::recordAction($db, $admin->id, 0, 'lab_tested', ['marked' => count($marked), 'tickets' => array_slice(array_map(static fn (array $r): int => $r['ticket'], $marked), 0, 100)], 'stored');
+        $n = count($marked);
+        return Response::json([
+            'bonus' => ReportCredits::LAB_BONUS,
+            'reports' => $marked,
+            'appliedAt' => $at,
+            'text' => $n === 1 ? 'Marked 1 report Lab tested.' : "Marked {$n} reports Lab tested.",
+        ])->withHeader('Cache-Control', 'private, no-store');
     }
 }

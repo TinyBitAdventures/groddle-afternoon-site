@@ -176,6 +176,8 @@ export function fileSize(bytes) {
 export const CREDIT_KINDS = Object.freeze({ safety_fix: 5, bug_fixed: 3, improvement_shipped: 2, partial_or_clue: 1, none: 0 });
 export const CREDIT_WORDS = Object.freeze({ safety_fix: 'Safety fix', bug_fixed: 'Bug fixed', improvement_shipped: 'Improvement shipped', partial_or_clue: 'Partial fix or clue', none: 'No change' });
 export const CREDIT_CAP = 8;
+/** #1551: what a credited report that tested a Testers' Lab feature earns on top (src/ReportCredits.php LAB_BONUS). */
+export const CREDIT_LAB_BONUS = 4;
 
 /** Refs typed in one box: split on commas, trimmed, blanks and repeats dropped. */
 export function refsFrom(text) {
@@ -187,17 +189,30 @@ export function refsFrom(text) {
   return out;
 }
 
-/** A credit in one line: "4 points, Bug fixed, by the agent". */
-export function creditWords(c) {
-  if (!c) return 'Not scored yet';
-  const pts = c.points === 1 ? '1 point' : `${c.points ?? 0} points`;
-  return `${pts}, ${CREDIT_WORDS[c.kind] || c.kind}${c.by === 'agent' ? ', by the agent' : ''}`;
+/** A credit's worth (#1551): its points, plus CREDIT_LAB_BONUS when Lab tested and it earned any (the site's ReportCredits::worth). */
+export function creditWorth(c) {
+  const points = Number(c?.points) || 0;
+  return points > 0 && c?.labTested === true ? points + CREDIT_LAB_BONUS : Math.max(0, points);
 }
 
-/** The PUT body from the Credit box's fields. */
-export function creditBody({ kind = '', points = '', reason = '', refs = '' } = {}) {
+/** A credit in one line: "4 points, Bug fixed, by the agent"; Lab tested (#1551): "7 points (3 + 4 Lab tested), Bug fixed". */
+export function creditWords(c) {
+  if (!c) return 'Not scored yet';
+  const worth = creditWorth(c);
+  const pts = worth === 1 ? '1 point' : `${worth} points`;
+  const lab = worth !== (Number(c.points) || 0) ? ` (${c.points} + ${CREDIT_LAB_BONUS} Lab tested)` : '';
+  return `${pts}${lab}, ${CREDIT_WORDS[c.kind] || c.kind}${c.by === 'agent' ? ', by the agent' : ''}`;
+}
+
+/**
+ * The PUT body from the Credit box's fields. labTested (#1551) goes only when it is true or false:
+ * left out, the site keeps an earlier score's flag or reads a first score's from the report.
+ */
+export function creditBody({ kind = '', points = '', reason = '', refs = '', labTested } = {}) {
   const n = Number(points);
-  return { kind, points: Number.isInteger(n) && String(points).trim() !== '' ? n : CREDIT_KINDS[kind] ?? 0, reason: String(reason).trim(), refs: refsFrom(refs) };
+  const body = { kind, points: Number.isInteger(n) && String(points).trim() !== '' ? n : CREDIT_KINDS[kind] ?? 0, reason: String(reason).trim(), refs: refsFrom(refs) };
+  if (typeof labTested === 'boolean') body.lab_tested = labTested;
+  return body;
 }
 
 export const TICKET_STATUS = Object.freeze({ open: 'Open', answered: 'Answered', working: 'Working on it', closed: 'Closed' });
@@ -976,6 +991,8 @@ export function logWords(line) {
     case 'comm_stop': return `stopped ${who} posting on the Community boards ${d.days ? `for ${d.days === 1 ? '1 day' : `${d.days} days`}` : 'until lifted'}${d.reason ? `: ${d.reason}` : ''}`;
     case 'comm_unstop': return `let ${who} post on the Community boards again`;
     case 'credit': return `scored ${who}'s report “${d.subject || ''}”: ${creditWords({ points: d.points, kind: d.kind, by: d.by })}`;
+    // #1551: the one-time Lab tested backfill (src/TesterLab.php LAB_TESTED_ROUTE).
+    case 'lab_tested': return `marked ${d.marked ?? 0} scored ${d.marked === 1 ? 'report' : 'reports'} Lab tested (+${CREDIT_LAB_BONUS} each)`;
     case 'migrate': return `brought in ${d.made ?? 0} old bug ${d.made === 1 ? 'report' : 'reports'} as tickets`;
     // The Contribute tab (console/contribute.js, src/AdminContribute.php): the Contribute page's money ledger.
     case 'contribute': return contributeLogWords(d);
@@ -2589,8 +2606,17 @@ function boot() {
   // == A report's credit (src/AdminReportCredits.php) ==
   const creditForm = $('[data-console-credit-form]');
   let creditFor = 0;
+  // #1551: the Lab tested box (when the page has it). Sent once the credit exists or Austin ticks or clears it;
+  // otherwise the site reads a first score's flag from the report.
+  const labBox = creditForm.elements.namedItem('lab_tested');
+  let creditExists = false;
+  let labTouched = false;
+  labBox?.addEventListener('change', () => { labTouched = true; });
   function renderCredit(r) {
     const c = r.credit;
+    creditExists = !!c;
+    labTouched = false;
+    if (labBox) labBox.checked = c?.labTested === true;
     $('[data-console-credit-summary]').textContent = creditWords(c);
     const now = $('[data-console-credit-now]');
     now.hidden = !c;
@@ -2613,7 +2639,7 @@ function boot() {
   creditForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!creditFor) return;
-    const body = creditBody({ kind: creditForm.kind.value, points: creditForm.points.value, reason: creditForm.reason.value, refs: creditForm.refs.value });
+    const body = creditBody({ kind: creditForm.kind.value, points: creditForm.points.value, reason: creditForm.reason.value, refs: creditForm.refs.value, labTested: labBox && (creditExists || labTouched) ? labBox.checked : undefined });
     const save = $('[data-console-credit-save]');
     save.disabled = true;
     try {
@@ -2651,7 +2677,7 @@ function boot() {
       const tr = el('tr', { tabindex: '0', 'data-ticket': c.ticket, onclick: () => openReport(c.ticket), onkeydown: (e) => { if (e.key === 'Enter') openReport(c.ticket); } },
         el('td', {}, el('b', { text: `#${c.ticket} ` }), document.createTextNode(c.subject || '(no words)')),
         el('td', {}, c.player?.name || '', c.player?.admin ? el('span', { class: 'console-tag', text: 'Admin', title: COPY.adminReport }) : null),
-        el('td', { class: 'console-num', text: String(c.points) }),
+        el('td', { class: 'console-num', text: String(creditWorth(c)), title: creditWorth(c) !== c.points ? `${c.points} + ${CREDIT_LAB_BONUS} Lab tested` : null }),
         el('td', {}, el('span', { class: 'console-chip', text: CREDIT_WORDS[c.kind] || c.kind }), document.createTextNode(` ${c.reason}`), c.by === 'agent' ? el('span', { class: 'console-sub', text: ' (agent)' }) : null));
       return tr;
     }));

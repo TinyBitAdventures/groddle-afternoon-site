@@ -1245,6 +1245,7 @@
       "refs text NOT NULL",
       "scored_by varchar(8) NOT NULL",
       "scored_at datetime NOT NULL",
+      "lab_tested tinyint(1) NOT NULL DEFAULT 0",
       "PRIMARY KEY  (ticket_id)",
       "KEY player_points (player_user_id,points)"
     ],

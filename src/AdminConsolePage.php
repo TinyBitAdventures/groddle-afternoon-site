@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-28';
+    public const ASSET_KEY = 'skin-29';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-5';
@@ -461,6 +461,7 @@ HTML
             <label>Points <input name="points" type="number" min="0" max="8" step="1" required data-console-credit-points /></label>
             <label class="console-credit-wide">Reason <input name="reason" type="text" maxlength="200" required autocomplete="off" placeholder="One plain line: what it led to" /></label>
             <label class="console-credit-wide">Refs <input name="refs" type="text" maxlength="800" autocomplete="off" spellcheck="false" placeholder="game abc1234, game v0.12.0" /></label>
+            <label class="console-credit-wide"><input name="lab_tested" type="checkbox" /> Lab tested (+4: the report tested a Testers' Lab feature)</label>
             <div class="console-reply-foot console-credit-wide"><span class="console-sub">A report with several changes: its best kind, plus 1 for each other, up to 8.</span><button type="submit" class="console-small" data-console-credit-save>Save credit</button></div>
           </form>
         </details>

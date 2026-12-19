@@ -26,7 +26,9 @@ use Minn\RestError;
  * The Contribute page's board (ContributeCredits) ranks players by their
  * total: more points first, then more reports that led to a change, then
  * whoever's first such report came earliest (the ticket's created_at), then
- * the lower id. Banned players, the team (Team: an administrator's
+ * the lower id. A report that tested a Testers' Lab feature (lab_tested) is
+ * worth LAB_BONUS more once it earned anything (worth(); #1551), on the board,
+ * in a login's Lab points and on the honor roll alike. Banned players, the team (Team: an administrator's
  * characters, by capability, Austin 2026-11-24), the accounts in EXCLUDED
  * and players with no points are left off it; the team's reports are still
  * scored and kept, only never on a board or in its totals. The rules are
@@ -57,6 +59,31 @@ final readonly class ReportCredits
 
     /** The most one report can earn (its best change, plus 1 for each other). */
     public const CAP = 8;
+
+    /**
+     * #1551 Lab tested (ours; Austin 2026-12-18, "Credit results, not time": "extra points for
+     * testing out lab features, like maybe 4 points"). A report that tested a Testers' Lab feature
+     * earns LAB_BONUS on top of its credit, and only when that credit is more than 0: the bonus
+     * rewards Lab testing that led to a change, never filing from the Lab alone. It rides on top
+     * of CAP (a report is worth at most CAP + LAB_BONUS), so a report scored at the cap keeps it.
+     * The flag is kept per credit (lab_tested): the console's Credit box sets it, and when a score
+     * does not say, an earlier score's flag stays or, for a first score, the report's own context
+     * decides (labTested()).
+     */
+    public const LAB_BONUS = 4;
+
+    /** The Lab's streets: the Testers' Lab (solo tsid and its realtime street) and the Climb Lab. */
+    public const LAB_STREETS = ['GIFTESTERSLAB01', 'LAB_TESTERS', 'LCLIMBLAB000001'];
+
+    /**
+     * A Lab feature in the report's `panels` line (the game's bug-report-feature.js reportContext):
+     * the realtime Lab street, the Climb Lab and Housing Showroom states, and a visit to one of them
+     * or to a map maker map or draft.
+     */
+    public const LAB_PANELS = '/(?:^|,\s*)(?:rt LAB_TESTERS\b|climblab:|showroom:|visit:(?:climblab|showroom|mapdraft|map):)/';
+
+    /** A report sent from the map maker's own pages. */
+    public const LAB_PAGES = '#^/maps/#';
 
     public const REASON_MAX = 200;
     public const REFS_MAX = 12;
@@ -109,9 +136,11 @@ final readonly class ReportCredits
      * A credit as given to PUT admin/tickets/{id}/credit: {"kind"?, "points"?,
      * "reason", "refs"?, "by"?}. The kind's own points when no points are
      * given; points alone name their kind when they are one kind's points.
-     * Points run 0 to CAP, and no points is exactly kind none.
+     * Points run 0 to CAP, and no points is exactly kind none. "lab_tested"
+     * (#1551) is true or false, or left out (null): put() then keeps an
+     * earlier score's flag or, for a first score, reads the report's context.
      *
-     * @return array{kind: string, points: int, reason: string, refs: list<string>, by: string}
+     * @return array{kind: string, points: int, reason: string, refs: list<string>, by: string, lab_tested: ?bool}
      */
     public static function input(array $body): array
     {
@@ -149,7 +178,11 @@ final readonly class ReportCredits
         if ($by !== self::ADMIN && $by !== self::AGENT) {
             throw new RestError('groddle_credit_by', 'Scored by is agent or admin.', 400);
         }
-        return ['kind' => $kind, 'points' => $points, 'reason' => $reason, 'refs' => self::refs($body['refs'] ?? []), 'by' => $by];
+        $lab = $body['lab_tested'] ?? null;
+        if ($lab !== null && !is_bool($lab)) {
+            throw new RestError('groddle_credit_lab', 'Lab tested is true or false.', 400);
+        }
+        return ['kind' => $kind, 'points' => $points, 'reason' => $reason, 'refs' => self::refs($body['refs'] ?? []), 'by' => $by, 'lab_tested' => $lab];
     }
 
     /**
@@ -189,13 +222,44 @@ final readonly class ReportCredits
         return $out;
     }
 
-    /** A credit row as the console reads it. */
+    /**
+     * #1551: whether a report tested a Testers' Lab feature, from its context (BugReports::context,
+     * TicketStore::contextOf): sent from a Lab street, with a Lab feature in its panels line, or
+     * from the map maker's pages. The game sends the context, so this only proposes the flag: the
+     * bonus needs Austin's credit too (worth()).
+     *
+     * @param array<string, mixed> $context
+     */
+    public static function labTested(array $context): bool
+    {
+        $text = static fn (string $key): string => is_scalar($context[$key] ?? null) ? (string) $context[$key] : '';
+        return in_array($text('street'), self::LAB_STREETS, true)
+            || preg_match(self::LAB_PANELS, $text('panels')) === 1
+            || preg_match(self::LAB_PAGES, $text('page')) === 1;
+    }
+
+    /** #1551: what one credit counts for: its points, plus LAB_BONUS for a Lab-tested report that earned any. */
+    public static function worth(int $points, bool $labTested): int
+    {
+        return $points > 0 && $labTested ? $points + self::LAB_BONUS : max(0, $points);
+    }
+
+    /** worth() in SQL, for a credit row aliased $c: every sum of points goes through it. */
+    public static function worthSql(string $c = 'c'): string
+    {
+        return "({$c}.points + CASE WHEN {$c}.points > 0 AND {$c}.lab_tested = 1 THEN " . self::LAB_BONUS . ' ELSE 0 END)';
+    }
+
+    /** A credit row as the console reads it: points as scored, labTested and worth (points with the Lab bonus, #1551). */
     public static function out(array $row): array
     {
         $refs = Json::decode((string) ($row['refs'] ?? '[]'), or: []);
+        $lab = (int) ($row['lab_tested'] ?? 0) === 1;
         return [
             'ticket' => (int) $row['ticket_id'],
             'points' => (int) $row['points'],
+            'labTested' => $lab,
+            'worth' => self::worth((int) $row['points'], $lab),
             'kind' => (string) $row['kind'],
             'reason' => (string) $row['reason'],
             'refs' => is_array($refs) ? array_values(array_filter($refs, 'is_string')) : [],
@@ -233,12 +297,56 @@ final readonly class ReportCredits
         return $this->db->row('SELECT * FROM ' . $this->db->table(self::TABLE) . ' WHERE ticket_id = ?', [$ticket]);
     }
 
-    /** Scores a ticket, replacing any earlier score. $credit is input()'s. */
+    /**
+     * Scores a ticket, replacing any earlier score. $credit is input()'s; a lab_tested it leaves
+     * out (null) keeps the earlier score's flag, or for a first score comes from the report's
+     * context (labTested()).
+     */
     public function put(int $ticket, int $player, array $credit, int $now): void
     {
-        $this->db->execute('REPLACE INTO ' . $this->db->table(self::TABLE) . ' (ticket_id, player_user_id, points, kind, reason, refs, scored_by, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [
-            $ticket, $player, $credit['points'], $credit['kind'], $credit['reason'], json_encode($credit['refs'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $credit['by'], gmdate('Y-m-d H:i:s', $now),
+        $lab = $credit['lab_tested'] ?? null;
+        if (!is_bool($lab)) {
+            $was = $this->find($ticket);
+            $lab = $was !== null ? (int) ($was['lab_tested'] ?? 0) === 1 : $this->contextSaysLab($ticket);
+        }
+        $this->db->execute('REPLACE INTO ' . $this->db->table(self::TABLE) . ' (ticket_id, player_user_id, points, kind, reason, refs, scored_by, scored_at, lab_tested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+            $ticket, $player, $credit['points'], $credit['kind'], $credit['reason'], json_encode($credit['refs'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $credit['by'], gmdate('Y-m-d H:i:s', $now), $lab ? 1 : 0,
         ]);
+    }
+
+    /** #1551: whether a ticket's own context (the report as sent) says it tested a Lab feature. */
+    private function contextSaysLab(int $ticket): bool
+    {
+        $raw = $this->db->value('SELECT context FROM ' . $this->db->table(TicketStore::TABLE) . ' WHERE id = ?', [$ticket]);
+        return self::labTested(TicketStore::contextOf(['context' => $raw]));
+    }
+
+    /**
+     * #1551 backfill: the scored reports not yet marked Lab tested whose context says they tested a
+     * Lab feature (labTested()), oldest first, each {ticket, player, points, worth}; with $apply
+     * they are marked (one UPDATE per ticket, only from 0 to 1). It is meant to run once, as the
+     * column arrives (TesterLab's LAB_TESTED_ROUTE keeps it to once), since it cannot tell a report
+     * Austin cleared from one never looked at. Reports filed elsewhere about a Lab feature are not
+     * found here: the console's Credit box marks those.
+     *
+     * @return list<array{ticket: int, player: int, points: int, worth: int}>
+     */
+    public function labTestedBackfill(bool $apply = false): array
+    {
+        $rows = $this->db->rows('SELECT c.ticket_id, c.player_user_id, c.points, t.context FROM ' . $this->db->table(self::TABLE) . ' c JOIN '
+            . $this->db->table(TicketStore::TABLE) . ' t ON t.id = c.ticket_id WHERE c.lab_tested = 0 ORDER BY c.ticket_id ASC');
+        $out = [];
+        foreach ($rows as $r) {
+            if (!self::labTested(TicketStore::contextOf($r))) {
+                continue;
+            }
+            $points = (int) $r['points'];
+            $out[] = ['ticket' => (int) $r['ticket_id'], 'player' => (int) $r['player_user_id'], 'points' => $points, 'worth' => self::worth($points, true)];
+            if ($apply) {
+                $this->db->execute('UPDATE ' . $this->db->table(self::TABLE) . ' SET lab_tested = 1 WHERE ticket_id = ? AND lab_tested = 0', [(int) $r['ticket_id']]);
+            }
+        }
+        return $out;
     }
 
     /** Every credit, newest scored first, with its ticket's subject, status and player. */
@@ -261,7 +369,8 @@ final readonly class ReportCredits
     /**
      * Total report credit points across every character of this account's login (Logins: the login's
      * own row and its extra characters, retired ones included; EXCLUDED's never count, as they are
-     * never on the board). One indexed query matching PlayerMaps::scored().
+     * never on the board), each credit at its worth() (#1551's Lab bonus included). One indexed
+     * query matching PlayerMaps::scored().
      */
     public function loginPoints(int $userId): int
     {
@@ -269,7 +378,7 @@ final readonly class ReportCredits
             return 0;
         }
         $logins = $this->db->table(Logins::TABLE);
-        $sum = $this->db->value('SELECT COALESCE(SUM(c.points), 0) FROM ' . $this->db->table(self::TABLE) . ' c WHERE c.points > 0 AND c.player_user_id NOT IN (?) AND c.player_user_id IN ('
+        $sum = $this->db->value('SELECT COALESCE(SUM(' . self::worthSql() . '), 0) FROM ' . $this->db->table(self::TABLE) . ' c WHERE c.points > 0 AND c.player_user_id NOT IN (?) AND c.player_user_id IN ('
             . 'SELECT ?'
             . " UNION SELECT login_id FROM {$logins} WHERE user_id = ?"
             . " UNION SELECT user_id FROM {$logins} WHERE login_id = ?"
@@ -332,14 +441,14 @@ final readonly class ReportCredits
         $logins = $db->table(Logins::TABLE);
         $users = $db->table('users');
         $rows = $db->rows(
-            "SELECT u.ID AS id, SUM(c.points) AS points"
+            'SELECT u.ID AS id, SUM(' . self::worthSql() . ') AS points'
             . " FROM {$credits} c"
             . " LEFT JOIN {$logins} l ON l.user_id = c.player_user_id"
             . " JOIN {$users} u ON u.ID = COALESCE(l.login_id, c.player_user_id)"
             . " WHERE c.points > 0 AND c.player_user_id NOT IN (?) AND u.ID NOT IN (?)"
             . ' AND NOT ' . AdminConsole::bannedSql($db, 'u.ID')
             . " GROUP BY u.ID"
-            . " HAVING SUM(c.points) >= ?"
+            . ' HAVING SUM(' . self::worthSql() . ') >= ?'
             . " ORDER BY points DESC, id ASC",
             [self::EXCLUDED, self::EXCLUDED, self::TESTER_TIERS[5]]
         );
@@ -370,7 +479,7 @@ final readonly class ReportCredits
     }
 
     /**
-     * Each player's totals for rank(): points, reports that led to a change,
+     * Each player's totals for rank(): points (each credit at its worth(), #1551), reports that led to a change,
      * when the first of those was sent, whether they are banned and whether
      * they are on the team (Team). Players whose account is gone are left out.
      *
@@ -379,7 +488,7 @@ final readonly class ReportCredits
     public function totals(): array
     {
         $db = $this->db;
-        $rows = $db->rows('SELECT c.player_user_id AS id, SUM(c.points) AS points, SUM(CASE WHEN c.points > 0 THEN 1 ELSE 0 END) AS reports,'
+        $rows = $db->rows('SELECT c.player_user_id AS id, SUM(' . self::worthSql() . ') AS points, SUM(CASE WHEN c.points > 0 THEN 1 ELSE 0 END) AS reports,'
             . ' MIN(CASE WHEN c.points > 0 THEN t.created_at END) AS first, MAX(b.user_id) AS banned'
             . ' FROM ' . $db->table(self::TABLE) . ' c'
             . ' JOIN ' . $db->table(TicketStore::TABLE) . ' t ON t.id = c.ticket_id'
