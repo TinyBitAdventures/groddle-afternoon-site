@@ -632,6 +632,16 @@ final readonly class CommunityPages
     private function shell(Community $community, array $viewer, string $active, string $main, string $view, array $extra = [], string $channel = ''): string
     {
         $signed = ($viewer['id'] ?? 0) > 0;
+        // The boards (Announcements, Ideas, Bugs...) come right after the game's channels, above groups, IMs and the
+        // Mailbox (Austin 2026-12-19, Explainer dec-19-afternoon-check call 12: a player had only just found them
+        // below the IMs). A visitor sees them first.
+        $boards = '';
+        foreach ($community->boards() as $b) {
+            $current = $active === 'board:' . $b['slug'] ? ' aria-current="page"' : '';
+            $boards .= '<li><a class="cx-row" href="/chat/' . Html::attr($b['slug']) . '/"' . $current . '>' . self::avatar((string) $b['name'], 'cx-av-lg')
+                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($b['name']) . '</span></span><span class="cx-last">' . Html::esc($b['latest'] === null ? $b['about'] : $b['latest']['title']) . '</span></span></a></li>';
+        }
+        $boardsRail = '<section class="cx-sec" aria-labelledby="cx-sec-boards"><h2 class="cx-sec-title" id="cx-sec-boards">Boards</h2><ul class="cx-list">' . $boards . '</ul></section>';
         $rail = '';
         if ($signed) {
             $history = new ChatHistory($this->minn);
@@ -649,6 +659,7 @@ final readonly class CommunityPages
             if ($chans !== '') {
                 $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-channels"><h2 class="cx-sec-title" id="cx-sec-channels">Channels</h2><ul class="cx-list">' . $chans . '</ul></section>';
             }
+            $rail .= $boardsRail;
             $rail .= $this->groupsRail($groups, (int) $viewer['id'], ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '');
             $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul></section>';
         }
@@ -656,13 +667,9 @@ final readonly class CommunityPages
             // The Mailbox (Austin 2026-12-05): the player's letters (MailPages), with how many are unread, beside the chats.
             $rail .= MailPages::railSection((new LedgerMail($this->minn))->unreadCount((int) $viewer['id']), $active === MailPages::ACTIVE);
         }
-        $boards = '';
-        foreach ($community->boards() as $b) {
-            $current = $active === 'board:' . $b['slug'] ? ' aria-current="page"' : '';
-            $boards .= '<li><a class="cx-row" href="/chat/' . Html::attr($b['slug']) . '/"' . $current . '>' . self::avatar((string) $b['name'], 'cx-av-lg')
-                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($b['name']) . '</span></span><span class="cx-last">' . Html::esc($b['latest'] === null ? $b['about'] : $b['latest']['title']) . '</span></span></a></li>';
+        if (!$signed) {
+            $rail .= $boardsRail;
         }
-        $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-boards"><h2 class="cx-sec-title" id="cx-sec-boards">Boards</h2><ul class="cx-list">' . $boards . '</ul></section>';
         if ($signed) {
             // Support (Austin 2026-11-27): the player's own bug reports and the team's replies (SupportPages), with how many have a reply they have not read.
             $rail .= SupportPages::railSection((new TicketStore($this->minn->db))->unreadCount((int) $viewer['id']), $active === SupportPages::ACTIVE);
