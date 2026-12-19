@@ -24,7 +24,7 @@ use Minn\RestError;
  * who is there. Anything of value moves through the ledger (Ledger, G335):
  *
  *   POST groddle/v1/ledger/gift  (the realtime server, signed: ServiceCall)
- *        {"op":"gift-<16 hex>","from":7,"to":9,"gave":Goods,"box":false,"ref":"…","note":{"title","body","author"?,"remake"?}|null}
+ *        {"op":"gift-<16 hex>","from":7,"to":9,"gave":Goods,"box":false,"ref":"…","note":{"title","body","author"?,"remake"?}|null,"bag":{"key":"b2"}|null}
  *        200 {"status":"settled","level":4,"note"?:{"title","body","author":{"id","name"}|null,"remake"?}} | 409 {"status":"refused","why":"blocked|blocking|type|short|bad","text":"…"}
  *
  *   A note's "author" is the writer the giver's game names (0 or none: the
@@ -44,13 +44,19 @@ use Minn\RestError;
  *   level: the receiver's level as their save has it, for the giver's
  *   kindly_randomness (takeable.js 283-289).
  *
+ *   #1586 (Austin 2026-12-19): a bag given whole with what it holds, as Glitch's Give moved the bag's
+ *   own itemstack (takeable.js 276 targetPC.addItemStack(this)), refused when anything inside can't
+ *   go (takeable_give_conditions 225-233: soulbound; ours: anything the ledger does not carry).
+ *   "bag" names the giver's pack key for it; gave.items is the bag, then each slot it held (a class
+ *   may fill two). The ledger moves the bag and every class inside at once, or refuses it all.
+ *
  *   GET  groddle/v1/gifts       the signed-in player's gifts, either way, that their save has not applied
- *        {"gifts":[{"op","side":"gave"|"got","with":{"id","name"},"items":[{"c","n","r"?}],"box":bool,"ref"?,"note"|null,"at"}]}
+ *        {"gifts":[{"op","side":"gave"|"got","with":{"id","name"},"items":[{"c","n","r"?}],"box":bool,"bag"?:true,"bagKey"?,"ref"?,"note"|null,"at"}]}
  *
  *   A load applies a pending give to the stored save as the game does
  *   (Ledger::catchUp calls catchUp here): a stack in or out of the pack, a
  *   note with its writing in or out of the carried notes, a wrapped box in
- *   or out of the gifts slice.
+ *   or out of the gifts slice, a bag in or out of the bags slice's arrangement with its slots (#1586).
  *
  * Words: takeable.js 259, 263; inc_trading.js:456 for a giver whose ledger
  * lacks the goods.
@@ -82,6 +88,18 @@ final readonly class LedgerGift
     public const TEXT_BLOCKING = 'You are blocking that player and cannot give them anything.';
     public const TEXT_SHORT = "You don't have enough of that item.";
     public const TEXT_TYPE = "That can't be given to another player.";
+    public const TEXT_BAG = "Something in this bag can't be given. Take it out first.";
+
+    /** #1586: the bags slice (features/bags-feature.js), the pack's slots (js/pack-slots.js PACK_CAPACITY) and a given bag's most slots. */
+    public const BAGS_SLICE = 'bags';
+    public const PACK_SLOTS = 16;
+    public const BAG_SLOTS = 16;
+
+    /** #1586: the bags a pack slot holds (js/pack-slots.js BAG_DEFS, gifts.go giftPackBagRe). */
+    public const PACK_BAG = '/^bag_(generic|bigger)(_(blue|gray|green|pink))?$|^bag_toolbox_(red|green|chrome)$|^bag_(spicerack|alchemistry_kit|cubimal_case|elemental_pouch)$/';
+
+    /** #1586: never inside a given bag (gifts.go giftNoBagRe), nor a note (its writing goes only on its own). */
+    public const NOT_IN_BAG = '/^(bag_|furniture_)|^npc_crafty_bot$|^note$/';
 
     public function __construct(private Seams $minn)
     {
@@ -108,7 +126,7 @@ final readonly class LedgerGift
     /**
      * A give as the realtime server sends it, checked: null when it is not one.
      *
-     * @return array{op: string, from: int, to: int, items: list<array{c: string, n: int, r?: int}>, box: bool, ref: string, note: ?array{title: string, body: string}}|null
+     * @return array{op: string, from: int, to: int, items: list<array{c: string, n: int, r?: int}>, box: bool, ref: string, note: ?array{title: string, body: string}, bag?: string}|null
      */
     public static function call(array $body): ?array
     {
@@ -117,6 +135,15 @@ final readonly class LedgerGift
         $to = $body['to'] ?? null;
         $box = ($body['box'] ?? false) === true;
         $gave = $body['gave'] ?? null;
+        // #1586: a bag with what it holds names the giver's pack key for it (js/pack-slots.js cleanKey; never the pack's own).
+        $bag = null;
+        if (($body['bag'] ?? null) !== null) {
+            $key = is_array($body['bag']) ? ($body['bag']['key'] ?? null) : null;
+            if (!is_string($key) || preg_match('/^[A-Za-z0-9_]{1,40}$/', $key) !== 1 || $key === 'pack' || $box) {
+                return null;
+            }
+            $bag = $key;
+        }
         if (!self::opId($op) || !is_int($from) || $from <= 0 || !is_int($to) || $to <= 0 || $from === $to || !is_array($gave) || !is_array($gave['items'] ?? null)) {
             return null;
         }
@@ -128,7 +155,8 @@ final readonly class LedgerGift
         foreach ($gave['items'] as $it) {
             $c = is_array($it) ? ($it['c'] ?? null) : null;
             $n = is_array($it) ? ($it['n'] ?? null) : null;
-            if (!is_string($c) || preg_match('/^[a-z0-9_]{1,64}$/', $c) !== 1 || !is_int($n) || $n < 1 || $n > 9999 || isset($seen[$c])) {
+            // A bag's slots may hold one class twice; a stack or a box never names one twice.
+            if (!is_string($c) || preg_match('/^[a-z0-9_]{1,64}$/', $c) !== 1 || !is_int($n) || $n < 1 || $n > 9999 || (isset($seen[$c]) && $bag === null)) {
                 return null;
             }
             $seen[$c] = true;
@@ -147,12 +175,22 @@ final readonly class LedgerGift
             if (count($items) < 2 || count($items) > self::BOX_SLOTS + 1 || $items[0]['c'] !== self::BOX || $items[0]['n'] !== 1) {
                 return null;
             }
+        } elseif ($bag !== null) {
+            // The bag itself first (one, no wear or words), then one to BAG_SLOTS slots, no bag or note among them.
+            if (count($items) < 2 || count($items) > self::BAG_SLOTS + 1 || preg_match(self::PACK_BAG, $items[0]['c']) !== 1 || $items[0]['n'] !== 1 || isset($items[0]['r']) || isset($items[0]['t'])) {
+                return null;
+            }
+            foreach (array_slice($items, 1) as $it) {
+                if (preg_match(self::NOT_IN_BAG, $it['c']) === 1) {
+                    return null;
+                }
+            }
         } elseif (count($items) !== 1) {
             return null;
         }
         $note = null;
         if (is_array($body['note'] ?? null)) {
-            if ($box || $items[0]['c'] !== self::NOTE || $items[0]['n'] !== 1) {
+            if ($box || $bag !== null || $items[0]['c'] !== self::NOTE || $items[0]['n'] !== 1) {
                 return null;
             }
             $author = $body['note']['author'] ?? 0;
@@ -162,7 +200,7 @@ final readonly class LedgerGift
         }
         $ref = $body['ref'] ?? '';
         $ref = is_string($ref) && preg_match('/^[A-Za-z0-9_-]{1,40}$/', $ref) === 1 ? $ref : '';
-        return ['op' => $op, 'from' => $from, 'to' => $to, 'items' => $items, 'box' => $box, 'ref' => $ref, 'note' => $note];
+        return ['op' => $op, 'from' => $from, 'to' => $to, 'items' => $items, 'box' => $box, 'ref' => $ref, 'note' => $note] + ($bag === null ? [] : ['bag' => $bag]);
     }
 
     /** @return array{status: string, why?: string, text?: string, level?: int} */
@@ -194,7 +232,7 @@ final readonly class LedgerGift
         }
         foreach ($gift['items'] as $it) {
             if (!Economy::shared()->tradeable($it['c'])) {
-                return $refuse('type', self::TEXT_TYPE);
+                return ($gift['bag'] ?? null) !== null && $it !== $gift['items'][0] ? $refuse('type', self::TEXT_BAG) : $refuse('type', self::TEXT_TYPE);
             }
         }
         // notes2: who wrote the note, from the site's own records (NoteTrail), before the give is recorded.
@@ -210,11 +248,16 @@ final readonly class LedgerGift
             // #691: past today's limit, not yet in the ledger (Ledger::waitingFor).
             return $out['waiting'] ?? ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT];
         }
+        // #1586: a bag's row keeps the giver's key for it on the bag itself (row() reads it back).
+        $kept = $gift['items'];
+        if (($gift['bag'] ?? null) !== null) {
+            $kept[0]['bag'] = $gift['bag'];
+        }
         $db->execute("INSERT INTO {$gifts} (id, from_id, to_id, goods, box, ref, note_title, note_body, note_author, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-            $gift['op'], $gift['from'], $gift['to'], (string) json_encode($gift['items'], JSON_UNESCAPED_SLASHES), $gift['box'] ? 1 : 0, $gift['ref'],
+            $gift['op'], $gift['from'], $gift['to'], (string) json_encode($kept, JSON_UNESCAPED_SLASHES), $gift['box'] ? 1 : 0, $gift['ref'],
             $gift['note']['title'] ?? null, $gift['note']['body'] ?? null, $author, gmdate('Y-m-d H:i:s', $now),
         ]);
-        $ledger->log($gift['from'], 'gift', ['gift' => $gift['op'], 'to' => $gift['to'], 'box' => $gift['box'], 'note' => $gift['note'] !== null] + ($author === null ? [] : ['author' => $author]), $now);
+        $ledger->log($gift['from'], 'gift', ['gift' => $gift['op'], 'to' => $gift['to'], 'box' => $gift['box'], 'note' => $gift['note'] !== null] + ($author === null ? [] : ['author' => $author]) + (($gift['bag'] ?? null) === null ? [] : ['bag' => true]), $now);
         return $answer();
     }
 
@@ -271,6 +314,13 @@ final readonly class LedgerGift
             if ($entry['side'] === 'gave' && $g['ref'] !== '') {
                 $entry['ref'] = $g['ref'];
             }
+            if ($g['bag'] !== null) {
+                // #1586: a bag and its slots; the giver's own key for it, to the giver only.
+                $entry['bag'] = true;
+                if ($entry['side'] === 'gave') {
+                    $entry['bagKey'] = $g['bag'];
+                }
+            }
             $out[] = $entry;
         }
         return Response::json(['gifts' => $out]);
@@ -306,7 +356,11 @@ final readonly class LedgerGift
      * writing (the street-furniture slice's carried notes); a wrapped box is
      * a box in the gifts slice and one bag_gift_box_wrapped in the pack.
      *
-     * @param array{op: string, from: int, to: int, items: list<array>, box: bool, ref: string, note: ?array, at: int, fromName?: string} $g
+     * #1586: a bag ($g['bag'], the giver's key for it) moves its counts through LedgerMath::applyTrade and
+     * the bags slice's arrangement with them: the giver's bag row (that key) goes, its slot left empty; the
+     * receiver's bag comes in as a new row holding the same slots, in the first empty pack slot.
+     *
+     * @param array{op: string, from: int, to: int, items: list<array>, box: bool, ref: string, note: ?array, at: int, fromName?: string, bag?: ?string} $g
      */
     public static function apply(array $entries, string $side, array $g): array
     {
@@ -319,6 +373,9 @@ final readonly class LedgerGift
         $state = is_string($raw) && $raw !== '' ? json_decode($raw, false) : null;
         if (!$state instanceof \stdClass || in_array($g['op'], LedgerMath::applied($entries), true)) {
             return $entries;
+        }
+        if (($g['bag'] ?? null) !== null && !$g['box'] && $g['note'] === null) {
+            return self::applyBag($entries, $side, $g, $counts, $state);
         }
         if (!$g['box'] && $g['note'] === null) {
             if ($side === 'gave') {
@@ -417,6 +474,109 @@ final readonly class LedgerGift
         return LedgerMath::applyTrade($entries, $g['op'], $none, $none);
     }
 
+    /** #1586: a bag given whole, on a stored save (apply). */
+    private static function applyBag(array $entries, string $side, array $g, array $counts, \stdClass $state): array
+    {
+        $none = ['items' => [], 'currants' => 0];
+        $bagCls = (string) ($g['items'][0]['c'] ?? '');
+        $slots = array_slice($g['items'], 1);
+        if ($side === 'gave') {
+            $entries = LedgerMath::applyTrade($entries, $g['op'], $counts, $none);
+        } else {
+            $had = [];
+            foreach ($slots as $it) {
+                $had[$it['c']] ??= LedgerMath::count($state->inventory->{$it['c']} ?? 0);
+            }
+            $entries = LedgerMath::applyTrade($entries, $g['op'], $none, $counts);
+            // The tools that came keep the giver's wear, slot by slot (as a single give's do).
+            foreach ($slots as $it) {
+                if (is_int($it['r'] ?? null)) {
+                    $entries = LedgerDrop::withToolPoints($entries, $it['c'], $it['r'], $had[$it['c']], $it['n'], $it['n'] === 1 ? ($it['t'] ?? null) : null);
+                }
+                $had[$it['c']] += $it['n'];
+            }
+        }
+        $raw = $entries['playerState'] ?? null;
+        $after = is_string($raw) && $raw !== '' ? json_decode($raw, false) : null;
+        $prefs = $after instanceof \stdClass ? ($after->systems->features->{self::BAGS_SLICE}->prefs ?? null) : null;
+        // A save with no arrangement yet: the counts alone (the game lays them out on load).
+        if (!$prefs instanceof \stdClass || !is_array($prefs->bags ?? null) || !($prefs->place ?? null) instanceof \stdClass || !is_array($prefs->place->pack ?? null)) {
+            return $entries;
+        }
+        if (!($prefs->n ?? null) instanceof \stdClass) {
+            $prefs->n = new \stdClass();
+        }
+        if (!is_array($prefs->n->pack ?? null)) {
+            $prefs->n->pack = [];
+        }
+        $prefs->bags = self::bagRows($prefs->bags, $side, (string) $g['bag'], $bagCls, $prefs, $slots);
+        $entries['playerState'] = json_encode($after, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return $entries;
+    }
+
+    /**
+     * #1586: the bags slice's rows once a bag has gone (the giver's: its key, of its class, its slot
+     * left empty as js/pack-slots.js takeBag leaves it) or come (a new key, the slots it held, the first
+     * empty pack slot, as giveBag; none free: the game places it on load). $prefs place and n change in place.
+     *
+     * @param list<array{c: string, n: int}> $slots
+     */
+    private static function bagRows(array $rows, string $side, string $key, string $cls, \stdClass $prefs, array $slots): array
+    {
+        $rows = array_values(array_filter($rows, static fn ($r): bool => is_object($r)));
+        if ($side === 'gave') {
+            $at = null;
+            foreach ($rows as $i => $r) {
+                if (($r->key ?? null) === $key && ($r->cls ?? null) === $cls) {
+                    $at = $i;
+                }
+            }
+            if ($at === null) {
+                return $rows;
+            }
+            array_splice($rows, $at, 1);
+            unset($prefs->place->{$key}, $prefs->n->{$key});
+            $slot = array_search('@' . $key, $prefs->place->pack, true);
+            if ($slot !== false) {
+                $prefs->place->pack[$slot] = '';
+                $n = $prefs->n->pack;
+                $n[$slot] = 0;
+                $prefs->n->pack = $n;
+            }
+            return $rows;
+        }
+        $used = array_flip(array_map(static fn ($r): string => (string) ($r->key ?? ''), $rows));
+        $k = 1;
+        while (isset($used['b' . $k])) {
+            $k++;
+        }
+        $new = 'b' . $k;
+        $rows[] = (object) ['key' => $new, 'cls' => $cls];
+        $prefs->place->{$new} = array_map(static fn (array $it): string => $it['c'], $slots);
+        $prefs->n->{$new} = array_map(static fn (array $it): int => $it['n'], $slots);
+        $pack = array_values($prefs->place->pack);
+        $counts = array_values(is_array($prefs->n->pack) ? $prefs->n->pack : []);
+        $slot = null;
+        foreach ($pack as $i => $entry) {
+            if ($slot === null && $i < self::PACK_SLOTS && ($entry === '' || $entry === null)) {
+                $slot = $i;
+            }
+        }
+        if ($slot === null && count($pack) < self::PACK_SLOTS) {
+            $slot = count($pack);
+        }
+        if ($slot !== null) {
+            $pack[$slot] = '@' . $new;
+            while (count($counts) < count($pack)) {
+                $counts[] = 0;
+            }
+            $counts[$slot] = 0;
+        }
+        $prefs->place->pack = $pack;
+        $prefs->n->pack = $counts;
+        return $rows;
+    }
+
     // —— Helpers ——
 
     /**
@@ -427,7 +587,10 @@ final readonly class LedgerGift
     private static function row(array $r, array $names = []): array
     {
         $items = [];
-        foreach (json_decode((string) $r['goods'], true) ?: [] as $it) {
+        $goods = json_decode((string) $r['goods'], true) ?: [];
+        // #1586: a bag given whole keeps the giver's key for it on the bag (settle).
+        $bag = is_array($goods[0] ?? null) && is_string($goods[0]['bag'] ?? null) ? $goods[0]['bag'] : null;
+        foreach ($goods as $it) {
             if (is_array($it) && is_string($it['c'] ?? null) && LedgerMath::count($it['n'] ?? 0) > 0) {
                 $row = ['c' => $it['c'], 'n' => LedgerMath::count($it['n'])];
                 if (is_int($it['r'] ?? null)) {
@@ -442,7 +605,7 @@ final readonly class LedgerGift
         $note = $r['note_title'] === null && $r['note_body'] === null ? null : self::noteOut($r + ['note_author' => null], $names);
         return [
             'op' => (string) $r['id'], 'from' => (int) $r['from_id'], 'to' => (int) $r['to_id'], 'items' => $items, 'box' => (int) $r['box'] === 1,
-            'ref' => (string) $r['ref'], 'note' => $note, 'at' => (int) (strtotime((string) $r['created_at'] . ' UTC') * 1000),
+            'ref' => (string) $r['ref'], 'note' => $note, 'at' => (int) (strtotime((string) $r['created_at'] . ' UTC') * 1000), 'bag' => $bag,
         ];
     }
 
