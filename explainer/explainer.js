@@ -4,6 +4,8 @@
  * historical audit trail backed by groddle/v1/admin/explainer/*.
  */
 
+const { statusPicker: createStatusPicker } = await import(`./picker.js${new URL(import.meta.url).search}`);
+
 const root = document.querySelector('[data-explainer]');
 if (root) init(root);
 
@@ -76,145 +78,8 @@ function init(shell) {
     skipped: 'Not doing it',
     archived: 'Kept for the record',
   };
-  let openPicker = null;
+  const statusPicker = (opts) => createStatusPicker({ ...opts, words: STATUS_WORDS });
 
-  /**
-   * The status picker: a button in the site's look that opens the header's dropdown panel, with a
-   * type-to-filter box (the console's street picker) over a listbox. Arrow keys move, Enter picks,
-   * Escape closes and returns focus. Replaces the native select, whose menu was the system's.
-   * The returned node carries set(value) so a save can show the stored status.
-   */
-  function statusPicker({ label, value, options, onChange }) {
-    const id = `exp-pick-${Math.random().toString(36).slice(2, 8)}`;
-    const wrap = el('div', 'exp-combo');
-    const btn = el('button', 'exp-combo-btn');
-    btn.type = 'button';
-    btn.setAttribute('aria-haspopup', 'listbox');
-    btn.setAttribute('aria-expanded', 'false');
-    btn.setAttribute('aria-controls', `${id}-panel`);
-    const dot = el('span', 'exp-combo-dot');
-    const text = el('span', 'exp-combo-text');
-    btn.append(dot, text);
-
-    const panel = el('div', 'exp-combo-panel');
-    panel.id = `${id}-panel`;
-    panel.hidden = true;
-    const input = el('input', 'exp-combo-input');
-    input.type = 'search';
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    input.placeholder = 'Type to filter...';
-    input.setAttribute('role', 'combobox');
-    input.setAttribute('aria-autocomplete', 'list');
-    input.setAttribute('aria-expanded', 'true');
-    input.setAttribute('aria-controls', `${id}-list`);
-    input.setAttribute('aria-label', `${label}: filter`);
-    const list = el('ul', 'exp-combo-list');
-    list.id = `${id}-list`;
-    list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', label);
-    const none = el('p', 'exp-combo-none', 'No match');
-    none.hidden = true;
-    panel.append(input, list, none);
-    wrap.append(btn, panel);
-
-    let current = value;
-    let shown = [];
-    let at = -1;
-    const name = (v) => v.charAt(0).toUpperCase() + v.slice(1);
-
-    const set = (v) => {
-      current = v;
-      wrap.dataset.status = v;
-      text.textContent = name(v);
-      btn.setAttribute('aria-label', `${label}: ${name(v)}`);
-    };
-    const mark = () => {
-      [...list.children].forEach((li, i) => li.classList.toggle('is-active', i === at));
-      input.setAttribute('aria-activedescendant', at >= 0 ? `${id}-${at}` : '');
-      list.children[at]?.scrollIntoView({ block: 'nearest' });
-    };
-    const fill = () => {
-      const q = input.value.trim().toLowerCase();
-      // Names that start with what was typed, then names that hold it, then the descriptions.
-      const words = (o) => (STATUS_WORDS[o] || '').toLowerCase();
-      shown = !q ? [...options] : [...new Set([
-        ...options.filter((o) => o.startsWith(q)),
-        ...options.filter((o) => o.includes(q)),
-        ...options.filter((o) => words(o).includes(q)),
-      ])];
-      list.replaceChildren(...shown.map((o, i) => {
-        const li = el('li', 'exp-combo-opt');
-        li.id = `${id}-${i}`;
-        li.dataset.status = o;
-        li.setAttribute('role', 'option');
-        li.setAttribute('aria-selected', String(o === current));
-        const words = el('span', 'exp-combo-opt-words');
-        words.append(el('span', 'exp-combo-opt-name', name(o)), el('span', 'exp-combo-opt-sub', STATUS_WORDS[o] || ''));
-        li.append(el('span', 'exp-combo-dot'), words, el('span', 'exp-combo-check'));
-        li.addEventListener('pointerdown', (e) => { e.preventDefault(); choose(i); });
-        li.addEventListener('pointermove', () => { if (at !== i) { at = i; mark(); } });
-        return li;
-      }));
-      none.hidden = shown.length > 0;
-      at = shown.length ? Math.max(0, shown.indexOf(current)) : -1;
-      mark();
-    };
-    const close = (focusBtn = false) => {
-      if (panel.hidden) return;
-      panel.hidden = true;
-      wrap.classList.remove('is-open', 'is-up');
-      btn.setAttribute('aria-expanded', 'false');
-      if (openPicker === close) openPicker = null;
-      if (focusBtn) btn.focus();
-    };
-    const open = (typed = '') => {
-      if (openPicker && openPicker !== close) openPicker();
-      openPicker = close;
-      input.value = typed;
-      panel.hidden = false;
-      wrap.classList.add('is-open');
-      btn.setAttribute('aria-expanded', 'true');
-      fill();
-      // Open upward when the panel would run past the bottom of the view.
-      const r = btn.getBoundingClientRect();
-      const need = panel.offsetHeight + 12;
-      wrap.classList.toggle('is-up', r.bottom + need > window.innerHeight && r.top > need);
-      input.focus();
-    };
-    const choose = (i) => {
-      const v = shown[i];
-      if (!v) return;
-      close(true);
-      if (v === current) return;
-      set(v);
-      onChange(v);
-    };
-
-    btn.addEventListener('click', () => (panel.hidden ? open() : close()));
-    btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); }
-      else if (e.key.length === 1 && /\S/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); open(e.key); }
-    });
-    input.addEventListener('input', fill);
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        if (shown.length) { at = (at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length; mark(); }
-      } else if (e.key === 'Enter') { e.preventDefault(); choose(at); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
-      else if (e.key === 'Tab') close();
-    });
-    wrap.addEventListener('focusout', (e) => { if (!wrap.contains(e.relatedTarget)) close(); });
-
-    set(value);
-    wrap.set = set;
-    return wrap;
-  }
-
-  document.addEventListener('pointerdown', (e) => {
-    if (openPicker && !e.target.closest?.('.exp-combo.is-open')) openPicker();
-  });
 
   function fmtTime(iso) {
     if (!iso) return '';

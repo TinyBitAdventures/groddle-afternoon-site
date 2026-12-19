@@ -7,6 +7,12 @@
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php push file=/path/to/round.json
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php read slug=dec-14-15-checks
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php mark-built slug=dec-14-15-checks
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-push file=/path/to/research/ideas/ideas.json
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-pull
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-ack file=/path/to/changes.json
+ *
+ * The ideas commands back /explainer/ideas (AdminIdeas); research/ideas/explainer-sync.mjs runs them
+ * in order (pull Austin's changes into ideas.json, rebuild, push the list back).
  */
 
 spl_autoload_register(static function (string $class): void {
@@ -28,6 +34,7 @@ foreach (array_slice($given, 1) as $a) {
 
 $db = Minn\Runtime\Runtime::current()->db;
 Groddle\Minn\AdminExplainer::ensureTables($db);
+Groddle\Minn\AdminIdeas::ensureTables($db);
 
 if ($cmd === 'list') {
     $rounds = Groddle\Minn\AdminExplainer::listRounds($db, $opts['status'] ?? 'all', $opts['q'] ?? '');
@@ -95,5 +102,33 @@ if ($cmd === 'mark-built') {
     return;
 }
 
-fwrite(STDERR, "Unknown command: {$cmd} (use list, read, push, mark-built)\n");
+if ($cmd === 'ideas-push') {
+    $file = $opts['file'] ?? '';
+    $payload = $file !== '' && is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+    if (!is_array($payload) || !is_array($payload['ideas'] ?? null)) {
+        fwrite(STDERR, "Pass file=/path/to/ideas.json (an object with an ideas list)\n");
+        exit(1);
+    }
+    $out = Groddle\Minn\AdminIdeas::push($db, $payload['ideas']);
+    echo json_encode(['ok' => true] + $out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-pull') {
+    echo json_encode(['changes' => Groddle\Minn\AdminIdeas::pull($db)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-ack') {
+    $file = $opts['file'] ?? '';
+    $payload = $file !== '' && is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+    if (!is_array($payload) || !is_array($payload['changes'] ?? null)) {
+        fwrite(STDERR, "Pass file=/path/to/changes.json (ideas-pull's output)\n");
+        exit(1);
+    }
+    echo json_encode(['ok' => true, 'acked' => Groddle\Minn\AdminIdeas::ack($db, $payload['changes'])]) . "\n";
+    return;
+}
+
+fwrite(STDERR, "Unknown command: {$cmd} (use list, read, push, mark-built, ideas-push, ideas-pull, ideas-ack)\n");
 exit(1);

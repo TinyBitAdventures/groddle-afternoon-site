@@ -325,6 +325,54 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-global-hist-link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 900; font-size: 14px; cursor: pointer; text-align: left; }
 .exp-global-hist-link:hover { text-decoration: underline; }
 
+/* Sections: Decisions and Ideas (tabs under the rail title) */
+.exp-modes {
+  display: flex; gap: 2px; padding: 3px; margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 11px; background: var(--track);
+}
+.exp-mode {
+  flex: 1 1 0; padding: 5px 8px; border-radius: 8px; text-align: center; text-decoration: none;
+  color: var(--muted); font-size: 13px; font-weight: 800;
+}
+.exp-mode:hover { color: var(--fg); background: color-mix(in srgb, var(--bg) 60%, transparent); }
+.exp-mode.is-active { background: var(--accent); color: var(--play-fg); }
+
+/* Ideas: rail facets */
+.exp-idea-facets { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 10px 14px; }
+.exp-facet-title { margin: 12px 4px 4px; font-size: 11.5px; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.exp-facet-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.exp-facet {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--fg); font-size: 13.5px; font-weight: 700; text-align: left; cursor: pointer;
+}
+.exp-facet:hover { background: var(--track); }
+.exp-facet.is-active { background: var(--bg); border-color: var(--accent); }
+.exp-facet-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-facet-n { flex: none; font-size: 12px; font-weight: 800; color: var(--muted); }
+
+/* Ideas: cards (the border colour follows the status) */
+.exp-idea { border-left-color: var(--cx-strong); }
+.exp-idea.is-new { border-left-color: var(--sun); }
+.exp-idea.is-liked { border-left-color: color-mix(in srgb, var(--moss) 55%, var(--sun)); }
+.exp-idea.is-planned { border-left-color: var(--moss); }
+.exp-idea.is-built { border-left-color: var(--accent); }
+.exp-idea.is-declined, .exp-idea.is-as-glitch { border-left-color: var(--cx-strong); }
+.exp-idea-num { min-width: 44px; padding: 0 8px; text-decoration: none; font-size: 12.5px; }
+.exp-idea-num:hover { background: var(--cx-soft); color: var(--accent); }
+.exp-chip-strong { background: var(--sun-soft); color: var(--fg); }
+.exp-chip-glitch.is-restoration { background: var(--cx-soft); color: var(--accent); }
+.exp-chip-glitch.is-new { background: var(--moss-soft); color: var(--moss); }
+.exp-alt-btn.exp-alt-build { color: var(--moss); border-color: color-mix(in srgb, var(--moss) 45%, var(--border)); }
+.exp-alt-btn.exp-alt-build.is-chosen { color: var(--bg); }
+.exp-alt-btn[data-idea-quick="declined"].is-chosen { background: var(--cx-strong); border-color: var(--cx-strong); color: var(--fg); }
+.exp-alt-btn[data-idea-quick="liked"].is-chosen { background: var(--sun); border-color: var(--sun); color: var(--bg); }
+.exp-idea .exp-textarea { min-height: 0; }
+.exp-combo[data-status="planned"] .exp-combo-btn { background: var(--moss-soft); border-color: color-mix(in srgb, var(--moss) 40%, var(--border)); }
+.exp-combo[data-status="new"] .exp-combo-btn, .exp-combo[data-status="liked"] .exp-combo-btn { background: var(--sun-soft); border-color: color-mix(in srgb, var(--sun) 40%, var(--border)); }
+.exp-combo[data-status="planned"], .exp-combo-opt[data-status="planned"] { --dot: var(--moss); }
+.exp-combo[data-status="new"], .exp-combo-opt[data-status="new"], .exp-combo[data-status="liked"], .exp-combo-opt[data-status="liked"] { --dot: var(--sun); }
+.exp-more { display: block; margin: 18px auto 0; }
+
 @media (max-width: 900px) {
   html:has(> body.explainer-page) { height: auto; overflow: visible; }
   body.explainer-page { height: auto; min-height: 100dvh; overflow: visible; }

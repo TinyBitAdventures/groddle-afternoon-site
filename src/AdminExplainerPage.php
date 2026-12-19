@@ -27,7 +27,7 @@ final readonly class AdminExplainerPage
 {
     public const PATH = '/explainer';
     private const ASSETS = '/wp-content/themes/groddle/explainer/';
-    public const ASSET_KEY = 'exp-5';
+    public const ASSET_KEY = 'exp-6';
 
     public function __construct(private Seams $minn)
     {
@@ -45,6 +45,18 @@ final readonly class AdminExplainerPage
         return $this->page($request, '');
     }
 
+    #[Route(Method::Get, '/explainer/ideas/{key:[Ii]\d+}', policy: new Policy(Access::Public))]
+    public function ideaBare(Request $request, string $key): Response
+    {
+        return $this->page($request, 'ideas', strtoupper($key));
+    }
+
+    #[Route(Method::Get, '/explainer/ideas/{key:[Ii]\d+}/', policy: new Policy(Access::Public))]
+    public function ideaSlash(Request $request, string $key): Response
+    {
+        return $this->page($request, 'ideas', strtoupper($key));
+    }
+
     #[Route(Method::Get, '/explainer/{slug:[a-z0-9-]+}', policy: new Policy(Access::Public))]
     public function roundBare(Request $request, string $slug): Response
     {
@@ -57,7 +69,7 @@ final readonly class AdminExplainerPage
         return $this->page($request, $slug);
     }
 
-    private function page(Request $request, string $slug = ''): Response
+    private function page(Request $request, string $slug = '', string $idea = ''): Response
     {
         $user = $this->minn->user();
         if ($user === null) {
@@ -67,17 +79,19 @@ final readonly class AdminExplainerPage
         if (!Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options')) {
             return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
         }
-        return Response::html($this->minn->frontBar($this->document($slug)))
+        $doc = $slug === 'ideas' ? $this->ideasDocument($idea) : $this->document($slug);
+        return Response::html($this->minn->frontBar($doc))
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Robots-Tag', 'noindex');
     }
 
     public static function isExplainerPath(string $path): bool
     {
-        return preg_match('#^/explainer(?:/(?:[a-z0-9-]+/?)?)?$#', $path) === 1;
+        return preg_match('#^/explainer(?:/(?:[a-z0-9-]+/?|ideas/[Ii]\d+/?)?)?$#', $path) === 1;
     }
 
-    private function document(string $initialSlug): string
+    /** The head shared by both sections, up to the opening of <main>. */
+    private function head(string $script): string
     {
         $path = $this->minn->request->path;
         $v = self::ASSET_KEY;
@@ -90,9 +104,65 @@ final readonly class AdminExplainerPage
             . Extension::head()
             . "<link rel=\"stylesheet\" href=\"" . CommunityPages::ASSETS . "community.css?v=" . CommunityPages::ASSET_KEY . "\" />\n"
             . "<link rel=\"stylesheet\" href=\"{$a}explainer.css?v={$v}\" />\n"
-            . "<script type=\"module\" src=\"{$a}explainer.js?v={$v}\"></script>\n"
+            . "<script type=\"module\" src=\"{$a}{$script}?v={$v}\"></script>\n"
             . "</head>\n<body class=\"notes explainer-page\">\n"
-            . SiteNav::nav(SiteNav::links($this->minn, 0), $path, $badges, ['bell' => $badges[SiteNav::COMMUNITY] ?? 0, 'console' => true]) . "\n"
+            . SiteNav::nav(SiteNav::links($this->minn, 0), $path, $badges, ['bell' => $badges[SiteNav::COMMUNITY] ?? 0, 'console' => true]) . "\n";
+    }
+
+    /**
+     * /explainer/ideas: the player ideas list (AdminIdeas), filters in the rail, cards in the pane, where
+     * Austin notes on an idea and marks it to build, like, or decline (explainer/ideas.js).
+     */
+    private function ideasDocument(string $initialIdea): string
+    {
+        return $this->head('ideas.js')
+            . '<main class="exp-shell exp-ideas" id="explainer" data-ideas data-initial-idea="' . Html::attr($initialIdea) . '">'
+            . <<<'HTML'
+
+  <aside class="exp-rail" aria-label="Idea filters">
+    <div class="exp-rail-head">
+      <div class="exp-rail-title-row">
+        <h1>Explainer</h1>
+        <button type="button" class="exp-btn exp-btn-subtle exp-rail-close" data-exp-rail-close aria-label="Close filters">Done</button>
+      </div>
+      <nav class="exp-modes" aria-label="Explainer sections"><a class="exp-mode" href="/explainer">Decisions</a><a class="exp-mode is-active" href="/explainer/ideas" aria-current="page">Ideas</a></nav>
+      <p class="exp-rail-sub">Ideas from players, Glitch and us</p>
+      <div class="exp-search-wrap">
+        <input type="search" class="exp-search" placeholder="Search ideas, players, #tickets, I-numbers..." aria-label="Search ideas" data-idea-search />
+      </div>
+    </div>
+    <div class="exp-idea-facets">
+      <h2 class="exp-facet-title">Status</h2>
+      <ul class="exp-facet-list" data-idea-status></ul>
+      <h2 class="exp-facet-title">Glitch</h2>
+      <ul class="exp-facet-list" data-idea-glitch></ul>
+      <h2 class="exp-facet-title">Area</h2>
+      <ul class="exp-facet-list" data-idea-area></ul>
+    </div>
+    <div class="exp-rail-foot">
+      <a href="/console/">Console</a> · <a href="/console/reports/">Reports</a>
+    </div>
+  </aside>
+
+  <section class="exp-pane" aria-live="polite">
+    <div class="exp-mobile-bar">
+      <button type="button" class="exp-btn exp-btn-subtle" data-exp-rail-open>Filters</button>
+      <span class="exp-save-pill" data-exp-save-mobile>Ready</span>
+    </div>
+    <div class="exp-content" data-idea-content>
+      <div class="exp-loading">Loading ideas...</div>
+    </div>
+  </section>
+
+</main>
+</body>
+</html>
+HTML;
+    }
+
+    private function document(string $initialSlug): string
+    {
+        return $this->head('explainer.js')
             . '<main class="exp-shell" id="explainer" data-explainer data-initial-slug="' . Html::attr($initialSlug) . '">'
             . <<<'HTML'
 
@@ -102,6 +172,7 @@ final readonly class AdminExplainerPage
         <h1>Explainer</h1>
         <button type="button" class="exp-btn exp-btn-subtle exp-rail-close" data-exp-rail-close aria-label="Close rounds list">Done</button>
       </div>
+      <nav class="exp-modes" aria-label="Explainer sections"><a class="exp-mode is-active" href="/explainer" aria-current="page">Decisions</a><a class="exp-mode" href="/explainer/ideas">Ideas</a></nav>
       <p class="exp-rail-sub">Direction calls, picks, and history</p>
       <div class="exp-search-wrap">
         <input type="search" class="exp-search" placeholder="Search rounds, #tickets, notes..." aria-label="Search rounds and calls" data-exp-search />
