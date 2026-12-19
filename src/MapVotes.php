@@ -52,6 +52,19 @@ use Minn\RestError;
  *                                  every listed map (or the one asked for), most votes first;
  *                                  plays counts the characters who loaded it. 404 maps_disabled too
  *
+ *   GET    admin/maps/proposals    {"proposals":[Proposal]}: manage_options only. Propose for Ur (#1551,
+ *                                  Austin 2026-12-18 pick A; ours): every map its maker proposed
+ *                                  (PlayerMaps propose), the waiting ones first (oldest first), then
+ *                                  the decided ones (newest decision first). 404 maps_disabled too
+ *   POST   admin/maps/proposals/{id} {decision: "accept"|"decline"}
+ *                                  {"proposal":Proposal}: records the administrator's decision and
+ *                                  nothing more (linking a map into the world stays the builder CLI's
+ *                                  tools/builder/cli.mjs link-world, by hand). A decision may be
+ *                                  changed. 400 maps_bad_decision; 404 maps_not_found (no proposal)
+ *
+ *   Proposal: {id, title, owner:{id, name}, votes, plays, shared, archived, ownerAllowed, ur:
+ *   PlayerMaps' Ur, decidedBy:{id, name}|null, play: "/play/?mapdraft=<id>", card: "/maps/#map-<id>"}
+ *
  *   Mine: {voted, played, canVote, why}: why is null when canVote, else signed_out, not_player,
  *   suspended, own, level_new, level, new (the minimum) or not_played (the reason the vote button
  *   is off; WHY has each in words). The play bundle carries the
@@ -321,6 +334,105 @@ final readonly class MapVotes
             throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404);
         }
         return Response::json(['maps' => self::voterList($this->minn, is_string($request->query('map')) ? (string) $request->query('map') : null)])->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Get, '/groddle/v1/admin/maps/proposals', policy: new Policy(Access::Cap, 'manage_options'))]
+    public function proposals(Request $request): Response
+    {
+        if (!PlayerMaps::enabled($this->minn)) {
+            throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404);
+        }
+        return Response::json(['proposals' => self::proposalList($this->minn)])->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/maps/proposals/{id:[a-z0-9-]+}', policy: new Policy(Access::Cap, 'manage_options'))]
+    public function decide(Request $request, string $id): Response
+    {
+        if (!PlayerMaps::enabled($this->minn)) {
+            throw new RestError('maps_disabled', 'The map maker is not turned on for this site.', 404);
+        }
+        $body = BuilderOps::decode($request->body);
+        $decision = is_object($body) && is_string($body->decision ?? null) ? $body->decision : '';
+        $by = (int) ($this->minn->user()?->id ?? 0);
+        $done = self::record($this->minn, $id, $decision, $by);
+        return Response::json(['proposal' => $done])->withHeader('Cache-Control', 'no-store');
+    }
+
+    /**
+     * Records an administrator's decision on a proposed map ($decision accept or decline): the
+     * map's Proposal after it. Only records: the map stays where it is.
+     *
+     * @return array<string, mixed>
+     */
+    public static function record(Seams $minn, string $id, string $decision, int $by, ?int $now = null): array
+    {
+        $state = PlayerMaps::UR_DECISIONS[$decision] ?? null;
+        if ($state === null) {
+            throw new RestError('maps_bad_decision', 'Send decision "accept" or "decline".', 400);
+        }
+        $db = $minn->db;
+        $at = gmdate('Y-m-d H:i:s', $now ?? time());
+        $db->execute('UPDATE ' . $db->table(BuilderStore::DRAFTS) . ' SET ur_decision = ?, ur_decided_at = ?, ur_decided_by = ? WHERE id = ? AND ur_proposed_at IS NOT NULL AND owner_id > 0', [$state, $at, $by, $id]);
+        $list = self::proposalList($minn, $id);
+        if ($list === []) {
+            throw new RestError('maps_not_found', 'No map with that id has been proposed for Ur.', 404);
+        }
+        return $list[0];
+    }
+
+    /**
+     * Every proposed map (or the one asked for): the waiting ones first, oldest first, then the
+     * decided ones, newest decision first. For administrators.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function proposalList(Seams $minn, ?string $only = null): array
+    {
+        $db = $minn->db;
+        $t = $db->table(BuilderStore::DRAFTS);
+        $where = 'ur_proposed_at IS NOT NULL AND owner_id > 0' . ($only === null ? '' : ' AND id = ?');
+        $rows = $db->rows("SELECT id, title, state, owner_id, shared_at, ur_proposed_at, ur_decision, ur_decided_at, ur_decided_by FROM {$t} WHERE {$where} ORDER BY (ur_decision = '') DESC, CASE WHEN ur_decision = '' THEN ur_proposed_at END ASC, ur_decided_at DESC, id LIMIT 500", $only === null ? [] : [$only]);
+        if ($rows === []) {
+            return [];
+        }
+        $ids = array_map(static fn (array $r): string => (string) $r['id'], $rows);
+        $votes = self::counts($db, $ids);
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $plays = [];
+        foreach ($db->rows('SELECT map_id, COUNT(DISTINCT user_id) AS n FROM ' . $db->table(self::PLAYS) . " WHERE map_id IN ({$marks}) GROUP BY map_id", $ids) as $p) {
+            $plays[(string) $p['map_id']] = (int) $p['n'];
+        }
+        $people = [];
+        foreach ($rows as $r) {
+            $people[] = (int) $r['owner_id'];
+            if ((int) $r['ur_decided_by'] > 0) {
+                $people[] = (int) $r['ur_decided_by'];
+            }
+        }
+        $names = (new Characters($db))->namesOf(array_values(array_unique($people)));
+        $allowed = [];
+        $out = [];
+        foreach ($rows as $r) {
+            $id = (string) $r['id'];
+            $owner = (int) $r['owner_id'];
+            $allowed[$owner] ??= PlayerMaps::allowedUser($minn, $owner) === 'allowed';
+            $by = (int) $r['ur_decided_by'];
+            $out[] = [
+                'id' => $id,
+                'title' => (string) $r['title'],
+                'owner' => ['id' => $owner, 'name' => $names[$owner] ?? ''],
+                'votes' => $votes[$id] ?? 0,
+                'plays' => $plays[$id] ?? 0,
+                'shared' => is_string($r['shared_at'] ?? null) && $r['shared_at'] !== '',
+                'archived' => $r['state'] === 'archived',
+                'ownerAllowed' => $allowed[$owner],
+                'ur' => PlayerMaps::urRow($r),
+                'decidedBy' => $by > 0 ? ['id' => $by, 'name' => $names[$by] ?? ''] : null,
+                'play' => '/play/?mapdraft=' . rawurlencode($id),
+                'card' => '/maps/#map-' . rawurlencode($id),
+            ];
+        }
+        return $out;
     }
 
     /**

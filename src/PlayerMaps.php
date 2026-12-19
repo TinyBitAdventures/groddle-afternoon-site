@@ -96,7 +96,33 @@ use Minn\RestError;
  *   Votes on shared maps: POST and DELETE maps/{id}/vote, and the administrators' GET
  *   admin/maps/votes, are MapVotes' (up only, after playing, never your own, one a login).
  *
+ *   Propose for Ur (#1551, Austin 2026-12-18 pick A; ours, Glitch had no player maps): the maker
+ *   of a shared map asks for it to be considered for the world. Owner only, the session only (a
+ *   map key is 403 maps_key_scope), a shared map only; one change a map every UR_COOLDOWN seconds
+ *   (429 maps_rate {retryAfter}). An administrator records Accept or Decline (MapVotes' admin
+ *   routes); nothing here links a map into the world (that stays the builder CLI's link-world):
+ *   POST maps/drafts/{id}/propose         {"id","ur":Ur}: proposed (200 the same when it is already
+ *                                         proposed or accepted; after a decline it is proposed again);
+ *                                         409 maps_propose_not_shared for a map not shared
+ *   POST maps/drafts/{id}/withdraw        {"id","ur":Ur}: the proposal taken back while it waits
+ *                                         (200 the same when there is none); 409 maps_proposal_decided
+ *                                         {state} once it has been accepted or declined
+ *   Unsharing or archiving a map takes back a proposal still waiting; a decision stays.
+ *   Ur: {state: "proposed"|"accepted"|"declined"|null, proposedAt, decidedAt} (the drafts table's
+ *   ur_* columns); maps/me and maps/drafts carry it on each Draft as `ur`.
+ *
+ *   The look (#1551, pick A: the map maker's Walk draws the walker in the player's own look):
+ *   GET  me/look                          {"signedIn","appearance","patchHoodie"}: the signed-in
+ *                                         character's look and nothing else (the save's appearance
+ *                                         entry as its JSON text, or null; never bags, currants or
+ *                                         any other entry), read only. Signed out (or a map key,
+ *                                         which the engine reads as signed out) {"signedIn": false,
+ *                                         "appearance": null}; a suspended account or a character
+ *                                         with no save yet has appearance null. Not behind
+ *                                         groddle_maps_enabled: the console's builder walks too
+ *
  *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,shared,updatedBy,updatedAt,createdAt}
+ *   and, on maps/me and maps/drafts, ur (Ur, above)
  *
  *   Agent access (MapKeys; Austin 2026-11-29: a tester points an AI agent at /maps/agents.md and lets
  *   it work in their own maps with a key, as /groddle-make does for administrators). A map key is
@@ -280,6 +306,20 @@ final readonly class PlayerMaps
     ];
     /** What a player not let in is told (the refusals' message and /maps/make/'s note), in Austin's words. */
     public const NOT_ALLOWED = 'I\'ve opened the map maker to everyone whose reports have helped the game. Send me a report from the game, and once it leads to a change, you\'re in.';
+    /** Propose for Ur: the seconds a map waits between a propose and a withdraw (each is one change). */
+    public const UR_COOLDOWN = 30;
+    /** The decisions an administrator records (MapVotes::decide), as stored in ur_decision. */
+    public const UR_DECISIONS = ['accept' => 'accepted', 'decline' => 'declined'];
+    /** Propose for Ur's refusals, in player words (no em dashes). */
+    public const UR_WORDS = [
+        'key' => 'A map key cannot propose a map for Ur. Do that in the map maker.',
+        'not_shared' => 'Share this map first, then you can propose it for Ur.',
+        'accepted' => 'This map has been accepted for Ur already.',
+        'declined' => 'This map was declined for Ur. You can propose it again.',
+        'rate' => 'That is a lot of changes at once. Try again in a moment.',
+    ];
+    /** The most bytes of a save's appearance entry me/look answers (a look is a few hundred). */
+    public const LOOK_MAX = 16384;
     private const BASE = '/groddle/v1/maps';
 
     public function __construct(private Seams $minn)
@@ -478,7 +518,7 @@ final readonly class PlayerMaps
             'enabled' => true,
             'allowed' => $allowed,
             'reason' => $allowed ? null : $status,
-            'drafts' => $allowed ? $this->store()->owned($user) : [],
+            'drafts' => $allowed ? self::withUr($this->minn->db, $this->store()->owned($user)) : [],
             'maxDrafts' => self::MAX_DRAFTS,
             'limits' => BuilderOps::PLAYER_LIMITS,
             'hubId' => self::HUB_ID,
@@ -492,7 +532,7 @@ final readonly class PlayerMaps
         if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
             return $wait;
         }
-        return self::fresh(Response::json(['drafts' => $this->store()->owned($user), 'maxDrafts' => self::MAX_DRAFTS]));
+        return self::fresh(Response::json(['drafts' => self::withUr($this->minn->db, $this->store()->owned($user)), 'maxDrafts' => self::MAX_DRAFTS]));
     }
 
     #[Route(Method::Post, self::BASE . '/drafts', policy: new Policy(Access::Public))]
@@ -616,6 +656,7 @@ final readonly class PlayerMaps
         $user = $this->gate($request);
         $this->own($user, $id);
         $this->store()->archive($id, $user);
+        self::dropWaitingProposal($this->minn->db, $id);
         return Response::json(['id' => $id, 'state' => 'archived'])->withHeader('Cache-Control', 'no-store');
     }
 
@@ -775,7 +816,160 @@ final readonly class PlayerMaps
     {
         $this->own($this->gate($request, false), $id);
         $this->store()->share($id, false);
+        self::dropWaitingProposal($this->minn->db, $id);
         return self::fresh(Response::json(['id' => $id, 'shared' => false, 'sharedAt' => null]));
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/propose', policy: new Policy(Access::Public))]
+    public function propose(Request $request, string $id): Response
+    {
+        return $this->urChange($request, $id, true);
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/withdraw', policy: new Policy(Access::Public))]
+    public function withdraw(Request $request, string $id): Response
+    {
+        return $this->urChange($request, $id, false);
+    }
+
+    /** Propose ($on) or withdraw: the session's own map only (a key is refused before anything else). */
+    private function urChange(Request $request, string $id, bool $on): Response
+    {
+        if (MapKeys::tokenOf($request) !== null) {
+            throw new RestError('maps_key_scope', self::UR_WORDS['key'], 403);
+        }
+        $row = $this->own($this->gate($request, false), $id);
+        try {
+            $ur = self::changeUr($this->minn->db, $id, $on, $row['shared']);
+        } catch (RestError $e) {
+            if ($e->errorCode === 'maps_rate') {
+                return BuilderAuth::refusal($e);
+            }
+            throw $e;
+        }
+        return self::fresh(Response::json(['id' => $id, 'ur' => $ur]));
+    }
+
+    /**
+     * Propose ($on) a map for Ur or withdraw its waiting proposal; the caller has checked the map is
+     * the player's own and not archived ($shared: whether it is shared now). Answers the map's Ur.
+     * Refusals as RestError: 409 maps_propose_not_shared, 409 maps_proposal_decided, 429 maps_rate.
+     *
+     * @return array{state: ?string, proposedAt: ?string, decidedAt: ?string}
+     */
+    public static function changeUr(Db $db, string $id, bool $on, bool $shared, ?int $now = null): array
+    {
+        $now ??= time();
+        $t = $db->table(BuilderStore::DRAFTS);
+        $r = $db->row("SELECT ur_proposed_at, ur_decision, ur_decided_at, ur_changed_at FROM {$t} WHERE id = ?", [$id]) ?? [];
+        $ur = self::urRow($r);
+        if ($on && in_array($ur['state'], ['proposed', 'accepted'], true)) {
+            return $ur;
+        }
+        if (!$on && $ur['state'] === null) {
+            return $ur;
+        }
+        if ($on && !$shared) {
+            throw new RestError('maps_propose_not_shared', self::UR_WORDS['not_shared'], 409);
+        }
+        if (!$on && $ur['state'] !== 'proposed') {
+            throw new RestError('maps_proposal_decided', self::UR_WORDS[$ur['state']], 409, ['state' => $ur['state']]);
+        }
+        $last = is_string($r['ur_changed_at'] ?? null) && $r['ur_changed_at'] !== '' ? strtotime($r['ur_changed_at'] . ' UTC') : false;
+        if ($last !== false && $now - $last < self::UR_COOLDOWN) {
+            throw new RestError('maps_rate', self::UR_WORDS['rate'], 429, ['retryAfter' => max(1, self::UR_COOLDOWN - ($now - $last))]);
+        }
+        $at = gmdate('Y-m-d H:i:s', $now);
+        if ($on) {
+            // A new proposal (or a declined one proposed again): no decision yet.
+            $db->execute("UPDATE {$t} SET ur_proposed_at = ?, ur_decision = '', ur_decided_at = NULL, ur_decided_by = 0, ur_changed_at = ? WHERE id = ? AND state <> 'archived' AND shared_at IS NOT NULL", [$at, $at, $id]);
+        } else {
+            // Only while it waits: a decision made in the meantime stays.
+            $db->execute("UPDATE {$t} SET ur_proposed_at = NULL, ur_changed_at = ? WHERE id = ? AND ur_decision = ''", [$at, $id]);
+        }
+        return self::urOf($db, [$id])[$id];
+    }
+
+    /** Unsharing or archiving takes back a proposal that is still waiting (a decision stays). */
+    public static function dropWaitingProposal(Db $db, string $id): void
+    {
+        $db->execute('UPDATE ' . $db->table(BuilderStore::DRAFTS) . " SET ur_proposed_at = NULL WHERE id = ? AND ur_decision = ''", [$id]);
+    }
+
+    /**
+     * PURE: a drafts row's ur_* columns as Ur: {state, proposedAt, decidedAt}. A row with no
+     * ur_proposed_at was never proposed (or the proposal was withdrawn): state null.
+     *
+     * @param array<string, mixed> $r
+     * @return array{state: ?string, proposedAt: ?string, decidedAt: ?string}
+     */
+    public static function urRow(array $r): array
+    {
+        $proposed = is_string($r['ur_proposed_at'] ?? null) && $r['ur_proposed_at'] !== '';
+        $decision = (string) ($r['ur_decision'] ?? '');
+        $state = !$proposed ? null : (in_array($decision, self::UR_DECISIONS, true) ? $decision : 'proposed');
+        $decided = in_array($state, self::UR_DECISIONS, true) && is_string($r['ur_decided_at'] ?? null);
+        return ['state' => $state, 'proposedAt' => $proposed ? SaveShape::time((string) $r['ur_proposed_at']) : null, 'decidedAt' => $decided ? SaveShape::time((string) $r['ur_decided_at']) : null];
+    }
+
+    /**
+     * Each map's Ur: id => {state, proposedAt, decidedAt}.
+     *
+     * @param list<string> $ids
+     * @return array<string, array{state: ?string, proposedAt: ?string, decidedAt: ?string}>
+     */
+    public static function urOf(Db $db, array $ids): array
+    {
+        $out = array_fill_keys($ids, self::urRow([]));
+        if ($ids === []) {
+            return $out;
+        }
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        foreach ($db->rows('SELECT id, ur_proposed_at, ur_decision, ur_decided_at FROM ' . $db->table(BuilderStore::DRAFTS) . " WHERE id IN ({$marks})", $ids) as $r) {
+            $out[(string) $r['id']] = self::urRow($r);
+        }
+        return $out;
+    }
+
+    /**
+     * Draft rows with their Ur.
+     *
+     * @param list<array<string, mixed>> $drafts
+     * @return list<array<string, mixed>>
+     */
+    public static function withUr(Db $db, array $drafts): array
+    {
+        $ur = self::urOf($db, array_map(static fn (array $d): string => (string) $d['id'], $drafts));
+        return array_map(static fn (array $d): array => $d + ['ur' => $ur[(string) $d['id']] ?? self::urRow([])], $drafts);
+    }
+
+    /**
+     * GET me/look: the signed-in character's look, read only (see the class comment). The save's
+     * appearance entry and nothing else, so a map maker's Walk can draw it without the whole save.
+     */
+    #[Route(Method::Get, '/groddle/v1/me/look', policy: new Policy(Access::Public))]
+    public function look(Request $request): Response
+    {
+        $user = $this->minn->user();
+        if ($user === null) {
+            return self::fresh(Response::json(['signedIn' => false, 'appearance' => null, 'patchHoodie' => false]));
+        }
+        $db = $this->minn->db;
+        $suspended = AdminConsole::banned($db, $user->id) !== null;
+        return self::fresh(Response::json([
+            'signedIn' => true,
+            'appearance' => $suspended ? null : self::lookOf($db, $user->id),
+            'patchHoodie' => !$suspended && PatchHoodie::wears($db, $user->id),
+        ]));
+    }
+
+    /** A character's saved look: the save's appearance entry (JSON text), or null when there is none (or it is past LOOK_MAX). */
+    public static function lookOf(Db $db, int $user): ?string
+    {
+        $data = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$user]);
+        $save = is_string($data) ? SaveShape::decode($data) : null;
+        $look = $save?->entries->appearance ?? null;
+        return is_string($look) && $look !== '' && strlen($look) <= self::LOOK_MAX ? $look : null;
     }
 
     #[Route(Method::Get, self::BASE . '/shared', policy: new Policy(Access::Public))]
