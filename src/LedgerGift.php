@@ -90,8 +90,8 @@ final readonly class LedgerGift
     public const TEXT_TYPE = "That can't be given to another player.";
     public const TEXT_BAG = "Something in this bag can't be given. Take it out first.";
 
-    /** Red-team 12-19: a class with points whose new copy holds none (js/tools.js newPoints: firefly_jar contents, empty 0); any other, its points. */
-    private const NEW_EMPTY = ['firefly_jar' => 0];
+    /** Red-team 12-19: a class with points whose new copy holds none (js/tools.js newPoints: firefly_jar and emotional_bear contents, empty 0); any other, its points. */
+    private const NEW_EMPTY = ['firefly_jar' => 0, 'emotional_bear' => 0];
 
     /** #1586: the bags slice (features/bags-feature.js), the pack's slots (js/pack-slots.js PACK_CAPACITY) and a given bag's most slots. */
     public const BAGS_SLICE = 'bags';
