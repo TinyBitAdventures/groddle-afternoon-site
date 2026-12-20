@@ -1,0 +1,1008 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Db;
+use Minn\RestError;
+use stdClass;
+
+/**
+ * Whole-house storage for the owner's Crafty Bot online (I572, register G1338):
+ *
+ * In Glitch a player's house was a single multi-floor location, so Crafty Bot
+ * searched every floor's ground stacks, Storage Display Boxes and cabinets
+ * (items/npc_crafty_bot.js findItem 1885-1932). Online in Groddle Afternoon the
+ * realtime server only streams ground stacks for the floor the owner is
+ * standing on, and ground-floor SDBs and cabinets can also be mutated by
+ * visitors (LedgerBoxes::buy) or key-holders (LedgerBoxes::cabinetMove).
+ *
+ * These owner-only endpoints let the owner's Crafty Bot inspect and atomically
+ * take or wear items across every floor of their own house (floors 0, 1 and 2;
+ * never another player's house, never a Tower, Apartment, Treehouse or Group
+ * Hall):
+ *
+ *   GET  groddle/v1/homes/crafty/storage
+ *        200 {"owner":7,"floors":2,"version":12,"items":[...]}
+ *   POST groddle/v1/homes/crafty/take
+ *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5}
+ *        200 {"status":"settled","kind":"...","id":"...","cls":"...","taken":3,"remaining":2,"op"?:"drop-...-t5","item"?:{...}}
+ *        | 409 {"status":"refused","why":"gone|stale|place|for_sale|class|rare|...","available"?:2}
+ *   POST groddle/v1/homes/crafty/wear
+ *        {"kind":"drop|cab|cabbag","id":"...","cls":"...","wear":10,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0}
+ *        (or {"empty":true,"full":7,"n":1,...} for emptying a full jar in a cabinet)
+ *        200 {"status":"settled","id":"...","r":20,"broke":false}
+ *        | 409 {"status":"refused","why":"gone|place|stale|bad|..."}
+ *
+ * Lock order (identical to LedgerBoxes::buy and LedgerBoxes::cabinetMove so
+ * concurrent visitor sales, key-holder cabinet moves, save writes and Crafty
+ * Bot takes serialize cleanly with zero deadlocks and zero duplication):
+ *   1. groddle_ledger_credited (idempotency op row FOR UPDATE)
+ *   2. groddle_mp_saves (owner row FOR UPDATE) for sdb/cab/cabbag, or
+ *      groddle_drops (stack row FOR UPDATE) for shared floor drops
+ *   3. groddle_home_boxes (owner+uid row FOR UPDATE) for floor-0 SDBs
+ *   4. groddle_ledger (Ledger::lock) when moving a shared floor drop into the
+ *      owner's ledger via LedgerDrop::give.
+ */
+final readonly class CraftyStorage
+{
+    public const ROUTE_LIST = '/groddle/v1/homes/crafty/storage';
+    public const ROUTE_TAKE = '/groddle/v1/homes/crafty/take';
+    public const ROUTE_WEAR = '/groddle/v1/homes/crafty/wear';
+
+    /** Idempotency kind in groddle_ledger_credited (not in DAILY_KINDS). */
+    public const CREDITED_KIND = 'cb_take';
+
+    /** Ground floor (0) plus up to two upper house floors (1, 2; home_limits MAX_FLOORS 3). */
+    public const MAX_FLOORS = 3;
+
+    /** Maximum items taken in a single Crafty Bot take request. */
+    public const MAX_TAKE = 9999;
+
+    public const OP_RE = '/^cb-[0-9a-f]{16}$/';
+    public const CLASS_RE = '/^[a-z0-9_]{1,64}$/';
+
+    // —— Pure helpers ——
+
+    /**
+     * The shared-floor street names for an owner's house floors only:
+     * HOUSE-<owner>, HOUSE-<owner>-1, HOUSE-<owner>-2. Never a Tower,
+     * Apartment, Treehouse, Group Hall or another player's house.
+     *
+     * @return list<string>
+     */
+    public static function houseStreets(int $owner, int $floors = self::MAX_FLOORS): array
+    {
+        if ($owner <= 0) {
+            return [];
+        }
+        $n = max(1, min(self::MAX_FLOORS, $floors));
+        $out = ["HOUSE-{$owner}"];
+        for ($f = 1; $f < $n; $f++) {
+            $out[] = "HOUSE-{$owner}-{$f}";
+        }
+        return $out;
+    }
+
+    /**
+     * Which floor of `$owner`'s house `$street` names (0, 1 or 2), or null for
+     * anything else (another owner's house, a Tower, an Apartment, a Group
+     * Hall, a public street, etc.).
+     */
+    public static function floorOfStreet(string $street, int $owner): ?int
+    {
+        if ($owner <= 0) {
+            return null;
+        }
+        if ($street === "HOUSE-{$owner}") {
+            return 0;
+        }
+        if ($street === "HOUSE-{$owner}-1") {
+            return 1;
+        }
+        if ($street === "HOUSE-{$owner}-2") {
+            return 2;
+        }
+        return null;
+    }
+
+    /** Number of floors in the owner's house (0 when they have no home, else 1..3). */
+    public static function floorCount(?object $state): int
+    {
+        if (!Neighbours::hasHome($state)) {
+            return 0;
+        }
+        $upper = $state?->systems?->features?->homes?->floors?->upper ?? null;
+        $extra = is_array($upper) ? min(self::MAX_FLOORS - 1, count($upper)) : 0;
+        return 1 + $extra;
+    }
+
+    /** The decor object for house floor 0, 1 or 2, or null. */
+    public static function floorDecor(?object $state, int $floor): ?stdClass
+    {
+        $homes = $state?->systems?->features?->homes ?? null;
+        if (!$homes instanceof stdClass || $floor < 0 || $floor >= self::MAX_FLOORS) {
+            return null;
+        }
+        if ($floor === 0) {
+            return ($homes->decor ?? null) instanceof stdClass ? $homes->decor : null;
+        }
+        $upper = $homes->floors->upper ?? null;
+        $row = is_array($upper) ? ($upper[$floor - 1] ?? null) : null;
+        return $row instanceof stdClass ? $row : null;
+    }
+
+    /** Floor suffix matching craftybot-feature.js floorTag: '' for 0, '@1' or '@2' for upper floors. */
+    public static function floorTag(int $floor): string
+    {
+        return $floor > 0 ? '@' . $floor : '';
+    }
+
+    /**
+     * Validate and normalize a take request body for `$owner`.
+     * Rejects mismatched `owner` (returns `['error' => 'forbidden']`) or bad shape (returns null).
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function parseTake(array $body, int $owner): ?array
+    {
+        if ($owner <= 0) {
+            return ['error' => 'forbidden'];
+        }
+        if (array_key_exists('owner', $body) && (int) $body['owner'] !== $owner) {
+            return ['error' => 'forbidden'];
+        }
+        $op = $body['op'] ?? null;
+        $kind = $body['kind'] ?? null;
+        $id = $body['id'] ?? null;
+        $cls = $body['cls'] ?? null;
+        $n = $body['n'] ?? null;
+        $floor = $body['floor'] ?? 0;
+        $expected = $body['expectedCount'] ?? null;
+        if (!is_string($op) || preg_match(self::OP_RE, $op) !== 1
+            || !in_array($kind, ['drop', 'sdb', 'cab', 'cabbag'], true)
+            || !is_string($id) || $id === '' || strlen($id) > 80
+            || !is_string($cls) || preg_match(self::CLASS_RE, $cls) !== 1
+            || !is_int($n) || $n < 1 || $n > self::MAX_TAKE
+            || !is_int($floor) || $floor < 0 || $floor >= self::MAX_FLOORS) {
+            return null;
+        }
+        if ($expected !== null && (!is_int($expected) || $expected < 1 || $expected > 10000000)) {
+            return null;
+        }
+        $out = [
+            'op' => $op,
+            'kind' => $kind,
+            'id' => $id,
+            'cls' => $cls,
+            'n' => $n,
+            'floor' => $floor,
+            'expectedCount' => $expected,
+        ];
+        if ($kind === 'drop') {
+            if (!LedgerDrop::opId($id)) {
+                return null;
+            }
+            return $out;
+        }
+        $pid = $body['pid'] ?? null;
+        if (!is_int($pid) || $pid <= 0 || $pid >= LedgerBoxes::TOWER_UID_BASE) {
+            return null;
+        }
+        $out['pid'] = $pid;
+        $tag = self::floorTag($floor);
+        if ($kind === 'sdb') {
+            if ($id !== "sdb:{$pid}{$tag}") {
+                return null;
+            }
+            return $out;
+        }
+        $slot = $body['slot'] ?? null;
+        if (!is_int($slot) || $slot < 0 || $slot > 255) {
+            return null;
+        }
+        $out['slot'] = $slot;
+        if ($kind === 'cab') {
+            if ($id !== "cab:{$pid}:{$slot}{$tag}") {
+                return null;
+            }
+            return $out;
+        }
+        $bagIndex = $body['bagIndex'] ?? null;
+        if (!is_int($bagIndex) || $bagIndex < 0 || $bagIndex > 255) {
+            return null;
+        }
+        if ($id !== "cabbag:{$pid}:{$slot}:{$bagIndex}{$tag}") {
+            return null;
+        }
+        $out['bagIndex'] = $bagIndex;
+        return $out;
+    }
+
+    /**
+     * Validate and normalize a wear/empty request body for `$owner`.
+     * Rejects mismatched `owner` (`['error' => 'forbidden']`) or bad shape (`null`).
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function parseWear(array $body, int $owner): ?array
+    {
+        if ($owner <= 0) {
+            return ['error' => 'forbidden'];
+        }
+        if (array_key_exists('owner', $body) && (int) $body['owner'] !== $owner) {
+            return ['error' => 'forbidden'];
+        }
+        $kind = $body['kind'] ?? null;
+        $id = $body['id'] ?? null;
+        $cls = $body['cls'] ?? null;
+        $floor = $body['floor'] ?? 0;
+        $empty = ($body['empty'] ?? false) === true;
+        if (!in_array($kind, ['drop', 'cab', 'cabbag'], true)
+            || !is_string($id) || $id === '' || strlen($id) > 80
+            || !is_string($cls) || preg_match(self::CLASS_RE, $cls) !== 1
+            || !is_int($floor) || $floor < 0 || $floor >= self::MAX_FLOORS) {
+            return null;
+        }
+        $out = ['kind' => $kind, 'id' => $id, 'cls' => $cls, 'floor' => $floor, 'empty' => $empty];
+        if ($empty) {
+            if ($kind === 'drop') {
+                return null;
+            }
+            $full = $body['full'] ?? null;
+            $n = $body['n'] ?? 1;
+            if (!is_int($full) || $full < 1 || $full > 1000000 || !is_int($n) || $n < 1 || $n > 999) {
+                return null;
+            }
+            $out['full'] = $full;
+            $out['n'] = $n;
+        } else {
+            $wear = $body['wear'] ?? null;
+            if (!is_int($wear) || $wear < 1 || $wear > 1000000) {
+                return null;
+            }
+            $out['wear'] = $wear;
+        }
+        if ($kind === 'drop') {
+            return LedgerDrop::opId($id) ? $out : null;
+        }
+        $pid = $body['pid'] ?? null;
+        $slot = $body['slot'] ?? null;
+        if (!is_int($pid) || $pid <= 0 || $pid >= LedgerBoxes::TOWER_UID_BASE || !is_int($slot) || $slot < 0 || $slot > 255) {
+            return null;
+        }
+        $out['pid'] = $pid;
+        $out['slot'] = $slot;
+        $tag = self::floorTag($floor);
+        if ($kind === 'cab') {
+            return $id === "cab:{$pid}:{$slot}{$tag}" ? $out : null;
+        }
+        $bagIndex = $body['bagIndex'] ?? null;
+        if (!is_int($bagIndex) || $bagIndex < 0 || $bagIndex > 255 || $id !== "cabbag:{$pid}:{$slot}:{$bagIndex}{$tag}") {
+            return null;
+        }
+        $out['bagIndex'] = $bagIndex;
+        return $out;
+    }
+
+    // —— Reading ——
+
+    /**
+     * Lists every Crafty Bot-reachable item across all floors (0..2) of `$owner`'s own house:
+     * shared floor stacks (`groddle_drops`), SDBs (reconciled with `groddle_home_boxes` &
+     * `groddle_home_box_ops`) and cabinets/stored bags (reconciled with `groddle_home_box_ops`).
+     *
+     * @return array{owner: int, floors: int, version: int, items: list<array<string, mixed>>}
+     */
+    public static function listStorage(Db $db, int $owner): array
+    {
+        if ($owner <= 0) {
+            throw new RestError('groddle_crafty_auth', 'Sign in to read your house storage.', 401);
+        }
+        $saveRow = $db->row('SELECT data, version FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$owner]);
+        $version = $saveRow !== null ? (int) $saveRow['version'] : 0;
+        $state = self::decodePlayerState($saveRow['data'] ?? null);
+        $floors = self::floorCount($state);
+        if ($floors === 0 || $state === null) {
+            return ['owner' => $owner, 'floors' => 0, 'version' => $version, 'items' => []];
+        }
+        $economy = Economy::shared();
+        $items = [];
+
+        // 1. Shared floor stacks across every floor of the owner's house.
+        $streets = self::houseStreets($owner, $floors);
+        if ($streets !== []) {
+            $in = implode(', ', array_fill(0, count($streets), '?'));
+            $dropRows = $db->rows(
+                'SELECT id, dropper_id, street, x, y, class_tsid, count, points, tag FROM '
+                . $db->table(LedgerDrop::TABLE)
+                . " WHERE status = 'ground' AND street IN ({$in}) ORDER BY created_at, id LIMIT " . LedgerDrop::LIST_MAX,
+                $streets
+            );
+            foreach ($dropRows as $r) {
+                $floor = self::floorOfStreet((string) $r['street'], $owner);
+                $cls = (string) $r['class_tsid'];
+                $count = (int) $r['count'];
+                if ($floor === null || $count <= 0 || ($r['tag'] ?? null) !== null) {
+                    continue;
+                }
+                // R64: a rare item another player dropped stays theirs.
+                if ((int) $r['dropper_id'] !== $owner && $economy->rare($cls)) {
+                    continue;
+                }
+                $items[] = [
+                    'kind' => 'drop',
+                    'id' => (string) $r['id'],
+                    'floor' => $floor,
+                    'street' => (string) $r['street'],
+                    'cls' => $cls,
+                    'count' => $count,
+                    'x' => (int) $r['x'],
+                    'y' => (int) $r['y'],
+                    'wear' => $r['points'] !== null ? (int) $r['points'] : null,
+                ];
+            }
+        }
+
+        // Furniture listings and selling SDB flags on floor 0.
+        $listed = self::listedUids($db, $owner);
+        $selling = self::sellingUids($db, $owner);
+        $hasLedger = $db->value('SELECT 1 FROM ' . $db->table(Ledger::TABLE) . ' WHERE user_id = ?', [$owner]) !== null;
+
+        // 2. SDBs and cabinets across every floor of the owner's house.
+        for ($floor = 0; $floor < $floors; $floor++) {
+            $decor = self::floorDecor($state, $floor);
+            if ($decor === null || !is_array($decor->placed ?? null)) {
+                continue;
+            }
+            $tag = self::floorTag($floor);
+            foreach ($decor->placed as $p) {
+                if (!$p instanceof stdClass || !is_numeric($p->id ?? null)) {
+                    continue;
+                }
+                $pid = (int) $p->id;
+                $pieceCls = (string) ($p->classTsid ?? '');
+                $px = is_numeric($p->x ?? null) ? (int) round((float) $p->x) : 0;
+                if ($pid <= 0 || ($floor === 0 && isset($listed[$pid]))) {
+                    continue;
+                }
+                if ($pieceCls === LedgerBoxes::SDB) {
+                    $disp = $p->display ?? null;
+                    if (!$disp instanceof stdClass) {
+                        continue;
+                    }
+                    $cls = (string) ($disp->classTsid ?? '');
+                    if ($cls === '' || preg_match(self::CLASS_RE, $cls) !== 1) {
+                        continue;
+                    }
+                    $box = self::sdbAvailable($db, $owner, $state, $p, $floor, $pid, $cls, $economy, $hasLedger);
+                    if ($box['count'] <= 0) {
+                        continue;
+                    }
+                    $entry = [
+                        'kind' => 'sdb',
+                        'id' => "sdb:{$pid}{$tag}",
+                        'floor' => $floor,
+                        'pid' => $pid,
+                        'cls' => $cls,
+                        'count' => $box['count'],
+                        'x' => $px,
+                        'sdb' => true,
+                        'selling' => $floor === 0 && isset($selling[$pid]),
+                    ];
+                    if ($box['points'] !== null) {
+                        $entry['points'] = $box['points'];
+                    }
+                    $items[] = $entry;
+                } elseif (isset(LedgerBoxes::CABINETS[$pieceCls]) && is_array($p->contents ?? null)) {
+                    $slots = $floor === 0
+                        ? self::reconciledCabinetSlots($db, $owner, $p, $pid)
+                        : self::rawCabinetSlots($p);
+                    foreach ($slots as $i => $slot) {
+                        if ($slot === null) {
+                            continue;
+                        }
+                        if ($slot['bags'] !== []) {
+                            foreach ($slot['bags'] as $j => $held) {
+                                $entry = [
+                                    'kind' => 'cabbag',
+                                    'id' => "cabbag:{$pid}:{$i}:{$j}{$tag}",
+                                    'floor' => $floor,
+                                    'pid' => $pid,
+                                    'slot' => $i,
+                                    'bagIndex' => $j,
+                                    'cls' => $held['cls'],
+                                    'count' => $held['count'],
+                                    'x' => $px,
+                                ];
+                                if ($held['points'] !== null) {
+                                    $entry['points'] = $held['points'];
+                                }
+                                $items[] = $entry;
+                            }
+                            continue;
+                        }
+                        $entry = [
+                            'kind' => 'cab',
+                            'id' => "cab:{$pid}:{$i}{$tag}",
+                            'floor' => $floor,
+                            'pid' => $pid,
+                            'slot' => $i,
+                            'cls' => $slot['cls'],
+                            'count' => $slot['count'],
+                            'x' => $px,
+                        ];
+                        if ($slot['points'] !== null) {
+                            $entry['points'] = $slot['points'];
+                        }
+                        $items[] = $entry;
+                    }
+                }
+            }
+        }
+
+        return ['owner' => $owner, 'floors' => $floors, 'version' => $version, 'items' => $items];
+    }
+
+    // —— Atomic Take ——
+
+    /**
+     * Atomically takes up to `$req['n']` of `$req['cls']` from a shared floor stack,
+     * SDB or cabinet slot in `$owner`'s own house. Runs inside the caller's
+     * `Ledger::atomically` transaction.
+     *
+     * @param array<string, mixed> $req validated by parseTake()
+     * @return array<string, mixed>
+     */
+    public static function take(Db $db, Ledger $ledger, int $owner, array $req, int $now): array
+    {
+        $credited = $db->table(Ledger::CREDITED);
+        $op = (string) $req['op'];
+        $had = $db->row("SELECT n FROM {$credited} WHERE user_id = ? AND kind = ? AND ref = ? FOR UPDATE", [$owner, self::CREDITED_KIND, $op]);
+        if ($had !== null) {
+            return [
+                'status' => 'settled',
+                'again' => true,
+                'kind' => $req['kind'],
+                'id' => $req['id'],
+                'cls' => $req['cls'],
+                'taken' => (int) $had['n'],
+            ];
+        }
+
+        if ($req['kind'] === 'drop') {
+            return self::takeDrop($db, $ledger, $owner, $req, $now);
+        }
+        return self::takeStored($db, $ledger, $owner, $req, $now);
+    }
+
+    /** @return array<string, mixed> */
+    private static function takeDrop(Db $db, Ledger $ledger, int $owner, array $req, int $now): array
+    {
+        $drops = $db->table(LedgerDrop::TABLE);
+        $dropId = (string) $req['id'];
+        $cls = (string) $req['cls'];
+        $row = $db->row("SELECT dropper_id, street, class_tsid, count, points, tag, status FROM {$drops} WHERE id = ? FOR UPDATE", [$dropId]);
+        if ($row === null || (string) $row['status'] !== 'ground') {
+            return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+        }
+        $floor = self::floorOfStreet((string) $row['street'], $owner);
+        if ($floor === null || $floor !== (int) $req['floor']) {
+            return ['status' => 'refused', 'why' => 'place'];
+        }
+        if ((string) $row['class_tsid'] !== $cls) {
+            return ['status' => 'refused', 'why' => 'class'];
+        }
+        if (($row['tag'] ?? null) !== null) {
+            return ['status' => 'refused', 'why' => 'tagged'];
+        }
+        if ((int) $row['dropper_id'] !== $owner && Economy::shared()->rare($cls)) {
+            return ['status' => 'refused', 'why' => 'rare'];
+        }
+        $have = (int) $row['count'];
+        if ($have <= 0) {
+            return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+        }
+        if ($req['expectedCount'] !== null && $have !== (int) $req['expectedCount']) {
+            return ['status' => 'refused', 'why' => 'stale', 'available' => $have];
+        }
+        $takeN = min((int) $req['n'], $have);
+        $partial = $takeN < $have;
+        $res = LedgerDrop::give($db, $ledger, $dropId, $owner, 'pickup', $now, $partial ? $takeN : null, $partial ? $have : null);
+        if (($res['status'] ?? '') !== 'settled') {
+            return $res;
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $db->execute('INSERT INTO ' . $db->table(Ledger::CREDITED) . ' (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)', [$owner, self::CREDITED_KIND, $req['op'], $takeN, $stamp]);
+        return [
+            'status' => 'settled',
+            'kind' => 'drop',
+            'op' => (string) ($res['op'] ?? ''),
+            'id' => $dropId,
+            'cls' => $cls,
+            'taken' => $takeN,
+            'remaining' => max(0, $have - $takeN),
+            'item' => $res['item'] ?? ['c' => $cls, 'n' => $takeN],
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function takeStored(Db $db, Ledger $ledger, int $owner, array $req, int $now): array
+    {
+        $saves = $db->table(MultiplayerSave::TABLE);
+        // Lock order matches LedgerBoxes::buy / cabinetMove: save row first, then box row.
+        $saveRow = $db->row("SELECT data, version FROM {$saves} WHERE user_id = ? FOR UPDATE", [$owner]);
+        if ($saveRow === null || !is_string($saveRow['data'] ?? null)) {
+            return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+        }
+        $floor = (int) $req['floor'];
+        $pid = (int) $req['pid'];
+        $cls = (string) $req['cls'];
+        $kind = (string) $req['kind'];
+
+        if ($kind === 'sdb' && $floor === 0) {
+            // Serialize against concurrent LedgerBoxes::buy / setPrice on this SDB.
+            $db->row('SELECT selling, keep_back FROM ' . $db->table(LedgerBoxes::TABLE) . ' WHERE owner_id = ? AND uid = ? FOR UPDATE', [$owner, $pid]);
+        }
+        if ($floor === 0 && self::isListed($db, $owner, $pid)) {
+            return ['status' => 'refused', 'why' => 'for_sale', 'available' => 0];
+        }
+
+        $save = SaveShape::decode($saveRow['data']);
+        $rawPlayer = is_string($save?->entries?->playerState ?? null) ? $save->entries->playerState : null;
+        $state = $rawPlayer !== null && $rawPlayer !== '' ? json_decode($rawPlayer, false) : null;
+        if (!$state instanceof stdClass || $floor >= self::floorCount($state)) {
+            return ['status' => 'refused', 'why' => 'place', 'available' => 0];
+        }
+        $decor = self::floorDecor($state, $floor);
+        $piece = self::findPiece($decor, $pid);
+        if ($piece === null) {
+            return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+        }
+
+        $economy = Economy::shared();
+        $hasLedger = $db->value('SELECT 1 FROM ' . $db->table(Ledger::TABLE) . ' WHERE user_id = ?', [$owner]) !== null;
+        $taken = 0;
+        $available = 0;
+
+        if ($kind === 'sdb') {
+            if ((string) ($piece->classTsid ?? '') !== LedgerBoxes::SDB || !($piece->display ?? null) instanceof stdClass || (string) ($piece->display->classTsid ?? '') !== $cls) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            $box = self::sdbAvailable($db, $owner, $state, $piece, $floor, $pid, $cls, $economy, $hasLedger);
+            $available = $box['count'];
+            if ($available <= 0) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            if ($req['expectedCount'] !== null && $available !== (int) $req['expectedCount']) {
+                return ['status' => 'refused', 'why' => 'stale', 'available' => $available];
+            }
+            $taken = min((int) $req['n'], $available);
+            // Deduct from raw display count (leaving pending visitor buys intact for catchUp).
+            $rawCount = max(0, (int) ($piece->display->count ?? 0));
+            $newRaw = max(0, $rawCount - $taken);
+            if ($newRaw <= 0) {
+                unset($piece->display, $piece->selling);
+            } else {
+                $piece->display->count = $newRaw;
+                if (is_array($piece->display->points ?? null)) {
+                    $piece->display->points = array_slice(array_values($piece->display->points), 0, $newRaw);
+                }
+                if (is_array($piece->display->tags ?? null)) {
+                    $piece->display->tags = array_slice(array_values($piece->display->tags), 0, $newRaw);
+                    if (array_filter($piece->display->tags, static fn ($t): bool => $t !== null) === []) {
+                        unset($piece->display->tags);
+                    }
+                }
+            }
+            if ($floor === 0 && $available - $taken <= 0) {
+                $db->execute('UPDATE ' . $db->table(LedgerBoxes::TABLE) . ' SET selling = 0, updated_at = ? WHERE owner_id = ? AND uid = ?', [gmdate('Y-m-d H:i:s', $now), $owner, $pid]);
+            }
+        } elseif ($kind === 'cab') {
+            if (!isset(LedgerBoxes::CABINETS[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            $slotIdx = (int) $req['slot'];
+            $rawSlot = $piece->contents[$slotIdx] ?? null;
+            if (!$rawSlot instanceof stdClass || (string) ($rawSlot->classTsid ?? '') !== $cls || (is_array($rawSlot->contents ?? null) && $rawSlot->contents !== [])) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            $slots = $floor === 0
+                ? self::reconciledCabinetSlots($db, $owner, $piece, $pid)
+                : self::rawCabinetSlots($piece);
+            $effective = $slots[$slotIdx] ?? null;
+            $available = ($effective !== null && $effective['cls'] === $cls) ? (int) $effective['count'] : 0;
+            if ($available <= 0) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            if ($req['expectedCount'] !== null && $available !== (int) $req['expectedCount']) {
+                return ['status' => 'refused', 'why' => 'stale', 'available' => $available];
+            }
+            $taken = min((int) $req['n'], $available);
+            $rawCount = max(0, (int) ($rawSlot->count ?? 0));
+            $newRaw = max(0, $rawCount - $taken);
+            if ($newRaw <= 0) {
+                $piece->contents[$slotIdx] = null;
+            } else {
+                $rawSlot->count = $newRaw;
+                if (is_array($rawSlot->points ?? null)) {
+                    $rawSlot->points = array_slice(array_values($rawSlot->points), 0, $newRaw);
+                }
+                if (is_array($rawSlot->tags ?? null)) {
+                    $rawSlot->tags = array_slice(array_values($rawSlot->tags), 0, $newRaw);
+                    if (array_filter($rawSlot->tags, static fn ($t): bool => $t !== null) === []) {
+                        unset($rawSlot->tags);
+                    }
+                }
+            }
+        } else {
+            // cabbag: held stack inside a bag stored in a cabinet slot (#979).
+            if (!isset(LedgerBoxes::CABINETS[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            $slotIdx = (int) $req['slot'];
+            $bagIdx = (int) $req['bagIndex'];
+            $rawSlot = $piece->contents[$slotIdx] ?? null;
+            $held = ($rawSlot instanceof stdClass && is_array($rawSlot->contents ?? null)) ? ($rawSlot->contents[$bagIdx] ?? null) : null;
+            if (!$held instanceof stdClass || (string) ($held->classTsid ?? '') !== $cls) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            $available = max(0, (int) ($held->count ?? 0));
+            if ($available <= 0) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            if ($req['expectedCount'] !== null && $available !== (int) $req['expectedCount']) {
+                return ['status' => 'refused', 'why' => 'stale', 'available' => $available];
+            }
+            $taken = min((int) $req['n'], $available);
+            $newRaw = max(0, $available - $taken);
+            if ($newRaw <= 0) {
+                array_splice($rawSlot->contents, $bagIdx, 1);
+                if ($rawSlot->contents === []) {
+                    unset($rawSlot->contents);
+                }
+            } else {
+                $held->count = $newRaw;
+                if (is_array($held->points ?? null)) {
+                    $held->points = array_slice(array_values($held->points), 0, $newRaw);
+                }
+                if (is_array($held->tags ?? null)) {
+                    $held->tags = array_slice(array_values($held->tags), 0, $newRaw);
+                    if (array_filter($held->tags, static fn ($t): bool => $t !== null) === []) {
+                        unset($held->tags);
+                    }
+                }
+            }
+        }
+
+        // Conserve total holdings in the stored save: if the client crashes before saving its
+        // updated bot holder, reloading recovers the exact items in the pack (zero loss, zero dupe).
+        if (!($state->inventory ?? null) instanceof stdClass) {
+            $state->inventory = new stdClass();
+        }
+        $state->inventory->{$cls} = max(0, LedgerMath::count($state->inventory->{$cls} ?? 0)) + $taken;
+
+        $entries = array_filter((array) $save->entries, 'is_string');
+        $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $json = SaveShape::encode(SaveShape::with($save, $entries));
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        // Keep writer and seq intact so the owning browser tab continues saving seamlessly.
+        $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ?", [$json, $stamp, $owner]);
+        $db->execute('INSERT INTO ' . $db->table(Ledger::CREDITED) . ' (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)', [$owner, self::CREDITED_KIND, $req['op'], $taken, $stamp]);
+        $ledger->log($owner, 'crafty_take', ['op' => $req['op'], 'kind' => $kind, 'id' => $req['id'], 'floor' => $floor, 'cls' => $cls, 'n' => $taken], $now);
+
+        return [
+            'status' => 'settled',
+            'kind' => $kind,
+            'id' => $req['id'],
+            'cls' => $cls,
+            'taken' => $taken,
+            'remaining' => max(0, $available - $taken),
+        ];
+    }
+
+    // —— Atomic Wear / Empty ——
+
+    /**
+     * Atomically wears a tool (or empties a full jar) on another floor of `$owner`'s house.
+     * Runs inside the caller's `Ledger::atomically` transaction.
+     *
+     * @param array<string, mixed> $req validated by parseWear()
+     * @return array<string, mixed>
+     */
+    public static function wear(Db $db, Ledger $ledger, int $owner, array $req, int $now): array
+    {
+        if ($req['kind'] === 'drop') {
+            $drops = $db->table(LedgerDrop::TABLE);
+            $dropId = (string) $req['id'];
+            $cls = (string) $req['cls'];
+            $row = $db->row("SELECT status, street, class_tsid, points FROM {$drops} WHERE id = ? FOR UPDATE", [$dropId]);
+            if ($row === null || (string) $row['status'] !== 'ground') {
+                return ['status' => 'refused', 'why' => 'gone'];
+            }
+            $floor = self::floorOfStreet((string) $row['street'], $owner);
+            if ($floor === null || $floor !== (int) $req['floor']) {
+                return ['status' => 'refused', 'why' => 'place'];
+            }
+            if ((string) $row['class_tsid'] !== $cls) {
+                return ['status' => 'refused', 'why' => 'class'];
+            }
+            $cap = Economy::shared()->points($cls);
+            if ($cap <= 0) {
+                return ['status' => 'settled', 'id' => $dropId, 'r' => null, 'broke' => false];
+            }
+            $from = $row['points'] === null ? $cap : min($cap, max(0, (int) $row['points']));
+            if ($from <= 0) {
+                return ['status' => 'settled', 'id' => $dropId, 'r' => 0, 'broke' => false];
+            }
+            $w = (int) $req['wear'];
+            $r = max(0, $from - $w);
+            $res = LedgerDrop::wear($db, $ledger, $dropId, $owner, $from, $r, $now);
+            if (($res['status'] ?? '') !== 'settled') {
+                return $res;
+            }
+            return ['status' => 'settled', 'id' => $dropId, 'r' => $r, 'broke' => $from <= $w];
+        }
+
+        // Cabinet / cabbag tool wear or jar empty inside the owner's stored save.
+        $saves = $db->table(MultiplayerSave::TABLE);
+        $saveRow = $db->row("SELECT data FROM {$saves} WHERE user_id = ? FOR UPDATE", [$owner]);
+        if ($saveRow === null || !is_string($saveRow['data'] ?? null)) {
+            return ['status' => 'refused', 'why' => 'gone'];
+        }
+        $save = SaveShape::decode($saveRow['data']);
+        $rawPlayer = is_string($save?->entries?->playerState ?? null) ? $save->entries->playerState : null;
+        $state = $rawPlayer !== null && $rawPlayer !== '' ? json_decode($rawPlayer, false) : null;
+        $floor = (int) $req['floor'];
+        if (!$state instanceof stdClass || $floor >= self::floorCount($state)) {
+            return ['status' => 'refused', 'why' => 'place'];
+        }
+        $piece = self::findPiece(self::floorDecor($state, $floor), (int) $req['pid']);
+        if ($piece === null || !isset(LedgerBoxes::CABINETS[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {
+            return ['status' => 'refused', 'why' => 'gone'];
+        }
+        $slotObj = $piece->contents[(int) $req['slot']] ?? null;
+        $target = $req['kind'] === 'cabbag'
+            ? (($slotObj instanceof stdClass && is_array($slotObj->contents ?? null)) ? ($slotObj->contents[(int) $req['bagIndex']] ?? null) : null)
+            : $slotObj;
+        $cls = (string) $req['cls'];
+        if (!$target instanceof stdClass || (string) ($target->classTsid ?? '') !== $cls) {
+            return ['status' => 'refused', 'why' => 'gone'];
+        }
+        $count = max(0, (int) ($target->count ?? 0));
+        if ($count <= 0) {
+            return ['status' => 'refused', 'why' => 'gone'];
+        }
+        $cap = Economy::shared()->points($cls);
+        if ($req['empty'] === true) {
+            $full = (int) $req['full'];
+            $left = (int) $req['n'];
+            $pts = is_array($target->points ?? null) ? array_values($target->points) : [];
+            while (count($pts) < $count) {
+                $pts[] = 0;
+            }
+            for ($i = 0; $i < $count && $left > 0; $i++) {
+                if ((int) ($pts[$i] ?? 0) >= $full) {
+                    $pts[$i] = 0;
+                    $left--;
+                }
+            }
+            $target->points = $pts;
+            $broke = false;
+            $r = 0;
+        } else {
+            if ($cap <= 0) {
+                return ['status' => 'settled', 'id' => $req['id'], 'r' => null, 'broke' => false];
+            }
+            $w = (int) $req['wear'];
+            $pts = is_array($target->points ?? null) ? array_values($target->points) : [];
+            while (count($pts) < $count) {
+                $pts[] = $cap;
+            }
+            for ($k = 0; $k < $count; $k++) {
+                if ($pts[$k] === null) {
+                    $pts[$k] = $cap;
+                }
+            }
+            $idx = -1;
+            foreach ($pts as $k => $p) {
+                if ((int) $p >= max(1, $w)) {
+                    $idx = $k;
+                    break;
+                }
+            }
+            if ($idx < 0) {
+                foreach ($pts as $k => $p) {
+                    if ((int) $p > 0) {
+                        $idx = $k;
+                        break;
+                    }
+                }
+            }
+            if ($idx < 0) {
+                return ['status' => 'settled', 'id' => $req['id'], 'r' => 0, 'broke' => false];
+            }
+            $before = (int) $pts[$idx];
+            $broke = $before <= $w;
+            $r = $broke ? 0 : $before - $w;
+            $pts[$idx] = $r;
+            $target->points = $pts;
+        }
+
+        $entries = array_filter((array) $save->entries, 'is_string');
+        $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $json = SaveShape::encode(SaveShape::with($save, $entries));
+        $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ?", [$json, gmdate('Y-m-d H:i:s', $now), $owner]);
+        return ['status' => 'settled', 'id' => $req['id'], 'r' => $r, 'broke' => $broke, 'points' => $target->points];
+    }
+
+    // —— Internal helpers ——
+
+    private static function decodePlayerState(mixed $rawData): ?stdClass
+    {
+        if (!is_string($rawData) || $rawData === '') {
+            return null;
+        }
+        $save = SaveShape::decode($rawData);
+        $raw = is_string($save?->entries?->playerState ?? null) ? $save->entries->playerState : null;
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        $state = json_decode($raw, false);
+        return $state instanceof stdClass ? $state : null;
+    }
+
+    private static function findPiece(?stdClass $decor, int $pid): ?stdClass
+    {
+        if ($decor === null || !is_array($decor->placed ?? null)) {
+            return null;
+        }
+        foreach ($decor->placed as $p) {
+            if ($p instanceof stdClass && is_numeric($p->id ?? null) && (int) $p->id === $pid) {
+                return $p;
+            }
+        }
+        return null;
+    }
+
+    /** @return array<int, true> */
+    private static function listedUids(Db $db, int $owner): array
+    {
+        $out = [];
+        foreach ($db->rows('SELECT uid FROM ' . $db->table(LedgerFurniture::TABLE) . " WHERE owner_id = ? AND status = 'listed'", [$owner]) as $r) {
+            $out[(int) $r['uid']] = true;
+        }
+        return $out;
+    }
+
+    private static function isListed(Db $db, int $owner, int $uid): bool
+    {
+        return $db->value('SELECT 1 FROM ' . $db->table(LedgerFurniture::TABLE) . " WHERE owner_id = ? AND uid = ? AND status = 'listed'", [$owner, $uid]) !== null;
+    }
+
+    /** @return array<int, true> */
+    private static function sellingUids(Db $db, int $owner): array
+    {
+        $out = [];
+        foreach ($db->rows('SELECT uid FROM ' . $db->table(LedgerBoxes::TABLE) . ' WHERE owner_id = ? AND selling = 1 AND price > 0', [$owner]) as $r) {
+            $out[(int) $r['uid']] = true;
+        }
+        return $out;
+    }
+
+    /**
+     * Authoritative stock of an SDB for its owner's Crafty Bot:
+     * on floor 0, reconciles pending unapplied visitor buys from `groddle_home_box_ops`
+     * (and caps tradeable classes to the owner's ledger if seeded); on upper floors,
+     * reads the stored display directly.
+     *
+     * @return array{count: int, points: ?list<?int>}
+     */
+    private static function sdbAvailable(Db $db, int $owner, stdClass $state, stdClass $piece, int $floor, int $pid, string $cls, Economy $economy, bool $hasLedger): array
+    {
+        $disp = $piece->display ?? null;
+        if (!$disp instanceof stdClass || (string) ($disp->classTsid ?? '') !== $cls) {
+            return ['count' => 0, 'points' => null];
+        }
+        if ($floor === 0 && $economy->tradeable($cls) && $hasLedger) {
+            $now = LedgerBoxes::boxNow($db, $owner, $state, $pid, $cls, 0);
+            return ['count' => $now['stock'], 'points' => $now['points']];
+        }
+        $count = max(0, (int) ($disp->count ?? 0));
+        $hasPoints = is_array($disp->points ?? null);
+        $points = $hasPoints ? array_slice(array_map(static fn ($r): ?int => LedgerBoxes::copyPoint($r), array_values($disp->points)), 0, $count) : null;
+        if ($floor === 0 && $count > 0) {
+            // Even before a ledger row exists, deduct any pending visitor buys recorded in groddle_home_box_ops.
+            $copies = [];
+            $tags = is_array($disp->tags ?? null) ? json_decode((string) json_encode(array_values($disp->tags)), true) : [];
+            for ($i = 0; $i < $count; $i++) {
+                $copies[] = ['r' => $points[$i] ?? null, 't' => $tags[$i] ?? null];
+            }
+            foreach (LedgerBoxes::pending($db, $owner, $pid) as $o) {
+                if ($o['kind'] === 'buy' && $o['class'] === $cls) {
+                    $copies = LedgerBoxes::withoutSold($copies, $o['tags'], $o['n']);
+                }
+            }
+            $count = count($copies);
+            $points = $hasPoints ? array_map(static fn (array $c): ?int => $c['r'], $copies) : null;
+        }
+        return ['count' => $count, 'points' => $points];
+    }
+
+    /**
+     * Floor-0 cabinet slots reconciled with pending key-holder moves (`groddle_home_box_ops`),
+     * preserving per-slot tool points and stored bags (`contents`).
+     *
+     * @return array<int, ?array{cls: string, count: int, points: ?list<?int>, bags: list<array{cls: string, count: int, points: ?list<?int>}>}>
+     */
+    private static function reconciledCabinetSlots(Db $db, int $owner, stdClass $piece, int $pid): array
+    {
+        $raw = self::rawCabinetSlots($piece);
+        $reconciled = LedgerBoxes::cabinetNow($db, $owner, $piece, $pid);
+        $out = [];
+        foreach ($reconciled as $i => $s) {
+            $r = $raw[$i] ?? null;
+            if ($r !== null && $r['bags'] !== []) {
+                // #108: stored bags with items inside cannot be moved by key-holders.
+                $out[$i] = $r;
+                continue;
+            }
+            if ($s === null || (int) ($s['count'] ?? 0) <= 0) {
+                $out[$i] = null;
+                continue;
+            }
+            $cls = (string) $s['classTsid'];
+            $count = (int) $s['count'];
+            $pts = ($r !== null && $r['cls'] === $cls && $r['points'] !== null)
+                ? array_slice($r['points'], 0, $count)
+                : null;
+            $out[$i] = ['cls' => $cls, 'count' => $count, 'points' => $pts, 'bags' => []];
+        }
+        return $out;
+    }
+
+    /**
+     * Raw cabinet slots for a placed cabinet, including nested bag contents (#979).
+     *
+     * @return array<int, ?array{cls: string, count: int, points: ?list<?int>, bags: list<array{cls: string, count: int, points: ?list<?int>}>}>
+     */
+    private static function rawCabinetSlots(stdClass $piece): array
+    {
+        $out = [];
+        foreach (is_array($piece->contents ?? null) ? $piece->contents : [] as $i => $slot) {
+            if (!$slot instanceof stdClass) {
+                $out[$i] = null;
+                continue;
+            }
+            $cls = (string) ($slot->classTsid ?? '');
+            $count = max(0, (int) ($slot->count ?? 0));
+            if ($cls === '' || $count <= 0) {
+                $out[$i] = null;
+                continue;
+            }
+            $bags = [];
+            if (is_array($slot->contents ?? null) && $slot->contents !== []) {
+                foreach ($slot->contents as $held) {
+                    if (!$held instanceof stdClass) {
+                        continue;
+                    }
+                    $hCls = (string) ($held->classTsid ?? '');
+                    $hCount = max(0, (int) ($held->count ?? 0));
+                    if ($hCls === '' || $hCount <= 0) {
+                        continue;
+                    }
+                    $hPts = is_array($held->points ?? null)
+                        ? array_slice(array_map(static fn ($r): ?int => LedgerBoxes::copyPoint($r), array_values($held->points)), 0, $hCount)
+                        : null;
+                    $bags[] = ['cls' => $hCls, 'count' => $hCount, 'points' => $hPts];
+                }
+            }
+            $pts = is_array($slot->points ?? null)
+                ? array_slice(array_map(static fn ($r): ?int => LedgerBoxes::copyPoint($r), array_values($slot->points)), 0, $count)
+                : null;
+            $out[$i] = ['cls' => $cls, 'count' => $count, 'points' => $pts, 'bags' => $bags];
+        }
+        return $out;
+    }
+}

@@ -207,6 +207,7 @@ final readonly class LedgerBoxes
     public const TEXT_OWN = "That's yours already.";                                   // ours: the source shows the owner no purchase verb
     public const TEXT_EMPTY_BOX = 'Put something in the box first.';                     // ours: the source shows no pricer
     public const TEXT_NOT_HERE = "That isn't in your house.";                            // ours
+    public const TEXT_UNTRADEABLE = "Not for sale: that item can't be traded.";          // ours (I595 / G1353)
     public const TEXT_NO_KEY = 'Only the owner and their key-holders can open this.';    // ours: isOwner hides the verb
     public const TEXT_CANT = "That can't go in there.";                                  // ours: canContain's drop just fails
     public const TEXT_FOOD_ONLY = 'Only food and drinks can go in a refrigerator.';      // ours (#1329 / I489)
@@ -632,6 +633,11 @@ final readonly class LedgerBoxes
         $class = is_object($row->display ?? null) ? (string) ($row->display->classTsid ?? '') : '';
         if ($class === '' || (int) ($row->display->count ?? 0) <= 0) {
             throw new RestError('groddle_box_empty', self::TEXT_EMPTY_BOX, 400);
+        }
+        // I595 / G1353: an untradeable class (soulbound, no_trade, e.g. npc_combat_cubimal, greeter_twig)
+        // may be displayed in a box, never priced for sale (stopping a legacy sale with price 0 still works above).
+        if (!Economy::shared()->tradeable($class)) {
+            throw new RestError('groddle_box_untradeable', self::TEXT_UNTRADEABLE, 400);
         }
         if (LedgerFurniture::opId(self::listingOf($db, $owner, $uid))) {
             throw new RestError('groddle_box_for_sale', self::TEXT_FOR_SALE, 400);

@@ -40,27 +40,29 @@ use Minn\RestError;
  * server for a buyer standing in the owner's house (homes3.go furn_buy),
  * signed (ServiceCall):
  *
- *   POST groddle/v1/ledger/furniture  {"op":"furn-<16 hex>","buyer":9,"owner":7,"price":1200}
- *        200 {"status":"settled","class":"furniture_bed","uid":4,"price":1200,"x":610}
- *        | 409 {"status":"refused","why":"gone|price|short|blocked|own","text":"…"}
+ *   POST groddle/v1/ledger/furniture  {"op":"furn-<16 hex>","buyer":9,"owner":7,"price":1200,"street":"TOWER_7_2"}
+ *        200 {"status":"settled","class":"furniture_bed","uid":3000004,"price":1200,"x":610}
+ *        | 409 {"status":"refused","why":"gone|price|short|blocked|own|away|empty","text":"…"}
  *
  *   The buyer's ledger pays the price and gains the piece (trade op: a the
  *   buyer, b nobody), the owner's loses the piece (trade op-o): each save
  *   applies its side as any settled trade (the trade slice's applied list;
  *   a load applies a missed one, Ledger::catchUp, the owner's through
- *   catchUp here, which takes that very piece out of the house). The price
- *   is in nobody's ledger, in the pile (this row), until the owner collects
- *   it: a settled credit op-in, as the Butler's take (ButlerParcels).
+ *   catchUp here, which takes that very piece out of the house or Tower floor).
+ *   The price is in nobody's ledger, in the pile (this row), until the owner
+ *   collects it: a settled credit op-in, as the Butler's take (ButlerParcels).
  *
  *   GET    groddle/v1/homes/sales                   mine: listed and piles
- *   PUT    groddle/v1/homes/sales                   {"uid":4,"price":1200}  (price 0 stops the sale)
+ *   PUT    groddle/v1/homes/sales                   {"uid":4,"price":1200}  (price 0 stops the sale; Tower floor f uses TOWER_UID_BASE*(f+1)+id)
  *   DELETE groddle/v1/homes/sales/{uid}             dont_sell
  *   POST   groddle/v1/homes/sales/{op}/collect      the pile: 200 {"status":"collected","credit":"<op>-in","currants":1200}
  *
  * A listing is checked against the owner's stored house (systems.features.
- * homes.decor.placed, the ground floor visitors walk in), and one that is no
- * longer placed there is left out of every answer. Table
- * groddle_furniture_sales.
+ * homes.decor.placed, the ground floor visitors walk in) or any built floor
+ * of their Tower (systems.features.homes.towerDecor[floor].placed; I422,
+ * locations/tower.js is_home, keyed TOWER_UID_BASE * (floor + 1) + id as
+ * LedgerBoxes), and one that is no longer placed there is left out of every
+ * answer. Table groddle_furniture_sales.
  */
 final readonly class LedgerFurniture
 {
@@ -73,6 +75,10 @@ final readonly class LedgerFurniture
 
     /** canSell 400-405. */
     public const UNSELLABLE = ['furniture_chassis', 'furniture_tower_chassis', 'furniture_door'];
+
+    /** A Tower piece's uid: TOWER_UID_BASE x (floor + 1) + its piece id; floors 0 to TOWER_FLOORS - 1 (as LedgerBoxes). */
+    public const TOWER_UID_BASE = 1000000;
+    public const TOWER_FLOORS = 9;
 
     /** Rows read at a time for the owner's piles (piles): every page is read, so none is left out. */
     public const PILES_PAGE = 200;
@@ -101,6 +107,8 @@ final readonly class LedgerFurniture
     public const TEXT_NOT_HERE = "That isn't in your house.";            // ours
     public const TEXT_OWN = "That's yours already.";                    // ours: the source shows no verb
     public const TEXT_NO_PILE = 'There are no currants here for you.';  // ours
+    public const TEXT_AWAY = 'You need to be in their house to buy that.';               // ours
+    public const TEXT_AWAY_TOWER = 'You need to be on that floor of their Tower to buy that.'; // ours
 
     public function __construct(private Seams $minn)
     {
@@ -124,7 +132,7 @@ final readonly class LedgerFurniture
         $body = $request->json();
         $uid = $body['uid'] ?? null;
         $price = $body['price'] ?? null;
-        if (!is_int($uid) || $uid <= 0 || !is_int($price) || $price < 0 || $price > self::PRICE_MAX) {
+        if (!is_int($uid) || self::place($uid) === null || !is_int($price) || $price < 0 || $price > self::PRICE_MAX) {
             throw new RestError('groddle_sale_invalid', 'Name the piece and a price of 1 to 999999 currants.', 400);
         }
         $db = $this->minn->db;
@@ -231,15 +239,16 @@ final readonly class LedgerFurniture
         $buyer = is_array($body) ? ($body['buyer'] ?? null) : null;
         $owner = is_array($body) ? ($body['owner'] ?? null) : null;
         $price = is_array($body) ? ($body['price'] ?? null) : null;
-        if (!self::opId($op) || !is_int($buyer) || $buyer <= 0 || !is_int($owner) || $owner <= 0 || !is_int($price) || $price <= 0 || $price > self::PRICE_MAX) {
+        $street = is_array($body) && array_key_exists('street', $body) ? $body['street'] : null;
+        if (!self::opId($op) || !is_int($buyer) || $buyer <= 0 || !is_int($owner) || $owner <= 0 || !is_int($price) || $price <= 0 || $price > self::PRICE_MAX || ($street !== null && !is_string($street))) {
             throw new RestError('groddle_ledger_invalid', 'Not a purchase.', 400);
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->settle($op, $buyer, $owner, $price, time()));
+        $out = Ledger::atomically($this->minn->db, fn () => $this->settle($op, $buyer, $owner, $price, time(), $street));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
     /** sellItem 511-645, in one transaction. */
-    private function settle(string $op, int $buyer, int $owner, int $price, int $now): array
+    private function settle(string $op, int $buyer, int $owner, int $price, int $now, ?string $street = null): array
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
@@ -263,6 +272,17 @@ final readonly class LedgerFurniture
         if ($buyer === $owner) {
             return $refuse('own', self::TEXT_OWN);
         }
+        $at = self::place($uid);
+        $expectedStreet = self::streetOf($owner, $uid);
+        if ($at === null || $expectedStreet === null) {
+            $db->execute("DELETE FROM {$t} WHERE id = ?", [$op]);
+            return $refuse('gone', self::TEXT_NOT_SELLING);
+        }
+        // Buyer must stand in the exact room/floor where this piece sits (HOUSE_<owner> or TOWER_<owner>_<floor>).
+        $buyerStreet = $street ?? ('HOUSE_' . $owner);
+        if ($buyerStreet !== $expectedStreet) {
+            return $refuse('away', $at['tower'] !== null ? self::TEXT_AWAY_TOWER : self::TEXT_AWAY);
+        }
         if ((int) $row['price'] !== $price) {
             return $refuse('price', self::TEXT_PRICE);
         }
@@ -276,6 +296,12 @@ final readonly class LedgerFurniture
         if ($placed === null || (string) ($placed->classTsid ?? '') !== $class) {
             $db->execute("DELETE FROM {$t} WHERE id = ?", [$op]);
             return $refuse('gone', self::TEXT_NOT_SELLING);
+        }
+        if (in_array($class, self::UNSELLABLE, true) || !Economy::shared()->tradeable($class)) {
+            return $refuse('gone', self::TEXT_CANT_SELL);
+        }
+        if (LedgerBoxes::holdsSomething($placed)) {
+            return $refuse('empty', self::TEXT_EMPTY);
         }
         $states = [];
         foreach ($buyer < $owner ? [$buyer, $owner] : [$owner, $buyer] as $id) {
@@ -355,12 +381,66 @@ final readonly class LedgerFurniture
         return $out;
     }
 
-    /** The placed piece with this id in the stored house's ground floor, or null. */
+    /**
+     * Where a furniture sale uid stands: ['tower' => floor (0..8) or null for the house ground floor, 'id' => piece id],
+     * or null for an out-of-range uid. Matches LedgerBoxes::place for house ground floor and Tower floors.
+     *
+     * @return array{tower: ?int, id: int}|null
+     */
+    public static function place(int $uid): ?array
+    {
+        if ($uid <= 0) {
+            return null;
+        }
+        if ($uid < self::TOWER_UID_BASE) {
+            return ['tower' => null, 'id' => $uid];
+        }
+        $floor = intdiv($uid, self::TOWER_UID_BASE) - 1;
+        $id = $uid % self::TOWER_UID_BASE;
+        if ($floor < 0 || $floor >= self::TOWER_FLOORS || $id <= 0) {
+            return null;
+        }
+        return ['tower' => $floor, 'id' => $id];
+    }
+
+    /** The uid of piece $id on Tower floor $floor (0..8). */
+    public static function towerUid(int $floor, int $id): int
+    {
+        return self::TOWER_UID_BASE * ($floor + 1) + $id;
+    }
+
+    /** The realtime street where piece $uid sits for $owner: HOUSE_<owner> or TOWER_<owner>_<floor>, or null. */
+    public static function streetOf(int $owner, int $uid): ?string
+    {
+        $at = self::place($uid);
+        if ($at === null || $owner <= 0) {
+            return null;
+        }
+        return $at['tower'] === null
+            ? 'HOUSE_' . $owner
+            : 'TOWER_' . $owner . '_' . $at['tower'];
+    }
+
+    /** The placed piece with this uid in the stored house's ground floor or a built Tower floor, or null. */
     public static function placed(?object $state, int $uid): ?object
     {
-        $placed = $state?->systems?->features?->homes?->decor?->placed ?? null;
+        $at = self::place($uid);
+        if ($at === null) {
+            return null;
+        }
+        $homes = $state?->systems?->features?->homes ?? null;
+        if ($at['tower'] === null) {
+            $placed = $homes?->decor?->placed ?? null;
+        } else {
+            $tower = $state?->systems?->features?->{'home-tower'} ?? null;
+            if (!is_object($tower) || ($tower->built ?? false) !== true || $at['tower'] >= (int) ($tower->floors ?? 0)) {
+                return null;
+            }
+            $floors = $homes?->towerDecor ?? null;
+            $placed = is_array($floors) && is_object($floors[$at['tower']] ?? null) ? ($floors[$at['tower']]->placed ?? null) : null;
+        }
         foreach (is_array($placed) ? $placed : [] as $row) {
-            if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $uid) {
+            if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $at['id']) {
                 return $row;
             }
         }
@@ -377,10 +457,10 @@ final readonly class LedgerFurniture
 
     /**
      * Applies the owner's side of a sale to a stored save: that very piece
-     * leaves the house (what stood on it is set down), as the owner's game
-     * does when it hears of the sale; the id joins the trade slice's applied
-     * list. A piece no longer placed comes out of the pack instead
-     * (LedgerMath::applyTrade).
+     * leaves the house or Tower floor (what stood on it is set down), as the
+     * owner's game does when it hears of the sale; the id joins the trade
+     * slice's applied list. A piece no longer placed comes out of the pack
+     * instead (LedgerMath::applyTrade).
      */
     public static function catchUp(Db $db, array $entries, int $user, array $p): array
     {
@@ -391,13 +471,25 @@ final readonly class LedgerFurniture
         if ($sale === null || !$state instanceof \stdClass || in_array($p['trade'], LedgerMath::applied($entries), true)) {
             return LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
         }
-        $decor = $state->systems->features->homes->decor ?? null;
-        $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : null;
         $uid = (int) $sale['uid'];
+        $place = self::place($uid);
+        if ($place === null) {
+            return LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
+        }
+        $homes = $state->systems->features->homes ?? null;
+        if ($place['tower'] === null) {
+            $decor = $homes?->decor ?? null;
+        } else {
+            $floors = $homes?->towerDecor ?? null;
+            $decor = is_array($floors) && ($floors[$place['tower']] ?? null) instanceof \stdClass ? $floors[$place['tower']] : null;
+        }
+        $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : null;
+        $pieceId = $place['id'];
         $at = null;
         foreach ($placed ?? [] as $i => $row) {
-            if (is_object($row) && (int) ($row->id ?? 0) === $uid && (string) ($row->classTsid ?? '') === (string) $sale['class_tsid']) {
+            if (is_object($row) && (int) ($row->id ?? 0) === $pieceId && (string) ($row->classTsid ?? '') === (string) $sale['class_tsid']) {
                 $at = $i;
+                break;
             }
         }
         if ($at === null) {
@@ -405,7 +497,7 @@ final readonly class LedgerFurniture
         }
         array_splice($placed, $at, 1);
         foreach ($placed as $row) {
-            if (is_object($row) && (int) ($row->on ?? 0) === $uid) {
+            if (is_object($row) && (int) ($row->on ?? 0) === $pieceId) {
                 $row->on = null;
             }
         }

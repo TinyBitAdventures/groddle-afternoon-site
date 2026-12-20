@@ -134,6 +134,58 @@ final readonly class HomeStreet
         ]);
     }
 
+    /** I572 (G1338): owner-only whole-house storage listing for Crafty Bot online. */
+    #[Route(Method::Get, CraftyStorage::ROUTE_LIST, policy: new Policy(Access::SignedIn))]
+    public function craftyStorage(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        $askedOwner = $request->query('owner');
+        if ($askedOwner !== null && (int) $askedOwner !== $me) {
+            throw new RestError('groddle_crafty_forbidden', 'You can only read storage in your own house.', 403);
+        }
+        return Response::json(CraftyStorage::listStorage($this->minn->db, $me));
+    }
+
+    /** I572 (G1338): owner-only atomic take from any floor of the owner's house for Crafty Bot online. */
+    #[Route(Method::Post, CraftyStorage::ROUTE_TAKE, policy: new Policy(Access::SignedIn))]
+    public function craftyTake(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        Logins::guard($request, $me);
+        $body = $request->json();
+        $req = is_array($body) ? CraftyStorage::parseTake($body, $me) : null;
+        if (($req['error'] ?? null) === 'forbidden') {
+            throw new RestError('groddle_crafty_forbidden', 'You can only take from storage in your own house.', 403);
+        }
+        if ($req === null) {
+            throw new RestError('groddle_crafty_invalid', 'Not a valid Crafty Bot storage take.', 400);
+        }
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $out = Ledger::atomically($db, static fn (): array => CraftyStorage::take($db, $ledger, $me, $req, time()));
+        return Response::json($out, ($out['status'] ?? '') === 'refused' ? 409 : 200);
+    }
+
+    /** I572 (G1338): owner-only atomic tool wear / jar empty across house floors for Crafty Bot online. */
+    #[Route(Method::Post, CraftyStorage::ROUTE_WEAR, policy: new Policy(Access::SignedIn))]
+    public function craftyWear(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        Logins::guard($request, $me);
+        $body = $request->json();
+        $req = is_array($body) ? CraftyStorage::parseWear($body, $me) : null;
+        if (($req['error'] ?? null) === 'forbidden') {
+            throw new RestError('groddle_crafty_forbidden', 'You can only use tools in your own house.', 403);
+        }
+        if ($req === null) {
+            throw new RestError('groddle_crafty_invalid', 'Not a valid Crafty Bot tool wear.', 400);
+        }
+        $db = $this->minn->db;
+        $ledger = Ledger::fromSeams($this->minn);
+        $out = Ledger::atomically($db, static fn (): array => CraftyStorage::wear($db, $ledger, $me, $req, time()));
+        return Response::json($out, ($out['status'] ?? '') === 'refused' ? 409 : 200);
+    }
+
     /**
      * The owner's Note Poles as the save keeps them, cleaned: room (street or
      * house), rx (x from the house), the look and the note.
