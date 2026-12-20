@@ -292,14 +292,15 @@ final readonly class LedgerGift
      * PURE (red-team 12-19): a give never raises a tool's points. The ledger keeps counts only and "r"
      * (points left) is the giver's game's word, so a nearly broken tool given as full (or with no "r",
      * which the receiver's game reads as new: js/tools.js clampPoints) arrived repaired. Each tool given
-     * takes the LOWER of its claim and a copy the giver's stored save holds (systems.tools.condition
+     * takes the LOWER of its claim and a distinct copy the giver's stored save holds (systems.tools.condition
      * [class].copies, in pack order, an older save's one `remaining` the first copy's, a copy it names no
-     * value for new: js/tools.js ensureToolCondition), the most worn copies first, the lowest claim
-     * paired with the most worn copy. A wrapped box's tools are the stored box's (the gifts slice, by
-     * its ref) when the save has it. A copy the save never saw (it came after the last write) keeps its
-     * claim, at most the class's points. A class with no points (Economy::points) is left as it is.
-     * Ours: which copy a stack is the site can't tell, so giving a fresher copy while keeping a more worn
-     * one of the class hands on the worn one's points (never more than the giver had).
+     * value for new: js/tools.js ensureToolCondition). Claims are matched highest first against the smallest
+     * stored copy >= the claim (or, when none is high enough, clamped to the largest remaining stored copy),
+     * so carrying a worn copy alongside a repaired/fresh copy never crushes the repaired copy down to the worn
+     * one's points, while no give can manufacture points beyond the copies held. A wrapped box's tools are
+     * the stored box's (the gifts slice, by its ref) when the save has it. Copies the save never saw (they
+     * arrived after the last write) keep their claim, at most the class's points. A class with no points
+     * (Economy::points) is left as it is.
      *
      * @param list<array{c: string, n: int, r?: int}> $items
      * @return list<array{c: string, n: int, r?: int}>
@@ -352,11 +353,41 @@ final readonly class LedgerGift
                 }
             }
             sort($pool);
-            $claim = static fn (int $i): int => min($cap, is_int($items[$i]['r'] ?? null) ? $items[$i]['r'] : $new);
-            usort($at, static fn (int $a, int $b): int => $claim($a) <=> $claim($b));
+            $totalGiven = 0;
             foreach ($at as $i) {
-                $known = array_splice($pool, 0, $items[$i]['n']);
-                $r = $known === [] ? $claim($i) : min($claim($i), min($known));
+                $totalGiven += LedgerMath::count($items[$i]['n'] ?? 0);
+            }
+            // Copies the stored save never saw (acquired after the last write) may hold up to $cap.
+            $unseen = max(0, $totalGiven - count($pool));
+            $claim = static fn (int $i): int => max(0, min($cap, is_int($items[$i]['r'] ?? null) ? $items[$i]['r'] : $new));
+            usort($at, static fn (int $a, int $b): int => $claim($b) <=> $claim($a) ?: $a <=> $b);
+            foreach ($at as $i) {
+                $n = LedgerMath::count($items[$i]['n'] ?? 0);
+                if ($n < 1) {
+                    continue;
+                }
+                $want = $claim($i);
+                $idx = count($pool);
+                foreach ($pool as $j => $v) {
+                    if ($v >= $want) {
+                        $idx = $j;
+                        break;
+                    }
+                }
+                $avail = count($pool) - $idx;
+                if ($avail + $unseen >= $n) {
+                    $takeReal = min($n, $avail);
+                    if ($takeReal > 0) {
+                        array_splice($pool, $idx, $takeReal);
+                    }
+                    $unseen -= ($n - $takeReal);
+                    $r = $want;
+                } else {
+                    $needReal = $n - $unseen;
+                    $unseen = 0;
+                    $picked = array_splice($pool, -$needReal);
+                    $r = min($want, $picked[0]);
+                }
                 if (isset($items[$i]['r']) || $r !== $new) {
                     $items[$i]['r'] = $r;
                 }
