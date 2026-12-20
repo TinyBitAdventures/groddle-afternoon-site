@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.104",
+  "version": "0.5.105",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1023,6 +1023,24 @@
       "game_day varchar(64) NOT NULL DEFAULT ''",
       "size int(10) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (user_id,slot)"
+    ],
+    "groddle_idea_list": [
+      "num int(11) unsigned NOT NULL",
+      "title varchar(160) NOT NULL",
+      "note varchar(400) NOT NULL DEFAULT ''",
+      "area varchar(40) NOT NULL DEFAULT ''",
+      "status varchar(12) NOT NULL",
+      "version varchar(16) NOT NULL DEFAULT ''",
+      "asked int(11) unsigned NOT NULL DEFAULT 0",
+      "changed_at datetime NOT NULL",
+      "PRIMARY KEY  (num)",
+      "KEY status_num (status,num)"
+    ],
+    "groddle_idea_reports": [
+      "ticket_id bigint(20) unsigned NOT NULL",
+      "num int(11) unsigned NOT NULL",
+      "PRIMARY KEY  (ticket_id,num)",
+      "KEY num (num)"
     ],
     "groddle_tickets": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",

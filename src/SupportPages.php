@@ -348,6 +348,8 @@ final readonly class SupportPages
             . CommunityPages::head((string) $row['subject'] !== '' ? (string) $row['subject'] : '(no words)', 'Support', 'cx-conv-title', '', true, '', self::BASE, '<p class="cmeta">' . $meta . '</p>')
             . '<div class="cx-log" data-cx-log>'
             . self::said($request)
+            // The ideas this report became (the Idea List, Austin 2026-12-20, Explainer dec-20-public-ideas call 2).
+            . IdeaListPages::reportSection(IdeaList::ofReport($this->minn->db, $id))
             . self::contextHtml(TicketStore::contextOf($row))
             . "<ol class=\"cposts csupport-messages\">{$items}\n    </ol>"
             . '</div><div class="cx-compose">'

@@ -1,0 +1,192 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Extension\Seams;
+use Minn\Html;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+
+/**
+ * The Idea List at /chat/idea-list/ (Austin 2026-12-20, Explainer dec-20-public-ideas): every idea collected from
+ * players' reports and where it stands, in the Community app beside the boards (the Ideas board stays, for talking
+ * ideas over: Austin's note on call 1). Drawn whole on the server, so it reads without JavaScript.
+ *
+ *   /chat/idea-list/   ?tab= yours (a signed-in player's: the ideas from their own reports, each linking back to the
+ *                      report) | all | built | planned | list | glitch | no; ?area=, ?q= (title and note), ?page=
+ *
+ * No voting, no names (call 3: how many players asked is shown, never who). A new idea comes in as a report: the
+ * page's one button is Send a report.
+ */
+final readonly class IdeaListPages
+{
+    public const SLUG = 'idea-list';
+    public const ACTIVE = 'idea-list';
+    public const BASE = '/chat/idea-list/';
+    public const PER_PAGE = 50;
+
+    public const COPY = [
+        'name' => 'Idea List',
+        'lead' => 'This is our running list of ideas collected from players\' reports. Every idea sent in a report is added here, and you can see where each one stands. Have an idea for Groddle? Send a report.',
+        'rail' => 'Every idea from players\' reports',
+        'yours' => 'Ideas from your reports. Each one links back to the report it came from.',
+        'yoursNone' => 'None of your reports has become an idea on the list yet. Have one? Send a report.',
+        'none' => 'No ideas match.',
+        'signIn' => 'Sign in to see the ideas from your own reports.',
+        'send' => 'Send a report',
+    ];
+
+    /** The tabs after Yours: everything, then each status. */
+    public const TABS = ['all' => 'All ideas'] + IdeaList::STATUSES;
+
+    public function __construct(private Seams $minn)
+    {
+    }
+
+    #[Route(Method::Get, '/chat/idea-list', policy: new Policy(Access::Public))]
+    public function bare(Request $request): Response
+    {
+        return Response::redirect(self::BASE . ($request->query === [] ? '' : '?' . http_build_query($request->query)), 301);
+    }
+
+    #[Route(Method::Get, '/chat/idea-list/', policy: new Policy(Access::Public))]
+    public function index(Request $request): Response
+    {
+        $community = new Community($this->minn);
+        $viewer = $community->viewer();
+        $me = (int) ($viewer['id'] ?? 0);
+        $db = $this->minn->db;
+        $counts = IdeaList::counts($db);
+        $yours = $me > 0 ? IdeaList::countFor($db, $me) : 0;
+        $tab = self::tab($request->query('tab'), $me > 0 && $yours > 0);
+        $area = self::area($request->query('area'));
+        $q = mb_substr(trim((string) ($request->query('q') ?? '')), 0, 80);
+        $status = isset(IdeaList::STATUSES[$tab]) ? $tab : null;
+        $player = $tab === 'yours' ? $me : 0;
+        $first = IdeaList::page($db, $status, $area, $q, $player, 1, 1);
+        $pages = max(1, (int) ceil($first['total'] / self::PER_PAGE));
+        $page = min($pages, max(1, (int) ($request->query('page') ?? '1')));
+        $list = IdeaList::page($db, $status, $area, $q, $player, $page, self::PER_PAGE);
+        $link = static fn (string $t, int $n = 1, ?string $a = null, ?string $qq = null): string => self::BASE . self::listQuery($t, $n, $a ?? $area, $qq ?? $q);
+
+        $tabs = '';
+        if ($me > 0) {
+            $tabs .= self::tabLink($link('yours', 1, '', ''), 'Yours', $yours, $tab === 'yours');
+        }
+        foreach (self::TABS as $key => $label) {
+            $tabs .= self::tabLink($link($key, 1, '', ''), $label, $counts[$key] ?? 0, $tab === $key);
+        }
+        $options = '<option value="">Every area</option>';
+        foreach (IdeaList::AREAS as $key => $label) {
+            $options .= '<option value="' . Html::attr($key) . '"' . ($key === $area ? ' selected' : '') . '>' . Html::esc($label) . '</option>';
+        }
+        $tools = '<form class="cidea-tools" method="get" action="' . self::BASE . '" role="search">'
+            . '<input type="hidden" name="tab" value="' . Html::attr($tab) . '" />'
+            . '<input type="search" name="q" value="' . Html::attr($q) . '" placeholder="Search ideas" aria-label="Search ideas" maxlength="80" />'
+            . '<select name="area" aria-label="Area">' . $options . '</select>'
+            . '<button type="submit" class="cx-chip">Search</button></form>';
+
+        $rows = '';
+        foreach ($list['rows'] as $r) {
+            $rows .= "\n      " . self::rowHtml($r, $tab === 'yours');
+        }
+        $empty = $tab === 'yours' && $yours === 0 ? self::COPY['yoursNone'] : self::COPY['none'];
+        $intro = $tab === 'yours' ? '<p class="cidea-intro">' . Html::esc(self::COPY['yours']) . '</p>' : '';
+        $signIn = $me <= 0 ? '<div class="cidea-intro cidea-signin"><p>' . Html::esc(self::COPY['signIn']) . '</p>' . CommunityPages::signInLinks() . '</div>' : '';
+        $note = CommunityText::count($counts['all'], 'idea', 'ideas') . ' · ' . number_format($counts['built']) . ' in the game';
+        $main = '<section class="cx-conv cidea" aria-labelledby="cx-conv-title" data-idea-list="">'
+            . CommunityPages::head(self::COPY['name'], $note, 'cx-conv-title', '<a class="cx-chip cbutton" href="' . SupportPages::BASE . 'new/">' . Html::esc(self::COPY['send']) . '</a>', true, self::COPY['lead'])
+            . '<div class="cx-log cx-list-log">'
+            . '<nav class="cidea-tabs" aria-label="Ideas by where they stand">' . $tabs . '</nav>'
+            . $tools . $intro . $signIn
+            . ($rows === '' ? '<p class="cempty cx-empty">' . Html::esc($empty) . '</p>' : "<ul class=\"cidea-list\">{$rows}\n    </ul>")
+            . CommunityPages::pager($page, $pages, static fn (int $n): string => $link($tab, $n))
+            . '</div></section>';
+        $title = self::COPY['name'] . ' · Community' . ($tab !== 'all' ? ' · ' . ($tab === 'yours' ? 'Yours' : self::TABS[$tab]) : '') . ($page > 1 ? " · page {$page}" : '');
+        return (new CommunityPages($this->minn))->appPage($community, $viewer, self::ACTIVE, $main, $title, self::COPY['lead']);
+    }
+
+    /** One idea: its title and note, the report it came from (Yours), how many asked, its area and where it stands. @param array<string, mixed> $r */
+    public static function rowHtml(array $r, bool $mine): string
+    {
+        $asked = (int) $r['asked'];
+        $meta = [];
+        if ($asked >= 2) {
+            $meta[] = 'Asked by ' . number_format($asked) . ' players';
+        }
+        $from = $mine && (int) ($r['mine'] ?? 0) > 0
+            ? '<a class="cidea-from" href="' . Html::attr(SupportPages::BASE . (int) $r['mine'] . '/') . '">From your report #' . (int) $r['mine'] . '</a>'
+            : '';
+        return '<li class="cidea-row" id="idea-' . (int) $r['num'] . '" data-idea="' . (int) $r['num'] . '"><div class="cidea-main">'
+            . '<span class="cidea-title">' . Html::esc((string) $r['title']) . '</span>'
+            . ((string) $r['note'] !== '' ? '<span class="cidea-note">' . Html::esc((string) $r['note']) . '</span>' : '')
+            . ($meta !== [] ? '<span class="cidea-asked">' . Html::esc(implode(' · ', $meta)) . '</span>' : '')
+            . $from . '</div>'
+            . '<span class="cidea-tags">'
+            . ((string) $r['area'] !== '' && isset(IdeaList::AREAS[(string) $r['area']]) ? '<span class="ctag cidea-area">' . Html::esc(IdeaList::AREAS[(string) $r['area']]) . '</span>' : '')
+            . self::statusTag((string) $r['status'], (string) $r['version']) . '</span></li>';
+    }
+
+    /** Where an idea stands, with its version when it's in the game. */
+    public static function statusTag(string $status, string $version = ''): string
+    {
+        $label = (IdeaList::STATUSES[$status] ?? $status) . ($status === 'built' && $version !== '' ? ' · ' . $version : '');
+        return '<span class="ctag cidea-status" data-status="' . Html::attr($status) . '" title="' . Html::attr(IdeaList::STATUS_HINTS[$status] ?? $label) . '">' . Html::esc($label) . '</span>';
+    }
+
+    /** The rail's row for the list, first among the boards (CommunityPages::shell). */
+    public static function railRow(bool $current): string
+    {
+        return '<li><a class="cx-row" href="' . self::BASE . '"' . ($current ? ' aria-current="page"' : '') . '>'
+            . CommunityPages::avatar(self::COPY['name'], 'cx-av-lg')
+            . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc(self::COPY['name']) . '</span></span><span class="cx-last">' . Html::esc(self::COPY['rail']) . '</span></span></a></li>';
+    }
+
+    /** The ideas a report became, for its page in Support (only its owner sees that page). @param list<array<string, mixed>> $ideas */
+    public static function reportSection(array $ideas): string
+    {
+        if ($ideas === []) {
+            return '';
+        }
+        $items = '';
+        foreach ($ideas as $r) {
+            $items .= '<li><a href="' . self::BASE . '?tab=yours#idea-' . (int) $r['num'] . '">' . Html::esc((string) $r['title']) . '</a> ' . self::statusTag((string) $r['status'], (string) $r['version']) . '</li>';
+        }
+        return '<div class="cidea-from-report"><p>' . (count($ideas) === 1 ? 'Saved as an idea on the' : 'Saved as ideas on the') . ' <a href="' . self::BASE . '">Idea List</a>:</p><ul>' . $items . '</ul></div>';
+    }
+
+    private static function tabLink(string $href, string $label, int $n, bool $on): string
+    {
+        return '<a class="cx-chip cidea-tab" href="' . Html::attr($href) . '"' . ($on ? ' aria-current="page"' : '') . '>' . Html::esc($label) . ' <span class="csupport-n">' . number_format($n) . '</span></a>';
+    }
+
+    /** PURE: the tab asked for, else Yours for a player with ideas of their own, else All. */
+    public static function tab(?string $asked, bool $hasYours): string
+    {
+        if ($asked === 'yours') {
+            return $hasYours ? 'yours' : 'all';
+        }
+        if ($asked !== null && isset(self::TABS[$asked])) {
+            return $asked;
+        }
+        return $hasYours && $asked === null ? 'yours' : 'all';
+    }
+
+    /** PURE: an area of the list's, else none. */
+    public static function area(?string $asked): string
+    {
+        return $asked !== null && isset(IdeaList::AREAS[$asked]) ? $asked : '';
+    }
+
+    private static function listQuery(string $tab, int $page, string $area, string $q): string
+    {
+        $query = array_filter(['tab' => $tab, 'area' => $area !== '' ? $area : null, 'q' => $q !== '' ? $q : null, 'page' => $page > 1 ? $page : null], static fn ($v): bool => $v !== null);
+        return '?' . http_build_query($query);
+    }
+}

@@ -716,3 +716,41 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .cx .cmail-back { padding: 0 14px 0 8px; }
   .cmail-row { min-height: 44px; }
 }
+
+/* The Idea List (/chat/idea-list/, IdeaListPages): every idea from players' reports and where it stands. */
+.cidea-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 4px; }
+.cidea-tab[aria-current] { border-color: var(--accent); background: var(--cx-soft); }
+.cidea-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.cidea-tools input[type="search"] { flex: 1 1 200px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; }
+.cidea-tools select { min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; }
+.cidea-intro { margin: 4px 14px 6px; color: var(--muted); }
+.cidea-intro .csignin { display: inline; }
+.cidea-list { list-style: none; margin: 0; padding: 0 12px 12px; }
+.cidea-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--border); }
+.cidea-main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cidea-title { font-weight: 700; color: var(--fg); }
+.cidea-note { color: var(--muted); }
+.cidea-asked { color: var(--muted); font-size: 13px; }
+.cidea-from { font-size: 13px; color: var(--accent); }
+.cidea-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.cx .cidea-area { color: var(--muted); }
+.cx .cidea-status { white-space: nowrap; font-weight: 700; }
+.cx .cidea-status[data-status="built"] { border-color: var(--moss); background: var(--cx-soft); }
+.cx .cidea-status[data-status="planned"] { border-color: var(--accent); }
+.cx .cidea-status[data-status="glitch"] { border-color: var(--sun); }
+.cx .cidea-status[data-status="no"] { color: var(--muted); }
+.cidea-from-report { margin: 10px 12px 0; padding: 8px 12px; border: 1px solid var(--moss); border-radius: 12px; background: var(--surface); }
+.cidea-from-report p { margin: 0 0 4px; }
+.cidea-from-report ul { margin: 0; padding-left: 18px; }
+.cidea-from-report li { margin: 2px 0; }
+.cidea-signin { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cidea-signin p { margin: 0; }
+.cidea-signin .csignin { margin: 0; }
+@media (max-width: 640px) {
+  .cidea .cx-head { flex-wrap: wrap; }
+  .cidea .cx-head-txt { flex: 1 1 60%; }
+  .cidea .cx-head-acts { flex-basis: 100%; }
+  .cidea-row { flex-wrap: wrap; }
+  .cidea-main { flex-basis: 100%; }
+  .cidea-tags { justify-content: flex-start; }
+}

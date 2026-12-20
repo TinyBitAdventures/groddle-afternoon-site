@@ -94,6 +94,9 @@ final class Extension implements MinnExtension
         $minn->routes(new HomesPages($minn, $root));
         // Support (/chat/support/): a player's own bug reports in the Community app, before the boards so a report's address is never a board's.
         $minn->routes(new SupportPages($minn));
+        // The Idea List (/chat/idea-list/): every idea from players' reports and where it stands, before the boards too; its publish route is IdeaList.
+        $minn->routes(new IdeaListPages($minn));
+        $minn->routes(new IdeaList($minn));
         // Managing a group (/chat/groups/<id>/, groupadmin): its members, roles and the administrator's controls, before the boards too.
         $minn->routes(new GroupPages($minn));
         // The Mailbox (/chat/mail/): a player's letters in the Community app, before the boards so a letter's address is never a board's.

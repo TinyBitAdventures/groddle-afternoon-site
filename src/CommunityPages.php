@@ -82,7 +82,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-30';
+    public const ASSET_KEY = 'community-31';
 
     /** The words the pages share. */
     public const COPY = [
@@ -635,7 +635,8 @@ final readonly class CommunityPages
         // The boards (Announcements, Ideas, Bugs...) come right after the game's channels, above groups, IMs and the
         // Mailbox (Austin 2026-12-19, Explainer dec-19-afternoon-check call 12: a player had only just found them
         // below the IMs). A visitor sees them first.
-        $boards = '';
+        // The Idea List first (Austin 2026-12-20): the ideas from players' reports; the Ideas board below is for talking them over.
+        $boards = IdeaListPages::railRow($active === IdeaListPages::ACTIVE);
         foreach ($community->boards() as $b) {
             $current = $active === 'board:' . $b['slug'] ? ' aria-current="page"' : '';
             $boards .= '<li><a class="cx-row" href="/chat/' . Html::attr($b['slug']) . '/"' . $current . '>' . self::avatar((string) $b['name'], 'cx-av-lg')
