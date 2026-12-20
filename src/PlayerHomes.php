@@ -43,17 +43,17 @@ final class PlayerHomes
     private const DECOS = 'assets/decos/groddle/';
 
     /**
-     * The player's Quarter rows (one of each kind at most): street, lot, kind, show_name, home_house, lot_name.
+     * The player's Quarter rows (all abodes held across all kinds, I502): street, lot, kind, show_name, home_house, lot_name.
      *
      * @return list<array<string, mixed>>
      */
     public static function claims(Db $db, int $id): array
     {
-        return $db->rows('SELECT street, lot, kind, show_name, home_house, lot_name FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? ORDER BY kind', [$id]);
+        return $db->rows('SELECT street, lot, kind, show_name, home_house, lot_name FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? ORDER BY kind, street, lot', [$id]);
     }
 
     /**
-     * PURE: each home the rows hold, found in the places (HomesMap::places), in KINDS order:
+     * PURE: each home the rows hold, found in the places (HomesMap::places), in KINDS order (then street, lot):
      * { kind, title, area, part, lot, sprite, lotName, homeHouse, hidden }. A row whose place the
      * build no longer has is left out; a hidden one only for the owner (`own`), marked hidden.
      *
@@ -71,10 +71,15 @@ final class PlayerHomes
                 }
             }
         }
-        $out = [];
+        $byKind = [];
+        foreach (array_keys(self::KINDS) as $k) {
+            $byKind[$k] = [];
+        }
         foreach ($rows as $r) {
             $kind = (string) ($r['kind'] ?? Quarter::KIND_LOT);
-            $place = $at[($r['street'] ?? '') . ':' . (int) ($r['lot'] ?? 0)] ?? null;
+            $street = (string) ($r['street'] ?? '');
+            $lot = (int) ($r['lot'] ?? 0);
+            $place = $at[$street . ':' . $lot] ?? null;
             if (!isset(self::KINDS[$kind]) || $place === null) {
                 continue;
             }
@@ -83,19 +88,29 @@ final class PlayerHomes
                 continue;
             }
             [$area, $part, $spot] = $place;
-            $out[$kind] = [
-                'kind' => $kind,
-                'title' => self::KINDS[$kind],
-                'area' => (string) $area['name'],
-                'part' => (string) $part['label'],
-                'lot' => (int) $spot['lot'],
-                'sprite' => (string) ($spot['sprite'] ?? ''),
-                'lotName' => $kind === Quarter::KIND_LOT ? Quarter::cleanLotName((string) ($r['lot_name'] ?? '')) : '',
-                'homeHouse' => (int) ($r['home_house'] ?? 0) === 1,
-                'hidden' => $hidden,
+            $byKind[$kind][] = [
+                'sortStreet' => $street,
+                'item' => [
+                    'kind' => $kind,
+                    'title' => self::KINDS[$kind],
+                    'area' => (string) $area['name'],
+                    'part' => (string) $part['label'],
+                    'lot' => (int) $spot['lot'],
+                    'sprite' => (string) ($spot['sprite'] ?? ''),
+                    'lotName' => $kind === Quarter::KIND_LOT ? Quarter::cleanLotName((string) ($r['lot_name'] ?? '')) : '',
+                    'homeHouse' => (int) ($r['home_house'] ?? 0) === 1,
+                    'hidden' => $hidden,
+                ],
             ];
         }
-        return array_values(array_filter(array_map(static fn (string $k): ?array => $out[$k] ?? null, array_keys(self::KINDS))));
+        $out = [];
+        foreach (array_keys(self::KINDS) as $k) {
+            usort($byKind[$k], static fn (array $a, array $b): int => [$a['sortStreet'], $a['item']['lot']] <=> [$b['sortStreet'], $b['item']['lot']]);
+            foreach ($byKind[$k] as $entry) {
+                $out[] = $entry['item'];
+            }
+        }
+        return $out;
     }
 
     /** Where a home is, in words: "Lot 1105, Mien Evoke Quarter, 1100 block", "Apartment 110, Gregarious Towers, floor 1". */
@@ -129,6 +144,7 @@ final class PlayerHomes
         if ($o['tower'] !== null) {
             $cards .= self::card('tower', 'Tower', $o['towerName'] === '' ? 'On ' . $o['name'] . "'s home street" : $o['towerName'], $o['tower'] . ($o['links'] !== '' ? "\n          " . trim($o['links']) : ''), false, false);
         }
+        $seenKind = [];
         foreach ($o['homes'] as $home) {
             $pic = match ($home['kind']) {
                 Quarter::KIND_LOT => self::lotPicture($home, $assets, $root),
@@ -136,7 +152,9 @@ final class PlayerHomes
                 default => self::deco($home['sprite'], $assets, $root, 'ph-treehouse'),
             };
             $words = self::where($home) . ($home['lotName'] !== '' ? ' · ' . $home['lotName'] : '');
-            $cards .= self::card($home['kind'], $home['title'], $words, '<div class="ph-pic ph-pic-' . $home['kind'] . '">' . $pic . '</div>', $home['hidden'], true);
+            $seenKind[$home['kind']] = ($seenKind[$home['kind']] ?? 0) + 1;
+            $suffix = $seenKind[$home['kind']] > 1 ? '-' . $seenKind[$home['kind']] : '';
+            $cards .= self::card($home['kind'], $home['title'], $words, '<div class="ph-pic ph-pic-' . $home['kind'] . '">' . $pic . '</div>', $home['hidden'], true, '', $suffix);
         }
         $house = $o['houseName'] !== '' ? $o['houseName'] . ' on ' . $o['name'] . "'s home street" : 'On ' . $o['name'] . "'s home street";
         return "    <section class=\"profile-section\" aria-labelledby=\"profile-home\">\n      <h2 id=\"profile-home\">{$name}'s homes</h2>\n"
@@ -149,9 +167,9 @@ final class PlayerHomes
     }
 
     /** One card: its title and where, then its picture. A hidden one tells its owner why only they see it. */
-    private static function card(string $kind, string $title, string $words, string $body, bool $hidden, bool $small, string $class = ''): string
+    private static function card(string $kind, string $title, string $words, string $body, bool $hidden, bool $small, string $class = '', string $idSuffix = ''): string
     {
-        $id = 'ph-' . $kind;
+        $id = 'ph-' . $kind . $idSuffix;
         $note = $hidden ? '<p class="ph-hidden">Only you see this card. Your name is hidden on this home, so it is left off your page for everyone else.</p>' : '';
         return '        <article class="ph-card' . $class . ($small ? ' ph-card-small' : '') . '" data-home="' . Html::attr($kind) . '"' . ($hidden ? ' data-hidden=""' : '') . ' aria-labelledby="' . $id . '">'
             . '<h3 id="' . $id . '">' . Html::esc($title) . '</h3>'

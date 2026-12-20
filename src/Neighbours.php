@@ -896,6 +896,9 @@ final readonly class Neighbours
                 if (is_string($row->band ?? null) && in_array($row->band, ['bookshelf', 'chair', 'front'], true)) {
                     $one['band'] = $row->band;
                 }
+                if (($row->float ?? null) === true) {
+                    $one['float'] = true;
+                }
                 // A Book the owner set down shows its cover and opens for a visitor (Austin 2026-12-12: a Book
                 // goes everywhere a normal item goes): its key, as a Book travels (CopyTags `book`), whose
                 // words the visitor reads from Books. Other classes' words stay the owner's. ('book' is CopyTags::BOOK.)

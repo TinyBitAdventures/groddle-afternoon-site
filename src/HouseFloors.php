@@ -123,6 +123,9 @@ final readonly class HouseFloors
         if (($row['decor'] ?? false) === true) {
             return 'decor';
         }
+        if (($row['float'] ?? false) === true) {
+            return 'float';
+        }
         if (!empty($row['contents']) || !empty($row['name']) || !empty($row['sort'])) {
             return 'bag';
         }

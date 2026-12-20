@@ -184,6 +184,10 @@ final readonly class LedgerDrop
     public const TEXT_TYPE = "That can't be dropped for others to find.";
     /** rare_item canPickup (antique_spigot.js:332). */
     public const TEXT_RARE = 'This does not belong to you!';
+    /** I357 (Austin Option B): Nudgery III mid-air placement in owned homes only. */
+    public const FLOAT_SKILL = 'nudgery_3';
+    public const TEXT_FLOAT_SKILL = 'You need Nudgery III (Steward) to place items in mid-air.';
+    public const TEXT_FLOAT_PLACE = 'Mid-air placement only works in your own home street or rooms.';
 
     private const NONE = '{"items":[],"currants":0}';
 
@@ -415,7 +419,7 @@ final readonly class LedgerDrop
         // G1224: {"street": "HOUSE-7"} lists one place (drops.go refresh: stacks moved there on the owner's load).
         $street = $request->json()['street'] ?? null;
         $one = is_string($street) && preg_match('/^[A-Za-z0-9-]{1,32}$/', $street) === 1;
-        $rows = $db->rows('SELECT id, dropper_id, street, x, y, class_tsid, count, points, tag, created_at FROM ' . $db->table(self::TABLE) . " WHERE status = 'ground'" . ($one ? ' AND street = ?' : '') . ' ORDER BY created_at, id LIMIT ' . self::LIST_MAX, $one ? [$street] : []);
+        $rows = $db->rows('SELECT id, dropper_id, street, x, y, floated, class_tsid, count, points, tag, created_at FROM ' . $db->table(self::TABLE) . " WHERE status = 'ground'" . ($one ? ' AND street = ?' : '') . ' ORDER BY created_at, id LIMIT ' . self::LIST_MAX, $one ? [$street] : []);
         // #891: a note's writer is named too.
         $who = array_map(static fn (array $r): int => (int) $r['dropper_id'], $rows);
         foreach ($rows as $r) {
@@ -441,6 +445,9 @@ final readonly class LedgerDrop
             $by = (int) $r['dropper_id'];
             $row = ['id' => (string) $r['id'], 'by' => $by, 'name' => $names[$by] ?? 'Someone', 'street' => (string) $r['street'], 'x' => (int) $r['x'], 'y' => (int) $r['y'],
                 'c' => (string) $r['class_tsid'], 'n' => (int) $r['count'], 'at' => (int) strtotime((string) $r['created_at'] . ' UTC')];
+            if (!empty($r['floated'])) {
+                $row['float'] = true;
+            }
             if ($r['points'] !== null) {
                 $row['r'] = (int) $r['points'];
             }
@@ -491,7 +498,28 @@ final readonly class LedgerDrop
         if (self::opId($into) && $into !== $op) {
             $out += ['into' => $into];
         }
+        // I357: explicit opt-in Nudgery III mid-air placement (omitted when false so wire shape stays minimal).
+        if (($body['float'] ?? false) === true) {
+            $out += ['float' => true];
+        }
         return $out;
+    }
+
+    /** I357: whether the player's stored multiplayer save has learned Nudgery III (nudgery_3). */
+    public static function hasNudgeryFloatSkill(Db $db, int $userId): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+        $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$userId]);
+        if (!is_string($stored) || $stored === '') {
+            return false;
+        }
+        $save = json_decode($stored, true);
+        $raw = is_array($save) ? ($save['entries']['playerState'] ?? null) : null;
+        $state = is_string($raw) ? json_decode($raw, true) : null;
+        $learned = is_array($state) ? ($state['systems']['skills']['learned'] ?? []) : [];
+        return is_array($learned) && in_array(self::FLOAT_SKILL, $learned, true);
     }
 
     /**
@@ -521,6 +549,9 @@ final readonly class LedgerDrop
     {
         $owner = self::floorOwner($street);
         if ($into === null || $owner === 0 || $into['status'] !== 'ground' || (string) $into['street'] !== $street || (string) $into['class_tsid'] !== $c) {
+            return 0;
+        }
+        if (!empty($into['floated'])) {
             return 0;
         }
         if ($r !== null || $t !== null || $into['points'] !== null || ($into['tag'] ?? null) !== null) {
@@ -599,6 +630,17 @@ final readonly class LedgerDrop
             $ledger->log($drop['id'], 'refuse', ['drop' => $drop['op'], 'why' => 'type', 'c' => $drop['c']], $now);
             return ['status' => 'refused', 'why' => 'type', 'text' => self::TEXT_TYPE];
         }
+        $floated = !empty($drop['float']);
+        if ($floated) {
+            if (self::placeOwner($drop['street']) !== $drop['id']) {
+                $ledger->log($drop['id'], 'refuse', ['drop' => $drop['op'], 'why' => 'float_place', 'street' => $drop['street']], $now);
+                return ['status' => 'refused', 'why' => 'float_place', 'text' => self::TEXT_FLOAT_PLACE];
+            }
+            if (!self::hasNudgeryFloatSkill($db, $drop['id'])) {
+                $ledger->log($drop['id'], 'refuse', ['drop' => $drop['op'], 'why' => 'float_skill', 'street' => $drop['street']], $now);
+                return ['status' => 'refused', 'why' => 'float_skill', 'text' => self::TEXT_FLOAT_SKILL];
+            }
+        }
         $state = $ledger->lock($drop['id'], $now);
         if (($state['items'][$drop['c']] ?? 0) < $drop['n']) {
             // Recorded void, so asking again answers the same.
@@ -615,8 +657,8 @@ final readonly class LedgerDrop
         // own either way (the trade's stack: GET groddle/v1/drops and catchUp find it), 'merged' when all joined.
         $joined = 0;
         $into = null;
-        if (isset($drop['into']) && !isset($drop['note'])) {
-            $into = $db->row("SELECT status, street, class_tsid, count, points, tag, dropper_id FROM {$drops} WHERE id = ? FOR UPDATE", [$drop['into']]);
+        if (!$floated && isset($drop['into']) && !isset($drop['note'])) {
+            $into = $db->row("SELECT status, street, class_tsid, count, points, tag, dropper_id, floated FROM {$drops} WHERE id = ? FOR UPDATE", [$drop['into']]);
             $joined = self::joins($into, $drop['street'], $drop['c'], $drop['n'], $drop['r'], $drop['t'] ?? null, $drop['id']);
         }
         $rest = $drop['n'] - $joined;
@@ -624,8 +666,8 @@ final readonly class LedgerDrop
             // #891: the note's words and the writer found (GroundNotes::settledTag).
             $drop['t'] = GroundNotes::settledTag($db, $drop['id'], $drop['note'], true);
         }
-        $db->execute("INSERT INTO {$drops} (id, dropper_id, street, x, y, class_tsid, count, points, tag, status, created_at, taken_at, why, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-            $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], $drop['c'], $rest, $drop['r'], $drop['t'] ?? null,
+        $db->execute("INSERT INTO {$drops} (id, dropper_id, street, x, y, floated, class_tsid, count, points, tag, status, created_at, taken_at, why, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], $floated ? 1 : 0, $drop['c'], $rest, $drop['r'], $drop['t'] ?? null,
             $rest > 0 ? 'ground' : 'merged', $stamp, $rest > 0 ? null : $stamp, $rest > 0 ? '' : 'merged', $joined > 0 ? $drop['into'] : null,
         ]);
         $ledger->log($drop['id'], 'drop', ['drop' => $drop['op'], 'street' => $drop['street'], 'gave' => [$drop['c'] => $drop['n']]] + ($joined > 0 ? ['into' => $drop['into'], 'joined' => $joined] : []), $now);
@@ -669,7 +711,7 @@ final readonly class LedgerDrop
         sort($ids);
         $rows = [];
         foreach ($ids as $id) {
-            $rows[$id] = $db->row("SELECT id, status, street, x, y, class_tsid, count, points, tag, dropper_id, merged_into, moved_op FROM {$drops} WHERE id = ? FOR UPDATE", [$id]);
+            $rows[$id] = $db->row("SELECT id, status, street, x, y, class_tsid, count, points, tag, dropper_id, floated, merged_into, moved_op FROM {$drops} WHERE id = ? FOR UPDATE", [$id]);
         }
         $row = $rows[$m['drop']];
         if ($row === null) {
@@ -1054,7 +1096,7 @@ final readonly class LedgerDrop
             return Response::json(['stacks' => []]);
         }
         $in = implode(', ', array_fill(0, count($streets), '?'));
-        $rows = $db->rows('SELECT id, dropper_id, street, x, y, class_tsid, count, points, tag, created_at FROM ' . $db->table(self::TABLE) . " WHERE status = 'ground' AND street IN ({$in}) ORDER BY created_at, id LIMIT " . self::LIST_MAX, $streets);
+        $rows = $db->rows('SELECT id, dropper_id, street, x, y, floated, class_tsid, count, points, tag, created_at FROM ' . $db->table(self::TABLE) . " WHERE status = 'ground' AND street IN ({$in}) ORDER BY created_at, id LIMIT " . self::LIST_MAX, $streets);
         $who = array_map(static fn (array $r): int => (int) $r['dropper_id'], $rows);
         foreach ($rows as $r) {
             if ($r['class_tsid'] === self::NOTE) {

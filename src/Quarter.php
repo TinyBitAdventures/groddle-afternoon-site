@@ -114,6 +114,8 @@ final readonly class Quarter
     public const TABLE = 'groddle_quarter_lots';
     /** Every settled claim and release by its op, so asking again answers the same (minn.json). */
     public const OPS = 'groddle_quarter_ops';
+    /** Server-authoritative extra abode slot deeds unlocked per player (I502). */
+    public const UNLOCKS = 'groddle_abode_unlocks';
 
     /** pols_sellHouse 126-158: selling a house back paid Math.floor(cost * 0.8) (4/5, exactly). */
     public const SELL_BACK_NUM = 4;
@@ -124,6 +126,45 @@ final readonly class Quarter
     public const LOTS = '/groddle/v1/ledger/quarter/lots';
     public const CLAIM = '/groddle/v1/ledger/quarter/claim';
     public const RELEASE = '/groddle/v1/ledger/quarter/release';
+    public const UNLOCK_ROUTE = '/groddle/v1/quarter/unlock';
+
+    /**
+     * Hard-earned extra abode slot deeds (I502, Austin Option A):
+     * Base slots stay 1 Quarter lot + 1 apartment + 1 treehouse.
+     * - Tier 1 (abode_deed_1): +1 additional abode of ANY kind (quest real_estate_deed_1 + level 25+ + 25,000 currants).
+     * - Tier 2 (abode_deed_2): +2 additional abodes of ANY kind (Tier 1 + quest real_estate_deed_2 + level 35+ + 75,000 currants).
+     * Total up to +3 bonus slots = 6 total abodes.
+     */
+    public const UNLOCK_TIERS = [
+        1 => [
+            'id' => 'abode_deed_1',
+            'tier' => 1,
+            'slots' => 1,
+            'price' => 25000,
+            'quest' => 'real_estate_deed_1',
+            'title' => 'A Second Key',
+            'minLevel' => 25,
+            'requiresTier' => 0,
+        ],
+        2 => [
+            'id' => 'abode_deed_2',
+            'tier' => 2,
+            'slots' => 2,
+            'price' => 75000,
+            'quest' => 'real_estate_deed_2',
+            'title' => 'Master of Many Doors',
+            'minLevel' => 35,
+            'requiresTier' => 1,
+        ],
+    ];
+
+    public const TEXT_UNLOCK_ALREADY = 'You have already unlocked this extra abode deed.';
+    public const TEXT_UNLOCK_PREREQ = 'You must unlock the first extra abode deed (A Second Key) before this one.';
+    public const TEXT_UNLOCK_QUEST_1 = 'Complete the "A Second Key" quest before purchasing this deed.';
+    public const TEXT_UNLOCK_QUEST_2 = 'Complete the "Master of Many Doors" quest before purchasing this deed.';
+    public const TEXT_UNLOCK_LEVEL_1 = 'You need to reach level 25 before purchasing this deed.';
+    public const TEXT_UNLOCK_LEVEL_2 = 'You need to reach level 35 before purchasing this deed.';
+    public const TEXT_UNLOCK_OP = 'That deed purchase op is already used.';
 
     /** Rows one answer carries at most (two blocks of ten today). */
     public const ROWS_MAX = 2000;
@@ -143,6 +184,8 @@ final readonly class Quarter
     public const KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE];
     /** Set once migrate() has backfilled the kinds and dropped the one-per-player key. */
     public const MIGRATED = 'groddle_quarter_kinds';
+    /** Set once migrate() has replaced UNIQUE (user_id, kind) with non-unique KEY and created groddle_abode_unlocks (I502). */
+    public const MIGRATED_SLOTS = 'groddle_quarter_abode_slots';
     public const TEXT_CURRANTS = 'Not enough currants!'; // inc_pols.js:83 (pols_buyHouse)
     public const TEXT_LOT = 'There is no lot like that here.'; // ours
     public const TEXT_NONE = "You don't have a lot in the Quarter."; // ours
@@ -234,14 +277,38 @@ final readonly class Quarter
             throw new RestError('groddle_ledger_invalid', 'Not a release.', 400);
         }
         $this->migrate();
-        // Which holding: the kind named, else the street's kind (the server names the lot it gives up), else the only one.
+        // Which holding: the exact (street, lot) when named, else the kind named, else the street's kind, else the only one.
         $kind = $call['kind'] !== '' ? $call['kind'] : ($call['street'] !== '' && ($street = $this->blockStreet($call['street'])) !== null ? self::kindOf($street) : '');
-        $out = Ledger::atomically($this->minn->db, fn () => $this->release($call['op'], $call['id'], $kind, time()));
+        $out = Ledger::atomically($this->minn->db, fn () => $this->release($call['op'], $call['id'], $kind, $call['street'], $call['lot'], time()));
         $out['lots'] = $this->table();
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
     // —— The game ——
+
+    /**
+     * I502: purchase a hard-earned extra abode slot deed (Tier 1: +1 slot for 25,000 currants after
+     * quest real_estate_deed_1 + level 25; Tier 2: +2 slots for 75,000 currants after Tier 1 +
+     * quest real_estate_deed_2 + level 35). Atomic ledger debit + idempotent by op.
+     */
+    #[Route(Method::Post, self::UNLOCK_ROUTE, policy: new Policy(Access::SignedIn))]
+    public function unlockRoute(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $call = self::unlockCall(json_decode($request->body, true));
+        if ($call === null) {
+            throw new RestError('groddle_quarter_unlock_invalid', 'Not an abode deed unlock.', 400);
+        }
+        $this->migrate();
+        $state = Neighbours::storedState($db, $me);
+        $out = Ledger::atomically($db, fn () => $this->unlock($me, $call['tier'], $call['op'], $state, time()));
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200)->withHeader('Cache-Control', 'private, no-store');
+    }
 
     /** #807: the caller's lot's name sign, and (Austin 2026-12-05) whether their house style is the lot's own house. */
     #[Route(Method::Post, '/groddle/v1/quarter/look', policy: new Policy(Access::SignedIn))]
@@ -261,21 +328,32 @@ final readonly class Quarter
         $this->migrate();
         $t = $db->table(self::TABLE);
         // The Quarter lot's sign and house style, or (#854) the apartment's own name plaque (its show_name only).
-        $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ?", [$me, $kind]);
+        // I502: when a player owns multiple holdings of the same kind, optional (street, lot) selects the exact row.
+        if (isset($read['street'], $read['lot'])) {
+            $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ? AND street = ? AND lot = ?", [$me, $kind, $read['street'], $read['lot']]);
+        } else {
+            $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ? ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1", [$me, $kind]);
+        }
         if ($row === null) {
             throw new RestError('groddle_quarter_none', self::text('none', $kind), 409);
         }
+        $rowStreet = (string) $row['street'];
+        $rowLot = (int) $row['lot'];
         // Lane treeq: a treehouse's pick is of its lot's own kind (Ground or hanging); the lot's own style from its street JSON.
-        if ($kind === self::KIND_TREEHOUSE && ($read['change']['tree_style'] ?? '') !== '' && !self::treeStyleFits((string) $read['change']['tree_style'], self::lotStyle($this->blockStreet((string) $row['street']), (int) $row['lot']))) {
+        if ($kind === self::KIND_TREEHOUSE && ($read['change']['tree_style'] ?? '') !== '' && !self::treeStyleFits((string) $read['change']['tree_style'], self::lotStyle($this->blockStreet($rowStreet), $rowLot))) {
             throw new RestError('groddle_invalid', self::TEXT_LOOK, 422, ['fields' => ['treeStyle' => self::TEXT_LOOK]]);
         }
         $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house'], 'tree_style' => self::treeStyle($row['tree_style'] ?? '')];
-        $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ?, tree_style = ? WHERE user_id = ? AND kind = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $next['tree_style'], $me, $kind]);
+        // One house style on the home street and lots alike: turning home_house on for one Quarter lot clears it on any other Quarter lot held.
+        if ($kind === self::KIND_LOT && $next['home_house'] === 1) {
+            $db->execute("UPDATE {$t} SET home_house = 0 WHERE user_id = ? AND kind = ? AND NOT (street = ? AND lot = ?)", [$me, $kind, $rowStreet, $rowLot]);
+        }
+        $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ?, tree_style = ? WHERE user_id = ? AND street = ? AND lot = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $next['tree_style'], $me, $rowStreet, $rowLot]);
         $out = [
             'status' => 'saved',
             'kind' => $kind,
-            'street' => (string) $row['street'],
-            'lot' => (int) $row['lot'],
+            'street' => $rowStreet,
+            'lot' => $rowLot,
         ] + self::lookOut((bool) $next['show_name'], $next['lot_name']);
         // A Quarter lot's own house as the owner's house style (an apartment is a door: none).
         if ($kind === self::KIND_LOT) {
@@ -333,13 +411,30 @@ final readonly class Quarter
             }
             $lots[] = $front;
         }
-        // `mine`: the caller's home of this block's kind (one of each); `held`: every kind.
+        // `mine`: the caller's home of this block's kind (preferring one on this block when holding multiple);
+        // `held`: primary holding per kind (backward-compatible); `holdings`: every abode owned; `slots`: slot summary (I502).
+        $holdings = self::holdingsOf($db, $me);
         $held = [];
         foreach (self::KINDS as $k) {
-            $held[$k] = self::heldRow($db, $me, $k);
+            $held[$k] = null;
         }
+        foreach ($holdings as $h) {
+            $hk = $h['kind'];
+            $compat = ['street' => $h['street'], 'lot' => $h['lot'], 'paid' => $h['paid']];
+            if ($hk === self::KIND_TREEHOUSE && $h['treeStyle'] !== '') {
+                $compat['treeStyle'] = $h['treeStyle'];
+            }
+            if ($hk === self::KIND_LOT) {
+                $compat['homeHouse'] = $h['homeHouse'];
+            }
+            if ($held[$hk] === null || ($hk === $kind && $h['street'] === $street && $held[$hk]['street'] !== $street)) {
+                $held[$hk] = $compat;
+            }
+        }
+        $unlocked = self::unlockedTiersOf($db, $me);
+        $slots = self::slotSummary($holdings, $unlocked['bonus'], $unlocked['tiers']);
         // signKinds (#854): the kinds whose own sign look/look keeps, so a game knows an apartment's plaque may be hidden here.
-        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES]);
+        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'holdings' => $holdings, 'slots' => $slots, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES]);
     }
 
     /**
@@ -417,7 +512,7 @@ final readonly class Quarter
         if ($id <= 0) {
             return null;
         }
-        $row = $db->row('SELECT street, lot, paid, home_house, tree_style FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
+        $row = $db->row('SELECT street, lot, paid, home_house, tree_style FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1', [$id, $kind]);
         if ($row === null) {
             return null;
         }
@@ -471,7 +566,7 @@ final readonly class Quarter
             return null;
         }
         $db = $minn->db;
-        $row = $db->row('SELECT street, lot, show_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]);
+        $row = $db->row('SELECT street, lot, show_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? AND home_house = 1 ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1', [$owner, self::KIND_LOT]);
         if ($row === null || (int) $row['home_house'] !== 1) {
             return null;
         }
@@ -522,6 +617,152 @@ final readonly class Quarter
         return '';
     }
 
+    /**
+     * All abodes owned by a player across all kinds (I502), ordered deterministically.
+     *
+     * @return list<array{street: string, lot: int, kind: string, paid: int, homeHouse: bool, showName: bool, name: string, treeStyle: string}>
+     */
+    public static function holdingsOf(Db $db, int $id): array
+    {
+        if ($id <= 0) {
+            return [];
+        }
+        $rows = $db->rows(
+            'SELECT street, lot, kind, paid, home_house, show_name, lot_name, tree_style FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY claimed_at ASC, street ASC, lot ASC',
+            [$id]
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $k = (string) ($r['kind'] ?? self::KIND_LOT);
+            if (!in_array($k, self::KINDS, true)) {
+                $k = self::KIND_LOT;
+            }
+            $out[] = [
+                'street' => (string) $r['street'],
+                'lot' => (int) $r['lot'],
+                'kind' => $k,
+                'paid' => (int) ($r['paid'] ?? 0),
+                'homeHouse' => $k === self::KIND_LOT && (int) ($r['home_house'] ?? 0) === 1,
+                'showName' => (int) ($r['show_name'] ?? 1) !== 0,
+                'name' => (string) ($r['lot_name'] ?? ''),
+                'treeStyle' => $k === self::KIND_TREEHOUSE ? self::treeStyle($r['tree_style'] ?? '') : '',
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Server-authoritative extra abode slot unlocks held by a player (I502).
+     *
+     * @return array{bonus: int, tiers: list<int>}
+     */
+    public static function unlockedTiersOf(Db $db, int $id): array
+    {
+        if ($id <= 0) {
+            return ['bonus' => 0, 'tiers' => []];
+        }
+        $u = $db->table(self::UNLOCKS);
+        try {
+            $rows = $db->rows("SELECT tier, slots FROM {$u} WHERE user_id = ? ORDER BY tier ASC", [$id]);
+        } catch (\mysqli_sql_exception) {
+            return ['bonus' => 0, 'tiers' => []];
+        }
+        $bonus = 0;
+        $tiers = [];
+        foreach ($rows as $r) {
+            $t = (int) ($r['tier'] ?? 0);
+            $s = max(0, (int) ($r['slots'] ?? 0));
+            if ($t > 0) {
+                $tiers[] = $t;
+                $bonus += $s;
+            }
+        }
+        return ['bonus' => $bonus, 'tiers' => $tiers];
+    }
+
+    /**
+     * PURE (I502): slot accounting for a player's holdings and unlocked bonus slots.
+     * Base slots: 1 lot + 1 apartment + 1 treehouse. Every 1st holding of each kind uses its free
+     * base slot; every 2nd+ holding of any kind consumes 1 bonus slot. Claiming a new holding of
+     * $kind is allowed iff count[$kind] === 0 || $bonusRemaining > 0.
+     *
+     * @param list<array<string, mixed>|string> $rows
+     * @param list<int>|null $unlockedTiers
+     * @return array<string, mixed>
+     */
+    public static function slotSummary(array $rows, int $bonusUnlocked = 0, ?array $unlockedTiers = null): array
+    {
+        $counts = [self::KIND_LOT => 0, self::KIND_APARTMENT => 0, self::KIND_TREEHOUSE => 0];
+        foreach ($rows as $r) {
+            $k = is_array($r) ? (string) ($r['kind'] ?? self::KIND_LOT) : (string) $r;
+            if (isset($counts[$k])) {
+                $counts[$k]++;
+            }
+        }
+        $bonusUnlocked = max(0, $bonusUnlocked);
+        $bonusUsed = 0;
+        foreach ($counts as $c) {
+            if ($c > 1) {
+                $bonusUsed += $c - 1;
+            }
+        }
+        $bonusRemaining = max(0, $bonusUnlocked - $bonusUsed);
+        $canClaim = [];
+        foreach (self::KINDS as $k) {
+            $canClaim[$k] = $counts[$k] === 0 || $bonusRemaining > 0;
+        }
+        $tiers = [];
+        foreach (self::UNLOCK_TIERS as $t => $def) {
+            $unlocked = $unlockedTiers !== null
+                ? in_array($t, $unlockedTiers, true)
+                : ($t === 1 ? $bonusUnlocked >= 1 : $bonusUnlocked >= 3);
+            $tiers[] = [
+                'tier' => $t,
+                'id' => $def['id'],
+                'slots' => $def['slots'],
+                'price' => $def['price'],
+                'quest' => $def['quest'],
+                'minLevel' => $def['minLevel'],
+                'unlocked' => $unlocked,
+            ];
+        }
+        return [
+            'base' => [self::KIND_LOT => 1, self::KIND_APARTMENT => 1, self::KIND_TREEHOUSE => 1],
+            'counts' => $counts,
+            'totalHeld' => array_sum($counts),
+            'totalCapacity' => count(self::KINDS) + $bonusUnlocked,
+            'bonusUnlocked' => $bonusUnlocked,
+            'bonusUsed' => $bonusUsed,
+            'bonusRemaining' => $bonusRemaining,
+            'canClaim' => $canClaim,
+            'tiers' => $tiers,
+        ];
+    }
+
+    /** PURE (I502): validate POST /groddle/v1/quarter/unlock body: {"tier": 1|2, "op": "deed-<16 hex>"}. */
+    public static function unlockCall(mixed $body): ?array
+    {
+        if (!is_array($body)) {
+            return null;
+        }
+        $tier = $body['tier'] ?? null;
+        $op = $body['op'] ?? null;
+        if (!is_int($tier) || !isset(self::UNLOCK_TIERS[$tier])) {
+            return null;
+        }
+        if (!is_string($op) || preg_match('/^deed-[0-9a-f]{16}$/', $op) !== 1) {
+            return null;
+        }
+        return ['tier' => $tier, 'op' => $op];
+    }
+
+    /** PURE (I502): true when stored playerState lists $questId in systems.quests.completed. */
+    public static function hasCompletedQuest(?object $state, string $questId): bool
+    {
+        $completed = $state?->systems?->quests?->completed ?? null;
+        return is_array($completed) && in_array($questId, $completed, true);
+    }
+
     // —— Rules (pure: tests run them through php -r) ——
 
     /**
@@ -567,7 +808,7 @@ final readonly class Quarter
      *
      * @param list<int> $all the block's lots
      */
-    public static function judgeClaim(array $all, int $lot, int $owner, int $me, int $mine, bool $hasHome, bool $tutorial, int $currants = PHP_INT_MAX, int $price = 0, bool $soon = false): ?string
+    public static function judgeClaim(array $all, int $lot, int $owner, int $me, int $mine, bool $hasHome, bool $tutorial, int $currants = PHP_INT_MAX, int $price = 0, bool $soon = false, int $bonusRemaining = 0): ?string
     {
         if (!in_array($lot, $all, true)) {
             return 'lot';
@@ -582,7 +823,7 @@ final readonly class Quarter
         if ($owner === $me) {
             return null;
         }
-        if ($mine !== 0) {
+        if ($mine !== 0 && $bonusRemaining <= 0) {
             return 'have';
         }
         if ($currants < $price) {
@@ -717,7 +958,7 @@ final readonly class Quarter
     /** Whether the owner of `kind` keeps their name shown (no row: shown, the default). */
     public static function showsName(Db $db, int $owner, string $kind): bool
     {
-        $v = $db->value('SELECT show_name FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, $kind]);
+        $v = $db->value('SELECT show_name FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1', [$owner, $kind]);
         return $v === null || (int) $v !== 0;
     }
 
@@ -817,6 +1058,15 @@ final readonly class Quarter
         if (!in_array($kind, self::SIGN_KINDS, true)) {
             return ['kind' => self::KIND_LOT, 'change' => null, 'why' => self::TEXT_LOOK];
         }
+        $target = [];
+        if (is_array($body) && (array_key_exists('street', $body) || array_key_exists('lot', $body))) {
+            $street = $body['street'] ?? null;
+            $lot = $body['lot'] ?? null;
+            if (!is_string($street) || preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_int($lot) || $lot < 100 || $lot > 9999) {
+                return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
+            }
+            $target = ['street' => $street, 'lot' => $lot];
+        }
         if ($kind !== self::KIND_LOT && (array_key_exists('name', $body) || array_key_exists('homeHouse', $body))) {
             return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
         }
@@ -824,17 +1074,113 @@ final readonly class Quarter
         if ($kind !== self::KIND_TREEHOUSE && array_key_exists('treeStyle', $body)) {
             return ['kind' => $kind, 'change' => null, 'why' => self::TEXT_LOOK];
         }
-        $read = self::lookChange(is_array($body) ? array_diff_key($body, ['kind' => true]) : $body);
-        return ['kind' => $kind] + $read;
+        $read = self::lookChange(is_array($body) ? array_diff_key($body, ['kind' => true, 'street' => true, 'lot' => true]) : $body);
+        return ['kind' => $kind] + $target + $read;
     }
 
     // —— Storage ——
 
     /**
+     * I502: atomic hard-earned extra abode slot unlock (Tier 1: +1 slot, 25k currants + quest real_estate_deed_1
+     * + level 25; Tier 2: +2 slots, 75k currants + Tier 1 + quest real_estate_deed_2 + level 35).
+     * Idempotent by op: replaying the same op for the same user & tier answers settled without double-charging.
+     *
+     * @return array<string, mixed>
+     */
+    private function unlock(int $id, int $tier, string $op, ?object $state, int $now): array
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $u = $db->table(self::UNLOCKS);
+        $users = $db->table('users');
+        // Serialize concurrent unlocks and claims for this player.
+        $db->row("SELECT ID FROM {$users} WHERE ID = ? FOR UPDATE", [$id]);
+        $unlockRows = $db->rows("SELECT tier, slots, paid, op FROM {$u} WHERE user_id = ? ORDER BY tier ASC FOR UPDATE", [$id]);
+        $myLots = $db->rows("SELECT street, lot, kind FROM {$t} WHERE user_id = ? FOR UPDATE", [$id]);
+
+        $bonus = 0;
+        $tiers = [];
+        $byTier = [];
+        foreach ($unlockRows as $r) {
+            $rt = (int) $r['tier'];
+            $tiers[] = $rt;
+            $bonus += max(0, (int) $r['slots']);
+            $byTier[$rt] = $r;
+        }
+        $summary = fn () => self::slotSummary($myLots, $bonus, $tiers);
+
+        // Idempotent replay by exact op for this user + tier.
+        if (isset($byTier[$tier]) && (string) $byTier[$tier]['op'] === $op) {
+            return [
+                'status' => 'settled',
+                'tier' => $tier,
+                'slotsAdded' => (int) $byTier[$tier]['slots'],
+                'currants' => (int) $byTier[$tier]['paid'],
+                'op' => $op,
+                'already' => true,
+                'slots' => $summary(),
+            ];
+        }
+        // Op already used by another user or for a different tier.
+        $existingOp = $db->row("SELECT user_id, tier FROM {$u} WHERE op = ? FOR UPDATE", [$op]);
+        if ($existingOp !== null) {
+            return ['status' => 'refused', 'why' => 'op', 'text' => self::TEXT_UNLOCK_OP, 'slots' => $summary()];
+        }
+        if (isset($byTier[$tier])) {
+            return ['status' => 'refused', 'why' => 'already', 'text' => self::TEXT_UNLOCK_ALREADY, 'slots' => $summary()];
+        }
+
+        $def = self::UNLOCK_TIERS[$tier];
+        if ($def['requiresTier'] > 0 && !isset($byTier[$def['requiresTier']])) {
+            return ['status' => 'refused', 'why' => 'prereq', 'text' => self::TEXT_UNLOCK_PREREQ, 'slots' => $summary()];
+        }
+        if (Neighbours::inTutorial($state)) {
+            return ['status' => 'refused', 'why' => 'newxp', 'text' => Neighbours::TEXT_NEWXP_US, 'slots' => $summary()];
+        }
+        if (!Neighbours::hasHome($state)) {
+            return ['status' => 'refused', 'why' => 'no_home', 'text' => Neighbours::TEXT_NO_HOME, 'slots' => $summary()];
+        }
+        if (!self::hasCompletedQuest($state, $def['quest'])) {
+            $qText = $tier === 1 ? self::TEXT_UNLOCK_QUEST_1 : self::TEXT_UNLOCK_QUEST_2;
+            return ['status' => 'refused', 'why' => 'quest', 'text' => $qText, 'slots' => $summary()];
+        }
+        if (Neighbours::level($state) < $def['minLevel']) {
+            $lText = $tier === 1 ? self::TEXT_UNLOCK_LEVEL_1 : self::TEXT_UNLOCK_LEVEL_2;
+            return ['status' => 'refused', 'why' => 'level', 'text' => $lText, 'slots' => $summary()];
+        }
+
+        $price = (int) $def['price'];
+        $purse = Ledger::fromSeams($this->minn)->lock($id, $now)['currants'];
+        if ($purse < $price) {
+            return ['status' => 'refused', 'why' => 'currants', 'text' => self::TEXT_CURRANTS, 'slots' => $summary()];
+        }
+        $paid = (new LedgerProject($this->minn))->settle($op, $id, ['items' => [], 'currants' => $price], ['items' => [], 'currants' => 0], $now);
+        if ($paid['status'] !== 'settled') {
+            return ['status' => 'refused', 'why' => 'currants', 'text' => self::TEXT_CURRANTS, 'slots' => $summary()];
+        }
+        $db->execute(
+            "INSERT INTO {$u} (user_id, tier, slots, paid, op, unlocked_at) VALUES (?, ?, ?, ?, ?, ?)",
+            [$id, $tier, $def['slots'], $price, $op, gmdate('Y-m-d H:i:s', $now)]
+        );
+        $tiers[] = $tier;
+        sort($tiers);
+        $bonus += $def['slots'];
+        return [
+            'status' => 'settled',
+            'tier' => $tier,
+            'slotsAdded' => $def['slots'],
+            'currants' => $price,
+            'op' => $op,
+            'slots' => $summary(),
+        ];
+    }
+
+    /**
      * The claim, in one transaction: an op asked before answers as it did; else pols_canBuy against
-     * the locked rows and the locked ledger, then the lot's row (its keys hold one owner a lot and one
-     * lot a player however claims race) and the price out of the ledger (LedgerProject::settle, as
-     * LedgerHall::claim pays). A refusal writes nothing.
+     * the locked rows, unlocked abode slots, and the locked ledger, then the lot's row (PRIMARY KEY
+     * street+lot prevents double-claim of the same lot, and FOR UPDATE locking all of the player's
+     * holdings + unlocks prevents racing claims from exceeding bonusUnlocked) and the price out of
+     * the ledger (LedgerProject::settle). A refusal writes nothing.
      *
      * @return array{status: string, why?: string, text?: string, lot?: int, currants?: int}
      */
@@ -842,22 +1188,41 @@ final readonly class Quarter
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
+        $u = $db->table(self::UNLOCKS);
+        $users = $db->table('users');
         $asked = $this->asked($call['op'], $call['id'], 'claim');
         if ($asked !== null) {
             return ['status' => 'settled', 'lot' => $asked['lot'], 'currants' => $asked['currants']];
         }
-        // One of each kind: the home of this block's kind the caller holds anywhere.
-        $mine = $db->row("SELECT street, lot FROM {$t} WHERE user_id = ? AND kind = ? FOR UPDATE", [$call['id'], $call['kind']]);
+        // Serialize concurrent claims/releases/unlocks for this player even when they currently hold 0 rows.
+        $db->row("SELECT ID FROM {$users} WHERE ID = ? FOR UPDATE", [$call['id']]);
+        $myRows = $db->rows("SELECT street, lot, kind FROM {$t} WHERE user_id = ? FOR UPDATE", [$call['id']]);
+        $unlockRows = $db->rows("SELECT tier, slots FROM {$u} WHERE user_id = ? FOR UPDATE", [$call['id']]);
         $held = $db->row("SELECT user_id FROM {$t} WHERE street = ? AND lot = ? FOR UPDATE", [$call['street'], $call['lot']]);
         $owner = $held === null ? 0 : (int) $held['user_id'];
-        // The lot the caller holds elsewhere (this one counts as $owner).
-        $other = $mine !== null && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot']) ? (int) $mine['lot'] : 0;
+
+        $bonusUnlocked = 0;
+        $unlockedTiers = [];
+        foreach ($unlockRows as $ur) {
+            $unlockedTiers[] = (int) $ur['tier'];
+            $bonusUnlocked += max(0, (int) $ur['slots']);
+        }
+        $slots = self::slotSummary($myRows, $bonusUnlocked, $unlockedTiers);
+        // Any other lot of this block's kind the caller already holds elsewhere (told apart by street + lot).
+        $other = 0;
+        foreach ($myRows as $mine) {
+            if ((string) $mine['kind'] === $call['kind'] && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot'])) {
+                $other = (int) $mine['lot'];
+                break;
+            }
+        }
+        $bonusRemaining = (int) $slots['bonusRemaining'];
         $soon = ($call['soon'] ?? false) === true;
-        $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, PHP_INT_MAX, 0, $soon);
+        $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, PHP_INT_MAX, 0, $soon, $bonusRemaining);
         if ($why === null && $owner !== $call['id'] && $price > 0) {
             // pols_canBuy no_money, against the ledger locked for the rest of the transaction.
             $purse = Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'];
-            $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, $purse, $price, $soon);
+            $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, $purse, $price, $soon, $bonusRemaining);
         }
         if ($why !== null) {
             return ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $call['kind'])];
@@ -866,7 +1231,7 @@ final readonly class Quarter
             $this->record($call['op'], $call['id'], 'claim', $call['street'], $call['lot'], 0, $now);
             return ['status' => 'settled', 'lot' => $call['lot'], 'currants' => 0];
         }
-        // The keys hold the rules if two claims race past the reads above: one lot, one owner.
+        // PRIMARY KEY (street, lot) holds one owner per lot if two claims race past the reads above.
         $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid) VALUES (?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price]);
         if ($made === 0) {
             return ['status' => 'refused', 'why' => 'taken', 'text' => self::TEXT_TAKEN];
@@ -884,12 +1249,14 @@ final readonly class Quarter
     }
 
     /**
-     * The release, in one transaction: an op asked before answers as it did; else the row goes and
-     * floor(paid * 0.8) comes back into the ledger (pols_sellHouse), nothing for a lot claimed free.
+     * The release, in one transaction: an op asked before answers as it did; else the exact row
+     * goes (by street+lot when named, else the single matching row of kind or all holdings; multiple
+     * matches without street+lot are refused 'which') and floor(paid * 0.8) comes back into the
+     * ledger (pols_sellHouse), nothing for a lot claimed free.
      *
      * @return array{status: string, why?: string, text?: string, street?: string, lot?: int, currants?: int}
      */
-    private function release(string $op, int $id, string $kind, int $now): array
+    private function release(string $op, int $id, string $kind, string $street, int $lot, int $now): array
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
@@ -897,7 +1264,11 @@ final readonly class Quarter
         if ($asked !== null) {
             return ['status' => 'settled', 'street' => $asked['street'], 'lot' => $asked['lot'], 'currants' => $asked['currants']];
         }
-        $rows = $db->rows("SELECT street, lot, paid, kind FROM {$t} WHERE user_id = ?" . ($kind !== '' ? ' AND kind = ?' : '') . ' FOR UPDATE', $kind !== '' ? [$id, $kind] : [$id]);
+        if ($street !== '' && $lot > 0) {
+            $rows = $db->rows("SELECT street, lot, paid, kind FROM {$t} WHERE user_id = ? AND street = ? AND lot = ? FOR UPDATE", [$id, $street, $lot]);
+        } else {
+            $rows = $db->rows("SELECT street, lot, paid, kind FROM {$t} WHERE user_id = ?" . ($kind !== '' ? ' AND kind = ?' : '') . ' FOR UPDATE', $kind !== '' ? [$id, $kind] : [$id]);
+        }
         if ($rows === []) {
             return ['status' => 'refused', 'why' => 'none', 'text' => self::text('none', $kind)];
         }
@@ -905,20 +1276,21 @@ final readonly class Quarter
             return ['status' => 'refused', 'why' => 'which', 'text' => self::TEXT_WHICH];
         }
         $mine = $rows[0];
+        $mineStreet = (string) $mine['street'];
+        $mineLot = (int) $mine['lot'];
+        $mineKind = (string) $mine['kind'];
         $back = self::sellBack((int) $mine['paid']);
-        // Only that one: giving up one kind never touches the others.
-        $db->execute("DELETE FROM {$t} WHERE user_id = ? AND kind = ?", [$id, (string) $mine['kind']]);
-        // Giving the apartment up takes every key to it back (pols_sellHouse acl_keys_remove_all_keys,
-        // inc_pols.js 161); the realtime server walks its holders out (homes.go apartmentGone). No backup is
-        // kept: a new apartment starts with none (Austin 2026-11-30).
-        // A treehouse's keys are the house's (Austin 2026-12-06: "reuse its door, keys and permissions"), so
-        // giving it up takes none back.
-        if ((string) $mine['kind'] === 'apartment') {
+        // Only that exact holding: never touch another lot, even of the same kind (I502).
+        $db->execute("DELETE FROM {$t} WHERE user_id = ? AND street = ? AND lot = ?", [$id, $mineStreet, $mineLot]);
+        $stillHasKind = $db->value("SELECT 1 FROM {$t} WHERE user_id = ? AND kind = ? LIMIT 1", [$id, $mineKind]) !== null;
+        // Giving up the last apartment takes every key to it back (pols_sellHouse acl_keys_remove_all_keys,
+        // inc_pols.js 161). If the player still owns another apartment, keep keys and door settings intact.
+        if ($mineKind === self::KIND_APARTMENT && !$stillHasKind) {
             Neighbours::dropApartmentKeys($db, $id);
         }
-        // Its door setting goes with it (PlaceAccess): a new apartment or treehouse starts as knock.
-        if (in_array((string) $mine['kind'], [Neighbours::PLACE_APARTMENT, Neighbours::PLACE_TREEHOUSE], true)) {
-            PlaceAccess::forget($db, $id, (string) $mine['kind']);
+        // Its door setting goes with it when no holding of that kind remains (PlaceAccess).
+        if (!$stillHasKind && in_array($mineKind, [Neighbours::PLACE_APARTMENT, Neighbours::PLACE_TREEHOUSE], true)) {
+            PlaceAccess::forget($db, $id, $mineKind);
         }
         if ($back > 0) {
             $paid = (new LedgerProject($this->minn))->settle($op, $id, ['items' => [], 'currants' => 0], ['items' => [], 'currants' => $back], $now);
@@ -926,8 +1298,8 @@ final readonly class Quarter
                 throw new \RuntimeException("quarter: release {$op} found its trade {$paid['status']}");
             }
         }
-        $this->record($op, $id, 'release', (string) $mine['street'], (int) $mine['lot'], $back, $now);
-        return ['status' => 'settled', 'street' => (string) $mine['street'], 'lot' => (int) $mine['lot'], 'currants' => $back];
+        $this->record($op, $id, 'release', $mineStreet, $mineLot, $back, $now);
+        return ['status' => 'settled', 'street' => $mineStreet, 'lot' => $mineLot, 'currants' => $back];
     }
 
     /** A settled op of this player and kind, locked, or null (an op of someone else or the other kind is never answered). @return array{street: string, lot: int, currants: int}|null */
@@ -956,45 +1328,83 @@ final readonly class Quarter
     public function migrate(): void
     {
         $db = $this->minn->db;
-        if ((string) ($this->minn->site->option(self::MIGRATED) ?? '') === '1') {
-            return;
-        }
         $t = $db->table(self::TABLE);
         $has = static fn (string $sql, array $args): bool => (int) $db->value($sql, $args) > 0;
-        if (!$has('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, 'kind'])) {
-            return; // the declaration is not applied yet: the next request
-        }
-        // A street whose JSON can't be read now (the deploy's game swap leaves ~/web/game missing for a moment) can't
-        // be told apart: leave the keys alone and try again on the next request, so no apartment stays marked a lot.
-        $unread = false;
-        foreach ($db->rows("SELECT DISTINCT street FROM {$t} WHERE kind = ?", [self::KIND_LOT]) as $r) {
-            $block = $this->blockStreet((string) $r['street']);
-            if ($block === null) {
-                $unread = true;
-                continue;
+        $index = static fn (string $name): bool => $has('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?', [$t, $name]);
+        $uniqueIndex = static fn (string $name): bool => $has('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? AND NON_UNIQUE = 0', [$t, $name]);
+
+        if ((string) ($this->minn->site->option(self::MIGRATED) ?? '') !== '1') {
+            if (!$has('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, 'kind'])) {
+                return; // the declaration is not applied yet: the next request
             }
-            if (self::kindOf($block) === self::KIND_APARTMENT) {
-                $db->execute("UPDATE {$t} SET kind = ? WHERE street = ?", [self::KIND_APARTMENT, (string) $r['street']]);
+            // A street whose JSON can't be read now (the deploy's game swap leaves ~/web/game missing for a moment) can't
+            // be told apart: leave the keys alone and try again on the next request, so no apartment stays marked a lot.
+            $unread = false;
+            foreach ($db->rows("SELECT DISTINCT street FROM {$t} WHERE kind = ?", [self::KIND_LOT]) as $r) {
+                $block = $this->blockStreet((string) $r['street']);
+                if ($block === null) {
+                    $unread = true;
+                    continue;
+                }
+                if (self::kindOf($block) === self::KIND_APARTMENT) {
+                    $db->execute("UPDATE {$t} SET kind = ? WHERE street = ?", [self::KIND_APARTMENT, (string) $r['street']]);
+                }
             }
+            if ($unread) {
+                return;
+            }
+            try {
+                if (!$index('user_kind')) {
+                    $db->execute("ALTER TABLE {$t} ADD UNIQUE KEY user_kind (user_id, kind)");
+                }
+                if ($index('user_id')) {
+                    $db->execute("ALTER TABLE {$t} DROP INDEX user_id");
+                }
+            } catch (\mysqli_sql_exception) {
+                if ($index('user_id') || !$index('user_kind')) {
+                    return;
+                }
+            }
+            $this->minn->site->setOption(self::MIGRATED, '1');
         }
-        if ($unread) {
+
+        // I502: drop UNIQUE (user_id, kind) in favor of non-unique KEY (user_id, kind) so players with
+        // hard-earned extra abode deeds can own multiple abodes of the same kind, while PRIMARY KEY
+        // (street, lot) continues to prevent double-ownership of any lot. Also ensure groddle_abode_unlocks.
+        if ((string) ($this->minn->site->option(self::MIGRATED_SLOTS) ?? '') === '1') {
             return;
         }
-        $index = static fn (string $name): bool => $has('SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?', [$t, $name]);
         try {
-            if (!$index('user_kind')) {
-                $db->execute("ALTER TABLE {$t} ADD UNIQUE KEY user_kind (user_id, kind)");
+            if ($uniqueIndex('user_kind')) {
+                $db->execute("ALTER TABLE {$t} DROP INDEX user_kind, ADD KEY user_kind (user_id, kind)");
+            } elseif (!$index('user_kind')) {
+                $db->execute("ALTER TABLE {$t} ADD KEY user_kind (user_id, kind)");
             }
-            if ($index('user_id')) {
-                $db->execute("ALTER TABLE {$t} DROP INDEX user_id");
-            }
-        } catch (\mysqli_sql_exception $e) {
-            // Another request did it first: fine when the keys are as wanted, else the next request tries again.
-            if ($index('user_id') || !$index('user_kind')) {
+        } catch (\mysqli_sql_exception) {
+            if ($uniqueIndex('user_kind') || !$index('user_kind')) {
                 return;
             }
         }
-        $this->minn->site->setOption(self::MIGRATED, '1');
+        $u = $db->table(self::UNLOCKS);
+        try {
+            $db->execute(
+                "CREATE TABLE IF NOT EXISTS {$u} (\n"
+                . "  user_id bigint(20) unsigned NOT NULL,\n"
+                . "  tier tinyint(3) unsigned NOT NULL,\n"
+                . "  slots int(11) NOT NULL,\n"
+                . "  paid int(11) NOT NULL,\n"
+                . "  op varchar(64) NOT NULL,\n"
+                . "  unlocked_at datetime NOT NULL,\n"
+                . "  PRIMARY KEY (user_id, tier),\n"
+                . "  UNIQUE KEY op (op)\n"
+                . ") DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci"
+            );
+        } catch (\mysqli_sql_exception) {
+            if (!$has('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$u])) {
+                return;
+            }
+        }
+        $this->minn->site->setOption(self::MIGRATED_SLOTS, '1');
     }
 
     /**
