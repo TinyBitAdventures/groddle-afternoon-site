@@ -1,18 +1,23 @@
 <?php
 /**
- * CLI helper for the local Explainer decision studio (/explainer, AdminExplainer).
+ * CLI helper for the local Explainer decision studio (/explainer, AdminExplainer) and the
+ * single-source Groddle ideas list (/explainer/ideas, AdminIdeas).
  *
  * Run from Cove's WordPress webroot (~/Cove/Sites/groddle.localhost/public):
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php list
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php push file=/path/to/round.json
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php read slug=dec-14-15-checks
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php mark-built slug=dec-14-15-checks
- *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-push file=/path/to/research/ideas/ideas.json
- *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-pull
- *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-ack file=/path/to/changes.json
  *
- * The ideas commands back /explainer/ideas (AdminIdeas); research/ideas/explainer-sync.mjs runs them
- * in order (pull Austin's changes into ideas.json, rebuild, push the list back).
+ * Ideas (single source of truth in Cove's groddle_explainer_ideas table):
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-list [status=new|planned|liked|unread|all] [area=...] [q=...] [sort=newest|oldest|mentions|changed]
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-get id=I593
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-add title="..." detail="..." [area=homes] [who=a,b] [sources="report #123"] [glitch=new] [status=new] [file=/path/to/idea.json]
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-set id=I593 [status=built] [outcome="..."] [add_who=...] [add_source=...] [area=...] [ack=1] [force=1]
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-pull
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-ack id=I593 | file=/path/to/changes.json
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-normalize-areas
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-export [file=/path/to/research/ideas/ideas.json]
  */
 
 spl_autoload_register(static function (string $class): void {
@@ -102,6 +107,133 @@ if ($cmd === 'mark-built') {
     return;
 }
 
+if ($cmd === 'ideas-list') {
+    $res = Groddle\Minn\AdminIdeas::listIdeas($db, [
+        'status' => $opts['status'] ?? 'all',
+        'area' => $opts['area'] ?? '',
+        'glitch' => $opts['glitch'] ?? '',
+        'q' => $opts['q'] ?? '',
+        'sort' => $opts['sort'] ?? 'newest',
+    ]);
+    $limit = isset($opts['limit']) ? max(1, (int) $opts['limit']) : 0;
+    if ($limit > 0) {
+        $res['ideas'] = array_slice($res['ideas'], 0, $limit);
+    }
+    echo json_encode($res, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-get') {
+    $id = $opts['id'] ?? '';
+    $idea = Groddle\Minn\AdminIdeas::getIdea($db, $id);
+    if ($idea === null) {
+        fwrite(STDERR, "Idea not found: {$id}\n");
+        exit(1);
+    }
+    $idea['history'] = Groddle\Minn\AdminIdeas::history($db, $id);
+    echo json_encode(['idea' => $idea], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-add') {
+    $payload = [];
+    if (!empty($opts['file'])) {
+        if (!is_file($opts['file'])) {
+            fwrite(STDERR, "File not found: {$opts['file']}\n");
+            exit(1);
+        }
+        $decoded = json_decode((string) file_get_contents($opts['file']), true);
+        if (!is_array($decoded)) {
+            fwrite(STDERR, "Invalid JSON in {$opts['file']}\n");
+            exit(1);
+        }
+        $payload = $decoded;
+    }
+    $splitCsv = static fn (string $s): array => array_values(array_filter(array_map('trim', explode(',', $s)), static fn (string $v): bool => $v !== ''));
+    foreach (['title', 'detail', 'area', 'origin', 'glitch', 'status', 'outcome', 'notes'] as $k) {
+        if (isset($opts[$k])) {
+            $payload[$k] = $opts[$k];
+        }
+    }
+    if (isset($opts['first_seen'])) {
+        $payload['firstSeen'] = $opts['first_seen'];
+    }
+    if (isset($opts['who'])) {
+        $payload['who'] = $splitCsv($opts['who']);
+    }
+    if (isset($opts['sources'])) {
+        $payload['sources'] = $splitCsv($opts['sources']);
+    }
+    if (isset($opts['register'])) {
+        $payload['register'] = $splitCsv($opts['register']);
+    }
+    if (trim((string) ($payload['title'] ?? '')) === '') {
+        fwrite(STDERR, "Pass title=\"...\" (or file=/path/to/idea.json)\n");
+        exit(1);
+    }
+    $actor = $opts['actor'] ?? 'agent';
+    $idea = Groddle\Minn\AdminIdeas::createIdea($db, $payload, 0, $actor);
+    echo json_encode(['ok' => true, 'idea' => $idea], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-set') {
+    $id = $opts['id'] ?? '';
+    if ($id === '') {
+        fwrite(STDERR, "Pass id=I593\n");
+        exit(1);
+    }
+    $splitCsv = static fn (string $s): array => array_values(array_filter(array_map('trim', explode(',', $s)), static fn (string $v): bool => $v !== ''));
+    $patch = [];
+    foreach (['title', 'detail', 'area', 'origin', 'glitch', 'status', 'outcome', 'notes'] as $k) {
+        if (isset($opts[$k])) {
+            $patch[$k] = $opts[$k];
+        }
+    }
+    if (isset($opts['add_who'])) {
+        $patch['addWho'] = $splitCsv($opts['add_who']);
+    }
+    if (isset($opts['add_source'])) {
+        $patch['addSource'] = $splitCsv($opts['add_source']);
+    }
+    if (isset($opts['add_register'])) {
+        $patch['addRegister'] = $splitCsv($opts['add_register']);
+    }
+    if (!empty($opts['ack']) && $opts['ack'] !== '0') {
+        $patch['ack'] = true;
+    }
+    if (!empty($opts['force']) && $opts['force'] !== '0') {
+        $patch['force'] = true;
+    }
+    $actor = $opts['actor'] ?? 'agent';
+    $idea = Groddle\Minn\AdminIdeas::agentUpdate($db, $id, $patch, $actor);
+    if ($idea === null) {
+        fwrite(STDERR, "Idea not found: {$id}\n");
+        exit(1);
+    }
+    echo json_encode(['ok' => true, 'idea' => $idea], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-normalize-areas') {
+    $actor = $opts['actor'] ?? 'agent';
+    $out = Groddle\Minn\AdminIdeas::normalizeAllAreas($db, $actor);
+    echo json_encode(['ok' => true] + $out, JSON_PRETTY_PRINT) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-export') {
+    $export = Groddle\Minn\AdminIdeas::exportAll($db);
+    $json = json_encode($export, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    if (!empty($opts['file'])) {
+        file_put_contents($opts['file'], $json);
+        echo json_encode(['ok' => true, 'file' => $opts['file'], 'count' => count($export['ideas'])]) . "\n";
+    } else {
+        echo $json;
+    }
+    return;
+}
+
 if ($cmd === 'ideas-push') {
     $file = $opts['file'] ?? '';
     $payload = $file !== '' && is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
@@ -120,15 +252,25 @@ if ($cmd === 'ideas-pull') {
 }
 
 if ($cmd === 'ideas-ack') {
+    if (!empty($opts['id'])) {
+        $idea = Groddle\Minn\AdminIdeas::getIdea($db, $opts['id']);
+        if ($idea === null) {
+            fwrite(STDERR, "Idea not found: {$opts['id']}\n");
+            exit(1);
+        }
+        $n = !empty($idea['changedAt']) ? Groddle\Minn\AdminIdeas::ack($db, [['id' => $idea['id'], 'changedAt' => $idea['changedAt']]]) : 0;
+        echo json_encode(['ok' => true, 'acked' => $n]) . "\n";
+        return;
+    }
     $file = $opts['file'] ?? '';
     $payload = $file !== '' && is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
     if (!is_array($payload) || !is_array($payload['changes'] ?? null)) {
-        fwrite(STDERR, "Pass file=/path/to/changes.json (ideas-pull's output)\n");
+        fwrite(STDERR, "Pass id=I593 or file=/path/to/changes.json (ideas-pull's output)\n");
         exit(1);
     }
     echo json_encode(['ok' => true, 'acked' => Groddle\Minn\AdminIdeas::ack($db, $payload['changes'])]) . "\n";
     return;
 }
 
-fwrite(STDERR, "Unknown command: {$cmd} (use list, read, push, mark-built, ideas-push, ideas-pull, ideas-ack)\n");
+fwrite(STDERR, "Unknown command: {$cmd} (use list, read, push, mark-built, ideas-list, ideas-get, ideas-add, ideas-set, ideas-pull, ideas-ack, ideas-normalize-areas, ideas-export)\n");
 exit(1);

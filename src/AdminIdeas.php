@@ -15,17 +15,13 @@ use Minn\Http\Route;
 use Minn\RestError;
 
 /**
- * The ideas list in the Explainer (/explainer/ideas, Austin 2026-12-19): the player ideas Claude
- * collects (research/ideas/ideas.json) shown as a persistent list, where Austin notes on an idea and
- * marks it to build, like, or decline.
+ * The ideas list in the Explainer (/explainer/ideas, Austin 2026-12-19): the single source of truth
+ * for Groddle ideas. Agents add, search, and update ideas directly in this table via bin/explainer.php
+ * (ideas-list, ideas-get, ideas-add, ideas-set, ideas-pull, ideas-ack, ideas-export), while Austin
+ * browses, notes on ideas, and marks them to build, like, or decline in the browser UI.
  *
- * Ownership: the idea's words and facts come from ideas.json (bin/explainer.php ideas-push); Austin's
- * status changes and notes are made here and go back to ideas.json with ideas-pull, which lists the
- * changes made since the last pull (admin_changed_at after pulled_at). A push never overwrites an
- * unpulled status change or a note.
- *
- * Player content (names, ticket numbers): these rows are pushed only into the local site's database,
- * never live. Routes are administrators only (manage_options).
+ * Player content (names, ticket numbers): these rows live only in the local Cove site's database,
+ * never on live. Routes are administrators only (manage_options).
  */
 final readonly class AdminIdeas
 {
@@ -33,9 +29,97 @@ final readonly class AdminIdeas
     public const IDEAS_TABLE = 'groddle_explainer_ideas';
     public const HISTORY_TABLE = 'groddle_explainer_idea_history';
 
-    /** ideas.json's statuses (research/ideas/build.mjs STATUSES). */
+    /** Canonical idea statuses. */
     public const STATUSES = ['new', 'liked', 'planned', 'built', 'declined', 'as-glitch'];
     public const GLITCH = ['restoration', 'new', 'unbuilt', 'unknown'];
+
+    /** Canonical area tags (keeps the filter rail tidy instead of 70+ fragmented spellings). */
+    public const AREAS = [
+        'homes', 'UI', 'items', 'map', 'social', 'groups', 'art', 'events',
+        'phone', 'projects', 'encyclopedia', 'levels', 'economy', 'onboarding',
+        'quests', 'audio', 'skills', 'world', 'lab', 'reports',
+    ];
+
+    private const AREA_ALIASES = [
+        'homes' => 'homes',
+        'homes & decor' => 'homes',
+        'housing' => 'homes',
+        'furniture' => 'homes',
+        'gardens' => 'homes',
+        'books' => 'homes',
+        'ui' => 'UI',
+        'ui & quality of life' => 'UI',
+        'interface' => 'UI',
+        'verbs' => 'UI',
+        'items' => 'items',
+        'pack' => 'items',
+        'pack & items' => 'items',
+        'inventory' => 'items',
+        'artifacts' => 'items',
+        'collections' => 'items',
+        'wardrobe' => 'items',
+        'avatar & wardrobe' => 'items',
+        'avatars' => 'items',
+        'clothing' => 'items',
+        'food' => 'items',
+        'map' => 'map',
+        'map & world' => 'map',
+        'streets' => 'map',
+        'travel' => 'map',
+        'social' => 'social',
+        'chat' => 'social',
+        'mail' => 'social',
+        'snaps' => 'social',
+        'snaps & camera' => 'social',
+        'camera & snaps' => 'social',
+        'social & events' => 'social',
+        'fun' => 'social',
+        'groups' => 'groups',
+        'groups & halls' => 'groups',
+        'group-halls' => 'groups',
+        'halls' => 'groups',
+        'art' => 'art',
+        'events' => 'events',
+        'parties' => 'events',
+        'holidays' => 'events',
+        'seasons' => 'events',
+        'world & holidays' => 'events',
+        'phone' => 'phone',
+        'projects' => 'projects',
+        'street projects' => 'projects',
+        'projects & towers' => 'projects',
+        'feats' => 'projects',
+        'encyclopedia' => 'encyclopedia',
+        'guides' => 'encyclopedia',
+        'help' => 'encyclopedia',
+        'site' => 'encyclopedia',
+        'website' => 'encyclopedia',
+        'levels' => 'levels',
+        'gameplay' => 'levels',
+        'gameplay & movement' => 'levels',
+        'economy' => 'economy',
+        'quoins' => 'economy',
+        'world & vendors' => 'economy',
+        'onboarding' => 'onboarding',
+        'quests' => 'quests',
+        'audio' => 'audio',
+        'skills' => 'skills',
+        'imagination' => 'skills',
+        'crafting' => 'skills',
+        'making' => 'skills',
+        'cooking' => 'skills',
+        'machines' => 'skills',
+        'world' => 'world',
+        'animals' => 'world',
+        'world & atmosphere' => 'world',
+        'world & history' => 'world',
+        'lab' => 'lab',
+        'tester lab' => 'lab',
+        'testers-lab' => 'lab',
+        'reports' => 'reports',
+        'support' => 'reports',
+        'other' => 'reports',
+    ];
 
     public function __construct(private Seams $minn)
     {
@@ -109,6 +193,32 @@ final readonly class AdminIdeas
     {
         $s = is_string($raw) ? strtolower(trim($raw)) : '';
         return in_array($s, self::STATUSES, true) ? $s : $fallback;
+    }
+
+    public static function normalizeArea(mixed $raw): string
+    {
+        $s = trim((string) (is_scalar($raw) ? $raw : ''));
+        if ($s === '') {
+            return 'world';
+        }
+        $low = strtolower($s);
+        if (isset(self::AREA_ALIASES[$low])) {
+            return self::AREA_ALIASES[$low];
+        }
+        return mb_substr($s, 0, 60, 'UTF-8');
+    }
+
+    /** @param list<string> $who @param list<string> $sources */
+    private static function countMentions(array $who, array $sources, string $origin, int $given = 0): int
+    {
+        if (count($who) > 0) {
+            return max($given, count($who));
+        }
+        $refCount = count(array_filter($sources, static fn (string $s): bool => preg_match('/^(?:#\d|report\s*#?\d|board|thread)/i', $s) === 1));
+        if ($refCount > 0) {
+            return max($given, $refCount);
+        }
+        return max($given, $origin === 'player' ? 1 : 0);
     }
 
     /** @return list<string> */
@@ -349,7 +459,7 @@ final readonly class AdminIdeas
                 'num' => (int) substr($key, 1),
                 'title' => $title,
                 'detail' => trim((string) ($i['detail'] ?? '')),
-                'area' => mb_substr(trim((string) ($i['area'] ?? '')), 0, 60, 'UTF-8'),
+                'area' => self::normalizeArea($i['area'] ?? ''),
                 'origin' => mb_substr(trim((string) ($i['origin'] ?? '')), 0, 30, 'UTF-8'),
                 'who_json' => (string) json_encode(self::cleanList($i['who'] ?? [], 60, 80), JSON_UNESCAPED_UNICODE),
                 'sources_json' => (string) json_encode(self::cleanList($i['sources'] ?? [], 60, 160), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
@@ -405,6 +515,265 @@ final readonly class AdminIdeas
     }
 
     /**
+     * Create a new idea directly in the Explainer DB with the next sequential I-number.
+     * @return array<string,mixed>
+     */
+    public static function createIdea(Db $db, array $data, int $actorId = 0, string $actorName = 'agent'): array
+    {
+        self::ensureTables($db);
+        $t = $db->table(self::IDEAS_TABLE);
+        $title = mb_substr(trim((string) ($data['title'] ?? '')), 0, 255, 'UTF-8');
+        if ($title === '') {
+            throw new \InvalidArgumentException('Idea title is required.');
+        }
+        $max = (int) ($db->row("SELECT COALESCE(MAX(num), 0) AS m FROM {$t}")['m'] ?? 0);
+        $num = $max + 1;
+        $key = 'I' . $num;
+
+        $detail = trim((string) ($data['detail'] ?? ''));
+        $area = self::normalizeArea($data['area'] ?? 'world');
+        $origin = mb_substr(trim((string) ($data['origin'] ?? 'player')), 0, 30, 'UTF-8') ?: 'player';
+        $who = self::cleanList($data['who'] ?? [], 60, 80);
+        $sources = self::cleanList($data['sources'] ?? [], 60, 160);
+        $register = self::cleanList($data['register'] ?? [], 40, 40);
+        $firstSeen = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($data['firstSeen'] ?? '')) === 1
+            ? (string) $data['firstSeen']
+            : gmdate('Y-m-d');
+        $glitch = in_array($data['glitch'] ?? '', self::GLITCH, true) ? (string) $data['glitch'] : 'unknown';
+        $status = self::cleanStatus($data['status'] ?? 'new', 'new');
+        $outcome = trim((string) ($data['outcome'] ?? ''));
+        $notes = mb_substr(trim((string) ($data['notes'] ?? '')), 0, 20000, 'UTF-8');
+        $mentions = self::countMentions($who, $sources, $origin, max(0, (int) ($data['mentions'] ?? 0)));
+        $now = self::nowSql();
+        $adminChanged = $actorId > 0 ? $now : null;
+
+        $db->execute(
+            "INSERT INTO {$t} (idea_key, num, title, detail, area, origin, who_json, sources_json, first_seen, mentions, glitch, status, outcome, register_json, notes, admin_changed_at, updated_at)"
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+                $key,
+                $num,
+                $title,
+                $detail,
+                $area,
+                $origin,
+                (string) json_encode($who, JSON_UNESCAPED_UNICODE),
+                (string) json_encode($sources, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                $firstSeen,
+                $mentions,
+                $glitch,
+                $status,
+                $outcome,
+                (string) json_encode($register, JSON_UNESCAPED_UNICODE),
+                $notes,
+                $adminChanged,
+                $now,
+            ]
+        );
+        self::record($db, $key, $actorId, $actorName, 'created', '', $status, $notes !== '' ? $notes : null);
+        return self::getIdea($db, $key) ?? [];
+    }
+
+    /**
+     * Direct agent update on an existing idea in the single-source DB: status, outcome, title, detail,
+     * area, glitch, addWho, addSource, addRegister, notes, ack, force. Preserves Austin's unread status
+     * unless force=true, and never overwrites Austin's notes unless notes is explicitly passed.
+     * @return array<string,mixed>|null
+     */
+    public static function agentUpdate(Db $db, string $key, array $patch, string $actorName = 'agent'): ?array
+    {
+        self::ensureTables($db);
+        $key = self::cleanKey($key);
+        $t = $db->table(self::IDEAS_TABLE);
+        $row = $key === '' ? null : $db->row("SELECT * FROM {$t} WHERE idea_key = ?", [$key]);
+        if ($row === null) {
+            return null;
+        }
+        $now = self::nowSql();
+        $sets = [];
+        $params = [];
+
+        if (isset($patch['title']) && trim((string) $patch['title']) !== '') {
+            $sets[] = 'title = ?';
+            $params[] = mb_substr(trim((string) $patch['title']), 0, 255, 'UTF-8');
+        }
+        if (array_key_exists('detail', $patch)) {
+            $sets[] = 'detail = ?';
+            $params[] = trim((string) $patch['detail']);
+        }
+        if (array_key_exists('area', $patch)) {
+            $sets[] = 'area = ?';
+            $params[] = self::normalizeArea($patch['area']);
+        }
+        if (array_key_exists('origin', $patch)) {
+            $sets[] = 'origin = ?';
+            $params[] = mb_substr(trim((string) $patch['origin']), 0, 30, 'UTF-8');
+        }
+        if (array_key_exists('glitch', $patch) && in_array($patch['glitch'], self::GLITCH, true)) {
+            $sets[] = 'glitch = ?';
+            $params[] = (string) $patch['glitch'];
+        }
+        if (array_key_exists('outcome', $patch)) {
+            $sets[] = 'outcome = ?';
+            $params[] = trim((string) $patch['outcome']);
+        }
+
+        $who = self::decodeList($row['who_json'] ?? null);
+        $sources = self::decodeList($row['sources_json'] ?? null);
+        $register = self::decodeList($row['register_json'] ?? null);
+        $whoChanged = false;
+        $sourcesChanged = false;
+        if (isset($patch['who']) && is_array($patch['who'])) {
+            $who = self::cleanList($patch['who'], 60, 80);
+            $whoChanged = true;
+        }
+        if (!empty($patch['addWho'])) {
+            $who = self::cleanList(array_merge($who, (array) $patch['addWho']), 60, 80);
+            $whoChanged = true;
+        }
+        if (isset($patch['sources']) && is_array($patch['sources'])) {
+            $sources = self::cleanList($patch['sources'], 60, 160);
+            $sourcesChanged = true;
+        }
+        if (!empty($patch['addSource'])) {
+            $sources = self::cleanList(array_merge($sources, (array) $patch['addSource']), 60, 160);
+            $sourcesChanged = true;
+        }
+        if ($whoChanged) {
+            $sets[] = 'who_json = ?';
+            $params[] = (string) json_encode($who, JSON_UNESCAPED_UNICODE);
+        }
+        if ($sourcesChanged) {
+            $sets[] = 'sources_json = ?';
+            $params[] = (string) json_encode($sources, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+        if ($whoChanged || $sourcesChanged || isset($patch['mentions'])) {
+            $origin = (string) ($patch['origin'] ?? $row['origin'] ?? 'player');
+            $given = isset($patch['mentions']) ? max(0, (int) $patch['mentions']) : (int) ($row['mentions'] ?? 0);
+            $sets[] = 'mentions = ?';
+            $params[] = self::countMentions($who, $sources, $origin, $given);
+        }
+        if (!empty($patch['addRegister'])) {
+            $register = self::cleanList(array_merge($register, (array) $patch['addRegister']), 40, 40);
+            $sets[] = 'register_json = ?';
+            $params[] = (string) json_encode($register, JSON_UNESCAPED_UNICODE);
+        }
+
+        $prevStatus = (string) $row['status'];
+        $nextStatus = $prevStatus;
+        $changed = (string) ($row['admin_changed_at'] ?? '');
+        $pulled = (string) ($row['pulled_at'] ?? '');
+        $unread = $changed !== '' && ($pulled === '' || strcmp($changed, $pulled) > 0);
+        $force = !empty($patch['force']);
+        $keptUnread = false;
+        if (array_key_exists('status', $patch)) {
+            $want = self::cleanStatus($patch['status'], $prevStatus);
+            if ($want !== $prevStatus) {
+                if ($unread && !$force) {
+                    $keptUnread = true;
+                } else {
+                    $nextStatus = $want;
+                    $sets[] = 'status = ?';
+                    $params[] = $nextStatus;
+                }
+            }
+        }
+        if (array_key_exists('notes', $patch)) {
+            $sets[] = 'notes = ?';
+            $params[] = mb_substr(trim((string) $patch['notes']), 0, 20000, 'UTF-8');
+        }
+        if (!empty($patch['ack']) && $changed !== '') {
+            $sets[] = 'pulled_at = admin_changed_at';
+        }
+
+        if ($sets !== []) {
+            $sets[] = 'updated_at = ?';
+            $params[] = $now;
+            $params[] = $key;
+            $db->execute("UPDATE {$t} SET " . implode(', ', $sets) . ' WHERE idea_key = ?', $params);
+        }
+        if ($nextStatus !== $prevStatus) {
+            $note = isset($patch['outcome']) && trim((string) $patch['outcome']) !== '' ? trim((string) $patch['outcome']) : null;
+            self::record($db, $key, 0, $actorName, 'status', $prevStatus, $nextStatus, $note);
+        }
+        $out = self::getIdea($db, $key);
+        if ($out !== null && $keptUnread) {
+            $out['keptUnreadStatus'] = true;
+        }
+        return $out;
+    }
+
+    /** Normalize all existing area tags in the DB to canonical AREAS. @return array{updated: int, areas: int} */
+    public static function normalizeAllAreas(Db $db, string $actorName = 'agent'): array
+    {
+        self::ensureTables($db);
+        $t = $db->table(self::IDEAS_TABLE);
+        $rows = $db->rows("SELECT idea_key, area FROM {$t}");
+        $updated = 0;
+        $now = self::nowSql();
+        foreach ($rows as $r) {
+            $cur = (string) ($r['area'] ?? '');
+            $norm = self::normalizeArea($cur);
+            if ($norm !== $cur) {
+                $db->execute("UPDATE {$t} SET area = ?, updated_at = ? WHERE idea_key = ?", [$norm, $now, (string) $r['idea_key']]);
+                $updated++;
+            }
+        }
+        $distinct = (int) ($db->row("SELECT COUNT(DISTINCT area) AS n FROM {$t}")['n'] ?? 0);
+        return ['updated' => $updated, 'areas' => $distinct];
+    }
+
+    /** One-way backup export from the single-source Explainer DB to ideas.json shape. @return array<string,mixed> */
+    public static function exportAll(Db $db): array
+    {
+        self::ensureTables($db);
+        $t = $db->table(self::IDEAS_TABLE);
+        $rows = $db->rows("SELECT * FROM {$t} ORDER BY num ASC");
+        $ideas = [];
+        foreach ($rows as $r) {
+            $item = [
+                'id' => (string) $r['idea_key'],
+                'title' => (string) $r['title'],
+                'detail' => (string) ($r['detail'] ?? ''),
+                'area' => (string) ($r['area'] ?? ''),
+                'origin' => (string) ($r['origin'] ?? 'player'),
+                'who' => self::decodeList($r['who_json'] ?? null),
+                'sources' => self::decodeList($r['sources_json'] ?? null),
+                'firstSeen' => (string) ($r['first_seen'] ?? ''),
+                'mentions' => (int) ($r['mentions'] ?? 0),
+                'status' => (string) ($r['status'] ?? 'new'),
+                'outcome' => (string) ($r['outcome'] ?? ''),
+                'glitch' => (string) ($r['glitch'] ?? 'unknown'),
+                'register' => self::decodeList($r['register_json'] ?? null),
+            ];
+            $note = trim((string) ($r['notes'] ?? ''));
+            if ($note !== '') {
+                $item['note'] = $note;
+            }
+            $ideas[] = $item;
+        }
+        return [
+            'note' => 'Read-only backup export from /explainer/ideas (single source of truth in Cove DB). Do not edit manually; use bin/explainer.php ideas-add / ideas-set.',
+            'updated' => gmdate('Y-m-d'),
+            'statuses' => [
+                'new' => 'not answered or not decided yet',
+                'liked' => 'Austin likes it or said later / on the list; not built yet',
+                'planned' => 'decided to build; a lane or plan exists',
+                'built' => 'shipped or built (outcome says where)',
+                'declined' => 'Austin said no or not now',
+                'as-glitch' => 'kept as Glitch had it, so no change',
+            ],
+            'glitchValues' => [
+                'restoration' => 'Glitch had it (a restoration)',
+                'new' => 'new: Glitch never had it',
+                'unbuilt' => 'Tiny Speck planned it but never finished it',
+                'unknown' => 'not checked against Glitch yet',
+            ],
+            'ideas' => $ideas,
+        ];
+    }
+
+    /**
      * Mark changes read back, each only if it is still the change that was read ({id, changedAt} from
      * pull): an edit Austin makes while a sync runs stays unread for the next one. Returns how many.
      * @param list<array{id?: mixed, changedAt?: mixed}> $seen
@@ -446,6 +815,18 @@ final readonly class AdminIdeas
             'q' => (string) ($request->query('q') ?? ''),
             'sort' => (string) ($request->query('sort') ?? 'newest'),
         ]))->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/explainer/ideas', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function create(Request $request): Response
+    {
+        [$actorId, $actorName] = $this->actor();
+        $body = $request->json();
+        if (!is_array($body) || trim((string) ($body['title'] ?? '')) === '') {
+            throw new RestError('groddle_idea_invalid', 'Idea title is required.', 400);
+        }
+        $idea = self::createIdea($this->minn->db, $body, $actorId, $actorName);
+        return Response::json(['idea' => $idea], 201)->withHeader('Cache-Control', 'no-store');
     }
 
     #[Route(Method::Get, '/groddle/v1/admin/explainer/ideas/{key:[Ii]\d+}', policy: new Policy(Access::Cap, self::ADMIN))]
