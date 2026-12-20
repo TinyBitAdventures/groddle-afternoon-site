@@ -431,19 +431,28 @@ final readonly class Ledger
      *
      * @return array{entries: array, clamped: array, text: string}
      */
-    public function write(int $user, array $entries, int $now): array
+    public function write(int $user, array $entries, int $now, ?array $stateArr = null): array
     {
         $state = $this->lock($user, $now);
         $ledger = ['items' => $state['items'], 'currants' => $state['currants']];
         $day = gmdate('Y-m-d', $now);
         $credited = $this->credited($user, $day);
+        $storedLoaded = false;
+        $storedEntries = null;
+        $loadStored = function () use ($user, &$storedLoaded, &$storedEntries): ?array {
+            if (!$storedLoaded) {
+                $storedLoaded = true;
+                $stored = $this->db->value('SELECT data FROM ' . $this->db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$user]);
+                $was = is_string($stored) ? json_decode($stored, true) : null;
+                $storedEntries = is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : null;
+            }
+            return $storedEntries;
+        };
         if (!isset($credited['base']) || !isset($credited[LedgerMath::MARK]['base']) || !isset($credited[LedgerMath::MARK]['base905'])) {
             // First checked write (or the first since slice 2): what the save had done already is marked, not paid.
             // G895: so are the records the earned rules follow, the first write they see (the stored save's, so
             // what this write earns still counts).
-            $stored = $this->db->value('SELECT data FROM ' . $this->db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$user]);
-            $was = is_string($stored) ? json_decode($stored, true) : null;
-            $base = is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : $entries;
+            $base = $loadStored() ?? $entries;
             $this->credit($user, array_merge(
                 isset($credited['base']) ? [] : LedgerMath::baseline($base, $this->economy),
                 // G905: a character the G895 baseline saw has the records G905 follows marked once more.
@@ -455,71 +464,78 @@ final readonly class Ledger
         // a character named to start empty banks nothing from it (its save's machines came with a kit).
         if (!isset($credited[LedgerMath::BUILT_COUNT][LedgerMath::BUILT_BASE])) {
             $empty = $state['seeded'] === 'zeroing' || in_array($user, $this->startEmpty, true);
-            $stored = $empty ? null : $this->db->value('SELECT data FROM ' . $this->db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$user]);
-            $was = is_string($stored) ? json_decode($stored, true) : null;
-            $this->credit($user, LedgerMath::builtBaseline(is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : null, $entries), $day, $now);
+            $this->credit($user, LedgerMath::builtBaseline($empty ? null : $loadStored(), $entries), $day, $now);
             $credited = $this->credited($user, $day);
         }
         // #766: the 100 Planks each upper floor from before cost, banked once from the stored save
         // (LedgerMath::floorsBaseline), so un-expanding gives back its share (Austin 2026-11-28: refund what was paid).
         if (!isset($credited[LedgerMath::BUILT_COUNT][LedgerMath::BUILT_FLOORS])) {
             $empty = $state['seeded'] === 'zeroing' || in_array($user, $this->startEmpty, true);
-            $stored = $empty ? null : $this->db->value('SELECT data FROM ' . $this->db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$user]);
-            $was = is_string($stored) ? json_decode($stored, true) : null;
-            $this->credit($user, LedgerMath::floorsBaseline(is_array($was['entries'] ?? null) ? array_filter($was['entries'], 'is_string') : null, $entries, $credited), $day, $now);
+            $this->credit($user, LedgerMath::floorsBaseline($empty ? null : $loadStored(), $entries, $credited), $day, $now);
             $credited = $this->credited($user, $day);
         }
-        // N3 (#1408): settle any picked-up home machines (status = 'taken') listed in this save before
-        // LedgerMath::check() so their parts bank into BUILT exactly once and never drain earning budget.
-        $stateObj = is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState']) : null;
-        $takenMachines = HomeMachines::settleTaken($this->db, $user, is_object($stateObj) ? $stateObj : null, $now);
-        if ($takenMachines !== []) {
-            $credited = $this->credited($user, $day);
+        $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
+        if ($stateArr === null && $rawState !== null) {
+            $decoded = json_decode($rawState, true);
+            $stateArr = is_array($decoded) ? $decoded : null;
         }
-        $pending = $this->pending($user, LedgerMath::applied($entries), $now);
-        // A character named to start empty: its first write after the reset gets no budget, so the save's old goods go.
-        $zeroing = $state['seeded'] === 'zeroing';
-        $budget = $zeroing ? 0.0 : $this->refilled($state['budget'], $state['budget_at'], $now);
-        // Slice 3: what the realtime server credited and the save has not shown yet (LedgerCredits).
-        $receipts = LedgerCredits::open($this->db, $user, $now);
-        // G895: a cracked rock's pieces stand within the rocks the realtime server's Feat rewards gave (asked only then).
-        $c = LedgerMath::check($ledger, $credited, $pending, $entries, $budget, $this->capacity, $this->economy, $receipts['goods'], fn (): int => $this->featRewards($user), $now, $takenMachines);
-        $r = $c['reconciled'];
-        $this->store($user, $ledger, $c['after'], $zeroing ? min($this->capacity, $state['budget'] + self::NEW_BUDGET) : $r['budget'], $now);
-        if ($zeroing) {
-            $this->db->execute('UPDATE ' . $this->db->table(self::TABLE) . " SET seeded = 'zeroed' WHERE user_id = ?", [$user]);
-            $this->log($user, 'seed', ['zeroed' => 'first write checked', 'clamped' => ['items' => (object) $r['clamped']['items'], 'currants' => $r['clamped']['currants']], 'budget' => min($this->capacity, $state['budget'] + self::NEW_BUDGET)], $now);
+        if ($rawState !== null && $stateArr !== null) {
+            LedgerMath::primeDecodeCache($rawState, $stateArr);
         }
-        // Slice 4: the open jar's or bottle's charges follow what the save shows (LedgerUse).
-        LedgerUse::observe($this->db, $user, $entries, $credited[LedgerUse::KIND] ?? [], $now);
-        $this->credit($user, $c['rows'], $day, $now);
-        // G905: spent inputs the pool used up, or that waited past POOL_HOURS, go.
-        $this->db->execute('DELETE FROM ' . $this->db->table(self::CREDITED) . ' WHERE user_id = ? AND kind = ? AND n = 0', [$user, LedgerMath::POOL]);
-        // G905: receipts a transform in the write used up count as used too.
-        LedgerCredits::used($this->db, $user, $receipts, LedgerMath::add($c['allowed'], $c['inputs']), LedgerCredits::charged($r), $now);
-        $credits = $c['credits'];
-        // G895: capped drops the budget could not pay yet, waiting in the save (LedgerMath::reconcile held).
-        if ($r['held'] !== []) {
-            $credits['detail']['waiting'] = (object) $r['held'];
-        }
-        if ($credits['detail'] !== []) {
-            $this->log($user, 'credit', $credits['detail'] + ['goods' => ['items' => (object) $credits['goods']['items'], 'currants' => $credits['goods']['currants']]], $now);
-        }
-        $text = '';
-        if (!LedgerMath::nothing($r['clamped'])) {
-            $entries = LedgerMath::remove($entries, $r['clamped']);
-            $text = LedgerMath::correctedText($r['clamped'], $this->economy);
-            $this->logClamp($user, ['clamped' => ['items' => (object) $r['clamped']['items'], 'currants' => $r['clamped']['currants']], 'budget' => round($budget, 1), 'kept' => round($r['gained'], 1), 'made' => (object) $r['made']], $now);
-        }
-        // #217: a letter that took an unpriced class is applied to the stored copy at once, as a load
-        // would (catchUp), and listed there as applied; the game's copy still applies its receipt.
-        // So the stored save never holds what a letter carries, however long the game waits.
-        foreach ($pending as $p) {
-            if (self::givesUnpriced($p, $this->economy)) {
-                $entries = $this->applyOne($entries, $user, $p);
+        try {
+            // N3 (#1408): settle any picked-up home machines (status = 'taken') listed in this save before
+            // LedgerMath::check() so their parts bank into BUILT exactly once and never drain earning budget.
+            $takenMachines = HomeMachines::settleTaken($this->db, $user, $stateArr, $now);
+            if ($takenMachines !== []) {
+                $credited = $this->credited($user, $day);
             }
+            $pending = $this->pending($user, LedgerMath::applied($entries), $now);
+            // A character named to start empty: its first write after the reset gets no budget, so the save's old goods go.
+            $zeroing = $state['seeded'] === 'zeroing';
+            $budget = $zeroing ? 0.0 : $this->refilled($state['budget'], $state['budget_at'], $now);
+            // Slice 3: what the realtime server credited and the save has not shown yet (LedgerCredits).
+            $receipts = LedgerCredits::open($this->db, $user, $now);
+            // G895: a cracked rock's pieces stand within the rocks the realtime server's Feat rewards gave (asked only then).
+            $c = LedgerMath::check($ledger, $credited, $pending, $entries, $budget, $this->capacity, $this->economy, $receipts['goods'], fn (): int => $this->featRewards($user), $now, $takenMachines);
+            $r = $c['reconciled'];
+            $this->store($user, $ledger, $c['after'], $zeroing ? min($this->capacity, $state['budget'] + self::NEW_BUDGET) : $r['budget'], $now);
+            if ($zeroing) {
+                $this->db->execute('UPDATE ' . $this->db->table(self::TABLE) . " SET seeded = 'zeroed' WHERE user_id = ?", [$user]);
+                $this->log($user, 'seed', ['zeroed' => 'first write checked', 'clamped' => ['items' => (object) $r['clamped']['items'], 'currants' => $r['clamped']['currants']], 'budget' => min($this->capacity, $state['budget'] + self::NEW_BUDGET)], $now);
+            }
+            // Slice 4: the open jar's or bottle's charges follow what the save shows (LedgerUse).
+            LedgerUse::observe($this->db, $user, $entries, $credited[LedgerUse::KIND] ?? [], $now, $stateArr);
+            $this->credit($user, $c['rows'], $day, $now);
+            // G905: spent inputs the pool used up, or that waited past POOL_HOURS, go.
+            $this->db->execute('DELETE FROM ' . $this->db->table(self::CREDITED) . ' WHERE user_id = ? AND kind = ? AND n = 0', [$user, LedgerMath::POOL]);
+            // G905: receipts a transform in the write used up count as used too.
+            LedgerCredits::used($this->db, $user, $receipts, LedgerMath::add($c['allowed'], $c['inputs']), LedgerCredits::charged($r), $now);
+            $credits = $c['credits'];
+            // G895: capped drops the budget could not pay yet, waiting in the save (LedgerMath::reconcile held).
+            if ($r['held'] !== []) {
+                $credits['detail']['waiting'] = (object) $r['held'];
+            }
+            if ($credits['detail'] !== []) {
+                $this->log($user, 'credit', $credits['detail'] + ['goods' => ['items' => (object) $credits['goods']['items'], 'currants' => $credits['goods']['currants']]], $now);
+            }
+            $text = '';
+            if (!LedgerMath::nothing($r['clamped'])) {
+                $entries = LedgerMath::remove($entries, $r['clamped']);
+                $text = LedgerMath::correctedText($r['clamped'], $this->economy);
+                $this->logClamp($user, ['clamped' => ['items' => (object) $r['clamped']['items'], 'currants' => $r['clamped']['currants']], 'budget' => round($budget, 1), 'kept' => round($r['gained'], 1), 'made' => (object) $r['made']], $now);
+            }
+            // #217: a letter that took an unpriced class is applied to the stored copy at once, as a load
+            // would (catchUp), and listed there as applied; the game's copy still applies its receipt.
+            // So the stored save never holds what a letter carries, however long the game waits.
+            foreach ($pending as $p) {
+                if (self::givesUnpriced($p, $this->economy)) {
+                    $entries = $this->applyOne($entries, $user, $p);
+                }
+            }
+            return ['entries' => $entries, 'clamped' => $r['clamped'], 'text' => $text];
+        } finally {
+            LedgerMath::clearDecodeCache();
         }
-        return ['entries' => $entries, 'clamped' => $r['clamped'], 'text' => $text];
     }
 
     /**

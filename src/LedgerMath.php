@@ -3401,9 +3401,46 @@ final class LedgerMath
         return is_numeric($n) ? max(0, (int) floor((float) $n)) : 0;
     }
 
+    /**
+     * Two-slot memo cache for decode() so repeated reads of the same ~600 KB playerState / droppedItems
+     * blob inside applied() + check() decode it once instead of ~8 times. PHP arrays are copy-on-write,
+     * so returning the cached array is pure; clearDecodeCache() releases worker memory after write().
+     *
+     * @var list<array{0: string, 1: mixed}>
+     */
+    private static array $decodeCache = [];
+
+    /** Seeds the decode cache with an already-decoded save entry (e.g. playerState from MultiplayerSave). */
+    public static function primeDecodeCache(string $json, mixed $decoded): void
+    {
+        if ($json === '') {
+            return;
+        }
+        self::$decodeCache = [[$json, $decoded]];
+    }
+
+    /** Frees the decode cache at the end of a save write (keeps worker memory bounded). */
+    public static function clearDecodeCache(): void
+    {
+        self::$decodeCache = [];
+    }
+
     private static function decode(mixed $json): mixed
     {
-        return is_string($json) && $json !== '' ? json_decode($json, true) : null;
+        if (!is_string($json) || $json === '') {
+            return null;
+        }
+        foreach (self::$decodeCache as [$raw, $val]) {
+            if ($raw === $json) {
+                return $val;
+            }
+        }
+        $val = json_decode($json, true);
+        if (count(self::$decodeCache) >= 2) {
+            array_shift(self::$decodeCache);
+        }
+        self::$decodeCache[] = [$json, $val];
+        return $val;
     }
 
     private static function objects(mixed $json): mixed

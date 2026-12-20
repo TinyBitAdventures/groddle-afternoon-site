@@ -197,7 +197,7 @@ final class Extension implements MinnExtension
                 if ($userId <= 0 || Extension::banExempt($request->path)) {
                     throw new RouteMiss();
                 }
-                if (AdminConsole::banned($this->minn->db, $userId) === null) {
+                if (AdminConsole::banned($this->minn->db, $userId, $request) === null) {
                     throw new RouteMiss();
                 }
                 if (!$this->matchesSignedInMutating($request->method, $request->path)) {

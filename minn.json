@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.103",
+  "version": "0.5.104",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -311,7 +311,8 @@
       "KEY browse (status,class_tsid)",
       "KEY seller_id (seller_id,status)",
       "KEY buyer_id (buyer_id)",
-      "KEY deliver_to (deliver_to,collected_at)"
+      "KEY deliver_to (deliver_to,collected_at)",
+      "KEY status_expires (status,expires_at)"
     ],
     "groddle_gifts": [
       "id varchar(40) NOT NULL",
@@ -782,7 +783,8 @@
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (id)",
       "KEY owner_id (owner_id)",
-      "KEY taker_id (taker_id)"
+      "KEY taker_id (taker_id)",
+      "KEY place_status (place,status)"
     ],
     "groddle_home_visitors": [
       "user_id bigint(20) unsigned NOT NULL",
@@ -896,7 +898,8 @@
       "PRIMARY KEY  (token_hash)",
       "UNIQUE KEY email_key (email_key)",
       "KEY name_key (name_key)",
-      "KEY created_ip (ip,created_at)"
+      "KEY created_ip (ip,created_at)",
+      "KEY expires_at (expires_at)"
     ],
     "groddle_email_changes": [
       "token_hash char(64) NOT NULL",
@@ -1392,7 +1395,8 @@
       "UNIQUE KEY pair_line (a_id,b_id,line_id,at_ms)",
       "KEY pair_parent (a_id,b_id,parent_id)",
       "KEY pair_at (a_id,b_id,at_ms)",
-      "KEY from_id (from_id)"
+      "KEY from_id (from_id)",
+      "KEY b_at (b_id,at_ms)"
     ],
     "groddle_im_line_revisions": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",

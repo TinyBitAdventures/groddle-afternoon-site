@@ -709,7 +709,7 @@ final readonly class ChatHistory
         foreach ($db->rows("SELECT ignored_id AS id FROM {$ignores} WHERE user_id = ? UNION SELECT user_id AS id FROM {$ignores} WHERE ignored_id = ?", [$me, $me]) as $r) {
             $blocked[(int) $r['id']] = true;
         }
-        $rows = $db->rows("SELECT a_id, b_id, MAX(at_ms) AS last_at FROM {$t} WHERE (a_id = ? OR b_id = ?) AND parent_id = 0 AND deleted_ms = 0 GROUP BY a_id, b_id ORDER BY last_at DESC LIMIT 100", [$me, $me]);
+        $rows = $db->rows("(SELECT a_id, b_id, MAX(at_ms) AS last_at FROM {$t} WHERE a_id = ? AND parent_id = 0 AND deleted_ms = 0 GROUP BY a_id, b_id) UNION ALL (SELECT a_id, b_id, MAX(at_ms) AS last_at FROM {$t} WHERE b_id = ? AND parent_id = 0 AND deleted_ms = 0 GROUP BY a_id, b_id) ORDER BY last_at DESC LIMIT 100", [$me, $me]);
         $others = [];
         foreach ($rows as $r) {
             $other = (int) $r['a_id'] === $me ? (int) $r['b_id'] : (int) $r['a_id'];
@@ -1796,7 +1796,7 @@ final readonly class ChatHistory
         foreach ($db->rows("SELECT ignored_id AS id FROM {$ignores} WHERE user_id = ? UNION SELECT user_id AS id FROM {$ignores} WHERE ignored_id = ?", [$me, $me]) as $r) {
             $blocked[(int) $r['id']] = true;
         }
-        $rows = $db->rows("SELECT a_id, b_id, MAX(CASE WHEN from_id = ? THEN at_ms ELSE 0 END) AS mine, MAX(CASE WHEN from_id <> ? THEN at_ms ELSE 0 END) AS theirs FROM {$t} WHERE (a_id = ? OR b_id = ?) AND at_ms >= ? AND deleted_ms = 0 GROUP BY a_id, b_id ORDER BY theirs DESC LIMIT " . (max(1, $limit) * 2), [$me, $me, $me, $me, $sinceMs]);
+        $rows = $db->rows("(SELECT a_id, b_id, MAX(CASE WHEN from_id = ? THEN at_ms ELSE 0 END) AS mine, MAX(CASE WHEN from_id <> ? THEN at_ms ELSE 0 END) AS theirs FROM {$t} WHERE a_id = ? AND at_ms >= ? AND deleted_ms = 0 GROUP BY a_id, b_id) UNION ALL (SELECT a_id, b_id, MAX(CASE WHEN from_id = ? THEN at_ms ELSE 0 END) AS mine, MAX(CASE WHEN from_id <> ? THEN at_ms ELSE 0 END) AS theirs FROM {$t} WHERE b_id = ? AND at_ms >= ? AND deleted_ms = 0 GROUP BY a_id, b_id) ORDER BY theirs DESC LIMIT " . (max(1, $limit) * 2), [$me, $me, $me, $sinceMs, $me, $me, $me, $sinceMs]);
         $others = [];
         foreach ($rows as $r) {
             $other = (int) $r['a_id'] === $me ? (int) $r['b_id'] : (int) $r['a_id'];

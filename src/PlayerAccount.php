@@ -180,22 +180,23 @@ final readonly class PlayerAccount
         if ($limits->overHourCap($now, 'sign-up')) {
             return self::refused('mail_busy', self::WORDS['mail_busy'], [], 503);
         }
-        $signups = new Signups($this->minn->db);
+        $clientIp = self::clientIp($request);
+        $signups = new Signups($this->minn->db, $this->minn->site);
         $signups->purge($now);
         $waiting = $signups->byEmail($email);
         $limit = Signups::sendRefusal($waiting, $now);
         if ($limit === 'spent') {
             return self::refused('signup_spent', self::WORDS['signup_spent'], [], 429);
         }
-        if ($waiting === null && $signups->recentFrom($request->remoteAddress, $now) >= Signups::PER_ADDRESS_HOUR) {
+        if ($waiting === null && $signups->recentFrom($clientIp, $now) >= Signups::PER_ADDRESS_HOUR) {
             return self::refused('signup_busy', self::WORDS['signup_busy'], [], 429);
         }
         $held = $signups->nameHeldByOther($name, $email, $now);
-        $token = $signups->hold($email, $accounts->passwordHash($password), $name, $request->remoteAddress, $now);
+        $token = $signups->hold($email, $accounts->passwordHash($password), $name, $clientIp, $now);
         if (!$this->mailLink($email, $name, $token)) {
             return self::refused('mail_failed', 'The email could not be sent. Try again later.', [], 503);
         }
-        $limits->record('signup', $email, $request->remoteAddress, true, $now);
+        $limits->record('signup', $email, $clientIp, true, $now);
         return Response::json(['pending' => true, 'email' => $email, 'name' => $name, 'nameHeld' => $held], 202);
     }
 
@@ -268,7 +269,8 @@ final readonly class PlayerAccount
     {
         $body = $request->json();
         $token = strtolower(trim((string) ($body['token'] ?? '')));
-        $signups = new Signups($this->minn->db);
+        $clientIp = self::clientIp($request);
+        $signups = new Signups($this->minn->db, $this->minn->site);
         $now = time();
         $limits = new MailLimits($this->minn->db, $this->minn->site);
         if ($token !== '') {
@@ -287,7 +289,7 @@ final readonly class PlayerAccount
             if (!$this->mailLink((string) $row['email'], (string) $row['name'], $signups->reissue($row, $now))) {
                 return self::refused('mail_failed', 'The email could not be sent. Try again later.', [], 503);
             }
-            $limits->record('signup', (string) $row['email'], $request->remoteAddress, true, $now);
+            $limits->record('signup', (string) $row['email'], $clientIp, true, $now);
             return Response::json(['sent' => true, 'email' => (string) $row['email']]);
         }
         $email = trim((string) ($body['email'] ?? ''));
@@ -305,7 +307,7 @@ final readonly class PlayerAccount
         // Nothing waiting, already used, or too soon: the same answer, nothing sent.
         if ($row !== null && ($row['used_at'] ?? null) === null && Signups::sendRefusal($row, $now) === null) {
             $mailed = $this->mailLink((string) $row['email'], (string) $row['name'], $signups->reissue($row, $now));
-            $limits->record('signup', $email, $request->remoteAddress, $mailed, $now);
+            $limits->record('signup', $email, $clientIp, $mailed, $now);
         }
         return Response::json(['sent' => true]);
     }
@@ -377,11 +379,18 @@ final readonly class PlayerAccount
     /** A form's Turnstile token checked (Turnstile): null when it passes or Turnstile is off, else the refusal. */
     private function turnstileRefusal(Request $request, array $body): ?Response
     {
-        $passes = Turnstile::fromSite($this->minn->site)->passes($this->minn->http, (string) ($body['turnstile'] ?? ''), $request->remoteAddress);
+        $passes = Turnstile::fromSite($this->minn->site)->passes($this->minn->http, (string) ($body['turnstile'] ?? ''), self::clientIp($request));
         if ($passes === true) {
             return null;
         }
         return self::refused('turnstile_failed', self::WORDS['turnstile_failed'], [], $passes === 'unavailable' ? 503 : 400);
+    }
+
+    /** Client IP preferring Cloudflare/proxy headers (PlayerNet::clientIp), falling back to Request::$remoteAddress. */
+    private static function clientIp(Request $request): string
+    {
+        $ip = PlayerNet::clientIp($request);
+        return $ip !== '' ? $ip : $request->remoteAddress;
     }
 
     /** Signs a player in with their email. */
@@ -429,9 +438,10 @@ final readonly class PlayerAccount
             return $refused;
         }
         $now = time();
+        $clientIp = self::clientIp($request);
         $limits = new MailLimits($this->minn->db, $this->minn->site);
         $limits->purge($now);
-        $decision = MailLimits::resetDecision($limits->resetCounts($email, $request->remoteAddress, $now));
+        $decision = MailLimits::resetDecision($limits->resetCounts($email, $clientIp, $now));
         if ($decision === 'wait') {
             return self::refused('reset_wait', self::WORDS['reset_wait'], [], 429);
         }
@@ -449,7 +459,7 @@ final readonly class PlayerAccount
         $from = (string) ($this->minn->site->option('groddle_mail_from') ?? '');
         $words = static fn (string $url, string $character): array => PlayerMail::reset($home, $from, $url, $character);
         $sent = $this->minn->accounts()->lostPassword($email, $link, $words);
-        $limits->record('reset', $email, $request->remoteAddress, $sent === true, $now);
+        $limits->record('reset', $email, $clientIp, $sent === true, $now);
         if ($sent instanceof Refusal && !in_array($sent->code, ['invalid_email', 'invalidcombo'], true)) {
             return self::refused($sent->code, 'The email could not be sent. Try again later.', [], 503);
         }
@@ -531,7 +541,8 @@ final readonly class PlayerAccount
         if ($me === null || $login === null) {
             return self::refused('rest_not_logged_in', 'Sign in first.', [], 401);
         }
-        $wrong = $this->passwordRefusal($login, (string) ($body['current'] ?? ''), $request->remoteAddress);
+        $clientIp = self::clientIp($request);
+        $wrong = $this->passwordRefusal($login, (string) ($body['current'] ?? ''), $clientIp);
         if ($wrong !== null) {
             return self::fromRefusal($wrong);
         }
@@ -556,7 +567,7 @@ final readonly class PlayerAccount
         if ($limits->overHourCap($now, 'email change')) {
             return self::refused('mail_busy', self::WORDS['mail_busy'], [], 503);
         }
-        $token = $changes->hold($login->id, $email, $request->remoteAddress, $now);
+        $token = $changes->hold($login->id, $email, $clientIp, $now);
         $home = rtrim((string) ($this->minn->site->option('home') ?? ''), '/');
         $from = (string) ($this->minn->site->option('groddle_mail_from') ?? '');
         // The fragment never reaches a server log.
@@ -564,7 +575,7 @@ final readonly class PlayerAccount
         if (!$this->minn->accounts()->mail($email, $subject, $html, $headers)) {
             return self::refused('mail_failed', 'The email could not be sent. Try again later.', [], 503);
         }
-        $limits->record('email', $email, $request->remoteAddress, true, $now);
+        $limits->record('email', $email, $clientIp, true, $now);
         return Response::json(['pending' => true, 'email' => $email, 'current' => $login->email], 202);
     }
 

@@ -104,6 +104,9 @@ final readonly class LedgerAuction
     public const SEARCH_MIN = 3;
     /** The ended listings "mine" shows (sold, cancelled, expired), newest first. */
     public const ENDED_KEEP = 30;
+    /** Expiry sweep runs opportunistically at most this often (seconds), keyed by SWEEP_OPTION. */
+    public const SWEEP_EVERY = 60;
+    public const SWEEP_OPTION = 'groddle_auction_sweep_next';
 
     public const TEXT_FEE = "You don't have enough currants for the listing fee.";
     public const TEXT_FORBIDDEN = 'This type of item can not be auctioned.';
@@ -244,7 +247,9 @@ final readonly class LedgerAuction
         if ($tag !== null && $c === CopyTags::NOTE) {
             $tag = GroundNotes::settledTag($this->minn->db, $me, GroundNotes::claim(CopyTags::decode($tag)));
         }
-        $out = Ledger::atomically($this->minn->db, fn () => $this->list($id, $me, $c, $n, $cost, is_int($r) && $r >= 0 && $r <= 1000000 ? $r : null, time(), $tag));
+        $now = time();
+        $this->sweep($now);
+        $out = Ledger::atomically($this->minn->db, fn () => $this->list($id, $me, $c, $n, $cost, is_int($r) && $r >= 0 && $r <= 1000000 ? $r : null, $now, $tag));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -253,7 +258,6 @@ final readonly class LedgerAuction
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
-        $this->sweep($now);
         $was = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
         if ($was !== null) {
             return (int) $was['seller_id'] === $me
@@ -264,7 +268,7 @@ final readonly class LedgerAuction
         if ($why !== null) {
             return self::refused(...$why);
         }
-        if ((int) $db->value("SELECT COUNT(*) FROM {$t} WHERE seller_id = ? AND status = 'active'", [$me]) >= self::MAX_ACTIVE) {
+        if ((int) $db->value("SELECT COUNT(*) FROM {$t} WHERE seller_id = ? AND status = 'active' AND expires_at >= ?", [$me, gmdate('Y-m-d H:i:s', $now)]) >= self::MAX_ACTIVE) {
             return self::refused('max', self::TEXT_MAX);
         }
         $fee = self::fee($cost);
@@ -291,7 +295,9 @@ final readonly class LedgerAuction
         Logins::guard($request, (int) $this->minn->reader->userId); // 409 character_changed from a page of another character
         self::mustBeId($id);
         $me = $this->me();
-        $out = Ledger::atomically($this->minn->db, fn () => $this->purchase($id, $me, time()));
+        $now = time();
+        $this->sweep($now);
+        $out = Ledger::atomically($this->minn->db, fn () => $this->purchase($id, $me, $now));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -299,8 +305,7 @@ final readonly class LedgerAuction
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
-        $this->sweep($now);
-        $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+        $row = $this->expireIfDue($db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]), $now);
         if ($row === null) {
             return self::refused('not_found', self::TEXT_ENDED);
         }
@@ -345,12 +350,12 @@ final readonly class LedgerAuction
         Logins::guard($request, (int) $this->minn->reader->userId); // 409 character_changed from a page of another character
         self::mustBeId($id);
         $me = $this->me();
-        $out = Ledger::atomically($this->minn->db, function () use ($id, $me): array {
+        $now = time();
+        $this->sweep($now);
+        $out = Ledger::atomically($this->minn->db, function () use ($id, $me, $now): array {
             $db = $this->minn->db;
             $t = $db->table(self::TABLE);
-            $now = time();
-            $this->sweep($now);
-            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            $row = $this->expireIfDue($db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]), $now);
             if ($row === null || (int) $row['seller_id'] !== $me) {
                 return self::refused('not_found', self::TEXT_NOT_YOURS);
             }
@@ -376,12 +381,12 @@ final readonly class LedgerAuction
         Logins::guard($request, (int) $this->minn->reader->userId); // 409 character_changed from a page of another character
         self::mustBeId($id);
         $me = $this->me();
-        $out = Ledger::atomically($this->minn->db, function () use ($id, $me): array {
+        $now = time();
+        $this->sweep($now);
+        $out = Ledger::atomically($this->minn->db, function () use ($id, $me, $now): array {
             $db = $this->minn->db;
             $t = $db->table(self::TABLE);
-            $now = time();
-            $this->sweep($now);
-            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            $row = $this->expireIfDue($db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]), $now);
             if ($row === null || (int) ($row['deliver_to'] ?? 0) !== $me) {
                 return self::refused('not_found', 'There is nothing to collect.');
             }
@@ -453,11 +458,11 @@ final readonly class LedgerAuction
     public function takeDown(string $id, int $admin, int $now): array
     {
         self::mustBeId($id);
+        $this->sweep($now);
         return Ledger::atomically($this->minn->db, function () use ($id, $admin, $now): array {
             $db = $this->minn->db;
             $t = $db->table(self::TABLE);
-            $this->sweep($now);
-            $row = $db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]);
+            $row = $this->expireIfDue($db->row("SELECT * FROM {$t} WHERE id = ? FOR UPDATE", [$id]), $now);
             if ($row === null) {
                 return ['status' => 'gone'];
             }
@@ -598,11 +603,38 @@ final readonly class LedgerAuction
 
     // —— Expiry ——
 
-    /** auctions_check_expired: every listing past its time ends, the stack mailed back to its seller. */
-    private function sweep(int $now): void
+    /**
+     * auctions_check_expired: every listing past its time ends, the stack mailed back to its seller.
+     * Throttled opportunistically to at most once every SWEEP_EVERY seconds (unless $force is true)
+     * so hot auction reads/writes do not contend on a table-wide UPDATE every request.
+     */
+    public function sweep(int $now, bool $force = false): void
     {
+        if (!$force) {
+            $next = (int) ($this->minn->site->option(self::SWEEP_OPTION) ?? 0);
+            if ($next > $now) {
+                return;
+            }
+            try {
+                $this->minn->site->setOption(self::SWEEP_OPTION, (string) ($now + self::SWEEP_EVERY), 'off');
+            } catch (\mysqli_sql_exception) {
+                // Concurrent first-time insert on option_name; the peer is already running the sweep.
+                return;
+            }
+        }
         $t = $this->minn->db->table(self::TABLE);
         $this->minn->db->execute("UPDATE {$t} SET status = 'expired', ended_at = expires_at, deliver_to = seller_id, deliver_at = DATE_ADD(expires_at, INTERVAL " . self::DELIVERY . " SECOND) WHERE status = 'active' AND expires_at < ?", [gmdate('Y-m-d H:i:s', $now)]);
+    }
+
+    /** Expires a single locked active row immediately if it passed expires_at between periodic sweeps. */
+    private function expireIfDue(?array $row, int $now): ?array
+    {
+        if ($row === null || $row['status'] !== 'active' || strtotime((string) $row['expires_at'] . ' UTC') >= $now) {
+            return $row;
+        }
+        $t = $this->minn->db->table(self::TABLE);
+        $this->minn->db->execute("UPDATE {$t} SET status = 'expired', ended_at = expires_at, deliver_to = seller_id, deliver_at = DATE_ADD(expires_at, INTERVAL " . self::DELIVERY . " SECOND) WHERE id = ? AND status = 'active'", [(string) $row['id']]);
+        return $this->minn->db->row("SELECT * FROM {$t} WHERE id = ?", [(string) $row['id']]);
     }
 
     // —— Answers ——

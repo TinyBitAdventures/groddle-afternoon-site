@@ -1451,8 +1451,15 @@ final readonly class HomeMachines
     }
 
     /** systems.features['home-machines'][$list] of a stored save. @return list<string> */
-    public static function sliceList(?object $state, string $list): array
+    public static function sliceList(object|array|null $state, string $list): array
     {
+        if (is_array($state)) {
+            $slice = is_array($state['systems'] ?? null) && is_array($state['systems']['features'] ?? null)
+                ? ($state['systems']['features'][self::SLICE] ?? null)
+                : null;
+            $ids = is_array($slice) && is_array($slice[$list] ?? null) ? $slice[$list] : [];
+            return array_values(array_filter($ids, self::opId(...)));
+        }
         $slice = $state?->systems?->features?->{self::SLICE} ?? null;
         $ids = is_object($slice) && is_array($slice->{$list} ?? null) ? $slice->{$list} : [];
         return array_values(array_filter($ids, self::opId(...)));
@@ -1672,7 +1679,7 @@ final readonly class HomeMachines
      *
      * @return array<string, int>
      */
-    public static function settleTaken(Db $db, int $user, ?object $state, int $now): array
+    public static function settleTaken(Db $db, int $user, object|array|null $state, int $now): array
     {
         $applied = self::sliceList($state, 'taken');
         return $applied === [] ? [] : self::settleTakenOps($db, $user, $applied, $now);

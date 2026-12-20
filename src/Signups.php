@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Content\Site;
 use Minn\Db;
 
 /**
@@ -39,7 +40,11 @@ final readonly class Signups
     /** New sign-ups one address may make in an hour. */
     public const PER_ADDRESS_HOUR = 10;
 
-    public function __construct(private Db $db)
+    /** Opportunistic purge runs at most this often (seconds) when a Site is provided. */
+    public const PURGE_EVERY = 300;
+    public const PURGE_OPTION = 'groddle_signups_purge_next';
+
+    public function __construct(private Db $db, private ?Site $site = null)
     {
     }
 
@@ -108,6 +113,9 @@ final readonly class Signups
         if ($row === null || ($row['used_at'] ?? null) !== null) {
             return null;
         }
+        if (isset($row['expires_at']) && strtotime((string) $row['expires_at'] . ' UTC') < $now - self::KEEP) {
+            return null;
+        }
         if ((int) $row['sends'] >= self::MAX_SENDS) {
             return 'spent';
         }
@@ -124,7 +132,9 @@ final readonly class Signups
     {
         $table = $this->db->table(self::TABLE);
         $old = $this->byEmail($email);
-        $sends = $old !== null && ($old['used_at'] ?? null) === null ? (int) $old['sends'] + 1 : 1;
+        $oldActive = $old !== null && ($old['used_at'] ?? null) === null
+            && (!isset($old['expires_at']) || strtotime((string) $old['expires_at'] . ' UTC') >= $now - self::KEEP);
+        $sends = $oldActive ? (int) $old['sends'] + 1 : 1;
         $token = self::token();
         $row = [
             self::hashOf($token), $email, self::key($email), $passHash, $name, self::key($name), $sends,
@@ -165,9 +175,20 @@ final readonly class Signups
         $this->db->execute("UPDATE {$table} SET pass_hash = '', user_id = ?, name = ?, name_key = ? WHERE token_hash = ?", [$userId, $name, self::key($name), (string) $row['token_hash']]);
     }
 
-    /** Lets go of rows a week past their expiry. */
-    public function purge(int $now): void
+    /** Lets go of rows a week past their expiry, at most once every PURGE_EVERY seconds when a Site is given unless forced. */
+    public function purge(int $now, bool $force = false): void
     {
+        if (!$force && $this->site !== null) {
+            $next = (int) ($this->site->option(self::PURGE_OPTION) ?? 0);
+            if ($next > $now) {
+                return;
+            }
+            try {
+                $this->site->setOption(self::PURGE_OPTION, (string) ($now + self::PURGE_EVERY), 'off');
+            } catch (\mysqli_sql_exception) {
+                return;
+            }
+        }
         $table = $this->db->table(self::TABLE);
         $this->db->execute("DELETE FROM {$table} WHERE expires_at < ?", [self::time($now - self::KEEP)]);
     }

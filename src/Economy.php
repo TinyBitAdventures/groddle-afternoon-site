@@ -54,16 +54,70 @@ final class Economy
         $this->tags = is_array($table['tags'] ?? null) ? $table['tags'] : [];
     }
 
-    /** The site's table, read once per request. */
+    /**
+     * The site's table, cached per worker process and backed by APCu or an OPcache-compiled PHP array
+     * file keyed on file path, mtime and size so PHP-FPM / FrankenPHP requests skip re-parsing the
+     * ~120 KB JSON blob while still picking up any file change immediately.
+     */
     public static function shared(): self
     {
-        if (self::$shared === null) {
-            $file = dirname(__DIR__) . '/data/economy.json';
-            $text = is_file($file) ? (string) file_get_contents($file) : '';
-            $table = json_decode($text, true);
-            self::$shared = new self(is_array($table) ? $table : []);
+        if (self::$shared !== null) {
+            return self::$shared;
         }
+        $file = dirname(__DIR__) . '/data/economy.json';
+        $table = self::loadTable($file);
+        self::$shared = new self($table);
         return self::$shared;
+    }
+
+    /** Loads and caches the decoded economy.json array via APCu or an OPcache-friendly compiled PHP file. */
+    private static function loadTable(string $file): array
+    {
+        $stat = @stat($file);
+        if (!is_array($stat)) {
+            return [];
+        }
+        $real = realpath($file) ?: $file;
+        $key = hash('sha256', $real . ':' . $stat['mtime'] . ':' . $stat['size']);
+
+        if (function_exists('apcu_fetch') && filter_var(ini_get('apc.enabled'), FILTER_VALIDATE_BOOL)) {
+            $apcuKey = 'groddle_economy_' . substr($key, 0, 24);
+            $hit = false;
+            $cached = apcu_fetch($apcuKey, $hit);
+            if ($hit && is_array($cached)) {
+                return $cached;
+            }
+            $decoded = json_decode((string) file_get_contents($file), true);
+            $table = is_array($decoded) ? $decoded : [];
+            if ($table !== []) {
+                @apcu_store($apcuKey, $table, 3600);
+            }
+            return $table;
+        }
+
+        $tmpDir = rtrim(sys_get_temp_dir(), '/\\');
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        $cacheFile = $tmpDir . '/groddle-economy-' . $uid . '-' . substr($key, 0, 16) . '.php';
+        if (is_file($cacheFile) && @fileowner($cacheFile) === $uid) {
+            $loaded = @include $cacheFile;
+            if (is_array($loaded)) {
+                return $loaded;
+            }
+        }
+
+        $decoded = json_decode((string) file_get_contents($file), true);
+        $table = is_array($decoded) ? $decoded : [];
+        if ($table !== [] && is_dir($tmpDir) && is_writable($tmpDir)) {
+            $tmp = $cacheFile . '.' . getmypid() . '.' . bin2hex(random_bytes(4));
+            $php = "<?php\nreturn " . var_export($table, true) . ";\n";
+            if (@file_put_contents($tmp, $php, LOCK_EX) !== false) {
+                @chmod($tmp, 0600);
+                if (!@rename($tmp, $cacheFile)) {
+                    @unlink($tmp);
+                }
+            }
+        }
+        return $table;
     }
 
     /** Whether a class may change hands (and so lives in the ledger). */

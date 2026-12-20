@@ -99,9 +99,11 @@ final readonly class MultiplayerSave
      * The level to store beside a save, from the entries written (0 when the player state names
      * none; Profiles::levelIn). Every UPDATE or INSERT of a save's data writes it in the same statement.
      */
-    public static function levelOf(array $entries): int
+    public static function levelOf(array $entries, ?array $state = null): int
     {
-        $state = is_string($entries['playerState'] ?? null) ? Json::decode($entries['playerState'], or: null) : null;
+        if ($state === null) {
+            $state = is_string($entries['playerState'] ?? null) ? Json::decode($entries['playerState'], or: null) : null;
+        }
         return Profiles::levelIn($state) ?? 0;
     }
 
@@ -144,7 +146,7 @@ final readonly class MultiplayerSave
         $db = $this->minn->db;
         $table = $db->table(self::TABLE);
         $user = $this->minn->reader->userId;
-        self::refuseSuspended($db, (int) $user);
+        self::refuseSuspended($db, (int) $user, $request);
         if ($request->query('peek') === '1') {
             $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ?", [$user]);
             return $row === null
@@ -226,7 +228,7 @@ final readonly class MultiplayerSave
     public function write(Request $request): Response
     {
         Logins::guard($request, (int) $this->minn->reader->userId); // 409 character_changed from a page of another character
-        self::refuseSuspended($this->minn->db, (int) $this->minn->reader->userId);
+        self::refuseSuspended($this->minn->db, (int) $this->minn->reader->userId, $request);
         $body = $request->json();
         $version = $body['version'] ?? null;
         if (!is_int($version) || $version < 0) {
@@ -268,20 +270,27 @@ final readonly class MultiplayerSave
             }
             // G1329: what reapply added is in the stored copy only; the page must load it before it writes again.
             $reload = $did === 'takeover' && $entries !== $save['entries'];
-            $checked = $ledger->write($user, $entries, $nowTs);
-            $storedEntries = null;
-            if ($row !== null) {
-                $storedSave = SaveShape::decode((string) $row['data']);
-                if ($storedSave !== null && is_object($storedSave->entries ?? null)) {
-                    $storedEntries = array_filter((array) $storedSave->entries, 'is_string');
-                }
+            $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
+            $decoded = $rawState !== null ? json_decode($rawState, true) : null;
+            $stateArr = is_array($decoded) ? $decoded : null;
+            $checked = $ledger->write($user, $entries, $nowTs, $stateArr);
+            $checkedRaw = is_string($checked['entries']['playerState'] ?? null) && $checked['entries']['playerState'] !== '' ? $checked['entries']['playerState'] : null;
+            if ($checkedRaw !== $rawState) {
+                $decoded = $checkedRaw !== null ? json_decode($checkedRaw, true) : null;
+                $stateArr = is_array($decoded) ? $decoded : null;
             }
-            $finalEntries = self::hasTesterLabState($checked['entries'])
+            $storedEntries = $row !== null ? self::storedGameDayEntries((string) $row['data']) : null;
+            $finalEntries = self::hasTesterLabState($checked['entries'], $stateArr)
                 ? self::sanitizeTesterLab($checked['entries'], TesterLab::tierOf($db, (int) $user))
                 : $checked['entries'];
-            $finalEntries = self::enforceMonotonicGameDay($finalEntries, $storedEntries, $nowTs);
+            $finalRaw = is_string($finalEntries['playerState'] ?? null) && $finalEntries['playerState'] !== '' ? $finalEntries['playerState'] : null;
+            if ($finalRaw !== $checkedRaw) {
+                $decoded = $finalRaw !== null ? json_decode($finalRaw, true) : null;
+                $stateArr = is_array($decoded) ? $decoded : null;
+            }
+            $finalEntries = self::enforceMonotonicGameDay($finalEntries, $storedEntries, $nowTs, $stateArr);
             $json = SaveShape::encode(['entries' => $finalEntries] + $save);
-            $level = self::levelOf($finalEntries);
+            $level = self::levelOf($finalEntries, $stateArr);
             $written = $held === null
                 ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, level, version, updated_at, writer, seq) VALUES (?, ?, ?, 1, ?, ?, ?)", [$user, $json, $level, $now, $writer, $seq])
                 : $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $level, $now, $writer, $seq, $user, $held]);
@@ -333,24 +342,55 @@ final readonly class MultiplayerSave
         };
     }
 
-    /** Whether the save's playerState carries a tester-lab feature slice or any Testers' Lab keepsake in inventory. */
-    public static function hasTesterLabState(array $entries): bool
+    /**
+     * Extracts only lastNewDayKey and lastNewDayTs from a stored save JSON blob without decoding the
+     * entire ~600 KB payload on every write, falling back to SaveShape::decode if escaped values appear.
+     *
+     * @return array<string, string>|null
+     */
+    private static function storedGameDayEntries(string $rawData): ?array
     {
-        if (!is_string($entries['playerState'] ?? null) || $entries['playerState'] === '') {
-            return false;
+        if (!str_contains($rawData, 'lastNewDay')) {
+            return [];
         }
-        $state = json_decode($entries['playerState'], false, 128);
-        if (!$state instanceof \stdClass) {
-            return false;
+        if (preg_match('/(?:[{,])\s*"lastNewDay(?:Key|Ts)"\s*:\s*"[^"]*\\\\/', $rawData) === 1) {
+            $storedSave = SaveShape::decode($rawData);
+            return $storedSave !== null && is_object($storedSave->entries ?? null)
+                ? array_filter((array) $storedSave->entries, 'is_string')
+                : null;
         }
-        $features = ($state->systems ?? null) instanceof \stdClass ? ($state->systems->features ?? null) : null;
-        if ($features instanceof \stdClass && property_exists($features, 'tester-lab')) {
+        $out = [];
+        if (preg_match_all('/(?:[{,])\s*"(lastNewDayKey|lastNewDayTs)"\s*:\s*"([^"\\\\]*)"/', $rawData, $m, PREG_SET_ORDER) > 0) {
+            foreach ($m as $hit) {
+                $out[$hit[1]] = $hit[2];
+            }
+        }
+        return $out;
+    }
+
+    /** Whether the save's playerState carries a tester-lab feature slice or any Testers' Lab keepsake in inventory. */
+    public static function hasTesterLabState(array $entries, ?array $state = null): bool
+    {
+        if ($state === null) {
+            if (!is_string($entries['playerState'] ?? null) || $entries['playerState'] === '') {
+                return false;
+            }
+            $decoded = json_decode($entries['playerState'], true, 128);
+            if (!is_array($decoded)) {
+                return false;
+            }
+            $state = $decoded;
+        }
+        $features = is_array($state['systems'] ?? null) && is_array($state['systems']['features'] ?? null)
+            ? $state['systems']['features']
+            : null;
+        if ($features !== null && array_key_exists('tester-lab', $features)) {
             return true;
         }
-        $inv = $state->inventory ?? null;
-        if ($inv instanceof \stdClass) {
+        $inv = $state['inventory'] ?? null;
+        if (is_array($inv)) {
             foreach (self::LAB_KEEPSAKE_TIERS as $keepsake => $_) {
-                if (property_exists($inv, $keepsake)) {
+                if (array_key_exists($keepsake, $inv)) {
                     return true;
                 }
             }
@@ -549,7 +589,7 @@ final readonly class MultiplayerSave
      * @param array<string, string>|null $storedEntries
      * @return array<string, string>
      */
-    public static function enforceMonotonicGameDay(array $incomingEntries, ?array $storedEntries, int $nowSec): array
+    public static function enforceMonotonicGameDay(array $incomingEntries, ?array $storedEntries, int $nowSec, ?array $incomingState = null): array
     {
         $serverKey = self::gameDayKey($nowSec);
         $serverParsed = self::parseGameDayKey($serverKey);
@@ -599,7 +639,23 @@ final readonly class MultiplayerSave
         }
 
         if (is_string($incomingEntries['playerState'] ?? null) && $incomingEntries['playerState'] !== '') {
-            $state = json_decode($incomingEntries['playerState'], false, 128);
+            $needsStrip = $incomingState === null;
+            if (!$needsStrip) {
+                $seasonsArr = is_array($incomingState['systems'] ?? null) && is_array($incomingState['systems']['features'] ?? null)
+                    ? ($incomingState['systems']['features']['seasons'] ?? null)
+                    : null;
+                $yetiMail = is_array($seasonsArr) && is_array($seasonsArr['yetiMail'] ?? null) ? $seasonsArr['yetiMail'] : null;
+                if ($yetiMail !== null) {
+                    $maxYear = self::currentGlitchmasYear($nowSec);
+                    foreach ($yetiMail as $k) {
+                        if (!is_string($k) || (preg_match('/^(?:[a-z_]+:)?(\d{4,})$/', $k, $m) === 1 && (int) $m[1] > $maxYear)) {
+                            $needsStrip = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            $state = $needsStrip ? json_decode($incomingEntries['playerState'], false, 128) : null;
             if ($state instanceof \stdClass) {
                 $seasons = ($state->systems ?? null) instanceof \stdClass && ($state->systems->features ?? null) instanceof \stdClass
                     ? ($state->systems->features->seasons ?? null)
@@ -631,9 +687,9 @@ final readonly class MultiplayerSave
     }
 
     /** A suspended account (AdminConsole bans) neither loads nor writes its multiplayer save. */
-    private static function refuseSuspended(\Minn\Db $db, int $user): void
+    private static function refuseSuspended(\Minn\Db $db, int $user, ?Request $request = null): void
     {
-        if (AdminConsole::banned($db, $user) !== null) {
+        if (AdminConsole::banned($db, $user, $request) !== null) {
             throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
         }
     }

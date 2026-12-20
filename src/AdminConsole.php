@@ -866,6 +866,7 @@ final readonly class AdminConsole
         // character it was given from; the server boots whichever character plays and refuses them all (the ticket's acct).
         $login = $logins->loginOf($player['id']);
         $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at, expires_at) VALUES (?, ?, ?, ?, NULL) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id), created_at = VALUES(created_at), expires_at = NULL', [$login, $reason, $admin->id, gmdate('Y-m-d H:i:s')]);
+        self::banCache(true);
         $answer = (new RealtimeCall($this->minn))->post('ban', ['player' => $login, 'reason' => $reason]);
         $delivery = ($answer['status'] ?? null) === 'sent' ? 'live' : 'stored';
         $this->record($admin, $player['id'], 'ban', ['reason' => $reason] + ($login === $player['id'] ? [] : ['login' => $login]), $delivery);
@@ -1011,14 +1012,44 @@ final readonly class AdminConsole
      *
      * @return array{reason: string, until: ?string}|null
      */
-    public static function banned(Db $db, int $user): ?array
+    /**
+     * Per-request cache of banned() results keyed by Request object via WeakMap so
+     * Extension::banGuard() and controller handlers never run the same ban lookup twice on one
+     * request, while automatically freeing memory once the Request is garbage-collected.
+     *
+     * @return \WeakMap<Request, array<int, array{v: ?array}>>
+     */
+    private static function banCache(bool $clear = false): \WeakMap
+    {
+        static $cache = null;
+        if ($clear || $cache === null) {
+            $cache = new \WeakMap();
+        }
+        return $cache;
+    }
+
+    public static function banned(Db $db, int $user, ?Request $request = null): ?array
     {
         if ($user <= 0) {
             return null;
         }
+        if ($request !== null) {
+            $cache = self::banCache();
+            $memo = $cache[$request] ?? [];
+            if (array_key_exists($user, $memo)) {
+                return $memo[$user]['v'];
+            }
+        }
         $now = gmdate('Y-m-d H:i:s');
         $row = $db->row('SELECT reason, expires_at FROM ' . $db->table(self::BANS) . ' WHERE user_id IN (?) AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 1', [(new Logins($db))->siblings($user), $now]);
-        return $row === null ? null : ['reason' => (string) $row['reason'], 'until' => $row['expires_at'] === null ? null : SaveShape::time((string) $row['expires_at'])];
+        $result = $row === null ? null : ['reason' => (string) $row['reason'], 'until' => $row['expires_at'] === null ? null : SaveShape::time((string) $row['expires_at'])];
+        if ($request !== null) {
+            $cache = self::banCache();
+            $memo = $cache[$request] ?? [];
+            $memo[$user] = ['v' => $result];
+            $cache[$request] = $memo;
+        }
+        return $result;
     }
 
     /**
@@ -1041,6 +1072,7 @@ final readonly class AdminConsole
         $now = gmdate('Y-m-d H:i:s');
         $until = $hours > 0 ? gmdate('Y-m-d H:i:s', time() + $hours * 3600) : null;
         $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id), created_at = VALUES(created_at), expires_at = VALUES(expires_at)', [$login, $reason, $by, $now, $until]);
+        self::banCache(true);
         $sessions = new \Minn\Auth\Sessions(new \Minn\Content\Users($db));
         foreach ($logins->siblings($player) as $id) {
             $sessions->destroyAll($id);
@@ -1053,6 +1085,7 @@ final readonly class AdminConsole
     {
         $logins = new Logins($db);
         $db->execute('DELETE FROM ' . $db->table(self::BANS) . ' WHERE user_id IN (?)', [$logins->siblings($player)]);
+        self::banCache(true);
         return $logins->loginOf($player);
     }
 

@@ -305,10 +305,13 @@ final readonly class LedgerUse
      * tool state keeps each copy's (systems.tools.condition[class].copies); an older save's one
      * slice value is the first copy's. $k null: the one in use (the first).
      */
-    public static function savedLeft(array $entries, string $class, ?int $k = null): ?int
+    public static function savedLeft(array $entries, string $class, ?int $k = null, ?array $state = null): ?int
     {
         [$charges, $slice, $key] = self::CLASSES[$class];
-        $state = json_decode((string) ($entries['playerState'] ?? ''), true);
+        if ($state === null) {
+            $decoded = json_decode((string) ($entries['playerState'] ?? ''), true);
+            $state = is_array($decoded) ? $decoded : null;
+        }
         $copies = self::savedCopies($state, $class);
         $at = $k ?? 0;
         if ($copies !== null) {
@@ -542,12 +545,15 @@ final readonly class LedgerUse
      *
      * @param array<string, int> $kept
      */
-    public static function observe(Db $db, int $user, array $entries, array $kept, int $now): void
+    public static function observe(Db $db, int $user, array $entries, array $kept, int $now, ?array $state = null): void
     {
         if ($kept === []) {
             return;
         }
-        $state = json_decode((string) ($entries['playerState'] ?? ''), true);
+        if ($state === null) {
+            $decoded = json_decode((string) ($entries['playerState'] ?? ''), true);
+            $state = is_array($decoded) ? $decoded : null;
+        }
         $inv = is_array($state) && is_array($state['inventory'] ?? null) ? $state['inventory'] : [];
         $c = $db->table(Ledger::CREDITED);
         $ages = [];
@@ -566,7 +572,7 @@ final readonly class LedgerUse
                 $db->execute("DELETE FROM {$c} WHERE user_id = ? AND kind = ? AND ref = ?", [$user, self::KIND, $ref]);
                 continue;
             }
-            $saved = self::savedLeft($entries, $class, $k);
+            $saved = self::savedLeft($entries, $class, $k, $state);
             $full = self::CLASSES[$class][0];
             $shows = $saved ?? (self::savedCopies($state, $class) !== null ? $full : null);
             $old = $now - ($ages[$ref] ?? $now) > self::KEPT_TRUST;

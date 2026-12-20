@@ -73,6 +73,7 @@ final readonly class PlayerNet
             $parts = explode(',', $xff);
             $candidates[] = trim($parts[0]);
         }
+        $candidates[] = $request->remoteAddress;
         $candidates[] = is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '';
         foreach ($candidates as $raw) {
             if (!is_string($raw)) {

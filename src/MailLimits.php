@@ -37,11 +37,15 @@ final readonly class MailLimits
     public const RESET_PER_ADDRESS_HOUR = 10;
 
     /** Sign-up and reset emails the whole site sends in an hour, unless the option says otherwise. */
-    public const HOUR_CAP = 300;
+    public const HOUR_CAP = 2500;
     public const CAP_OPTION = 'groddle_mail_hour_cap';
 
     /** Rows outlive the longest window (a day) by a day. */
     public const KEEP = 2 * 86400;
+
+    /** Opportunistic purge runs at most this often (seconds), keyed by PURGE_OPTION. */
+    public const PURGE_EVERY = 300;
+    public const PURGE_OPTION = 'groddle_mail_purge_next';
 
     public const LOG_EVERY = 600;
     private const LOGGED_OPTION = 'groddle_mail_cap_logged';
@@ -143,9 +147,20 @@ final readonly class MailLimits
         $this->db->execute("INSERT INTO {$table} (kind, email_hash, address, mailed, sent_at) VALUES (?, ?, ?, ?, ?)", [$kind, self::emailHash($email), self::addressKey($address), $mailed ? 1 : 0, self::time($now)]);
     }
 
-    /** Lets go of rows past the longest window. */
-    public function purge(int $now): void
+    /** Lets go of rows past the longest window, at most once every PURGE_EVERY seconds unless forced. */
+    public function purge(int $now, bool $force = false): void
     {
+        if (!$force) {
+            $next = (int) ($this->site->option(self::PURGE_OPTION) ?? 0);
+            if ($next > $now) {
+                return;
+            }
+            try {
+                $this->site->setOption(self::PURGE_OPTION, (string) ($now + self::PURGE_EVERY), 'off');
+            } catch (\mysqli_sql_exception) {
+                return;
+            }
+        }
         $table = $this->db->table(self::TABLE);
         $this->db->execute("DELETE FROM {$table} WHERE sent_at < ?", [self::time($now - self::KEEP)]);
     }
