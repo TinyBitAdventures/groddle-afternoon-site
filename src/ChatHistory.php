@@ -125,8 +125,8 @@ final readonly class ChatHistory
     /** Who may delete a channel line: the administrators, as the console (AdminConsole). */
     private const ADMIN = 'manage_options';
 
-    /** A deleted line keeps its words this long (the realtime server's chat log keeps 30 days: chatlog.go). */
-    public const DELETED_KEEP_DAYS = 30;
+    /** Days before a deleted line's words are cleared; 0 keeps deleted text forever (Austin 2026-12-20). */
+    public const DELETED_KEEP_DAYS = 0;
     /** clearDeletedText runs at most this often (seconds); the option holds when it is next due (unix seconds). */
     public const CLEAR_EVERY = 3600;
     public const CLEAR_OPTION = 'groddle_chat_clear_next';
@@ -254,27 +254,36 @@ final readonly class ChatHistory
      *
      * @return array{lines: int, replies: int, actions: int}|null
      */
-    public static function clearWhenDue(\Minn\Content\Site $site, \Minn\Db $db, int $nowMs): ?array
+    public static function clearWhenDue(\Minn\Content\Site $site, \Minn\Db $db, int $nowMs, ?int $keepDays = null): ?array
     {
+        $days = $keepDays ?? self::DELETED_KEEP_DAYS;
+        if ($days <= 0) {
+            return null;
+        }
         $now = intdiv($nowMs, 1000);
         if ((int) ($site->option(self::CLEAR_OPTION) ?? 0) > $now) {
             return null;
         }
         $site->setOption(self::CLEAR_OPTION, (string) ($now + self::CLEAR_EVERY));
-        return self::clearDeletedText($db, $nowMs);
+        return self::clearDeletedText($db, $nowMs, $days);
     }
 
     /**
-     * The words of every line an administrator deleted DELETED_KEEP_DAYS ago or more, and of the
+     * The words of every line an administrator deleted $keepDays ago or more, and of the
      * replies hidden with it, cleared (text ""); the console's record of the deletion loses its copy of
      * the words too. Everything else stays: the row, its author and time, deleted_ms and deleted_by, and
-     * the console's line. Idempotent: a cleared row is not touched again.
+     * the console's line. When $keepDays (default DELETED_KEEP_DAYS) is <= 0, nothing is ever cleared.
+     * Idempotent: a cleared row is not touched again.
      *
      * @return array{lines: int, replies: int, actions: int} rows cleared now
      */
-    public static function clearDeletedText(\Minn\Db $db, int $nowMs): array
+    public static function clearDeletedText(\Minn\Db $db, int $nowMs, ?int $keepDays = null): array
     {
-        $cutoff = $nowMs - self::DELETED_KEEP_DAYS * 86_400_000;
+        $days = $keepDays ?? self::DELETED_KEEP_DAYS;
+        if ($days <= 0) {
+            return ['lines' => 0, 'replies' => 0, 'actions' => 0];
+        }
+        $cutoff = $nowMs - $days * 86_400_000;
         if ($cutoff <= 0) {
             return ['lines' => 0, 'replies' => 0, 'actions' => 0];
         }
