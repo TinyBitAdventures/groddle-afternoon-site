@@ -87,6 +87,7 @@ final readonly class CommunityPages
     /** The words the pages share. */
     public const COPY = [
         'lead' => 'Talk with other players outside the game: questions, ideas, trades and stories. Anyone can read the boards; players sign in to post.',
+        'teamRail' => 'From the team',
         'channelsSignedOut' => 'Sign in to see what players are saying in the game.',
         'channelsHint' => 'Lines you send here go to everyone in the channel in the game, marked web. Local chat and IMs stay in the game.',
         'groupHint' => 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.',
@@ -635,15 +636,25 @@ final readonly class CommunityPages
         // The boards (Announcements, Ideas, Bugs...) come right after the game's channels, above groups, IMs and the
         // Mailbox (Austin 2026-12-19, Explainer dec-19-afternoon-check call 12: a player had only just found them
         // below the IMs). A visitor sees them first.
-        // The Idea List first (Austin 2026-12-20): the ideas from players' reports; the Ideas board below is for talking them over.
-        $boards = IdeaListPages::railRow($active === IdeaListPages::ACTIVE);
-        foreach ($community->boards() as $b) {
+        // From the team (Austin 2026-12-20): Announcements and the Idea List are the team's pages, not boards players start
+        // topics on, so they have their own section at the very top of the rail; the boards follow the channels as before.
+        $boardRow = static function (array $b) use ($active): string {
             $current = $active === 'board:' . $b['slug'] ? ' aria-current="page"' : '';
-            $boards .= '<li><a class="cx-row" href="/chat/' . Html::attr($b['slug']) . '/"' . $current . '>' . self::avatar((string) $b['name'], 'cx-av-lg')
+            return '<li><a class="cx-row" href="/chat/' . Html::attr($b['slug']) . '/"' . $current . '>' . self::avatar((string) $b['name'], 'cx-av-lg')
                 . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($b['name']) . '</span></span><span class="cx-last">' . Html::esc($b['latest'] === null ? $b['about'] : $b['latest']['title']) . '</span></span></a></li>';
+        };
+        $team = '';
+        $boards = '';
+        foreach ($community->boards() as $b) {
+            if (in_array($b['slug'], CommunityText::STAFF_BOARDS, true)) {
+                $team .= $boardRow($b);
+            } else {
+                $boards .= $boardRow($b);
+            }
         }
+        $team .= IdeaListPages::railRow($active === IdeaListPages::ACTIVE);
         $boardsRail = '<section class="cx-sec" aria-labelledby="cx-sec-boards"><h2 class="cx-sec-title" id="cx-sec-boards">Boards</h2><ul class="cx-list">' . $boards . '</ul></section>';
-        $rail = '';
+        $rail = '<section class="cx-sec" aria-labelledby="cx-sec-team"><h2 class="cx-sec-title" id="cx-sec-team">' . Html::esc(self::COPY['teamRail']) . '</h2><ul class="cx-list">' . $team . '</ul></section>';
         if ($signed) {
             $history = new ChatHistory($this->minn);
             $open = $history->open((int) $viewer['id']);
