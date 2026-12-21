@@ -572,6 +572,12 @@ final readonly class CraftyStorage
             }
             $box = self::sdbAvailable($db, $owner, $state, $piece, $floor, $pid, $cls, $economy, $hasLedger);
             $available = $box['count'];
+            $rawCount = max(0, (int) ($piece->display->count ?? 0));
+            // Red-team v0.118.0: never deduct more than $rawCount committed in groddle_mp_saves.
+            if ($floor === 0 && $available > $rawCount) {
+                return ['status' => 'refused', 'why' => 'stale', 'available' => $rawCount];
+            }
+            $available = min($available, $rawCount);
             if ($available <= 0) {
                 return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
             }
@@ -580,21 +586,13 @@ final readonly class CraftyStorage
             }
             $taken = min((int) $req['n'], $available);
             // Deduct from raw display count (leaving pending visitor buys intact for catchUp).
-            $rawCount = max(0, (int) ($piece->display->count ?? 0));
             $newRaw = max(0, $rawCount - $taken);
+            $meta = self::extractSlotMeta($piece->display, $newRaw, $taken);
             if ($newRaw <= 0) {
                 unset($piece->display, $piece->selling);
             } else {
                 $piece->display->count = $newRaw;
-                if (is_array($piece->display->points ?? null)) {
-                    $piece->display->points = array_slice(array_values($piece->display->points), 0, $newRaw);
-                }
-                if (is_array($piece->display->tags ?? null)) {
-                    $piece->display->tags = array_slice(array_values($piece->display->tags), 0, $newRaw);
-                    if (array_filter($piece->display->tags, static fn ($t): bool => $t !== null) === []) {
-                        unset($piece->display->tags);
-                    }
-                }
+                self::trimSlotMeta($piece->display, $newRaw);
             }
             if ($floor === 0 && $available - $taken <= 0) {
                 $db->execute('UPDATE ' . $db->table(LedgerBoxes::TABLE) . ' SET selling = 0, updated_at = ? WHERE owner_id = ? AND uid = ?', [gmdate('Y-m-d H:i:s', $now), $owner, $pid]);
@@ -613,6 +611,13 @@ final readonly class CraftyStorage
                 : self::rawCabinetSlots($piece);
             $effective = $slots[$slotIdx] ?? null;
             $available = ($effective !== null && $effective['cls'] === $cls) ? (int) $effective['count'] : 0;
+            $rawCount = max(0, (int) ($rawSlot->count ?? 0));
+            // Red-team v0.118.0: refuse as stale if an unapplied key-holder put op pushed $available
+            // above $rawCount, preventing clamp-to-zero + catchUp replay duplication.
+            if ($floor === 0 && $available > $rawCount) {
+                return ['status' => 'refused', 'why' => 'stale', 'available' => $rawCount];
+            }
+            $available = min($available, $rawCount);
             if ($available <= 0) {
                 return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
             }
@@ -620,21 +625,13 @@ final readonly class CraftyStorage
                 return ['status' => 'refused', 'why' => 'stale', 'available' => $available];
             }
             $taken = min((int) $req['n'], $available);
-            $rawCount = max(0, (int) ($rawSlot->count ?? 0));
             $newRaw = max(0, $rawCount - $taken);
+            $meta = self::extractSlotMeta($rawSlot, $newRaw, $taken);
             if ($newRaw <= 0) {
                 $piece->contents[$slotIdx] = null;
             } else {
                 $rawSlot->count = $newRaw;
-                if (is_array($rawSlot->points ?? null)) {
-                    $rawSlot->points = array_slice(array_values($rawSlot->points), 0, $newRaw);
-                }
-                if (is_array($rawSlot->tags ?? null)) {
-                    $rawSlot->tags = array_slice(array_values($rawSlot->tags), 0, $newRaw);
-                    if (array_filter($rawSlot->tags, static fn ($t): bool => $t !== null) === []) {
-                        unset($rawSlot->tags);
-                    }
-                }
+                self::trimSlotMeta($rawSlot, $newRaw);
             }
         } else {
             // cabbag: held stack inside a bag stored in a cabinet slot (#979).
@@ -657,6 +654,7 @@ final readonly class CraftyStorage
             }
             $taken = min((int) $req['n'], $available);
             $newRaw = max(0, $available - $taken);
+            $meta = self::extractSlotMeta($held, $newRaw, $taken);
             if ($newRaw <= 0) {
                 array_splice($rawSlot->contents, $bagIdx, 1);
                 if ($rawSlot->contents === []) {
@@ -664,24 +662,19 @@ final readonly class CraftyStorage
                 }
             } else {
                 $held->count = $newRaw;
-                if (is_array($held->points ?? null)) {
-                    $held->points = array_slice(array_values($held->points), 0, $newRaw);
-                }
-                if (is_array($held->tags ?? null)) {
-                    $held->tags = array_slice(array_values($held->tags), 0, $newRaw);
-                    if (array_filter($held->tags, static fn ($t): bool => $t !== null) === []) {
-                        unset($held->tags);
-                    }
-                }
+                self::trimSlotMeta($held, $newRaw);
             }
         }
 
-        // Conserve total holdings in the stored save: if the client crashes before saving its
-        // updated bot holder, reloading recovers the exact items in the pack (zero loss, zero dupe).
+        // Conserve total holdings AND per-copy wear/tags in the stored save: if the client crashes
+        // before saving its updated bot holder, reloading recovers the exact items and their wear/tags
+        // in the pack (zero loss, zero dupe, zero free tool repair).
         if (!($state->inventory ?? null) instanceof stdClass) {
             $state->inventory = new stdClass();
         }
-        $state->inventory->{$cls} = max(0, LedgerMath::count($state->inventory->{$cls} ?? 0)) + $taken;
+        $prevInv = max(0, LedgerMath::count($state->inventory->{$cls} ?? 0));
+        $state->inventory->{$cls} = $prevInv + $taken;
+        self::appendPackCopyMeta($state, $cls, $prevInv, $taken, $meta['points'], $meta['tags'], $economy);
 
         $entries = array_filter((array) $save->entries, 'is_string');
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -692,7 +685,7 @@ final readonly class CraftyStorage
         $db->execute('INSERT INTO ' . $db->table(Ledger::CREDITED) . ' (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)', [$owner, self::CREDITED_KIND, $req['op'], $taken, $stamp]);
         $ledger->log($owner, 'crafty_take', ['op' => $req['op'], 'kind' => $kind, 'id' => $req['id'], 'floor' => $floor, 'cls' => $cls, 'n' => $taken], $now);
 
-        return [
+        $out = [
             'status' => 'settled',
             'kind' => $kind,
             'id' => $req['id'],
@@ -700,6 +693,121 @@ final readonly class CraftyStorage
             'taken' => $taken,
             'remaining' => max(0, $available - $taken),
         ];
+        if ($meta['points'] !== null) {
+            $out['points'] = $meta['points'];
+        }
+        if ($meta['tags'] !== null) {
+            $out['tags'] = $meta['tags'];
+        }
+        return $out;
+    }
+
+    /**
+     * Extract the exact per-copy `points` and `tags` slices for the `$taken` copies removed from
+     * indices `$newRaw .. $newRaw + $taken - 1` of a stored slot (red-team v0.118.0).
+     *
+     * @return array{points: ?list<int>, tags: ?list<?string>}
+     */
+    private static function extractSlotMeta(object $slot, int $newRaw, int $taken): array
+    {
+        $points = null;
+        if (is_array($slot->points ?? null)) {
+            $slice = array_slice(array_values($slot->points), $newRaw, $taken);
+            if ($slice !== []) {
+                $points = array_map(static fn ($v): int => max(0, (int) $v), $slice);
+            }
+        }
+        $tags = null;
+        if (is_array($slot->tags ?? null)) {
+            $slice = array_slice(array_values($slot->tags), $newRaw, $taken);
+            if ($slice !== [] && array_filter($slice, static fn ($t): bool => $t !== null) !== []) {
+                $tags = array_map(static fn ($t): ?string => is_string($t) && $t !== '' ? $t : null, $slice);
+            }
+        }
+        return ['points' => $points, 'tags' => $tags];
+    }
+
+    private static function trimSlotMeta(object $slot, int $newRaw): void
+    {
+        if (is_array($slot->points ?? null)) {
+            $slot->points = array_slice(array_values($slot->points), 0, $newRaw);
+        }
+        if (is_array($slot->tags ?? null)) {
+            $slot->tags = array_slice(array_values($slot->tags), 0, $newRaw);
+            if (array_filter($slot->tags, static fn ($t): bool => $t !== null) === []) {
+                unset($slot->tags);
+            }
+        }
+    }
+
+    /**
+     * Append taken copies' wear (`points`) and `tags` onto `state.systems.tools.condition[cls]`
+     * aligned to `$prevInv` so reloading after `crafty/take` never repairs worn tools or strips tags.
+     *
+     * @param ?list<int> $takenPoints
+     * @param ?list<?string> $takenTags
+     */
+    private static function appendPackCopyMeta(
+        object $state,
+        string $cls,
+        int $prevInv,
+        int $taken,
+        ?array $takenPoints,
+        ?array $takenTags,
+        Economy $economy
+    ): void {
+        $cap = $economy->points($cls);
+        if ($cap <= 0 && $takenPoints === null && $takenTags === null) {
+            return;
+        }
+        $defaultPts = LedgerGift::NEW_EMPTY[$cls] ?? $cap;
+        if (!($state->systems ?? null) instanceof stdClass) {
+            $state->systems = new stdClass();
+        }
+        if (!($state->systems->tools ?? null) instanceof stdClass) {
+            $state->systems->tools = new stdClass();
+        }
+        if (!($state->systems->tools->condition ?? null) instanceof stdClass) {
+            $state->systems->tools->condition = new stdClass();
+        }
+        $row = $state->systems->tools->condition->{$cls} ?? null;
+        if (!$row instanceof stdClass) {
+            $row = new stdClass();
+            $state->systems->tools->condition->{$cls} = $row;
+        }
+        $copies = [];
+        if (is_array($row->copies ?? null)) {
+            $copies = array_values(array_map(static fn ($v): int => max(0, $cap > 0 ? min($cap, (int) $v) : (int) $v), $row->copies));
+        } elseif (is_numeric($row->remaining ?? null)) {
+            $copies = [($row->broken ?? false) === true ? 0 : max(0, $cap > 0 ? min($cap, (int) $row->remaining) : (int) $row->remaining)];
+        }
+        if (count($copies) > $prevInv) {
+            $copies = array_slice($copies, 0, $prevInv);
+        }
+        while (count($copies) < $prevInv) {
+            $copies[] = $defaultPts;
+        }
+        for ($i = 0; $i < $taken; $i++) {
+            $p = ($takenPoints !== null && array_key_exists($i, $takenPoints)) ? $takenPoints[$i] : $defaultPts;
+            $copies[] = max(0, $cap > 0 ? min($cap, (int) $p) : (int) $p);
+        }
+        $row->copies = $copies;
+        $row->remaining = $copies[0] ?? 0;
+        $row->broken = ($row->remaining <= 0 && $cap > 0 && !isset(LedgerGift::NEW_EMPTY[$cls]));
+
+        if ($takenTags !== null || is_array($row->tags ?? null)) {
+            $tags = is_array($row->tags ?? null) ? array_values($row->tags) : [];
+            if (count($tags) > $prevInv) {
+                $tags = array_slice($tags, 0, $prevInv);
+            }
+            while (count($tags) < $prevInv) {
+                $tags[] = null;
+            }
+            for ($i = 0; $i < $taken; $i++) {
+                $tags[] = ($takenTags !== null && array_key_exists($i, $takenTags)) ? $takenTags[$i] : null;
+            }
+            $row->tags = $tags;
+        }
     }
 
     // —— Atomic Wear / Empty ——
