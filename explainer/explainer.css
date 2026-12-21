@@ -358,35 +358,24 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-rel-kpi-sub { font-size: 11.5px; font-weight: 700; color: var(--muted); }
 
 .exp-rel-body { display: flex; flex-direction: column; gap: 20px; }
-.exp-rel-whatsnew {
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-  border-left: 4px solid var(--accent);
-  border-radius: 14px; background: var(--surface); padding: 16px 18px;
-  display: flex; flex-direction: column; gap: 14px;
+/* The game's own window and loading card, in frames */
+.exp-rel-game { display: flex; flex-direction: column; gap: 14px; }
+.exp-rel-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.exp-rel-shot { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.exp-rel-shot figcaption { display: flex; flex-direction: column; font-size: 12.5px; color: var(--muted); }
+.exp-rel-shot figcaption strong { font-size: 15px; font-weight: 900; color: var(--fg); }
+.exp-rel-frame { width: 100%; height: 560px; border: 1px solid var(--border); border-radius: 14px; background: #cfe0b4; }
+.exp-rel-draft-status {
+  padding: 10px 14px; border-radius: 12px; font-size: 13.5px; color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--moss) 45%, var(--border)); background: var(--moss-soft);
 }
-.exp-rel-whatsnew-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.exp-rel-whatsnew-title { margin: 0; font-size: 17px; font-weight: 900; color: var(--fg); }
-.exp-rel-whatsnew-sub { margin: 3px 0 0; font-size: 13px; color: var(--muted); max-width: 68ch; }
-.exp-rel-whatsnew-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.exp-rel-whatsnew-body { display: flex; flex-direction: column; gap: 14px; }
-.exp-rel-wn-group { display: flex; flex-direction: column; gap: 8px; }
-.exp-rel-wn-heading {
-  margin: 0; display: flex; align-items: center; gap: 8px;
-  font-size: 12.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em; color: var(--accent);
-}
-.exp-rel-wn-count {
-  padding: 1px 7px; border-radius: 999px; background: var(--cx-soft); color: var(--accent); font-size: 11.5px;
-}
-.exp-rel-wn-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.exp-rel-wn-item {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  padding: 9px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--row-line);
-}
-.exp-rel-wn-text { flex: 1 1 auto; font-size: 14px; color: var(--fg); line-height: 1.42; }
-.exp-rel-wn-meta { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 800; }
+.exp-rel-draft-status.is-warn { border-color: color-mix(in srgb, var(--sun) 50%, var(--border)); background: var(--sun-soft); }
+.exp-rel-draft-status ul { margin: 6px 0 4px; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.42; }
+.exp-rel-full { border-top: 1px solid var(--border); padding-top: 14px; }
+.exp-rel-full > summary { cursor: pointer; font-size: 15px; font-weight: 900; color: var(--fg); }
+.exp-rel-full-body { display: flex; flex-direction: column; gap: 20px; padding-top: 16px; }
 .exp-rel-wn-ref { color: var(--accent); text-decoration: none; font-weight: 900; }
 .exp-rel-wn-ref:hover { text-decoration: underline; }
-.exp-rel-unverified { padding: 1px 7px; border-radius: 999px; background: var(--sun-soft); color: var(--sun); font-size: 11px; }
 
 .exp-rel-owner { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 900; }
 .exp-rel-owner.is-neon { background: var(--cx-soft); color: var(--accent); }
@@ -437,7 +426,8 @@ a.exp-chip:hover { text-decoration: underline; }
 
 @media (max-width: 900px) {
   .exp-rel-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .exp-rel-wn-item { flex-direction: column; gap: 6px; }
+  .exp-rel-shots { grid-template-columns: minmax(0, 1fr); }
+  .exp-rel-frame.is-window { height: 640px; }
 }
 
 /* Ideas: rail facets */

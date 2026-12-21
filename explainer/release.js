@@ -1,5 +1,8 @@
 /**
  * The Explainer's Next Release / "What's New" preview (/explainer/release, src/AdminExplainerPage.php).
+ * The preview runs the game's own What's new window and loading card (js/ui/whats-new-window.js,
+ * js/whats-new.js) in frames, fed the draft lines from research/release/whats-new-next.json, so it
+ * shows exactly what ships. The full list of queued items is folded away under it.
  * Reads live release readiness directly from research/reports/ledger.sqlite + play/whats-new.json
  * via GET /wp-json/groddle/v1/admin/explainer/release (src/AdminRelease.php).
  */
@@ -68,7 +71,8 @@ function init(shell) {
     owner: '',
     player: '',
     q: '',
-    previewOpen: true,
+    listOpen: false,
+    rules: null,
     recentOpen: false,
   };
 
@@ -181,7 +185,7 @@ function init(shell) {
         { key: 'in_progress', label: 'In progress', count: c.inProgress || 0 },
       ],
       state.status,
-      (k) => { state.status = k; renderAll(); }
+      (k) => { state.status = k; state.listOpen = true; renderAll(); }
     );
 
     renderFacetList(
@@ -192,7 +196,7 @@ function init(shell) {
         { key: 'fixes', label: 'Bug Fixes & Polish', count: c.byBucket?.fixes || 0 },
       ],
       state.bucket,
-      (k) => { state.bucket = k; renderAll(); }
+      (k) => { state.bucket = k; state.listOpen = true; renderAll(); }
     );
 
     renderFacetList(
@@ -203,7 +207,7 @@ function init(shell) {
         { key: 'claude', label: 'Claude', count: c.byOwner?.claude || 0 },
       ],
       state.owner,
-      (k) => { state.owner = k; renderAll(); }
+      (k) => { state.owner = k; state.listOpen = true; renderAll(); }
     );
 
     els.players.replaceChildren();
@@ -217,6 +221,7 @@ function init(shell) {
         btn.append(document.createTextNode(p.name), el('span', 'exp-rel-player-n', String(p.count)));
         btn.addEventListener('click', () => {
           state.player = state.player === p.name ? '' : p.name;
+          state.listOpen = true;
           shell.classList.remove('is-rail-open');
           renderAll();
         });
@@ -225,80 +230,111 @@ function init(shell) {
     }
   }
 
-  function renderWhatsNewPreview(d) {
-    const ready = readyItems();
-    const features = ready.filter((it) => it.bucket === 'features');
-    const fixes = ready.filter((it) => it.bucket === 'fixes');
+  /** The draft as the game's whats-new.json: the next release first, then the shipped ones. */
+  function gameData(d) {
+    const now = new Date();
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const shipped = (d.version?.recent || []).map((r) => ({ version: r.version, date: r.date, lines: r.lines }));
+    return {
+      format: 'groddle-whats-new/1',
+      releases: [{ version: d.version.next, date, lines: d.draft.lines.map((l) => l.text) }, ...shipped],
+    };
+  }
 
-    const card = el('section', 'exp-rel-whatsnew');
-    const head = el('div', 'exp-rel-whatsnew-head');
-    const left = el('div');
-    left.append(
-      el('h3', 'exp-rel-whatsnew-title', `What's New preview for ${d.version?.next || 'Next release'}`),
-      el('p', 'exp-rel-whatsnew-sub', ready.length
-        ? `${ready.length} ready change${ready.length === 1 ? '' : 's'} (${features.length} new & improved, ${fixes.length} bug fixes). The in-game loading card distills these into up to 5 short highlight lines.`
-        : 'Nothing verified or fixed in the queue yet. Completed items from Neon and Claude show up here automatically.')
+  /** A frame running the game's own code on the draft. `kind` is 'window' or 'card'. */
+  function gameFrame(kind, d) {
+    const frame = el('iframe', `exp-rel-frame is-${kind}`);
+    frame.title = kind === 'window' ? "The What's new window, as in the game" : 'The loading card, as in the game';
+    const json = JSON.stringify({ data: gameData(d), seen: d.version.latest }).replace(/</g, '\\u003c');
+    const setup = `
+      const { data, seen } = JSON.parse(document.getElementById('draft').textContent);
+      const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+      const fakeFetch = async (url) => {
+        if (!String(url).includes('whats-new-all')) return reply(data);
+        const all = await (await fetch('/play/whats-new-all.json')).json();
+        return reply({ ...all, releases: [data.releases[0], ...all.releases] });
+      };`;
+    const run = kind === 'window'
+      ? `import { createWhatsNewWindow } from '/js/ui/whats-new-window.js';
+         ${setup}
+         const notes = createWhatsNewWindow(document, { fetch: fakeFetch });
+         await notes.open();
+         document.activeElement?.blur?.();
+         // Got it and the X close it as in the game; here it comes back so the preview never goes empty.
+         document.addEventListener('click', () => setTimeout(() => { if (!notes.isOpen()) notes.open(); }, 500));`
+      : `import { startWhatsNew } from '/js/whats-new.js';
+         ${setup}
+         const store = { getItem: () => JSON.stringify({ version: seen, at: Date.now() }), setItem() {} };
+         await startWhatsNew(document, { fetch: fakeFetch, storage: store });`;
+    const card = `<div id="boot-loader" class="boot-loader"><div class="boot-loader-card">
+      <img src="/assets/sprites/trants/frames/trant_bubble_m3.webp" alt="">
+      <div><strong>Loading Groddle Afternoon</strong><span>Gathering a little scrap of Ur…</span></div></div></div>`;
+    frame.srcdoc = `<!doctype html><html lang="en" data-ui="modern"><head><meta charset="utf-8"><base href="${location.origin}/">
+      <link rel="stylesheet" href="/style.css">
+      <style>html,body{margin:0;height:100%;overflow:hidden;background:#cfe0b4}</style></head>
+      <body class="${kind === 'card' ? 'is-booting' : ''}">${kind === 'card' ? card : ''}
+      <script type="application/json" id="draft">${json}</script><script type="module">${run}</script></body></html>`;
+    return frame;
+  }
+
+  /** Ready items the draft says nothing about yet: neither in a line nor left out on purpose. */
+  function unplacedItems(d) {
+    const placed = new Set([...(d.draft?.leftOut || []), ...(d.draft?.lines || []).flatMap((l) => l.covers)]);
+    return readyItems().filter((it) => !placed.has(it.id));
+  }
+
+  function itemLine(it) {
+    const li = el('li');
+    li.append(
+      it.url ? Object.assign(el('a', 'exp-rel-wn-ref', it.id), { href: it.url }) : el('span', 'exp-rel-wn-ref', it.id),
+      document.createTextNode(` ${it.summary || it.title}`)
     );
-    const right = el('div', 'exp-rel-whatsnew-actions');
-    const toggleBtn = el('button', 'exp-btn exp-btn-subtle', state.previewOpen ? 'Hide preview' : 'Show preview');
-    toggleBtn.type = 'button';
-    toggleBtn.addEventListener('click', () => {
-      state.previewOpen = !state.previewOpen;
-      renderPane();
-    });
-    const copyBtn = el('button', 'exp-btn', 'Copy draft');
-    copyBtn.type = 'button';
-    copyBtn.disabled = !ready.length;
-    copyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(buildMarkdownDraft());
-        const prev = copyBtn.textContent;
-        copyBtn.textContent = 'Copied!';
-        setTimeout(() => { copyBtn.textContent = prev; }, 1600);
-      } catch {
-        setPill('error', 'Clipboard blocked');
-      }
-    });
-    right.append(copyBtn, toggleBtn);
-    head.append(left, right);
-    card.append(head);
+    return li;
+  }
 
-    if (!state.previewOpen || !ready.length) return card;
-
-    const body = el('div', 'exp-rel-whatsnew-body');
-    const groups = [
-      { key: 'features', items: features },
-      { key: 'fixes', items: fixes },
-    ].filter((g) => g.items.length > 0);
-
-    for (const g of groups) {
-      const sec = el('div', 'exp-rel-wn-group');
-      const secTitle = el('h4', 'exp-rel-wn-heading');
-      secTitle.append(
-        document.createTextNode(BUCKET_META[g.key].label),
-        el('span', 'exp-rel-wn-count', String(g.items.length))
-      );
-      sec.append(secTitle);
-      const ul = el('ul', 'exp-rel-wn-list');
-      for (const it of g.items) {
-        const li = el('li', 'exp-rel-wn-item');
-        const text = el('span', 'exp-rel-wn-text', it.summary || it.title);
-        const tag = it.url
-          ? Object.assign(el('a', 'exp-rel-wn-ref', it.id), { href: it.url })
-          : el('span', 'exp-rel-wn-ref', it.id);
-        const agent = el('span', `exp-rel-owner is-${it.owner}`, OWNER_LABEL[it.owner] || it.owner);
-        const meta = el('span', 'exp-rel-wn-meta');
-        meta.append(tag, agent);
-        if (it.state !== 'verified') meta.append(el('span', 'exp-rel-unverified', 'needs verify'));
-        li.append(text, meta);
-        ul.append(li);
-      }
-      sec.append(ul);
-      body.append(sec);
+  function renderWhatsNewPreview(d) {
+    const sec = el('section', 'exp-rel-game');
+    const next = d.version?.next || 'the next release';
+    if (!d.draft?.lines.length) {
+      const n = readyItems().length;
+      sec.append(el('div', 'exp-empty-state', `No What's New lines are written for ${next} yet${n ? ` (${n} item${n === 1 ? ' is' : 's are'} ready)` : ''}. Ask Claude or Neon to draft them.`));
+      return sec;
     }
 
-    card.append(body);
-    return card;
+    const shots = el('div', 'exp-rel-shots');
+    for (const [kind, title, sub] of [
+      ['window', "What's New window", "Opened from the Menu, or from See all notes."],
+      ['card', 'Loading card', 'The first three lines, while the game loads.'],
+    ]) {
+      const fig = el('figure', 'exp-rel-shot');
+      const cap = el('figcaption');
+      cap.append(el('strong', '', title), el('span', '', sub));
+      fig.append(cap, gameFrame(kind, d));
+      shots.append(fig);
+    }
+    sec.append(shots);
+
+    // The game's own rules for the lines (length, count, dashes, ticket numbers).
+    const problems = state.rules ? state.rules(gameData(d)).filter((p) => p.startsWith(next)) : [];
+    const fresh = unplacedItems(d);
+    const status = el('div', `exp-rel-draft-status${problems.length || fresh.length ? ' is-warn' : ''}`);
+    if (!problems.length && !fresh.length) {
+      status.append(el('strong', '', `Up to date with all ${readyItems().length} ready items.`));
+    }
+    if (fresh.length) {
+      status.append(el('strong', '', `${fresh.length} ready item${fresh.length === 1 ? " isn't" : "s aren't"} considered in these lines yet:`));
+      const ul = el('ul');
+      for (const it of fresh) ul.append(itemLine(it));
+      status.append(ul);
+    }
+    if (problems.length) {
+      status.append(el('strong', '', "The game's checks would refuse these lines:"));
+      const ul = el('ul');
+      for (const p of problems) ul.append(el('li', '', p.slice(next.length + 2)));
+      status.append(ul);
+    }
+    sec.append(status);
+    return sec;
   }
 
   function renderItemCard(it) {
@@ -452,10 +488,18 @@ function init(shell) {
     els.content.append(sticky);
 
     const inner = el('div', 'exp-inner exp-rel-body');
-    inner.append(renderWhatsNewPreview(d));
+    els.preview ??= renderWhatsNewPreview(d);
+    inner.append(els.preview);
+
+    const full = el('details', 'exp-rel-full');
+    full.open = state.listOpen;
+    full.addEventListener('toggle', () => { state.listOpen = full.open; });
+    const fullBody = el('div', 'exp-rel-full-body');
+    full.append(el('summary', '', `Everything in this release (${c.readyTotal || 0})`), fullBody);
+    inner.append(full);
 
     const recentSec = renderRecentSection(d);
-    if (recentSec) inner.append(recentSec);
+    if (recentSec) fullBody.append(recentSec);
 
     const listHead = el('div', 'exp-rel-list-head');
     const visible = filteredItems();
@@ -466,6 +510,17 @@ function init(shell) {
     if (state.player) activeFilters.push(`player: ${state.player}`);
     if (state.q.trim()) activeFilters.push(`"${state.q.trim()}"`);
 
+    const copyBtn = el('button', 'exp-btn exp-btn-subtle', 'Copy full list');
+    copyBtn.type = 'button';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(buildMarkdownDraft());
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy full list'; }, 1600);
+      } catch {
+        setPill('error', 'Clipboard blocked');
+      }
+    });
     listHead.append(
       el('h3', 'exp-rel-section-title', `Queued items (${visible.length})`),
       activeFilters.length
@@ -483,16 +538,17 @@ function init(shell) {
             });
             return btn;
           })()
-        : el('span', 'exp-rel-hint', 'Click any ticket number to open it in Console.')
+        : el('span', 'exp-rel-hint', 'Click any ticket number to open it in Console.'),
+      copyBtn
     );
-    inner.append(listHead);
+    fullBody.append(listHead);
 
     if (!visible.length) {
-      inner.append(el('div', 'exp-empty-state', 'No items match the current filters.'));
+      fullBody.append(el('div', 'exp-empty-state', 'No items match the current filters.'));
     } else {
       const stack = el('div', 'exp-rel-stack');
       for (const it of visible) stack.append(renderItemCard(it));
-      inner.append(stack);
+      fullBody.append(stack);
     }
 
     els.content.append(inner);
@@ -506,7 +562,9 @@ function init(shell) {
   async function load() {
     setPill('saving', 'Refreshing...');
     try {
+      state.rules ??= await import('/js/whats-new.js').then((m) => m.validateWhatsNew, () => null);
       state.data = await fetchSnapshot();
+      els.preview = null;
       renderAll();
       const c = state.data?.counts || {};
       setPill('saved', c.fixed > 0 ? `${c.verified}/${c.readyTotal} verified` : `All ${c.readyTotal} verified`);
@@ -518,6 +576,7 @@ function init(shell) {
 
   els.search?.addEventListener('input', () => {
     state.q = els.search.value || '';
+    if (state.q) state.listOpen = true;
     renderPane();
   });
   els.railOpen?.addEventListener('click', () => shell.classList.add('is-rail-open'));

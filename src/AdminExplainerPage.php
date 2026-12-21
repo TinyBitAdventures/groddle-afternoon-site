@@ -27,7 +27,7 @@ final readonly class AdminExplainerPage
 {
     public const PATH = '/explainer';
     private const ASSETS = '/wp-content/themes/groddle/explainer/';
-    public const ASSET_KEY = 'exp-7';
+    public const ASSET_KEY = 'exp-8';
 
     public function __construct(private Seams $minn)
     {
@@ -133,8 +133,8 @@ final readonly class AdminExplainerPage
     }
 
     /**
-     * /explainer/release: live running total and "What's New" preview of everything queued
-     * in ledger.sqlite for the next release (AdminRelease, explainer/release.js).
+     * /explainer/release: the next release's "What's New" as the game will show it, then the
+     * running total queued in ledger.sqlite behind it (AdminRelease, explainer/release.js).
      */
     private function releaseDocument(): string
     {

@@ -54,6 +54,31 @@ final readonly class AdminRelease
         return is_file($built) && is_readable($built) ? $built : null;
     }
 
+    /**
+     * The next release's What's New lines, written by hand as work finishes
+     * (research/release/whats-new-next.json; spike tools/release/whats-new.mjs --release ships the
+     * same lines). Null when there is no draft, or it is for another version (already shipped).
+     *
+     * @return array{updatedAt:string,lines:list<array{text:string,covers:list<string>}>,leftOut:list<string>}|null
+     */
+    private static function readDraft(string $next): ?array
+    {
+        $path = dirname(__DIR__, 2) . '/research/release/whats-new-next.json';
+        $raw = is_file($path) && is_readable($path) ? file_get_contents($path) : false;
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($data) || ($data['version'] ?? '') !== $next || !is_array($data['lines'] ?? null)) {
+            return null;
+        }
+        $ids = static fn (mixed $v): array => is_array($v) ? array_values(array_filter($v, 'is_string')) : [];
+        $lines = [];
+        foreach ($data['lines'] as $line) {
+            if (is_array($line) && is_string($line['text'] ?? null) && trim($line['text']) !== '') {
+                $lines[] = ['text' => trim($line['text']), 'covers' => $ids($line['covers'] ?? null)];
+            }
+        }
+        return ['updatedAt' => (string) ($data['updatedAt'] ?? ''), 'lines' => $lines, 'leftOut' => $ids($data['leftOut'] ?? null)];
+    }
+
     /** Open ledger.sqlite strictly read-only, or null if unavailable. */
     private static function openLedger(): ?SQLite3
     {
@@ -339,6 +364,7 @@ final readonly class AdminRelease
                     'next' => self::nextVersion($latestVersion),
                     'recent' => $recent,
                 ],
+                'draft' => self::readDraft(self::nextVersion($latestVersion)),
                 'counts' => $counts,
                 'players' => $players,
                 'items' => $items,
