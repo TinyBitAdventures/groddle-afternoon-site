@@ -681,7 +681,7 @@ final readonly class CraftyStorage
         $json = SaveShape::encode(SaveShape::with($save, $entries));
         $stamp = gmdate('Y-m-d H:i:s', $now);
         // Keep writer and seq intact so the owning browser tab continues saving seamlessly.
-        $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ?", [$json, $stamp, $owner]);
+        $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, updated_at = ? WHERE user_id = ?", [$json, MultiplayerSave::levelOf($entries), $stamp, $owner]);
         $db->execute('INSERT INTO ' . $db->table(Ledger::CREDITED) . ' (user_id, kind, ref, n, at) VALUES (?, ?, ?, ?, ?)', [$owner, self::CREDITED_KIND, $req['op'], $taken, $stamp]);
         $ledger->log($owner, 'crafty_take', ['op' => $req['op'], 'kind' => $kind, 'id' => $req['id'], 'floor' => $floor, 'cls' => $cls, 'n' => $taken], $now);
 
@@ -941,7 +941,7 @@ final readonly class CraftyStorage
         $entries = array_filter((array) $save->entries, 'is_string');
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $json = SaveShape::encode(SaveShape::with($save, $entries));
-        $db->execute("UPDATE {$saves} SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ?", [$json, gmdate('Y-m-d H:i:s', $now), $owner]);
+        $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, updated_at = ? WHERE user_id = ?", [$json, MultiplayerSave::levelOf($entries), gmdate('Y-m-d H:i:s', $now), $owner]);
         return ['status' => 'settled', 'id' => $req['id'], 'r' => $r, 'broke' => $broke, 'points' => $target->points];
     }
 

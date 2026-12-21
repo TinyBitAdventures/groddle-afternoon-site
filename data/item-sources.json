@@ -129,6 +129,7 @@
 "blockmaker_plates":{"cat":"Machines","src":["sold"],"ok":1,"price":1250},
 "blue_bubble":{"cat":"Food","src":["made","other"],"ok":1,"price":5},
 "board":{"cat":"Resources","src":["made"],"ok":1,"price":30},
+"bog_sac_powder":{"cat":"Other","src":["other"],"ok":1},
 "book":{"cat":"Other","src":["other"],"ok":1},
 "boot":{"cat":"Other","src":["harvest"],"ok":1,"price":1},
 "broccoli":{"cat":"Food","src":["sold","made","other"],"ok":1,"price":5},
