@@ -537,13 +537,14 @@ final readonly class HomeYard
             [$verb, $thing] = explode(':', $what, 2);
             $mine[$verb . ':' . $prefix . $thing] = $n;
         }
+        $tsid = self::PLACE_TSID[$place];
         return [
             'place' => $place,
             'cult' => (object) [],
             'patches' => [],
             'animals' => self::animalView(self::animalRows(self::placeState($saved, $place)), $prefix),
-            'sticks' => [],
-            'machines' => [],
+            'sticks' => self::stickRows($saved, $tsid),
+            'machines' => self::machineRows($saved, $tsid),
             'rocks' => [],
             'nodes' => [],
             'mine' => (object) $mine,
