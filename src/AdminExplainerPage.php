@@ -27,7 +27,7 @@ final readonly class AdminExplainerPage
 {
     public const PATH = '/explainer';
     private const ASSETS = '/wp-content/themes/groddle/explainer/';
-    public const ASSET_KEY = 'exp-6';
+    public const ASSET_KEY = 'exp-7';
 
     public function __construct(private Seams $minn)
     {
@@ -79,7 +79,11 @@ final readonly class AdminExplainerPage
         if (!Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options')) {
             return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
         }
-        $doc = $slug === 'ideas' ? $this->ideasDocument($idea) : $this->document($slug);
+        $doc = match ($slug) {
+            'ideas' => $this->ideasDocument($idea),
+            'release' => $this->releaseDocument(),
+            default => $this->document($slug),
+        };
         return Response::html($this->minn->frontBar($doc))
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Robots-Tag', 'noindex');
@@ -109,23 +113,95 @@ final readonly class AdminExplainerPage
             . SiteNav::nav(SiteNav::links($this->minn, 0), $path, $badges, ['bell' => $badges[SiteNav::COMMUNITY] ?? 0, 'console' => true]) . "\n";
     }
 
+    /** Top mode switcher shared across Decisions, Ideas, and Next Release (with live ready badge). */
+    private function modesNav(string $active): string
+    {
+        $ready = AdminRelease::readyCount();
+        $badge = $ready !== null
+            ? ' <span class="exp-mode-badge" data-release-badge title="' . Html::attr("{$ready} item(s) ready for the next release") . '">' . $ready . '</span>'
+            : '';
+        $tab = static function (string $key, string $href, string $labelHtml) use ($active): string {
+            $on = $active === $key;
+            return '<a class="exp-mode' . ($on ? ' is-active' : '') . '" href="' . $href . '"'
+                . ($on ? ' aria-current="page"' : '') . '>' . $labelHtml . '</a>';
+        };
+        return '<nav class="exp-modes" aria-label="Explainer sections">'
+            . $tab('decisions', '/explainer', 'Decisions')
+            . $tab('ideas', '/explainer/ideas', 'Ideas')
+            . $tab('release', '/explainer/release', 'Release' . $badge)
+            . '</nav>';
+    }
+
+    /**
+     * /explainer/release: live running total and "What's New" preview of everything queued
+     * in ledger.sqlite for the next release (AdminRelease, explainer/release.js).
+     */
+    private function releaseDocument(): string
+    {
+        $nav = $this->modesNav('release');
+        return $this->head('release.js')
+            . '<main class="exp-shell exp-release" id="explainer" data-release>' . "\n"
+            . <<<HTML
+  <aside class="exp-rail" aria-label="Release filters">
+    <div class="exp-rail-head">
+      <div class="exp-rail-title-row">
+        <h1>Explainer</h1>
+        <button type="button" class="exp-btn exp-btn-subtle exp-rail-close" data-exp-rail-close aria-label="Close filters">Done</button>
+      </div>
+      {$nav}
+      <p class="exp-rail-sub">Live What's New preview &amp; release readiness</p>
+      <div class="exp-search-wrap">
+        <input type="search" class="exp-search" placeholder="Search items, #tickets, players, agents..." aria-label="Search release items" data-rel-search />
+      </div>
+    </div>
+    <div class="exp-idea-facets">
+      <h2 class="exp-facet-title">Queue</h2>
+      <ul class="exp-facet-list" data-rel-status></ul>
+      <h2 class="exp-facet-title">What's New section</h2>
+      <ul class="exp-facet-list" data-rel-bucket></ul>
+      <h2 class="exp-facet-title">Agent</h2>
+      <ul class="exp-facet-list" data-rel-owner></ul>
+      <h2 class="exp-facet-title">Players to notify</h2>
+      <div class="exp-rel-players-rail" data-rel-players></div>
+    </div>
+    <div class="exp-rail-foot">
+      <a href="/console/">Console</a> · <a href="/console/reports/">Reports</a>
+    </div>
+  </aside>
+
+  <section class="exp-pane" aria-live="polite">
+    <div class="exp-mobile-bar">
+      <button type="button" class="exp-btn exp-btn-subtle" data-exp-rail-open>Filters</button>
+      <span class="exp-save-pill" data-exp-save-mobile>Live</span>
+    </div>
+    <div class="exp-content" data-rel-content>
+      <div class="exp-loading">Loading next release preview...</div>
+    </div>
+  </section>
+
+</main>
+</body>
+</html>
+HTML;
+    }
+
     /**
      * /explainer/ideas: the player ideas list (AdminIdeas), filters in the rail, cards in the pane, where
      * Austin notes on an idea and marks it to build, like, or decline (explainer/ideas.js).
      */
     private function ideasDocument(string $initialIdea): string
     {
+        $nav = $this->modesNav('ideas');
         return $this->head('ideas.js')
-            . '<main class="exp-shell exp-ideas" id="explainer" data-ideas data-initial-idea="' . Html::attr($initialIdea) . '">'
-            . <<<'HTML'
-
+            . '<main class="exp-shell exp-ideas" id="explainer" data-ideas data-initial-idea="' . Html::attr($initialIdea) . '">' . "\n"
+            . <<<HTML
   <aside class="exp-rail" aria-label="Idea filters">
     <div class="exp-rail-head">
       <div class="exp-rail-title-row">
         <h1>Explainer</h1>
         <button type="button" class="exp-btn exp-btn-subtle exp-rail-close" data-exp-rail-close aria-label="Close filters">Done</button>
       </div>
-      <nav class="exp-modes" aria-label="Explainer sections"><a class="exp-mode" href="/explainer">Decisions</a><a class="exp-mode is-active" href="/explainer/ideas" aria-current="page">Ideas</a></nav>
+      {$nav}
       <p class="exp-rail-sub">Ideas from players, Glitch and us</p>
       <div class="exp-search-wrap">
         <input type="search" class="exp-search" placeholder="Search ideas, players, #tickets, I-numbers..." aria-label="Search ideas" data-idea-search />
@@ -162,17 +238,17 @@ HTML;
 
     private function document(string $initialSlug): string
     {
+        $nav = $this->modesNav('decisions');
         return $this->head('explainer.js')
-            . '<main class="exp-shell" id="explainer" data-explainer data-initial-slug="' . Html::attr($initialSlug) . '">'
-            . <<<'HTML'
-
+            . '<main class="exp-shell" id="explainer" data-explainer data-initial-slug="' . Html::attr($initialSlug) . '">' . "\n"
+            . <<<HTML
   <aside class="exp-rail" aria-label="Decision rounds">
     <div class="exp-rail-head">
       <div class="exp-rail-title-row">
         <h1>Explainer</h1>
         <button type="button" class="exp-btn exp-btn-subtle exp-rail-close" data-exp-rail-close aria-label="Close rounds list">Done</button>
       </div>
-      <nav class="exp-modes" aria-label="Explainer sections"><a class="exp-mode is-active" href="/explainer" aria-current="page">Decisions</a><a class="exp-mode" href="/explainer/ideas">Ideas</a></nav>
+      {$nav}
       <p class="exp-rail-sub">Direction calls, picks, and history</p>
       <div class="exp-search-wrap">
         <input type="search" class="exp-search" placeholder="Search rounds, #tickets, notes..." aria-label="Search rounds and calls" data-exp-search />

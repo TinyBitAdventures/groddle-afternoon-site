@@ -1,0 +1,377 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Groddle\Minn;
+
+use Minn\Extension\Seams;
+use Minn\Http\Access;
+use Minn\Http\Method;
+use Minn\Http\Policy;
+use Minn\Http\Request;
+use Minn\Http\Response;
+use Minn\Http\Route;
+use SQLite3;
+
+/**
+ * Live "What's New" / Next Release readiness feed for the Explainer (/explainer/release).
+ *
+ * Reads the local monorepo report ledger (research/reports/ledger.sqlite) strictly read-only
+ * alongside play/whats-new.json so Austin always sees a real-time running total of every
+ * verified/fixed report and non-ticket work item queued for the next release.
+ *
+ * Safe on live/Kinsta: if ledger.sqlite is absent, returns available:false with empty arrays
+ * (and readyCount() returns null) without ever touching or creating files.
+ * Strictly gated to signed-in administrators (manage_options).
+ */
+final readonly class AdminRelease
+{
+    public const ADMIN = 'manage_options';
+
+    public function __construct(private Seams $minn)
+    {
+    }
+
+    /** Locate research/reports/ledger.sqlite in the local monorepo, or null when absent (e.g. live). */
+    public static function ledgerPath(): ?string
+    {
+        $env = getenv('GRODDLE_LEDGER_PATH');
+        if (is_string($env) && $env !== '' && is_file($env) && is_readable($env)) {
+            return $env;
+        }
+        $candidate = dirname(__DIR__, 2) . '/research/reports/ledger.sqlite';
+        return is_file($candidate) && is_readable($candidate) ? $candidate : null;
+    }
+
+    /** Locate play/whats-new.json (local spike repo first, then built StaticRoot). */
+    private function whatsNewPath(): ?string
+    {
+        $repo = dirname(__DIR__, 2) . '/spike/public/play/whats-new.json';
+        if (is_file($repo) && is_readable($repo)) {
+            return $repo;
+        }
+        $built = StaticRoot::fromSite($this->minn)->dir . '/play/whats-new.json';
+        return is_file($built) && is_readable($built) ? $built : null;
+    }
+
+    /** Open ledger.sqlite strictly read-only, or null if unavailable. */
+    private static function openLedger(): ?SQLite3
+    {
+        if (!class_exists(SQLite3::class)) {
+            return null;
+        }
+        $path = self::ledgerPath();
+        if ($path === null) {
+            return null;
+        }
+        try {
+            $db = new SQLite3($path, SQLITE3_OPEN_READONLY);
+            $db->busyTimeout(1000);
+            return $db;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** Fast running total for the Explainer nav badge across Decisions / Ideas / Release tabs. */
+    public static function readyCount(): ?int
+    {
+        $db = self::openLedger();
+        if ($db === null) {
+            return null;
+        }
+        try {
+            $reports = (int) $db->querySingle("SELECT COUNT(*) FROM reports WHERE state IN ('fixed', 'verified')");
+            $work = (int) $db->querySingle("SELECT COUNT(*) FROM work WHERE state IN ('fixed', 'verified')");
+            return $reports + $work;
+        } catch (\Throwable) {
+            return null;
+        } finally {
+            $db->close();
+        }
+    }
+
+    /** Compute the next minor version tag (e.g. v0.118.0 -> v0.119.0). */
+    private static function nextVersion(?string $latest): string
+    {
+        if (is_string($latest) && preg_match('/^v(\d+)\.(\d+)\.(\d+)$/', trim($latest), $m) === 1) {
+            return sprintf('v%d.%d.0', (int) $m[1], (int) $m[2] + 1);
+        }
+        return 'Next release';
+    }
+
+    /** Classify a track into What's New display bucket: 'features' (New & Improved) or 'fixes' (Bug Fixes & Polish). */
+    private static function bucketFor(string $track): string
+    {
+        $t = strtolower(trim($track));
+        return ($t === 'ui' || $t === 'idea' || $t === 'feature') ? 'features' : 'fixes';
+    }
+
+    /** Split comma-separated player names cleanly. @return list<string> */
+    private static function splitPlayers(?string $raw): array
+    {
+        if ($raw === null || trim($raw) === '') {
+            return [];
+        }
+        $out = [];
+        foreach (explode(',', $raw) as $part) {
+            $name = trim($part);
+            if ($name !== '' && !in_array($name, $out, true)) {
+                $out[] = $name;
+            }
+        }
+        return $out;
+    }
+
+    /** Split space- or comma-separated commit refs cleanly. @return list<string> */
+    private static function splitCommits(?string $raw): array
+    {
+        if ($raw === null || trim($raw) === '') {
+            return [];
+        }
+        $parts = preg_split('/[\s,]+/', trim($raw)) ?: [];
+        $out = [];
+        foreach ($parts as $p) {
+            $p = trim($p);
+            if ($p !== '' && !in_array($p, $out, true)) {
+                $out[] = $p;
+            }
+        }
+        return $out;
+    }
+
+    #[Route(Method::Get, '/groddle/v1/admin/explainer/release', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function snapshot(Request $request): Response
+    {
+        $db = self::openLedger();
+        $whatsNew = $this->readWhatsNew();
+        $latestVersion = $whatsNew[0]['version'] ?? null;
+        $latestDate = $whatsNew[0]['date'] ?? null;
+
+        if ($db === null) {
+            return Response::json([
+                'available' => false,
+                'generatedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+                'version' => [
+                    'latest' => $latestVersion,
+                    'latestDate' => $latestDate,
+                    'next' => self::nextVersion($latestVersion),
+                    'recent' => array_slice($whatsNew, 0, 5),
+                ],
+                'counts' => [
+                    'readyTotal' => 0,
+                    'readyReports' => 0,
+                    'readyWork' => 0,
+                    'verified' => 0,
+                    'fixed' => 0,
+                    'inProgress' => 0,
+                    'openTraced' => 0,
+                    'playersCount' => 0,
+                    'byBucket' => ['features' => 0, 'fixes' => 0],
+                    'byOwner' => ['neon' => 0, 'claude' => 0, 'austin' => 0, 'other' => 0],
+                ],
+                'players' => [],
+                'items' => [],
+            ])->withHeader('Cache-Control', 'no-store');
+        }
+
+        try {
+            $items = [];
+            $releaseCounts = [];
+
+            $relRes = $db->query("SELECT release, COUNT(*) AS n FROM reports WHERE release IS NOT NULL AND release != '' GROUP BY release");
+            if ($relRes !== false) {
+                while ($row = $relRes->fetchArray(SQLITE3_ASSOC)) {
+                    $releaseCounts[(string) $row['release']] = (int) $row['n'];
+                }
+            }
+            $workRelRes = $db->query("SELECT release, COUNT(*) AS n FROM work WHERE release IS NOT NULL AND release != '' GROUP BY release");
+            if ($workRelRes !== false) {
+                while ($row = $workRelRes->fetchArray(SQLITE3_ASSOC)) {
+                    $k = (string) $row['release'];
+                    $releaseCounts[$k] = ($releaseCounts[$k] ?? 0) + (int) $row['n'];
+                }
+            }
+
+            $repRes = $db->query(
+                "SELECT ticket, player, subject, state, state_at, state_by, owner, track, commits, summary, verified_by, verified_note, root "
+                . "FROM reports WHERE state IN ('verified', 'fixed', 'fixing', 'reproduced') "
+                . "ORDER BY CASE state WHEN 'verified' THEN 0 WHEN 'fixed' THEN 1 WHEN 'fixing' THEN 2 ELSE 3 END, state_at DESC, ticket DESC"
+            );
+            if ($repRes !== false) {
+                while ($r = $repRes->fetchArray(SQLITE3_ASSOC)) {
+                    $ticket = (int) $r['ticket'];
+                    $owner = strtolower(trim((string) ($r['owner'] ?? '')));
+                    $track = strtolower(trim((string) ($r['track'] ?? 'bug')));
+                    $state = strtolower(trim((string) ($r['state'] ?? '')));
+                    $summary = trim((string) ($r['summary'] ?? ''));
+                    $subject = trim((string) ($r['subject'] ?? ''));
+                    $items[] = [
+                        'id' => '#' . $ticket,
+                        'kind' => 'report',
+                        'ticket' => $ticket,
+                        'workId' => null,
+                        'title' => $subject !== '' ? $subject : ('Report #' . $ticket),
+                        'summary' => $summary !== '' ? $summary : $subject,
+                        'hasSummary' => $summary !== '',
+                        'state' => $state,
+                        'ready' => $state === 'verified' || $state === 'fixed',
+                        'owner' => $owner !== '' ? $owner : 'unassigned',
+                        'track' => $track !== '' ? $track : 'bug',
+                        'bucket' => self::bucketFor($track),
+                        'players' => self::splitPlayers(isset($r['player']) ? (string) $r['player'] : null),
+                        'commits' => self::splitCommits(isset($r['commits']) ? (string) $r['commits'] : null),
+                        'root' => trim((string) ($r['root'] ?? '')),
+                        'verifiedBy' => trim((string) ($r['verified_by'] ?? '')),
+                        'verifiedNote' => trim((string) ($r['verified_note'] ?? '')),
+                        'updatedAt' => trim((string) ($r['state_at'] ?? '')),
+                        'url' => '/console/reports/' . $ticket . '/',
+                    ];
+                }
+            }
+
+            $workRes = $db->query(
+                "SELECT id, title, owner, track, state, source, player, commits, summary, verified_by, verified_note, updated_at "
+                . "FROM work WHERE state IN ('verified', 'fixed', 'fixing') "
+                . "ORDER BY CASE state WHEN 'verified' THEN 0 WHEN 'fixed' THEN 1 ELSE 2 END, updated_at DESC, id DESC"
+            );
+            if ($workRes !== false) {
+                while ($w = $workRes->fetchArray(SQLITE3_ASSOC)) {
+                    $wid = (int) $w['id'];
+                    $owner = strtolower(trim((string) ($w['owner'] ?? '')));
+                    $track = strtolower(trim((string) ($w['track'] ?? 'bug')));
+                    $state = strtolower(trim((string) ($w['state'] ?? '')));
+                    $summary = trim((string) ($w['summary'] ?? ''));
+                    $title = trim((string) ($w['title'] ?? ''));
+                    $items[] = [
+                        'id' => 'W' . $wid,
+                        'kind' => 'work',
+                        'ticket' => null,
+                        'workId' => $wid,
+                        'title' => $title !== '' ? $title : ('Work item W' . $wid),
+                        'summary' => $summary !== '' ? $summary : $title,
+                        'hasSummary' => $summary !== '',
+                        'state' => $state,
+                        'ready' => $state === 'verified' || $state === 'fixed',
+                        'owner' => $owner !== '' ? $owner : 'unassigned',
+                        'track' => $track !== '' ? $track : 'bug',
+                        'bucket' => self::bucketFor($track),
+                        'players' => self::splitPlayers(isset($w['player']) ? (string) $w['player'] : null),
+                        'commits' => self::splitCommits(isset($w['commits']) ? (string) $w['commits'] : null),
+                        'source' => trim((string) ($w['source'] ?? '')),
+                        'root' => '',
+                        'verifiedBy' => trim((string) ($w['verified_by'] ?? '')),
+                        'verifiedNote' => trim((string) ($w['verified_note'] ?? '')),
+                        'updatedAt' => trim((string) ($w['updated_at'] ?? '')),
+                        'url' => '',
+                    ];
+                }
+            }
+
+            $openTraced = (int) $db->querySingle("SELECT COUNT(*) FROM reports WHERE state IN ('new', 'traced')");
+
+            $counts = [
+                'readyTotal' => 0,
+                'readyReports' => 0,
+                'readyWork' => 0,
+                'verified' => 0,
+                'fixed' => 0,
+                'inProgress' => 0,
+                'openTraced' => $openTraced,
+                'playersCount' => 0,
+                'byBucket' => ['features' => 0, 'fixes' => 0],
+                'byOwner' => ['neon' => 0, 'claude' => 0, 'austin' => 0, 'other' => 0],
+            ];
+            $playerMap = [];
+
+            foreach ($items as $it) {
+                if (!$it['ready']) {
+                    $counts['inProgress']++;
+                    continue;
+                }
+                $counts['readyTotal']++;
+                if ($it['kind'] === 'report') {
+                    $counts['readyReports']++;
+                } else {
+                    $counts['readyWork']++;
+                }
+                if ($it['state'] === 'verified') {
+                    $counts['verified']++;
+                } else {
+                    $counts['fixed']++;
+                }
+                $counts['byBucket'][$it['bucket']]++;
+                $o = $it['owner'];
+                if (isset($counts['byOwner'][$o])) {
+                    $counts['byOwner'][$o]++;
+                } else {
+                    $counts['byOwner']['other']++;
+                }
+                foreach ($it['players'] as $p) {
+                    $playerMap[$p] = ($playerMap[$p] ?? 0) + 1;
+                }
+            }
+
+            arsort($playerMap);
+            $players = [];
+            foreach ($playerMap as $name => $n) {
+                $players[] = ['name' => $name, 'count' => $n];
+            }
+            $counts['playersCount'] = count($players);
+
+            $recent = [];
+            foreach (array_slice($whatsNew, 0, 5) as $rel) {
+                $v = (string) ($rel['version'] ?? '');
+                $recent[] = [
+                    'version' => $v,
+                    'date' => (string) ($rel['date'] ?? ''),
+                    'lines' => is_array($rel['lines'] ?? null) ? array_values($rel['lines']) : [],
+                    'itemCount' => $releaseCounts[$v] ?? null,
+                ];
+            }
+
+            return Response::json([
+                'available' => true,
+                'generatedAt' => gmdate('Y-m-d\TH:i:s\Z'),
+                'version' => [
+                    'latest' => $latestVersion,
+                    'latestDate' => $latestDate,
+                    'next' => self::nextVersion($latestVersion),
+                    'recent' => $recent,
+                ],
+                'counts' => $counts,
+                'players' => $players,
+                'items' => $items,
+            ])->withHeader('Cache-Control', 'no-store');
+        } finally {
+            $db->close();
+        }
+    }
+
+    /** @return list<array{version:string,date:string,lines:list<string>}> */
+    private function readWhatsNew(): array
+    {
+        $path = $this->whatsNewPath();
+        if ($path === null) {
+            return [];
+        }
+        $raw = @file_get_contents($path);
+        if (!is_string($raw) || $raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        $releases = is_array($decoded) && is_array($decoded['releases'] ?? null) ? $decoded['releases'] : [];
+        $out = [];
+        foreach ($releases as $rel) {
+            if (!is_array($rel) || empty($rel['version'])) {
+                continue;
+            }
+            $out[] = [
+                'version' => (string) $rel['version'],
+                'date' => (string) ($rel['date'] ?? ''),
+                'lines' => is_array($rel['lines'] ?? null) ? array_values(array_map('strval', $rel['lines'])) : [],
+            ];
+        }
+        return $out;
+    }
+}
