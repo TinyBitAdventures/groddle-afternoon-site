@@ -1217,6 +1217,9 @@ final readonly class Neighbours
         // in after a knock (inc_pols.js pols_canEnter 461-532).
         if ($furniture && is_object($homes->apartment ?? null)) {
             $out->apartment = self::withoutCabinets($homes->apartment);
+            if (property_exists($out->apartment, 'bogFixtures')) {
+                $out->apartment = ApartmentFixtures::cleanRoom($out->apartment);
+            }
         }
         // The owner's treehouse (the game's js/treehouse.js, homes-feature `treehouse`; ours): a room of the
         // house's as the apartment is, for who may enter it (forVisitor: the house's keys or its own let-in).

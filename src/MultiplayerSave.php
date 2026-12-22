@@ -289,6 +289,7 @@ final readonly class MultiplayerSave
                 $stateArr = is_array($decoded) ? $decoded : null;
             }
             $finalEntries = self::enforceMonotonicGameDay($finalEntries, $storedEntries, $nowTs, $stateArr);
+            $finalEntries = ApartmentFixtures::cleanSave($finalEntries);
             $json = SaveShape::encode(['entries' => $finalEntries] + $save);
             $level = self::levelOf($finalEntries, $stateArr);
             $written = $held === null
