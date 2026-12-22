@@ -21,7 +21,7 @@ use Minn\Http\RouteMiss;
  * it changes nothing.
  *
  * Served only while groddle_maps_enabled is on, only for art of origin player that the map names
- * (its zone's assets{} row with that sha256) or, for the map's owner, art uploaded into it and not
+ * (its zone's assets{} row with that sha256, or for a map with versions any kept one's, MapVersions) or, for the map's owner, art uploaded into it and not
  * placed yet, and only to someone the play route would answer: the owner (while the gate lets them
  * make maps), or anyone, signed in or not, on a shared map whose owner the gate still allows (the
  * maps /maps/ lists, Austin 2026-11-29); administrators (manage_options) may look at any map's, for
@@ -54,7 +54,12 @@ final readonly class MapsArt
             throw new RouteMiss();
         }
         $assets = new BuilderAssets($this->minn->db);
-        $name = self::named($draft['zone'], $sha);
+        // What a map with versions shows is its kept versions; what only its draft names is the maker's.
+        $versions = new MapVersions($this->minn->db);
+        $name = $versions->artNamed($id, $sha);
+        if ($name === null && ($mine || $admin || !$versions->any($id))) {
+            $name = self::named($draft['zone'], $sha);
+        }
         if ($name === null && ($mine || $admin)) {
             foreach ($assets->forDraft($id) as $a) {
                 if ($a['origin'] === BuilderAssets::PLAYER && ($a['asset']['sha256'] ?? null) === $sha) {

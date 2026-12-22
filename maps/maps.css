@@ -97,3 +97,21 @@ a.maps-tab:hover { color: var(--fg); }
 .map-acts form { margin: 0; }
 .map-act { min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
 .map-act:hover { color: var(--fg); }
+
+/* A map's versions under its Play button (MapVersions): what Play opens, then the others as links. */
+.map-versions { list-style: none; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--row-line); display: grid; gap: 4px; font-size: 14px; }
+.map-version { display: grid; grid-template-columns: 7.6em 1fr; align-items: baseline; gap: 0 10px; min-height: 28px; }
+.map-version-n { font-weight: 700; color: var(--fg); }
+a.map-version-n { display: inline-block; padding: 5px 0; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
+a.map-version-n:hover { text-decoration-color: currentColor; }
+.map-version-main .map-version-n { padding: 5px 0; }
+.map-version-what { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.map-version-is { display: block; color: var(--lead); }
+.map-version-note, .map-version-facts { display: block; }
+.map-version-facts { font-size: 13px; }
+
+/* What is in a map (MapFacts): small labels that wrap, always shown. */
+.map-stats { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; color: var(--lead); }
+.map-stat { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.map-stat-icon { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.maps-grid:has(.map-versions) { align-items: start; }

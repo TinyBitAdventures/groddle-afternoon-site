@@ -93,6 +93,7 @@ final readonly class AdminBuilderKeys
             }
             $revs = $db->execute('DELETE FROM ' . $db->table(BuilderStore::REVISIONS) . ' WHERE draft_id = ?', [$id]);
             $art = $db->execute('DELETE FROM ' . $db->table(BuilderAssets::TABLE) . ' WHERE draft_id = ?', [$id]);
+            MapVersions::purge($db, $id);
             $db->execute('DELETE FROM ' . $db->table(BuilderStore::DRAFTS) . ' WHERE id = ?', [$id]);
             return ['title' => (string) $row['title'], 'revisions' => $revs, 'assets' => $art];
         });

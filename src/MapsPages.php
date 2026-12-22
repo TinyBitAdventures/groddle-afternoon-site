@@ -349,7 +349,8 @@ final readonly class MapsPages
                 'thumb' => $r['cover'] ?? null,
                 'votes' => $votes[$r['id']] ?? 0,
                 'mine' => $mine[$r['id']] ?? null,
-            ];
+                'facts' => $r['facts'] ?? [],
+            ] + (isset($r['versions']) ? ['versions' => $r['versions']] : []);
         }
         return $sort === 'top' ? PlayerMaps::topFirst($out) : $out;
     }
@@ -444,8 +445,9 @@ final readonly class MapsPages
 
     /**
      * PURE: one map's card. $m: id, title, author {id, name, slug?}, basedOn {name}|null, streets
-     * (a count or the list), updatedAt (ISO), sky {top, bottom}|null, thumb (a picture's address)|null,
-     * votes, mine (MapVotes' Mine for the reader, or null), sample (a made-up card in a preview: a
+     * (a count or the list), facts (MapFacts, its row of labels), updatedAt (ISO), sky {top, bottom}|null, thumb (a picture's address)|null,
+     * versions (MapVersions::of, left out for a map with none: Play opens the main one, the others are
+     * links under it), votes, mine (MapVotes' Mine for the reader, or null), sample (a made-up card in a preview: a
      * "Sample" chip). $as: the reader's character name ('' plays a fresh character only); $me: the
      * reader's user id; $o: nonce (the vote form's; '' draws no button), sort (the form comes back to it).
      *
@@ -467,7 +469,9 @@ final readonly class MapsPages
         $n = is_array($m['streets'] ?? null) ? count($m['streets']) : (int) ($m['streets'] ?? 0);
         $at = is_string($m['updatedAt'] ?? null) ? strtotime($m['updatedAt']) : false;
         $facts = [];
-        if ($n > 0) {
+        // What is in it, as its own row (MapFacts); a card drawn without the counts says its streets as it always did.
+        $stats = is_array($m['facts'] ?? null) ? MapFacts::row($m['facts'], 'What is in ' . $title) : '';
+        if ($n > 0 && $stats === '') {
             $facts[] = $n === 1 ? '1 street' : $n . ' streets';
         }
         if ($at !== false) {
@@ -487,11 +491,38 @@ final readonly class MapsPages
             . '<h2 class="map-title" id="' . $hid . '-title">' . Html::esc($title) . (!empty($m['sample']) ? ' <span class="map-chip">Sample</span>' : '') . '</h2>'
             . '<p class="map-by">by ' . $by . ($mine ? ' <span class="map-you">(you)</span>' : '') . '</p>'
             . ($based !== '' ? '<p class="map-based">Based on <span>' . Html::esc($based) . '</span></p>' : '')
+            . $stats
             . '<div class="map-meta"><p class="map-facts">' . implode('<span aria-hidden="true"> · </span>', $facts) . '</p>'
             . self::voteControl($m, (string) ($o['nonce'] ?? ''), ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new', (string) ($o['show'] ?? '')) . '</div>'
             . self::voteWhy($m)
             . '<div class="map-play">' . $buttons . '</div>'
+            . self::versionLinks(is_array($m['versions'] ?? null) ? $m['versions'] : [], $title, $play . ($as !== '' ? '&as=online' : ''))
             . '</div></article></li>';
+    }
+
+    /**
+     * PURE: a map's versions on its card, when it has more than one: what Play opens, then the others,
+     * each a plain link that plays it. $versions: MapVersions::of's list, newest first.
+     *
+     * @param list<array{n: int, note: string, main: bool, newest: bool}> $versions
+     */
+    public static function versionLinks(array $versions, string $title, string $play): string
+    {
+        if (count($versions) < 2) {
+            return '';
+        }
+        $items = '';
+        foreach ($versions as $v) {
+            $name = 'v' . $v['n'] . ($v['newest'] ? ', newest' : '');
+            $note = $v['note'] === '' ? '' : '<span class="map-version-note">' . Html::esc($v['note']) . '</span>';
+            // The main one's are the card's own row, above.
+            $what = $v['main'] ? '' : implode(', ', MapFacts::words($v['facts'] ?? []));
+            $note .= $what === '' ? '' : '<span class="map-version-facts">' . Html::esc($what) . '</span>';
+            $items .= $v['main']
+                ? '<li class="map-version map-version-main"><span class="map-version-n">' . $name . '</span><span class="map-version-what"><span class="map-version-is">Play opens this one</span>' . $note . '</span></li>'
+                : '<li class="map-version"><a class="map-version-n" href="' . Html::attr($play . '&v=' . $v['n']) . '" data-map-version="' . $v['n'] . '">Play ' . $name . '<span class="maps-sr"> of ' . Html::esc($title) . '</span></a><span class="map-version-what">' . $note . '</span></li>';
+        }
+        return '<ul class="map-versions" aria-label="' . Html::attr('Versions of ' . $title) . '">' . $items . '</ul>';
     }
 
     /**

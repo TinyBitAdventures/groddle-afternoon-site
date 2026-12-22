@@ -33,7 +33,7 @@ final class BuilderOps
         // Zone ambient effects (the game's js/street-effects.js): steam vents, lava squirts, embers.
         'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden']],
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
-        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden']],
+        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods']],
         // Lava, steam lifts and rafts (the game's js/map-gadgets.js).
         'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden']],
     ];
@@ -64,7 +64,27 @@ final class BuilderOps
     public const MAX_CREATURES = 60;
     public const CREATURE_MOVES = ['walk', 'float', 'pass'];
     public const CREATURE_FRAMES = 240;
-    public const CREATURE_WORDS = ['name' => 40, 'about' => 60, 'line' => 160, 'label' => 24];
+    public const CREATURE_WORDS = ['name' => 40, 'about' => 60, 'line' => 160, 'label' => 24, 'tip' => 80, 'why' => 120, 'thing' => 40];
+    public const CREATURE_VERBS = 6;
+
+    /**
+     * A creature's routine (the game's js/map-routines.js): what its flags look like, its numbers' ranges, how
+     * many of each, and the game's own sounds a verb may make (CREATURE_SOUNDS there; a test holds them equal).
+     */
+    public const ROUTINE_FLAG = '/^[a-z][a-z0-9_]{0,23}\z/';
+    public const ROUTINE_CONDITION = '/^!?(?:(?:map|has):)?[a-z][a-z0-9_]{0,23}\z/';
+    public const ROUTINE_SETTING = '/^-?(?:map:)?[a-z][a-z0-9_]{0,23}\z/';
+    public const ROUTINE_RANGES = ['secs' => [1, 600], 'dist' => [20, 800], 'rest' => [1, 600], 'run' => [40, 1000], 'back' => [1, 60], 'pic' => [4, 400]];
+    public const ROUTINE_COUNTS = ['flags' => 10, 'moods' => 6, 'nearSays' => 4];
+    public const CREATURE_SOUNDS = [
+        'PET_PIGGY', 'FEED_PIGGY', 'NIBBLE_PIGGY', 'PIGGY_SCOFFS', 'PIGGY_PLOP', 'HAPPY_CHICKEN',
+        'CHICKEN_SQUEEZED', 'BUTTERFLY_SING', 'BUTTERFLY_MILK', 'BUTTERFLY_LOTION', 'KITTY_MEW', 'FLYING_KITTY_PURR',
+        'FOX_EAT', 'FOX_BRUSH', 'SLOTH_EAT', 'SLOTH_SPIT', 'CROAK', 'EMO_BEAR_HUG',
+        'EMOTIONAL_BEAR_HIGH_5', 'KISS_SEND', 'ITEM_PICKUP', 'ITEM_GIVE', 'ITEM_DROP', 'ITEM_EAT',
+        'ITEM_DRINK', 'WATER_SPLASH', 'WATERING_CAN', 'HARVEST', 'SHOVEL', 'DOOR_OPEN',
+        'DOOR_CLOSE', 'DOOR_CREAK', 'BURP', 'SNEEZING_AHCHOO', 'HEARTBEAT', 'GONG_GIANTS',
+        'SPLANK', 'CAMERA_SHUTTER', 'LITTLE_STAR_1', 'CLICK_SUCCESS', 'CLICK_FAILURE',
+    ];
 
     /** Gadgets per street, their kinds and each number's range (the game's js/map-gadgets.js GADGET_RANGES). */
     public const MAX_GADGETS = 32;
@@ -851,6 +871,8 @@ final class BuilderOps
             $move = $c->move ?? null;
             if ($move !== null && (!self::isObj($move) || !in_array($move->kind ?? null, self::CREATURE_MOVES, true) || !is_numeric($move->from ?? null) || !is_numeric($move->to ?? null))) {
                 $say('A move has a kind (walk, float or pass), from and to.');
+            } elseif ($move !== null && self::has($move, 'ground') && !is_bool($move->ground)) {
+                $say('A move\'s ground is true or false.');
             }
             $said = [];
             foreach (['name', 'about'] as $k) {
@@ -860,8 +882,8 @@ final class BuilderOps
             }
             $says = $c->says ?? [];
             $verbs = $c->verbs ?? [];
-            if (!is_array($says) || !array_is_list($says) || count($says) > 8 || !is_array($verbs) || !array_is_list($verbs) || count($verbs) > 4) {
-                $say('A creature says at most 8 lines and has at most 4 verbs.');
+            if (!is_array($says) || !array_is_list($says) || count($says) > 8 || !is_array($verbs) || !array_is_list($verbs) || count($verbs) > self::CREATURE_VERBS) {
+                $say('A creature says at most 8 lines and has at most ' . self::CREATURE_VERBS . ' verbs.');
                 continue;
             }
             foreach ($says as $line) {
@@ -876,14 +898,210 @@ final class BuilderOps
                     $say('A verb\'s wear is the id of an outfit in the map\'s wardrobe.');
                 }
             }
+            foreach (self::routineProblems($c, $said) as $why) {
+                $say($why);
+            }
             foreach ($said as [$v, $k]) {
                 if (!$words($v, $k)) {
-                    $say('A creature\'s ' . ['name' => 'name', 'about' => 'line under its name', 'line' => 'words', 'label' => 'verb'][$k] . ' is 1 to ' . self::CREATURE_WORDS[$k] . ' characters, with no rude words.');
+                    $say('A creature\'s ' . ['name' => 'name', 'about' => 'line under its name', 'line' => 'words', 'label' => 'verb', 'tip' => 'verb\'s tip', 'why' => 'reason', 'thing' => 'thing to hold'][$k] . ' is 1 to ' . self::CREATURE_WORDS[$k] . ' characters, with no rude words.');
                     break;
                 }
             }
         }
         return $bad;
+    }
+
+    /**
+     * What is wrong with a creature's routine (the game's js/map-routines.js): the shapes of its flags, things
+     * and numbers. Every word a visitor would read is added to $said, for the check its other words get.
+     *
+     * @param list<array{0: mixed, 1: string}> $said @return list<string>
+     */
+    private static function routineProblems(\stdClass $c, array &$said): array
+    {
+        $bad = [];
+        $flags = static function (mixed $v, string $re, string $what) use (&$bad): void {
+            if (!is_array($v) || !array_is_list($v) || $v === [] || count($v) > self::ROUTINE_COUNTS['flags'] || count(array_filter($v, static fn (mixed $f): bool => is_string($f) && preg_match($re, $f) === 1)) !== count($v)) {
+                $bad[] = "{$what} is a list of 1 to " . self::ROUTINE_COUNTS['flags'] . ' short lowercase words.';
+            }
+        };
+        $only = static function (mixed $o, array $keys, string $what) use (&$bad): bool {
+            if (!self::isObj($o)) {
+                $bad[] = "{$what} is an object.";
+                return false;
+            }
+            $extra = array_diff(array_keys(get_object_vars($o)), $keys);
+            if ($extra !== []) {
+                $bad[] = "{$what} has no field \"" . mb_substr((string) reset($extra), 0, 24) . '".';
+            }
+            return true;
+        };
+        $range = static function (\stdClass $o, string $k, string $r, string $what) use (&$bad): void {
+            [$lo, $hi] = self::ROUTINE_RANGES[$r];
+            if (self::has($o, $k) && (!self::finite($o->{$k}) || $o->{$k} < $lo || $o->{$k} > $hi)) {
+                $bad[] = "{$what} is {$lo} to {$hi}.";
+            }
+        };
+        $bools = static function (\stdClass $o, array $keys) use (&$bad): void {
+            foreach ($keys as $k) {
+                if (self::has($o, $k) && !is_bool($o->{$k})) {
+                    $bad[] = "{$k} is true or false.";
+                }
+            }
+        };
+        $clips = static function (\stdClass $o, array $keys) use (&$bad): void {
+            foreach ($keys as $k) {
+                if (self::has($o, $k) && (!is_string($o->{$k}) || $o->{$k} === '' || strlen($o->{$k}) > 24)) {
+                    $bad[] = "{$k} names one of its clips.";
+                }
+            }
+        };
+        $lines = static function (\stdClass $o, string $what, int $max) use (&$bad, &$said): void {
+            if (!self::has($o, 'says')) {
+                return;
+            }
+            if (!is_array($o->says) || !array_is_list($o->says) || count($o->says) > $max) {
+                $bad[] = "{$what} says up to {$max} lines.";
+                return;
+            }
+            foreach ($o->says as $line) {
+                $said[] = [$line, 'line'];
+            }
+        };
+        $sound = static function (\stdClass $o) use (&$bad): void {
+            if (self::has($o, 'sound') && !in_array($o->sound, self::CREATURE_SOUNDS, true)) {
+                $bad[] = 'A verb\'s sound is one of the game\'s own.';
+            }
+        };
+        $thing = static function (mixed $t) use (&$bad, &$said, $only, $range): void {
+            if (!$only($t, ['id', 'name', 'pic'], 'A thing to hold')) {
+                return;
+            }
+            if (!is_string($t->id ?? null) || preg_match(self::ROUTINE_FLAG, $t->id) !== 1) {
+                $bad[] = 'A thing to hold has an id of short lowercase letters.';
+            }
+            $said[] = [$t->name ?? null, 'thing'];
+            if (!self::has($t, 'pic')) {
+                return;
+            }
+            if (!$only($t->pic, ['sprite', 'frame', 'w', 'h'], 'A thing\'s pic')) {
+                return;
+            }
+            $f = $t->pic->frame ?? [0, 0, 1, 1];
+            if (!is_string($t->pic->sprite ?? null) || preg_match('/^[A-Za-z0-9_.-]{1,96}\z/', $t->pic->sprite) !== 1 || !self::finite($t->pic->w ?? null) || !self::finite($t->pic->h ?? null)
+                || !is_array($f) || count($f) !== 4 || count(array_filter($f, static fn (mixed $n): bool => self::finite($n) && $n >= 0)) !== 4) {
+                $bad[] = 'A thing\'s pic is a sprite, w and h, and maybe a frame [x, y, w, h].';
+            }
+            $range($t->pic, 'w', 'pic', 'A thing\'s width');
+            $range($t->pic, 'h', 'pic', 'A thing\'s height');
+        };
+        if (self::has($c, 'friend') && (!is_string($c->friend) || preg_match(self::ROUTINE_FLAG, $c->friend) !== 1)) {
+            $bad[] = 'friend is one of its flags.';
+        }
+        if (self::has($c, 'near') && $only($c->near, ['dist', 'clip', 'says', 'when', 'sets', 'once', 'rest'], 'near')) {
+            $range($c->near, 'dist', 'dist', 'near\'s dist');
+            $range($c->near, 'rest', 'rest', 'near\'s rest');
+            $clips($c->near, ['clip']);
+            $bools($c->near, ['once']);
+            $lines($c->near, 'near', self::ROUTINE_COUNTS['nearSays']);
+            if (self::has($c->near, 'when')) {
+                $flags($c->near->when, self::ROUTINE_CONDITION, 'near\'s when');
+            }
+            if (self::has($c->near, 'sets')) {
+                $flags($c->near->sets, self::ROUTINE_SETTING, 'near\'s sets');
+            }
+        }
+        if (self::has($c, 'shy') && $only($c->shy, ['run', 'back', 'hide'], 'shy')) {
+            $range($c->shy, 'run', 'run', 'shy\'s run');
+            $range($c->shy, 'back', 'back', 'shy\'s back');
+            $clips($c->shy, ['hide']);
+        }
+        if (self::has($c, 'moods')) {
+            if (!is_array($c->moods) || !array_is_list($c->moods) || count($c->moods) > self::ROUTINE_COUNTS['moods']) {
+                $bad[] = 'A creature has at most ' . self::ROUTINE_COUNTS['moods'] . ' moods.';
+            } else {
+                foreach ($c->moods as $m) {
+                    if (!$only($m, ['when', 'idle', 'walk', 'hello', 'refuse', 'says', 'about', 'still'], 'A mood')) {
+                        continue;
+                    }
+                    $flags($m->when ?? null, self::ROUTINE_CONDITION, 'A mood\'s when');
+                    $clips($m, ['idle', 'walk', 'hello', 'refuse']);
+                    $bools($m, ['still']);
+                    $lines($m, 'A mood', 8);
+                    if (self::has($m, 'about')) {
+                        $said[] = [$m->about, 'about'];
+                    }
+                }
+            }
+        }
+        foreach (is_array($c->verbs ?? null) ? $c->verbs : [] as $v) {
+            if (!$only($v, ['label', 'clip', 'says', 'wear', 'tip', 'needs', 'takes', 'why', 'refuse', 'hide', 'sets', 'gives', 'sound', 'once', 'after'], 'A verb')) {
+                continue;
+            }
+            foreach (['tip', 'why'] as $k) {
+                if (self::has($v, $k)) {
+                    $said[] = [$v->{$k}, $k];
+                }
+            }
+            if (self::has($v, 'needs')) {
+                $flags($v->needs, self::ROUTINE_CONDITION, 'needs');
+            }
+            if (self::has($v, 'sets')) {
+                $flags($v->sets, self::ROUTINE_SETTING, 'sets');
+            }
+            if (self::has($v, 'takes') && (!is_string($v->takes) || preg_match(self::ROUTINE_FLAG, $v->takes) !== 1)) {
+                $bad[] = 'takes is the id of a thing.';
+            }
+            $bools($v, ['hide', 'once']);
+            $sound($v);
+            if (self::has($v, 'gives')) {
+                $thing($v->gives);
+            }
+            if (self::has($v, 'refuse') && $only($v->refuse, ['says', 'clip'], 'refuse')) {
+                $clips($v->refuse, ['clip']);
+                if (self::has($v->refuse, 'says')) {
+                    $said[] = [$v->refuse->says, 'line'];
+                }
+            }
+            if (self::has($v, 'after') && $only($v->after, ['secs', 'sets', 'clip', 'says', 'gives', 'sound'], 'after')) {
+                if (!self::has($v->after, 'secs')) {
+                    $bad[] = 'after needs secs.';
+                }
+                $range($v->after, 'secs', 'secs', 'after\'s secs');
+                $clips($v->after, ['clip']);
+                $sound($v->after);
+                if (self::has($v->after, 'sets')) {
+                    $flags($v->after->sets, self::ROUTINE_SETTING, 'after\'s sets');
+                }
+                if (self::has($v->after, 'says')) {
+                    $said[] = [$v->after->says, 'line'];
+                }
+                if (self::has($v->after, 'gives')) {
+                    $thing($v->after->gives);
+                }
+            }
+        }
+        return array_values(array_unique($bad));
+    }
+
+    /**
+     * PURE: every picture a creature draws, its own and those of the things it hands over (the art checks read
+     * this; $c may be a whole creature or a creature.set's set). @return list<mixed>
+     */
+    public static function creatureSprites(mixed $c): array
+    {
+        if (!$c instanceof \stdClass) {
+            return [];
+        }
+        $out = property_exists($c, 'sprite') ? [$c->sprite] : [];
+        foreach (is_array($c->verbs ?? null) ? $c->verbs : [] as $v) {
+            foreach ([$v->gives ?? null, $v->after->gives ?? null] as $t) {
+                if ($t instanceof \stdClass && ($t->pic ?? null) instanceof \stdClass) {
+                    $out[] = $t->pic->sprite ?? null;
+                }
+            }
+        }
+        return $out;
     }
 
     /** What is wrong with a street's gadgets (the game's js/map-gadgets.js). @return list<array{0: string, 1: string}> */

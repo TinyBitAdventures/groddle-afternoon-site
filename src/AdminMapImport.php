@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Db;
 use Minn\Extension\Seams;
 use Minn\Http\Access;
 use Minn\Http\Method;
@@ -23,7 +24,11 @@ use Minn\RestError;
  * PlayerMaps::MAX_ART_BODY.
  *
  *   POST admin/maps/import/art {owner, name, file2, file3?, tool?, prompt?, inputs?, role?}
- *   POST admin/maps/import     {owner, title, zone, art?: [{name, file2, ...}], share?}
+ *   POST admin/maps/import     {owner, title, zone, art?: [{name, file2, ...}], share?, into?, note?, firstNote?}
+ *
+ * With into (a map of the owner's), the pack becomes that map's next version (MapVersions) rather than
+ * a new map: its first version is its draft as it stands when it had none, the draft becomes the pack,
+ * and pieces the map holds already are used again. import/art takes into too, for those pieces.
  *
  * The map is held to everything a player's own map is: the title rule (PlayerMaps::titleRefused),
  * every street through the community allowlist (PlayerMaps::allow, as a street.add each, with the
@@ -62,7 +67,15 @@ final readonly class AdminMapImport
             throw self::bad('name', "The name is the owner's own (gz_u{$owner}_<lowercase words>).");
         }
         $pending = $assets->pending($owner, $name);
-        if ($pending === null && $assets->find($name) !== null) {
+        $held = $pending === null ? $assets->find($name) : null;
+        // A piece the map this pack goes into already has: the same picture again is fine, another is not.
+        if ($held !== null && is_string($body['into'] ?? null) && $held['draft'] === $body['into'] && $held['owner'] === $owner && $held['origin'] === BuilderAssets::PLAYER) {
+            $again = PlayerMaps::intakeArt($body, $owner, PlayerMaps::nameOf($this->minn, $owner), StaticRoot::fromSite($this->minn)->dir);
+            if ($again !== null && $again['ok'] && ($again['asset']['sha256'] ?? null) === ($held['asset']['sha256'] ?? '')) {
+                return Response::json(['name' => $name, 'sha256' => $held['asset']['sha256'], 'kept' => false, 'pending' => false, 'reused' => true, 'report' => $again['report']])->withHeader('Cache-Control', 'no-store');
+            }
+        }
+        if ($held !== null) {
             throw new RestError('builder_asset_name_taken', "{$name} is already another picture. Pick a new name.", 409, ['name' => $name]);
         }
         $limits = BuilderOps::PLAYER_LIMITS;
@@ -115,7 +128,17 @@ final readonly class AdminMapImport
         }
         $limits = BuilderOps::PLAYER_LIMITS;
         $store = new BuilderStore($db);
-        if ($store->live($owner) >= PlayerMaps::MAX_DRAFTS) {
+        $into = $body->into ?? null;
+        $notes = [];
+        if ($into !== null) {
+            $map = is_string($into) ? $store->find($into) : null;
+            if ($map === null || $map['owner'] !== $owner || $map['state'] === 'archived') {
+                throw new RestError('maps_not_found', 'That player has no map with that id.', 404);
+            }
+            foreach (['note', 'firstNote'] as $k) {
+                $notes[$k] = MapVersions::note($body->{$k} ?? null) ?? throw new RestError('maps_version_note', MapVersions::WORDS['note'], 400, ['field' => $k]);
+            }
+        } elseif ($store->live($owner) >= PlayerMaps::MAX_DRAFTS) {
             throw new RestError('maps_quota', 'That player has ' . PlayerMaps::MAX_DRAFTS . ' maps already.', 429, ['maxDrafts' => PlayerMaps::MAX_DRAFTS]);
         }
 
@@ -137,6 +160,11 @@ final readonly class AdminMapImport
         $wanted = array_values(array_filter(array_map('strval', array_keys($packAssets)), static fn (string $n): bool => str_starts_with($n, 'gz_') && !isset($names[$n])));
         $ahead = $assets->pendingRows($owner, $wanted);
         foreach ($ahead as $name => $_) {
+            $names[$name] = true;
+        }
+        // Pieces the map holds already, named again by this version: their kept rows, whatever the pack says.
+        $again = $into === null ? [] : $assets->mapRows($into, $owner, array_values(array_filter($wanted, static fn (string $n): bool => !isset($names[$n]))));
+        foreach ($again as $name => $_) {
             $names[$name] = true;
         }
         if (count($names) > $limits['artPieces']) {
@@ -181,7 +209,7 @@ final readonly class AdminMapImport
         $author = PlayerMaps::nameOf($this->minn, $owner);
         $done = [];
         $bytes = 0;
-        foreach ($ahead as $name => $p) {
+        foreach ($ahead + $again as $name => $p) {
             $bytes += $p['bytes'];
             $built->assets->{$name} = json_decode((string) json_encode($p['asset']));
         }
@@ -210,15 +238,19 @@ final readonly class AdminMapImport
                 }
             }
             foreach (is_array($row->street->creatures ?? null) ? $row->street->creatures : [] as $c) {
-                $sprite = $c->sprite ?? null;
-                if (is_string($sprite) && str_starts_with($sprite, 'gz_') && !property_exists($built->assets, $sprite)) {
-                    throw new RestError('maps_op_not_allowed', PlayerMaps::OP_REFUSED['new_art'], 403, ['op' => 'sprite ' . $sprite, 'reason' => 'new_art']);
+                foreach (BuilderOps::creatureSprites($c) as $sprite) {
+                    if (is_string($sprite) && str_starts_with($sprite, 'gz_') && !property_exists($built->assets, $sprite)) {
+                        throw new RestError('maps_op_not_allowed', PlayerMaps::OP_REFUSED['new_art'], 403, ['op' => 'sprite ' . $sprite, 'reason' => 'new_art']);
+                    }
                 }
             }
         }
 
         $share = ($body->share ?? false) === true;
-        $made = $db->transaction(function () use ($store, $assets, $owner, $title, $hub, $built, $done, $ahead, $who, $share): array {
+        $made = $db->transaction(function () use ($store, $assets, $owner, $title, $hub, $built, $done, $ahead, $who, $share, $into, $notes): array {
+            if ($into !== null) {
+                return self::version($this->minn->db, $into, $notes, $owner, $built, $done, $ahead, $who);
+            }
             for ($try = 0; ; $try++) {
                 $id = 'm' . $owner . '-' . bin2hex(random_bytes(3));
                 try {
@@ -242,15 +274,56 @@ final readonly class AdminMapImport
             $at = $share ? $store->share($id, true) : null;
             return ['id' => $id, 'art' => $kept, 'shared' => $at !== null];
         });
-        AdminConsole::recordAction($db, $who->admin, $owner, 'builder', ['draft' => $made['id'], 'title' => $title, 'text' => 'imported map ' . $title . ' for player ' . $owner . ' (' . count($names) . ' pieces of art' . ($made['shared'] ? ', shared' : '') . ')'] + ($who->isKey() ? ['key' => $who->keyId] : []), 'stored');
+        $what = $into === null ? 'imported map ' . $title : 'kept v' . max($made['made']) . ' of map ' . $title;
+        AdminConsole::recordAction($db, $who->admin, $owner, 'builder', ['draft' => $made['id'], 'title' => $title, 'text' => $what . ' for player ' . $owner . ' (' . count($names) . ' pieces of art' . ($made['shared'] ? ', shared' : '') . ')'] + ($who->isKey() ? ['key' => $who->keyId] : []), 'stored');
         return Response::json([
             'id' => $made['id'],
-            'rev' => 1,
+            'rev' => $made['rev'] ?? 1,
             'title' => $title,
             'owner' => ['id' => $owner, 'name' => $author],
             'shared' => $made['shared'],
             'art' => $made['art'],
-        ], 201)->withHeader('Cache-Control', 'no-store');
+        ] + array_intersect_key($made, ['version' => 1, 'versions' => 1, 'made' => 1]), 201)->withHeader('Cache-Control', 'no-store');
+    }
+
+    /**
+     * The pack as a map's next version, inside the import's transaction: v1 kept first when the map had
+     * none, the art attached, the draft replaced (a new rev), the version kept.
+     *
+     * @param array{note: string, firstNote: string} $notes
+     * @param list<array<string, mixed>> $done @param array<string, array{asset: array<string, mixed>, bytes: int}> $ahead
+     * @return array<string, mixed>
+     */
+    private static function version(Db $db, string $id, array $notes, int $owner, \stdClass $built, array $done, array $ahead, BuilderActor $who): array
+    {
+        $store = new BuilderStore($db);
+        $assets = new BuilderAssets($db);
+        $versions = new MapVersions($db);
+        $row = $store->find($id, true);
+        if ($row === null || $row['owner'] !== $owner || $row['state'] === 'archived') {
+            throw new RestError('maps_not_found', 'That player has no map with that id.', 404);
+        }
+        $made = [];
+        if (!$versions->any($id) && ($row['zone']->streets ?? []) !== []) {
+            $made[] = $versions->keep($id, $notes['firstNote'], $who->author);
+        }
+        $kept = [];
+        $assets->attach($owner, array_map('strval', array_keys($ahead)), $id);
+        foreach ($ahead as $name => $p) {
+            $kept[] = ['name' => (string) $name, 'sha256' => (string) ($p['asset']['sha256'] ?? ''), 'kept' => $p['bytes']];
+        }
+        foreach ($done as $d) {
+            [$asset] = $assets->keepPlayer($id, $owner, $d, $who->author);
+            $kept[] = ['name' => (string) $d['report']['name'], 'sha256' => (string) $asset['sha256'], 'kept' => (int) ($d['report']['kept']['bytes'] ?? 0)];
+        }
+        $rev = $store->write($id, $row['rev'], static function (\stdClass $_) use ($built, $id): array {
+            $zone = clone $built;
+            $zone->id = $id;
+            return [$zone, 'imported as a version', 1];
+        }, $who->author, $who->admin, $notes['note'])['rev'];
+        $made[] = $versions->keep($id, $notes['note'], $who->author);
+        $list = $versions->of($id);
+        return ['id' => $id, 'rev' => $rev, 'art' => $kept, 'shared' => $row['shared'], 'made' => $made, 'version' => MapVersions::main($list), 'versions' => $list];
     }
 
     /** Who may import: an administrator's session, or a key with drafts:write and assets:write; the map maker on; the body under MAX_ART_BODY. */

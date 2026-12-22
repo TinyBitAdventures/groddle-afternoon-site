@@ -61,14 +61,15 @@ final class BuilderStore
 
     /**
      * Every shared map that is not archived, newest first: the rows for maps/shared (the caller
-     * leaves out owners the gate does not allow).
+     * leaves out owners the gate does not allow). A map with versions is its main one, as players see
+     * it (MapVersions), with `version` and `versions` on its row.
      *
      * @return list<array<string, mixed>>
      */
     public function sharedMaps(int $limit = 200): array
     {
         $t = $this->db->table(self::DRAFTS);
-        return $this->rows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at FROM {$t} WHERE shared_at IS NOT NULL AND owner_id > 0 AND state <> 'archived' ORDER BY shared_at DESC, id LIMIT " . max(1, min(1000, $limit))), true);
+        return $this->rows((new MapVersions($this->db))->shownRows($this->db->rows("SELECT id, title, rev, zone, state, owner_id, based_on, shared_at, updated_by, updated_at, created_at, facts FROM {$t} WHERE shared_at IS NOT NULL AND owner_id > 0 AND state <> 'archived' ORDER BY shared_at DESC, id LIMIT " . max(1, min(1000, $limit)))), true);
     }
 
     /** Share a player's map with the testers, or stop (null); returns when it was shared, or null. */
@@ -145,7 +146,7 @@ final class BuilderStore
                 'updatedBy' => (string) $r['updated_by'],
                 'updatedAt' => SaveShape::time((string) $r['updated_at']),
                 'createdAt' => SaveShape::time((string) $r['created_at']),
-            ];
+            ] + (isset($r['facts']) ? ['facts' => $r['facts']] : []) + (isset($r['versions']) ? ['version' => MapVersions::main($r['versions']), 'versions' => $r['versions']] : []);
             $out[] = $sky ? $row + ['sky' => $first, 'cover' => self::cover($row['id'], $zone)] : $row;
         }
         return $out;

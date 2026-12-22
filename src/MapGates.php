@@ -83,7 +83,7 @@ final readonly class MapGates
             if ($draft === null || !MapVotes::listed($this->minn, $draft)) {
                 throw new RestError('maps_gate_not_shared', 'Share the map first: only a shared map can have an entrance in Ur.', 409);
             }
-            if (self::picture($map, $draft['zone']) === null) {
+            if (self::picture($map, (new MapVersions($this->minn->db))->shown($draft)['zone']) === null) {
                 throw new RestError('maps_gate_no_picture', 'The map has no entrance picture yet. Upload one named entrance.', 409);
             }
             if (count($rows) >= self::MAX) {
@@ -156,7 +156,9 @@ final readonly class MapGates
         $owners = [];
         foreach (self::rows($minn) as $r) {
             $draft = $store->find($r['map']);
-            $pic = $draft !== null && MapVotes::listed($minn, $draft) ? self::picture($r['map'], $draft['zone']) : null;
+            // The way in leads to the map as players see it: its main version (MapVersions).
+            $draft = $draft !== null && MapVotes::listed($minn, $draft) ? (new MapVersions($minn->db))->shown($draft) : null;
+            $pic = $draft !== null ? self::picture($r['map'], $draft['zone']) : null;
             if ($pic === null) {
                 continue;
             }
@@ -175,6 +177,7 @@ final readonly class MapGates
         $out = [];
         foreach (self::rows($minn) as $r) {
             $draft = $store->find($r['map']);
+            $draft = $draft === null ? null : (new MapVersions($minn->db))->shown($draft);
             $out[] = $r + ['title' => (string) ($draft['title'] ?? ''), 'shared' => $draft !== null && MapVotes::listed($minn, $draft), 'picture' => $draft !== null && self::picture($r['map'], $draft['zone']) !== null];
         }
         return $out;

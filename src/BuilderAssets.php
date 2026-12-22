@@ -158,17 +158,29 @@ final class BuilderAssets
     /** Pending pieces of one owner by name: their meta (the zone's row) and kept bytes. @param list<string> $names @return array<string, array{asset: array<string, mixed>, bytes: int}> */
     public function pendingRows(int $owner, array $names): array
     {
+        return $this->playerRows(self::PENDING, $owner, $names);
+    }
+
+    /** @param list<string> $names @return array<string, array{asset: array<string, mixed>, bytes: int}> */
+    private function playerRows(string $draft, int $owner, array $names): array
+    {
         if ($names === []) {
             return [];
         }
         $out = [];
-        foreach ($this->db->rows('SELECT name, meta, bytes + COALESCE(LENGTH(file3), 0) AS b FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? AND owner_id = ? AND origin = ? AND name IN (?)', [self::PENDING, $owner, self::PLAYER, $names]) as $r) {
+        foreach ($this->db->rows('SELECT name, meta, bytes + COALESCE(LENGTH(file3), 0) AS b FROM ' . $this->db->table(self::TABLE) . ' WHERE draft_id = ? AND owner_id = ? AND origin = ? AND name IN (?)', [$draft, $owner, self::PLAYER, $names]) as $r) {
             $meta = json_decode((string) $r['meta'], true);
             if (is_array($meta)) {
                 $out[(string) $r['name']] = ['asset' => $meta, 'bytes' => (int) $r['b']];
             }
         }
         return $out;
+    }
+
+    /** A map's own pieces by name, not removed (a new version may name them again): their meta and kept bytes. @param list<string> $names @return array<string, array{asset: array<string, mixed>, bytes: int}> */
+    public function mapRows(string $draft, int $owner, array $names): array
+    {
+        return $draft === self::PENDING ? [] : $this->playerRows($draft, $owner, $names);
     }
 
     /** Pending pieces of one owner put into a map (inside the import's transaction). @param list<string> $names */

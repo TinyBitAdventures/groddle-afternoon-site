@@ -87,11 +87,33 @@ use Minn\RestError;
  *   POST maps/drafts/{id}/share           {"id","shared":true,"sharedAt"}
  *   POST maps/drafts/{id}/unshare         {"id","shared":false,"sharedAt":null}
  *   GET  maps/shared[?sort=top]           {"maps":[{id, title, author:{id, name}, basedOn:{tsid, name}|null,
- *                                         streets:[{key, tsid, label}], updatedAt, votes, mine?}]}:
+ *                                         streets:[{key, tsid, label}], updatedAt, votes, facts, mine?}]}:
  *                                         every shared map, the caller's own too, whose owner the
  *                                         gate allows, newest shared first, or with sort=top most
  *                                         votes first (ties newest). To anyone, signed in or not;
  *                                         mine is MapVotes' Mine for the caller (left out for a key)
+ *
+ *   Versions (MapVersions, Austin 2026-12-22): once a map has one, players only ever get kept versions
+ *   and the draft is its maker's own. Keeping and changing them is the owner's session only (a map key
+ *   is 403 maps_key_scope: an agent edits the draft, the player decides when players get it):
+ *   GET  maps/drafts/{id}/versions        {"id", "version", "versions":[Version], "max", "changed"}: the
+ *                                         owner's (a key may read it); changed: the draft differs from the newest
+ *   POST maps/drafts/{id}/versions {note?, rev?}   201 the same, with "made": n: the draft as it stands
+ *                                         kept as the next version. 400 maps_version_note; 409 maps_versions_full
+ *                                         {max}, maps_version_same, builder_rev_conflict (the draft is past rev);
+ *                                         422 maps_version_empty (no street yet); 413 maps_art_quota
+ *   POST maps/drafts/{id}/versions/{n}/note {note}  its note changed
+ *   POST maps/drafts/{id}/versions/{n}/main         the version Play opens; the newest means "always the newest"
+ *   POST maps/drafts/{id}/versions/{n}/remove       removed for good; 409 maps_version_last for the only one
+ *   POST maps/drafts/{id}/versions/{n}/draft {rev}  put back in the draft as a new rev: the same, with "rev"
+ *                                         All answer as GET does; 404 maps_version_not_found for no such n
+ *   Version: {n, note, at, streets, facts, main, newest}. A number is never used again. facts (MapFacts):
+ *   {streets, animals, quests, pictures, bytes}, as on each map of maps/shared.
+ *   GET  maps/drafts/{id}/play[?v=<n>|?v=draft]   the main version, or version n (404
+ *                                         maps_version_not_found: never another in its place); v=draft is the
+ *                                         draft as it stands, its owner's only. For a map with versions the
+ *                                         bundle's draft has version (n, or null for the draft) and versions.
+ *   maps/shared, maps/me and maps/drafts carry version and versions on each map that has any.
  *
  *   Votes on shared maps: POST and DELETE maps/{id}/vote, and the administrators' GET
  *   admin/maps/votes, are MapVotes' (up only, after playing, never your own, one a login).
@@ -223,7 +245,9 @@ use Minn\RestError;
  *                                         maps_art_quota past artPieces pieces waiting for one owner.
  *                                         Pieces no import takes within PENDING_TTL (a day) are
  *                                         deleted by the next call to either import route
- *   POST admin/maps/import {owner, title, zone, art?:[{name, file2, ...}], share?}
+ *                                         With {into: <map id>} (below) a piece that map already holds
+ *                                         under this name with this picture is 200 {kept: false, reused: true}.
+ *   POST admin/maps/import {owner, title, zone, art?:[{name, file2, ...}], share?, into?, note?, firstNote?}
  *                                         puts a whole map in a player's name: owner is the
  *                                         user id (a player with a character); title as a map's
  *                                         (titleRefused); zone a groddle-zone/1 document of which
@@ -239,7 +263,16 @@ use Minn\RestError;
  *                                         through artPieces/artMB, and the owner's maxDrafts; all or
  *                                         nothing (the pieces are attached to the map in the same
  *                                         transaction). share: true shares it with testers at once.
+ *                                         into: a map of the owner's, not archived: the pack becomes that
+ *                                         map's next version (note) instead of a new map. With no versions yet
+ *                                         its draft is first kept as v1 (firstNote); then the draft is replaced
+ *                                         by the pack (a new rev, the old one stays in the revisions) and kept.
+ *                                         Its address, votes, plays, sharing and entrance stay. Pieces the map
+ *                                         holds already may be named again. All or nothing; share is not read.
+ *                                         404 maps_not_found; 400 maps_version_note; 409 maps_versions_full,
+ *                                         maps_version_same; 413 maps_art_quota (a version's, or the map's 96 MB)
  *                                         201 {id, rev, title, owner:{id, name}, shared, art:[{name, sha256, kept}]}
+ *                                         and with into: version, versions, made: [n, ...]
  *                                         400 maps_import_bad {field}; 400 maps_bad_title; 404
  *                                         maps_import_owner; 404 maps_disabled; 403 maps_op_not_allowed
  *                                         {op: where (edits, assets/<name>, streets/<n>, sprite <name>),
@@ -675,6 +708,8 @@ final readonly class PlayerMaps
         }
         $row = $this->playable($user, $id);
         $db = $this->minn->db;
+        [$zone, $version, $versions] = $this->version($request, $row, $user);
+        $row['zone'] = $zone;
         $listed = MapVotes::listed($this->minn, $row);
         // The play that unlocks voting: a player's own session loading a listed map (never a guest's, never a key's).
         if ($listed && $standing === 'player') {
@@ -685,7 +720,121 @@ final readonly class PlayerMaps
         $extra['vote'] = $listed && $standing !== 'key'
             ? ['votes' => MapVotes::counts($db, [$id])[$id]] + MapVotes::mine($db, [$id => $row['owner']], $standing, $user)[$id]
             : null;
+        if ($versions !== []) {
+            $extra += ['version' => $version, 'versions' => $versions];
+        }
         return self::fresh(Response::json(self::bundle($row['zone'], $row['basedOn'], $art, $extra)));
+    }
+
+    /**
+     * Which zone a play asks for (?v=): the main version, the numbered one, or the owner's draft
+     * (v=draft; or no versions, as ever). An unknown one is a 404, never another in its place.
+     *
+     * @param array<string, mixed> $row a playable map
+     * @return array{0: \stdClass, 1: ?int, 2: list<array<string, mixed>>}
+     */
+    private function version(Request $request, array $row, int $user): array
+    {
+        $store = new MapVersions($this->minn->db);
+        $list = $store->of($row['id']);
+        $v = $request->query('v');
+        $v = is_string($v) ? $v : '';
+        if ($v === 'draft' || ($v === '' && $list === [])) {
+            if ($v === 'draft' && ($user <= 0 || $row['owner'] !== $user)) {
+                throw new RestError('maps_version_not_found', MapVersions::WORDS['none'], 404);
+            }
+            return [$row['zone'], null, $list];
+        }
+        $n = $v === '' ? MapVersions::main($list) : (preg_match('/^[1-9][0-9]{0,6}$/', $v) === 1 ? (int) $v : 0);
+        $zone = in_array($n, array_column($list, 'n'), true) ? $store->zone($row['id'], (int) $n) : null;
+        return [$zone ?? throw new RestError('maps_version_not_found', MapVersions::WORDS['none'], 404), $n, $list];
+    }
+
+    #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/versions', policy: new Policy(Access::Public))]
+    public function versions(Request $request, string $id): Response
+    {
+        $row = $this->own($this->gate($request), $id);
+        if (($wait = MapKeys::readWait($this->minn->db, $request)) !== null) {
+            return $wait;
+        }
+        return $this->versionsOf($row['id']);
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/versions', policy: new Policy(Access::Public))]
+    public function keepVersion(Request $request, string $id): Response
+    {
+        [$user, $body] = $this->versionWrite($request, $id);
+        $note = self::versionNoteOf($body);
+        if (($wait = $this->rateWait($user)) !== null) {
+            return $wait;
+        }
+        $rev = $body->rev ?? null;
+        $n = (new MapVersions($this->minn->db))->keep($id, $note, (string) $user, is_int($rev) ? $rev : null);
+        return $this->versionsOf($id, ['made' => $n], 201);
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/versions/{n:[1-9][0-9]{0,6}}/note', policy: new Policy(Access::Public))]
+    public function versionNote(Request $request, string $id, string $n): Response
+    {
+        [, $body] = $this->versionWrite($request, $id);
+        (new MapVersions($this->minn->db))->rename($id, (int) $n, self::versionNoteOf($body));
+        return $this->versionsOf($id);
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/versions/{n:[1-9][0-9]{0,6}}/main', policy: new Policy(Access::Public))]
+    public function versionMain(Request $request, string $id, string $n): Response
+    {
+        $this->versionWrite($request, $id);
+        (new MapVersions($this->minn->db))->setMain($id, (int) $n);
+        return $this->versionsOf($id);
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/versions/{n:[1-9][0-9]{0,6}}/remove', policy: new Policy(Access::Public))]
+    public function versionRemove(Request $request, string $id, string $n): Response
+    {
+        $this->versionWrite($request, $id);
+        (new MapVersions($this->minn->db))->remove($id, (int) $n);
+        return $this->versionsOf($id);
+    }
+
+    #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/versions/{n:[1-9][0-9]{0,6}}/draft', policy: new Policy(Access::Public))]
+    public function versionDraft(Request $request, string $id, string $n): Response
+    {
+        [$user, $body] = $this->versionWrite($request, $id);
+        if (!is_int($body->rev ?? null)) {
+            throw new RestError('builder_rev_required', 'Say which rev of the draft this goes over: {"rev": n}.', 428);
+        }
+        if (($wait = $this->rateWait($user)) !== null) {
+            return $wait;
+        }
+        return $this->versionsOf($id, ['rev' => (new MapVersions($this->minn->db))->restore($id, (int) $n, $body->rev, (string) $user, $user)]);
+    }
+
+    /** The map's versions as every versions route answers them. @param array<string, mixed> $more */
+    private function versionsOf(string $id, array $more = [], int $status = 200): Response
+    {
+        $store = new MapVersions($this->minn->db);
+        $list = $store->of($id);
+        $draft = $this->store()->find($id);
+        $newest = $list === [] ? null : $store->zone($id, $list[0]['n']);
+        return self::fresh(Response::json(['id' => $id, 'version' => MapVersions::main($list), 'versions' => $list, 'max' => MapVersions::MAX, 'changed' => $draft !== null && ($newest === null || MapVersions::hash($newest) !== MapVersions::hash($draft['zone']))] + $more, $status));
+    }
+
+    /** A change to a map's versions: the session's own map only, never a key's. @return array{0: int, 1: \stdClass} the user and the body */
+    private function versionWrite(Request $request, string $id): array
+    {
+        if (MapKeys::tokenOf($request) !== null) {
+            throw new RestError('maps_key_scope', MapVersions::WORDS['key'], 403);
+        }
+        $user = $this->gate($request, false);
+        $this->own($user, $id);
+        $body = BuilderOps::decode($request->body);
+        return [$user, $body instanceof \stdClass ? $body : new \stdClass()];
+    }
+
+    private static function versionNoteOf(\stdClass $body): string
+    {
+        return MapVersions::note($body->note ?? null) ?? throw new RestError('maps_version_note', MapVersions::WORDS['note'], 400);
     }
 
     /**
@@ -733,7 +882,7 @@ final readonly class PlayerMaps
     public function upload(Request $request, string $id): Response
     {
         $user = $this->gate($request);
-        $this->own($user, $id);
+        $zone = $this->own($user, $id)['zone'];
         if (strlen($request->body) > self::MAX_ART_BODY) {
             throw self::bodyRefusal();
         }
@@ -758,7 +907,8 @@ final readonly class PlayerMaps
         $existing = $assets->find($name);
         $again = $existing !== null && $existing['draft'] === $id && $existing['origin'] === BuilderAssets::PLAYER;
         $limits = BuilderOps::PLAYER_LIMITS;
-        $usage = $assets->usage($id);
+        $versions = new MapVersions($this->minn->db);
+        $usage = $versions->usage($id, $zone);
         if (!$again && $usage['pieces'] >= $limits['artPieces']) {
             throw self::quotaRefusal($usage);
         }
@@ -770,8 +920,11 @@ final readonly class PlayerMaps
         if (!$again && $usage['bytes'] + $size > $limits['artMB'] * 1048576) {
             throw self::quotaRefusal($usage);
         }
+        if (!$again && $usage['total'] + $size > MapVersions::TOTAL_ART_MB * 1048576) {
+            throw MapVersions::totalRefusal($usage['total']);
+        }
         [$asset, $new] = $assets->keepPlayer($id, $user, $done, $this->author($request, $user));
-        return Response::json(['report' => $done['report'], 'asset' => $asset, 'op' => ['op' => 'asset.set', 'name' => $name, 'asset' => $asset], 'kept' => $new, 'name' => $name, 'usage' => $assets->usage($id)], $new ? 201 : 200)->withHeader('Cache-Control', 'no-store');
+        return Response::json(['report' => $done['report'], 'asset' => $asset, 'op' => ['op' => 'asset.set', 'name' => $name, 'asset' => $asset], 'kept' => $new, 'name' => $name, 'usage' => $versions->usage($id, $zone)], $new ? 201 : 200)->withHeader('Cache-Control', 'no-store');
     }
 
     #[Route(Method::Get, self::BASE . '/drafts/{id:[a-z0-9-]+}/art', policy: new Policy(Access::Public))]
@@ -783,6 +936,7 @@ final readonly class PlayerMaps
         }
         $row = $this->own($user, $id);
         $assets = new BuilderAssets($this->minn->db);
+        $versions = new MapVersions($this->minn->db);
         $named = $row['zone']->assets ?? null;
         $prefix = 'gz_u' . $user . '_';
         $out = [];
@@ -806,7 +960,7 @@ final readonly class PlayerMaps
             ];
         }
         $limits = BuilderOps::PLAYER_LIMITS;
-        return self::fresh(Response::json(['art' => $out, 'usage' => $assets->usage($id), 'artPieces' => $limits['artPieces'], 'artMB' => $limits['artMB']]));
+        return self::fresh(Response::json(['art' => $out, 'usage' => $versions->usage($id, $row['zone']), 'artPieces' => $limits['artPieces'], 'artMB' => $limits['artMB'], 'totalMB' => MapVersions::TOTAL_ART_MB]));
     }
 
     #[Route(Method::Post, self::BASE . '/drafts/{id:[a-z0-9-]+}/share', policy: new Policy(Access::Public))]
@@ -938,7 +1092,7 @@ final readonly class PlayerMaps
     }
 
     /**
-     * Draft rows with their Ur.
+     * Draft rows with their Ur, and with version and versions for a map that has any (MapVersions).
      *
      * @param list<array<string, mixed>> $drafts
      * @return list<array<string, mixed>>
@@ -946,7 +1100,11 @@ final readonly class PlayerMaps
     public static function withUr(Db $db, array $drafts): array
     {
         $ur = self::urOf($db, array_map(static fn (array $d): string => (string) $d['id'], $drafts));
-        return array_map(static fn (array $d): array => $d + ['ur' => $ur[(string) $d['id']] ?? self::urRow([])], $drafts);
+        $versions = (new MapVersions($db))->lists(array_column($drafts, 'id'));
+        return array_map(static function (array $d) use ($ur, $versions): array {
+            $list = $versions[(string) $d['id']] ?? [];
+            return $d + ['ur' => $ur[(string) $d['id']] ?? self::urRow([])] + ($list === [] ? [] : ['version' => MapVersions::main($list), 'versions' => $list]);
+        }, $drafts);
     }
 
     /**
@@ -1001,7 +1159,8 @@ final readonly class PlayerMaps
                 'streets' => $r['streets'],
                 'updatedAt' => $r['updatedAt'],
                 'votes' => $votes[$r['id']] ?? 0,
-            ] + (isset($mine[$r['id']]) ? ['mine' => $mine[$r['id']]] : []);
+                'facts' => $r['facts'] ?? MapFacts::NONE,
+            ] + (isset($r['versions']) ? ['version' => $r['version'], 'versions' => $r['versions']] : []) + (isset($mine[$r['id']]) ? ['mine' => $mine[$r['id']]] : []);
         }
         if ($request->query('sort') === 'top') {
             $out = self::topFirst($out);
@@ -1072,7 +1231,7 @@ final readonly class PlayerMaps
                 'rev' => $row['rev'],
                 'profile' => 'community',
                 'owner' => $row['owner'],
-                'artUsage' => (new BuilderAssets($this->minn->db))->usage($id),
+                'artUsage' => array_diff_key((new MapVersions($this->minn->db))->usage($id, $row['zone']), ['total' => 0]),
                 'basedOn' => $row['basedOn'],
                 'ownLabels' => $labels,
             ],
@@ -1129,12 +1288,13 @@ final readonly class PlayerMaps
             case 'deco.add':
                 return self::newArt(($op->deco ?? null) instanceof \stdClass ? ($op->deco->sprite ?? null) : null, $own) ? 'new_art' : null;
             case 'creature.add':
-                return self::newArt(($op->creature ?? null) instanceof \stdClass ? ($op->creature->sprite ?? null) : null, $own) ? 'new_art' : null;
+                return self::newArtIn(BuilderOps::creatureSprites($op->creature ?? null), $own) ? 'new_art' : null;
             case 'gadget.add':
                 return ($op->gadget ?? null) instanceof \stdClass && property_exists($op->gadget, 'sprite') && self::newArt($op->gadget->sprite, $own) ? 'new_art' : null;
             case 'gadget.set':
                 return property_exists($set, 'sprite') && self::newArt($set->sprite, $own) ? 'new_art' : null;
             case 'creature.set':
+                return self::newArtIn(BuilderOps::creatureSprites($set), $own) ? 'new_art' : null;
             case 'deco.set':
                 return self::newArt($set->sprite ?? null, $own) ? 'new_art' : null;
             case 'street.set':
@@ -1156,7 +1316,7 @@ final readonly class PlayerMaps
                     }
                 }
                 foreach (is_array($s->creatures ?? null) ? $s->creatures : [] as $c) {
-                    if ($c instanceof \stdClass && self::newArt($c->sprite ?? null, $own)) {
+                    if (self::newArtIn(BuilderOps::creatureSprites($c), $own)) {
                         return 'new_art';
                     }
                 }
@@ -1191,6 +1351,12 @@ final readonly class PlayerMaps
     private static function newArt(mixed $sprite, array $own = []): bool
     {
         return is_string($sprite) && str_starts_with($sprite, 'gz_') && !isset($own[$sprite]);
+    }
+
+    /** newArt for any of a creature's pictures (BuilderOps::creatureSprites). @param list<mixed> $sprites @param array<string, mixed> $own */
+    private static function newArtIn(array $sprites, array $own): bool
+    {
+        return array_filter($sprites, static fn (mixed $s): bool => self::newArt($s, $own)) !== [];
     }
 
     /** @return list<string> */
