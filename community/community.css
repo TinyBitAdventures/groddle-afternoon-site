@@ -352,6 +352,26 @@ a.cpost-name:hover { text-decoration: underline; }
 .cpost-body pre code { padding: 0; border: 0; background: none; font-size: 0.9em; white-space: pre; }
 .cpost-body del { color: var(--muted); }
 .cpost-body > :last-child { margin-bottom: 0; }
+/* A YouTube link on its own line (CommunityText::videoHtml), and the pop-up that plays it (video-dialog.js). */
+.cvideo { max-width: 480px; margin: 4px 0 12px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.cvideo-play { position: relative; display: block; aspect-ratio: 16 / 9; background: #14100c; }
+.cvideo-play img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cvideo-play img[data-gone] { visibility: hidden; }
+.cvideo-button { position: absolute; inset: 0; width: 56px; height: 56px; margin: auto; display: grid; place-items: center; border-radius: 999px; background: #6b4c9e; color: #fffdf8; box-shadow: 0 2px 14px rgb(0 0 0 / 0.45); transition: transform 0.12s ease; }
+.cvideo-play:hover .cvideo-button { background: #5b3f8a; transform: scale(1.06); }
+.cvideo-play:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.cvideo figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; padding: 9px 14px 11px; line-height: 1.35; }
+.cvideo-title { font-weight: 800; color: var(--fg); min-width: 0; }
+.cvideo-out { font-size: 14px; white-space: nowrap; }
+.cvideo-dialog { width: min(1040px, calc(100vw - 32px), calc((100dvh - 150px) * 16 / 9)); min-width: min(320px, calc(100vw - 16px)); max-width: none; max-height: none; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--fg); font-family: Nunito, system-ui, sans-serif; box-shadow: 0 18px 60px rgb(0 0 0 / 0.5); }
+.cvideo-dialog::backdrop { background: rgb(20 14 9 / 0.72); }
+.cvideo-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
+.cvideo-bar h2 { margin: 0; min-width: 0; font-family: inherit; font-weight: 800; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.cvideo-frame { aspect-ratio: 16 / 9; background: #000; }
+.cvideo-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.cvideo-foot { display: flex; justify-content: flex-end; padding: 10px 12px; }
+.cvideo-dialog .cbutton { flex: none; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .cvideo-button { transition: none; } .cvideo-play:hover .cvideo-button { transform: none; } }
 .cpost-gone { margin: 2px 0 0; color: var(--muted); font-style: italic; }
 .cquote { margin: 6px 0 8px; padding: 6px 12px; border-left: 3px solid var(--accent); background: var(--track); border-radius: 0 var(--radius) var(--radius) 0; font-size: 15px; }
 .cquote > a { font-weight: 700; text-decoration: none; }

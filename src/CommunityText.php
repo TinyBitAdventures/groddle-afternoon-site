@@ -91,6 +91,9 @@ final class CommunityText
 
     /** The longest address that becomes a link (js/chat-links.js LINK_MAX). */
     public const LINK_MAX = 400;
+
+    /** The most videos one post draws as cards; the links after them stay links. */
+    public const VIDEOS_MAX = 4;
     public const LINK_REL = 'noopener noreferrer nofollow ugc';
     /** The game's own site: links here open without asking (js/chat-links.js HOME_HOSTS). */
     public const HOME_HOSTS = ['groddleafternoon.com', 'www.groddleafternoon.com'];
@@ -451,6 +454,8 @@ final class CommunityText
      * piece and nothing they write is ever HTML; a [words](link) link must pass readLink, as a
      * bare address does, or it stays as typed. A mark with no partner stays as typed, and an _
      * inside a word (snake_case) is a letter. Chat lines keep lineHtml (no Markdown).
+     * A YouTube link alone on its line, bare or as [title](link), is a video card (videoOf, videoHtml;
+     * Austin 2026-12-21); inside a sentence, a list or a quote it stays a link.
      *
      * @param list<string> $homeHosts
      */
@@ -462,6 +467,7 @@ final class CommunityText
         $quote = [];
         $list = null; // 'ul' | 'ol'
         $items = [];
+        $videos = 0;
         $inline = static fn (string $l): string => self::inlineHtml($l, $homeHosts);
         $flush = static function () use (&$out, &$para, &$quote, &$list, &$items, $inline): void {
             if ($para !== []) {
@@ -520,10 +526,73 @@ final class CommunityText
             if ($list !== null || $quote !== []) {
                 $flush();
             }
+            if ($videos < self::VIDEOS_MAX && ($video = self::videoOf($line)) !== null) {
+                $flush();
+                $out .= self::videoHtml($video);
+                $videos++;
+                continue;
+            }
             $para[] = $line;
         }
         $flush();
         return $out;
+    }
+
+    /**
+     * The YouTube video a line is, or null: the line holds only its address, or [title](address). The
+     * address passes readLink first, then must be a YouTube host and carry a video's 11-character id
+     * (watch?v=, youtu.be/, /shorts/, /live/ or /embed/). `start`: seconds in, from t= or start=.
+     * Nothing else of the address is kept: videoHtml writes its own from the id.
+     *
+     * @return array{id: string, start: int, title: string}|null
+     */
+    public static function videoOf(string $line): ?array
+    {
+        $line = trim($line);
+        $title = '';
+        if (preg_match('/^\[([^\]\n]{1,200})\]\(([^)\s]{1,600})\)$/', $line, $m) === 1) {
+            [, $title, $line] = $m;
+        }
+        $link = preg_match('/\s/', $line) === 1 ? null : self::readLink($line);
+        if ($link === null) {
+            return null;
+        }
+        $parts = parse_url($link['href']);
+        $path = (string) ($parts['path'] ?? '');
+        parse_str((string) ($parts['query'] ?? ''), $query);
+        $id = null;
+        if ($link['host'] === 'youtu.be') {
+            $id = explode('/', ltrim($path, '/'))[0];
+        } elseif (in_array($link['host'], ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'www.youtube-nocookie.com'], true)) {
+            $id = rtrim($path, '/') === '/watch' ? ($query['v'] ?? null) : (preg_match('~^/(?:shorts|live|embed)/([^/]+)/?$~', $path, $m) === 1 ? $m[1] : null);
+        }
+        if (!is_string($id) || preg_match('/^[A-Za-z0-9_-]{11}$/D', $id) !== 1) {
+            return null;
+        }
+        $t = $query['t'] ?? $query['start'] ?? '';
+        $start = is_string($t) && preg_match('/^(?:(\d{1,2})h)?(?:(\d{1,3})m)?(?:(\d{1,5})s?)?$/D', $t, $m) === 1
+            ? (int) ($m[1] ?? 0) * 3600 + (int) ($m[2] ?? 0) * 60 + (int) ($m[3] ?? 0)
+            : 0;
+        return ['id' => $id, 'start' => $start, 'title' => trim(self::plain($title))];
+    }
+
+    /**
+     * A video's card: its picture under a play button, its title and Watch on YouTube. The picture is a
+     * plain link to YouTube; community/video-dialog.js plays it in a pop-up over the page instead, and
+     * only then does the page load YouTube's player (the card itself is one lazy picture, sent no referrer).
+     *
+     * @param array{id: string, start: int, title: string} $video
+     */
+    public static function videoHtml(array $video): string
+    {
+        $id = self::esc($video['id']);
+        $title = $video['title'] !== '' ? $video['title'] : 'YouTube video';
+        $href = "https://www.youtube.com/watch?v={$id}" . ($video['start'] > 0 ? "&amp;t={$video['start']}s" : '');
+        $rel = self::LINK_REL;
+        return '<figure class="cvideo"><a class="cvideo-play" href="' . $href . '" target="_blank" rel="' . $rel . '" data-video="' . $id . '" data-video-start="' . $video['start'] . '" data-video-title="' . self::esc($title) . '" aria-label="' . self::esc("Play video: {$title}") . '">'
+            . '<img src="https://i.ytimg.com/vi/' . $id . '/hqdefault.jpg" alt="" width="480" height="360" loading="lazy" decoding="async" referrerpolicy="no-referrer" />'
+            . '<span class="cvideo-button" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.9-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor"/></svg></span></a>'
+            . '<figcaption><span class="cvideo-title">' . self::esc($title) . '</span><a class="cvideo-out" href="' . $href . '" target="_blank" rel="' . $rel . '">Watch on YouTube</a></figcaption></figure>';
     }
 
     /**

@@ -353,6 +353,12 @@ const navReady = main?.matches('.cx')
   : Promise.resolve(null);
 const go = (url, opts) => (nav ? nav.go(url, opts) : location.assign(url));
 
+// —— Videos in posts: a card plays in a pop-up (video-dialog.js); without it the card opens YouTube ——
+
+if (main) {
+  import(`./video-dialog.js${v}`).then((m) => m.bindVideoCards(main)).catch(() => { /* plain links */ });
+}
+
 function wirePage() {
   unwire();
   const stops = [];
