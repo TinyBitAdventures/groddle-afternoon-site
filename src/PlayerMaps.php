@@ -1130,6 +1130,10 @@ final readonly class PlayerMaps
                 return self::newArt(($op->deco ?? null) instanceof \stdClass ? ($op->deco->sprite ?? null) : null, $own) ? 'new_art' : null;
             case 'creature.add':
                 return self::newArt(($op->creature ?? null) instanceof \stdClass ? ($op->creature->sprite ?? null) : null, $own) ? 'new_art' : null;
+            case 'gadget.add':
+                return ($op->gadget ?? null) instanceof \stdClass && property_exists($op->gadget, 'sprite') && self::newArt($op->gadget->sprite, $own) ? 'new_art' : null;
+            case 'gadget.set':
+                return property_exists($set, 'sprite') && self::newArt($set->sprite, $own) ? 'new_art' : null;
             case 'creature.set':
             case 'deco.set':
                 return self::newArt($set->sprite ?? null, $own) ? 'new_art' : null;
@@ -1153,6 +1157,11 @@ final readonly class PlayerMaps
                 }
                 foreach (is_array($s->creatures ?? null) ? $s->creatures : [] as $c) {
                     if ($c instanceof \stdClass && self::newArt($c->sprite ?? null, $own)) {
+                        return 'new_art';
+                    }
+                }
+                foreach (is_array($s->gadgets ?? null) ? $s->gadgets : [] as $g) {
+                    if ($g instanceof \stdClass && property_exists($g, 'sprite') && self::newArt($g->sprite, $own)) {
                         return 'new_art';
                     }
                 }

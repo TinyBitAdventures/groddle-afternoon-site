@@ -239,7 +239,7 @@ final readonly class AdminBuilderAgent
                 }
             }
         }
-        foreach ([...(is_array($street->emitters ?? null) ? $street->emitters : []), ...(is_array($street->creatures ?? null) ? $street->creatures : [])] as $e) {
+        foreach ([...(is_array($street->emitters ?? null) ? $street->emitters : []), ...(is_array($street->creatures ?? null) ? $street->creatures : []), ...(is_array($street->gadgets ?? null) ? $street->gadgets : [])] as $e) {
             if (is_object($e) && is_string($e->sprite ?? null) && str_starts_with($e->sprite, 'gz_')) {
                 $used[$e->sprite] = true;
             }

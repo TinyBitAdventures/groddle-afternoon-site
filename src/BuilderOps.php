@@ -34,6 +34,8 @@ final class BuilderOps
         'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden']],
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
         'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden']],
+        // Lava, steam lifts and rafts (the game's js/map-gadgets.js).
+        'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden']],
     ];
     public const CONNECT_FIELDS = ['tsid', 'label', 'hub_id', 'hidden', 'arrive'];
     /** A zone edit's fields (schema $defs/streetEdit) and its two kinds. */
@@ -64,6 +66,12 @@ final class BuilderOps
     public const CREATURE_FRAMES = 240;
     public const CREATURE_WORDS = ['name' => 40, 'about' => 60, 'line' => 160, 'label' => 24];
 
+    /** Gadgets per street, their kinds and each number's range (the game's js/map-gadgets.js GADGET_RANGES). */
+    public const MAX_GADGETS = 32;
+    public const GADGET_KINDS = ['pool', 'vent', 'mover'];
+    public const GADGET_LOOKS = ['lava', 'mud', 'water'];
+    public const GADGET_RANGES = ['w' => [40, 3000], 'rise' => [60, 1500], 'secs' => [1, 60], 'wait' => [0, 30], 'on' => [0.5, 60], 'off' => [0, 60], 'fps' => [1, 30]];
+
     /**
      * The limits check() holds a zone to: an administrator's draft (spec section 12, the constants
      * above; null where the store has never checked a limit) and a player's map (the community maps
@@ -91,6 +99,7 @@ final class BuilderOps
         'emitters' => self::MAX_EMITTERS,
         'particles' => 400,
         'creatures' => self::MAX_CREATURES,
+        'gadgets' => self::MAX_GADGETS,
         'rumble' => null,
         'populationPerClass' => null,
         'population' => null,
@@ -115,6 +124,7 @@ final class BuilderOps
         'emitters' => 10,
         'particles' => 150,
         'creatures' => 48,
+        'gadgets' => 16,
         'rumble' => 8,
         'populationPerClass' => 12,
         'population' => 40,
@@ -623,7 +633,7 @@ final class BuilderOps
     }
 
     /**
-     * platform.*, barrier.*, ladder.*, signpost.*, emitter.* and creature.* (ops.js applyGeometryOp).
+     * platform.*, barrier.*, ladder.*, signpost.*, emitter.*, creature.* and gadget.* (ops.js applyGeometryOp).
      *
      * @return array{inverse: \stdClass, changed: list<string>}
      */
@@ -876,6 +886,76 @@ final class BuilderOps
         return $bad;
     }
 
+    /** What is wrong with a street's gadgets (the game's js/map-gadgets.js). @return list<array{0: string, 1: string}> */
+    private static function gadgetProblems(mixed $list, ?int $max): array
+    {
+        if ($list === null) {
+            return [];
+        }
+        if (!is_array($list) || !array_is_list($list)) {
+            return [['', 'gadgets is a list.']];
+        }
+        if ($max !== null && count($list) > $max) {
+            return [['', "At most {$max} gadgets on a street."]];
+        }
+        $bad = [];
+        foreach ($list as $j => $g) {
+            if (!self::isObj($g) || !in_array($g->kind ?? null, self::GADGET_KINDS, true) || !self::finite($g->x ?? null) || !self::finite($g->y ?? null) || !self::finite($g->w ?? null)) {
+                $bad[] = ["/{$j}", 'A gadget has a kind (pool, vent or mover), x, y and w.'];
+                continue;
+            }
+            if (self::has($g, 'look') && !in_array($g->look, self::GADGET_LOOKS, true)) {
+                $bad[] = ["/{$j}", 'A pool looks like lava, mud or water.'];
+            }
+            foreach (['x2', 'y2', 'z'] as $k) {
+                if (self::has($g, $k) && !self::finite($g->{$k})) {
+                    $bad[] = ["/{$j}", "A gadget's {$k} is a number."];
+                }
+            }
+            foreach (self::GADGET_RANGES as $k => [$lo, $hi]) {
+                if (self::has($g, $k) && (!self::finite($g->{$k}) || $g->{$k} < $lo || $g->{$k} > $hi)) {
+                    $bad[] = ["/{$j}", "A gadget's {$k} is {$lo} to {$hi}."];
+                }
+            }
+            if (self::has($g, 'sprite') && (!is_string($g->sprite) || preg_match('/^[A-Za-z0-9_.-]{1,96}\z/', $g->sprite) !== 1)) {
+                $bad[] = ["/{$j}", 'A gadget\'s sprite is the name of a picture.'];
+            }
+            if (self::has($g, 'pic') && (!self::isObj($g->pic) || !self::finite($g->pic->w ?? null) || !self::finite($g->pic->h ?? null) || !self::finite($g->pic->drop ?? 0))) {
+                $bad[] = ["/{$j}", 'A gadget\'s pic is w, h and drop.'];
+            }
+            if (self::has($g, 'sheet') && !self::sheetOk($g->sheet)) {
+                $bad[] = ["/{$j}", 'A sheet has cols and rows, or rects, and 1 to ' . self::CREATURE_FRAMES . ' frames.'];
+            }
+        }
+        return $bad;
+    }
+
+    private static function finite(mixed $v): bool
+    {
+        return (is_int($v) || is_float($v)) && is_finite((float) $v);
+    }
+
+    /** An even grid (cols, rows), or packed frames (rects of 4 to 6 numbers), as a creature's sheet. */
+    private static function sheetOk(mixed $sheet): bool
+    {
+        if (!self::isObj($sheet)) {
+            return false;
+        }
+        $rects = $sheet->rects ?? null;
+        if ($rects === null) {
+            return is_int($sheet->cols ?? null) && is_int($sheet->rows ?? null) && $sheet->cols > 0 && $sheet->rows > 0 && $sheet->cols * $sheet->rows <= self::CREATURE_FRAMES;
+        }
+        if (!is_array($rects) || $rects === [] || count($rects) > self::CREATURE_FRAMES || !self::finite($sheet->w ?? null) || !self::finite($sheet->h ?? null)) {
+            return false;
+        }
+        foreach ($rects as $r) {
+            if (!is_array($r) || count($r) < 4 || count($r) > 6 || count(array_filter($r, self::finite(...))) !== count($r)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * The store's structural check before anything is kept: the shape the editor and the game
      * rely on, and the limits of spec section 12 (LIMITS), or a player's map's (PLAYER_LIMITS, with
@@ -985,6 +1065,9 @@ final class BuilderOps
                         }
                     }
                 }
+            }
+            foreach (self::gadgetProblems($s->gadgets ?? null, $limit('gadgets')) as [$at, $why]) {
+                $say("{$p}/street/gadgets{$at}", $why);
             }
             foreach (self::creatureProblems($s->creatures ?? null, $limit('creatures')) as [$at, $why]) {
                 $say("{$p}/street/creatures{$at}", $why);
