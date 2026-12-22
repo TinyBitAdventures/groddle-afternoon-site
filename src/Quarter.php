@@ -127,7 +127,7 @@ final readonly class Quarter
     public const UNLOCKS = 'groddle_abode_unlocks';
 
     /** What moving house costs on top of the homes' own prices (ours, Austin 2026-12-22; the game's js/home-move.js MOVING_FEE is the same). */
-    public const MOVING_FEE = 500;
+    public const MOVING_FEE = 1000;
 
     /** pols_sellHouse 126-158: selling a house back paid Math.floor(cost * 0.8) (4/5, exactly). */
     public const SELL_BACK_NUM = 4;
