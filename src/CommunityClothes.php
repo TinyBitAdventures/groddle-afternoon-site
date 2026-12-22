@@ -23,11 +23,14 @@ use Minn\RestError;
  * on one page (MapsPages: /creations/, and /clothes/ for these alone), and are voted on by MapVotes' one set
  * of rules, under the vote key "c-<id>". This class holds the clothes; it has no votes of its own.
  *
- * - Anyone signed in with a character may submit, PER_DAY a day and MAX_OPEN standing at once a login. The
+ * - Testers may submit (PlayerMaps::allowedUser, the map maker's own gate; Austin 2026-12-22: "We should gate
+ *   eligible user to only testers [...] What is open to everyone is the ability to view and vote"), PER_DAY a
+ *   day and MAX_OPEN standing at once a login. A tester no longer let in, or suspended, has none on show. The
  *   maker ticks that they made it and give it to the public domain (CC0), as map art does, so a map maker may
  *   lend it (js/map-wardrobe.js). Its name is held to a map title's rules.
- * - The option groddle_clothes_review: 'first', the default: a drawing waits until an administrator lets it in
- *   (an administrator's own goes straight in). 'after': it shows at once. Either way REPORTS_HIDE reports from
+ * - A drawing shows at once (Austin 2026-12-22: "any eligible user should be able to post their creation for
+ *   others to see"). With the option groddle_clothes_review set to 'first' it waits until an administrator lets
+ *   it in (an administrator's own goes straight in). Either way REPORTS_HIDE reports from
  *   different logins put it back to waiting, and an administrator can hide it for good.
  * - Trying it on is what playing is to a map: wearing it in the sandbox (clothing-sandbox/?wear=<id>) records it.
  *
@@ -54,6 +57,7 @@ final readonly class CommunityClothes
     public const PER_DAY = 10;
     public const MAX_OPEN = 30;
     public const REPORTS_HIDE = 3;
+    public const NOT_ALLOWED = 'I\'ve opened posting clothes to everyone whose reports have helped the game, as with the map maker. Send me a report from the game, and once it leads to a change, you\'re in. Anyone can make clothes here, try them on and vote.';
     public const STATES = ['waiting', 'live', 'hidden', 'withdrawn'];
     private const BASE = '/groddle/v1/clothes';
 
@@ -73,6 +77,9 @@ final readonly class CommunityClothes
     public function submit(Request $request): Response
     {
         $viewer = $this->player($request);
+        if (!$this->shown($viewer)) {
+            throw new RestError('clothes_not_allowed', self::NOT_ALLOWED, 403);
+        }
         $body = BuilderOps::decode($request->body);
         $name = $body instanceof \stdClass && is_string($body->name ?? null) ? trim($body->name) : '';
         $svg = $body instanceof \stdClass && is_string($body->svg ?? null) ? $body->svg : '';
@@ -226,7 +233,7 @@ final readonly class CommunityClothes
         }
         $db = $minn->db;
         $owner = $db->value('SELECT user_id FROM ' . $db->table(self::TABLE) . " WHERE id = ? AND state = 'live'", [(int) $m[1]]);
-        return $owner === null ? null : (int) $owner;
+        return $owner === null || PlayerMaps::allowedUser($minn, (int) $owner) !== 'allowed' ? null : (int) $owner;
     }
 
     /**
@@ -243,6 +250,11 @@ final readonly class CommunityClothes
         $cols = 'id, user_id, name, svg, state, created_at';
         $admin = $me->admin($viewer);
         $live = $db->rows("SELECT {$cols} FROM {$t} WHERE state = 'live' ORDER BY id DESC LIMIT " . self::MAX_LISTED);
+        $may = [];
+        foreach (array_unique(array_map(static fn (array $r): int => (int) $r['user_id'], $live)) as $maker) {
+            $may[$maker] = $me->shown($maker);
+        }
+        $live = array_values(array_filter($live, static fn (array $r): bool => $may[(int) $r['user_id']]));
         $mine = $viewer > 0 ? $db->rows("SELECT {$cols} FROM {$t} WHERE user_id = ? AND state IN ('waiting', 'hidden') ORDER BY id DESC LIMIT " . self::MAX_OPEN, [$viewer]) : [];
         $waiting = $admin ? $db->rows("SELECT {$cols} FROM {$t} WHERE state = 'waiting' ORDER BY id LIMIT 60") : [];
         $all = [];
@@ -271,7 +283,7 @@ final readonly class CommunityClothes
     {
         $db = $this->minn->db;
         $row = $db->row('SELECT id, user_id, state, decided_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [(int) $id]);
-        if ($row === null || ($row['state'] !== 'live' && !($row['state'] === 'waiting' && ($this->admin($viewer) || (int) $row['user_id'] === $viewer)))) {
+        if ($row === null || ($row['state'] !== 'live' && !($row['state'] === 'waiting' && ($this->admin($viewer) || (int) $row['user_id'] === $viewer))) || ($row['state'] === 'live' && (int) $row['user_id'] !== $viewer && !$this->admin($viewer) && !$this->shown((int) $row['user_id']))) {
             throw self::missing();
         }
         return $row;
@@ -287,9 +299,15 @@ final readonly class CommunityClothes
         return $r->withHeader('Cache-Control', 'no-store');
     }
 
+    /** Whether this player may post clothes, and so whether theirs are shown: the map maker's testers. */
+    private function shown(int $maker): bool
+    {
+        return PlayerMaps::allowedUser($this->minn, $maker) === 'allowed';
+    }
+
     private function review(): string
     {
-        return trim((string) ($this->minn->site->option(self::REVIEW) ?? '')) === 'after' ? 'after' : 'first';
+        return trim((string) ($this->minn->site->option(self::REVIEW) ?? '')) === 'first' ? 'first' : 'after';
     }
 
     private function admin(int $viewer): bool

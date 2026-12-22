@@ -86,11 +86,11 @@ final readonly class MapsPages
     public const MADE_TITLE = 'Community Creations';
     public const MADE_COPY = [
         'kicker' => 'Made by players',
-        'lead' => 'Maps to play and clothes to try on, all made by players. Vote for the ones you like. Nothing you do here changes your saved game.',
+        'lead' => 'Maps to play and clothes to try on, all made by players. Everyone can look around and vote. Nothing you do here changes your saved game.',
         'signedOut' => 'Anyone can play the maps and try the clothes on. Sign in to use your own character and to vote.',
         'makeMap' => 'Make a map',
         'makeClothes' => 'Make clothes',
-        'empty' => ['all' => 'Nothing here yet.', 'maps' => 'No maps shared yet.', 'clothes' => 'No clothes on the rail yet. Yours could be the first.'],
+        'empty' => ['all' => 'Nothing here yet.', 'maps' => 'No maps shared yet.', 'clothes' => 'No clothes on the rail yet.'],
         'cc0' => 'Everything here is dedicated to the public domain (CC0), with its maker credited on its card.',
         'votes' => 'One up-vote a player for each, after you have played it or tried it on, never for your own, from level 5 with an account at least 3 days old. Press it again to take your vote back.',
         'try' => 'Try it on',
