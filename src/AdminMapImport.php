@@ -24,11 +24,11 @@ use Minn\RestError;
  * PlayerMaps::MAX_ART_BODY.
  *
  *   POST admin/maps/import/art {owner, name, file2, file3?, tool?, prompt?, inputs?, role?}
- *   POST admin/maps/import     {owner, title, zone, art?: [{name, file2, ...}], share?, into?, note?, firstNote?}
+ *   POST admin/maps/import     {owner, title, zone, art?: [{name, file2, ...}], share?, into?, note?, firstNote?, as?}
  *
  * With into (a map of the owner's), the pack becomes that map's next version (MapVersions) rather than
  * a new map: its first version is its draft as it stands when it had none, the draft becomes the pack,
- * and pieces the map holds already are used again. import/art takes into too, for those pieces.
+ * called `as` ("2.1") or the next whole number, and pieces the map holds already are used again. import/art takes into too, for those pieces.
  *
  * The map is held to everything a player's own map is: the title rule (PlayerMaps::titleRefused),
  * every street through the community allowlist (PlayerMaps::allow, as a street.add each, with the
@@ -138,6 +138,7 @@ final readonly class AdminMapImport
             foreach (['note', 'firstNote'] as $k) {
                 $notes[$k] = MapVersions::note($body->{$k} ?? null) ?? throw new RestError('maps_version_note', MapVersions::WORDS['note'], 400, ['field' => $k]);
             }
+            $notes['as'] = MapVersions::name($body->as ?? null) ?? throw new RestError('maps_version_name', MapVersions::WORDS['name'], 400);
         } elseif ($store->live($owner) >= PlayerMaps::MAX_DRAFTS) {
             throw new RestError('maps_quota', 'That player has ' . PlayerMaps::MAX_DRAFTS . ' maps already.', 429, ['maxDrafts' => PlayerMaps::MAX_DRAFTS]);
         }
@@ -274,7 +275,7 @@ final readonly class AdminMapImport
             $at = $share ? $store->share($id, true) : null;
             return ['id' => $id, 'art' => $kept, 'shared' => $at !== null];
         });
-        $what = $into === null ? 'imported map ' . $title : 'kept v' . max($made['made']) . ' of map ' . $title;
+        $what = $into === null ? 'imported map ' . $title : 'kept v' . $made['versions'][0]['name'] . ' of map ' . $title;
         AdminConsole::recordAction($db, $who->admin, $owner, 'builder', ['draft' => $made['id'], 'title' => $title, 'text' => $what . ' for player ' . $owner . ' (' . count($names) . ' pieces of art' . ($made['shared'] ? ', shared' : '') . ')'] + ($who->isKey() ? ['key' => $who->keyId] : []), 'stored');
         return Response::json([
             'id' => $made['id'],
@@ -290,7 +291,7 @@ final readonly class AdminMapImport
      * The pack as a map's next version, inside the import's transaction: v1 kept first when the map had
      * none, the art attached, the draft replaced (a new rev), the version kept.
      *
-     * @param array{note: string, firstNote: string} $notes
+     * @param array{note: string, firstNote: string, as: string} $notes
      * @param list<array<string, mixed>> $done @param array<string, array{asset: array<string, mixed>, bytes: int}> $ahead
      * @return array<string, mixed>
      */
@@ -321,7 +322,7 @@ final readonly class AdminMapImport
             $zone->id = $id;
             return [$zone, 'imported as a version', 1];
         }, $who->author, $who->admin, $notes['note'])['rev'];
-        $made[] = $versions->keep($id, $notes['note'], $who->author);
+        $made[] = $versions->keep($id, $notes['note'], $who->author, null, null, $notes['as']);
         $list = $versions->of($id);
         return ['id' => $id, 'rev' => $rev, 'art' => $kept, 'shared' => $row['shared'], 'made' => $made, 'version' => MapVersions::main($list), 'versions' => $list];
     }

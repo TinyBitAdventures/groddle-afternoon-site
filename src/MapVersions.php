@@ -15,7 +15,10 @@ use Minn\RestError;
  * A map with none behaves as it always did: players get the maker's draft as it stands. Once its maker
  * keeps one, players only ever get kept versions, and the draft is the maker's own until the next is
  * kept. A version is the draft's zone as it stood, whole (gzip, as BuilderStore's revisions), numbered
- * 1, 2, 3 ... for good: a number is never used again, so a link to v1 is always that v1 or nothing.
+ * 1, 2, 3 ... in the order kept (n), and called by a name its maker may choose: "1", "2", "2.1" (Austin
+ * 2026-12-22, "let's start fresh with a v2.1"), the next whole number when left blank. Players see and
+ * link to the name; it is never used again (drafts.version_names), so a link to v1 is always that v1
+ * or nothing. A row kept before versions had names is called by its n.
  *
  * - One of them is the main one, what Play opens: the newest, unless its maker pinned another
  *   (drafts.main_version; null is "always the newest").
@@ -39,9 +42,13 @@ final readonly class MapVersions
     public const NOTE_MAX = 120;
     /** All of one map's art, whichever versions name it (MiB of kept files, 2x and 3x). */
     public const TOTAL_ART_MB = 96;
+    /** What a version may be called: 1 to 99, with .1 to .99 after it if they like. */
+    public const NAME = '/^(?:[1-9][0-9]?|0(?=\.))(?:\.[1-9][0-9]?)?\z/';
     /** Refusals, in player words (no em dashes). */
     public const WORDS = [
         'note' => 'Keep the note to 120 characters, with no long dashes or rude words.',
+        'name' => 'Call it a number, like 3 or 2.1.',
+        'taken' => 'This map has had a version with that number. Pick another.',
         'full' => 'A map keeps up to 5 versions. Remove one to make room.',
         'none' => 'That version of this map is not here.',
         'last' => 'This is the only version players have. Keep a new one first, or stop sharing the map.',
@@ -69,11 +76,11 @@ final readonly class MapVersions
     }
 
     /**
-     * Each map's versions, newest first, without their zones: id => [{n, note, at, streets, facts, main,
+     * Each map's versions, newest first, without their zones: id => [{n, name, note, at, streets, facts, main,
      * newest}] (no key for a map with none). facts: MapFacts.
      *
      * @param list<string> $ids
-     * @return array<string, list<array{n: int, note: string, at: string, streets: int, main: bool, newest: bool}>>
+     * @return array<string, list<array{n: int, name: string, note: string, at: string, streets: int, main: bool, newest: bool}>>
      */
     public function lists(array $ids): array
     {
@@ -82,8 +89,8 @@ final readonly class MapVersions
             return [];
         }
         $by = [];
-        foreach ($this->db->rows('SELECT map_id, n, note, created_at, streets, facts FROM ' . $this->db->table(self::TABLE) . ' WHERE map_id IN (?) ORDER BY map_id, n DESC', [$ids]) as $r) {
-            $by[(string) $r['map_id']][] = ['n' => (int) $r['n'], 'note' => (string) $r['note'], 'at' => SaveShape::time((string) $r['created_at']), 'streets' => (int) $r['streets'], 'facts' => MapFacts::read($r['facts'])];
+        foreach ($this->db->rows('SELECT map_id, n, name, note, created_at, streets, facts FROM ' . $this->db->table(self::TABLE) . ' WHERE map_id IN (?) ORDER BY map_id, n DESC', [$ids]) as $r) {
+            $by[(string) $r['map_id']][] = ['n' => (int) $r['n'], 'name' => self::nameOf($r), 'note' => (string) $r['note'], 'at' => SaveShape::time((string) $r['created_at']), 'streets' => (int) $r['streets'], 'facts' => MapFacts::read($r['facts'])];
         }
         if ($by === []) {
             return [];
@@ -101,10 +108,62 @@ final readonly class MapVersions
         return $out;
     }
 
-    /** One map's versions, newest first ([] for none). @return list<array{n: int, note: string, at: string, streets: int, main: bool, newest: bool}> */
+    /** One map's versions, newest first ([] for none). @return list<array{n: int, name: string, note: string, at: string, streets: int, main: bool, newest: bool}> */
     public function of(string $id): array
     {
         return $this->lists([$id])[$id] ?? [];
+    }
+
+    /** PURE: a row's name; one kept before versions had names is called by its n. @param array<string, mixed> $r */
+    private static function nameOf(array $r): string
+    {
+        return (string) $r['name'] !== '' ? (string) $r['name'] : (string) (int) $r['n'];
+    }
+
+    /** PURE: the version of a list called $name (a play's ?v=), or null. @param list<array<string, mixed>> $list */
+    public static function named(array $list, string $name): ?int
+    {
+        foreach ($list as $v) {
+            if ($v['name'] === $name) {
+                return $v['n'];
+            }
+        }
+        return null;
+    }
+
+    /** PURE: a name as asked for: '' for none (the next whole number), or null when it may not be one. */
+    public static function name(mixed $raw): ?string
+    {
+        if ($raw === null) {
+            return '';
+        }
+        $t = is_string($raw) ? trim($raw) : null;
+        return $t === '' || ($t !== null && preg_match(self::NAME, $t) === 1) ? $t : null;
+    }
+
+    /** Every name a map's versions have had, removed ones too. @return list<string> */
+    private function names(string $id): array
+    {
+        $d = $this->db->row('SELECT versions_made, version_names FROM ' . $this->db->table(BuilderStore::DRAFTS) . ' WHERE id = ?', [$id]) ?? [];
+        $had = (string) ($d['version_names'] ?? '');
+        // Versions kept before they had names were called by their numbers.
+        $out = $had !== '' ? explode(',', $had) : array_map('strval', (int) ($d['versions_made'] ?? 0) > 0 ? range(1, (int) $d['versions_made']) : []);
+        foreach ($this->db->rows('SELECT n, name FROM ' . $this->db->table(self::TABLE) . ' WHERE map_id = ?', [$id]) as $r) {
+            $out[] = self::nameOf($r);
+        }
+        return array_values(array_unique($out));
+    }
+
+    /** What the next version is called unless its maker says: the whole number above every name so far. */
+    public function next(string $id): string
+    {
+        return self::after($this->names($id));
+    }
+
+    /** PURE: the whole number above every one of these names. @param list<string> $names */
+    private static function after(array $names): string
+    {
+        return (string) (1 + max([0, ...array_map(static fn (string $n): int => (int) $n, $names)]));
     }
 
     /** PURE: the main version's number in a list, or null for a map with none. @param list<array<string, mixed>> $list */
@@ -181,13 +240,14 @@ final readonly class MapVersions
     }
 
     /**
-     * Keeps the draft as it stands as the next version; answers its number. $rev: the rev the maker is
-     * looking at (null takes the draft as it is). 409 maps_versions_full, maps_version_same,
+     * Keeps the draft as it stands as the next version; answers its number (n). $rev: the rev the maker is
+     * looking at (null takes the draft as it is). $name: what to call it (name()), '' for next(). 400
+     * maps_version_name; 409 maps_version_name_taken {next}, maps_versions_full, maps_version_same,
      * builder_rev_conflict; 422 maps_version_empty; 413 maps_art_quota.
      */
-    public function keep(string $id, string $note, string $author, ?int $rev = null, ?int $now = null): int
+    public function keep(string $id, string $note, string $author, ?int $rev = null, ?int $now = null, string $name = ''): int
     {
-        return $this->db->transaction(function () use ($id, $note, $author, $rev, $now): int {
+        return $this->db->transaction(function () use ($id, $note, $author, $rev, $now, $name): int {
             $t = $this->db->table(self::TABLE);
             $drafts = $this->db->table(BuilderStore::DRAFTS);
             $row = (new BuilderStore($this->db))->find($id, true) ?? throw new RestError('maps_not_found', 'You have no map with that id.', 404);
@@ -207,15 +267,23 @@ final readonly class MapVersions
             if (($kept[0]['sha256'] ?? '') === $sha) {
                 throw new RestError('maps_version_same', self::WORDS['same'], 409);
             }
+            $names = $this->names($id);
+            $name = $name === '' ? self::after($names) : $name;
+            if (preg_match(self::NAME, $name) !== 1) {
+                throw new RestError('maps_version_name', self::WORDS['name'], 400);
+            }
+            if (in_array($name, $names, true)) {
+                throw new RestError('maps_version_name_taken', self::WORDS['taken'], 409, ['next' => self::after($names)]);
+            }
             $art = self::artOf($zone);
             $this->hold($id, array_keys($art));
             $n = 1 + max((int) $this->db->value("SELECT versions_made FROM {$drafts} WHERE id = ?", [$id]), (int) ($kept[0]['n'] ?? 0));
             // Binary goes in as base64 and FROM_BASE64, as BuilderStore's revisions do.
-            $this->db->execute("INSERT INTO {$t} (map_id, n, note, zone, sha256, art, facts, streets, created_at, created_by, owner_id) VALUES (?, ?, ?, FROM_BASE64(?), ?, ?, ?, ?, ?, ?, ?)", [$id, $n, $note, base64_encode((string) gzencode(BuilderOps::encode($zone), 6)), $sha, (string) json_encode((object) $art), (string) json_encode(MapFacts::of($zone, $this->sizes($id))), $streets, gmdate('Y-m-d H:i:s', $now ?? time()), $author, $row['owner']]);
+            $this->db->execute("INSERT INTO {$t} (map_id, n, name, note, zone, sha256, art, facts, streets, created_at, created_by, owner_id) VALUES (?, ?, ?, ?, FROM_BASE64(?), ?, ?, ?, ?, ?, ?, ?)", [$id, $n, $name, $note, base64_encode((string) gzencode(BuilderOps::encode($zone), 6)), $sha, (string) json_encode((object) $art), (string) json_encode(MapFacts::of($zone, $this->sizes($id))), $streets, gmdate('Y-m-d H:i:s', $now ?? time()), $author, $row['owner']]);
             if ($this->db->refused()) {
                 throw new RestError('builder_store_failed', 'The version could not be kept.', 500);
             }
-            $this->db->execute("UPDATE {$drafts} SET versions_made = ? WHERE id = ?", [$n, $id]);
+            $this->db->execute("UPDATE {$drafts} SET versions_made = ?, version_names = ? WHERE id = ?", [$n, implode(',', [...$names, $name]), $id]);
             return $n;
         });
     }
@@ -251,7 +319,8 @@ final readonly class MapVersions
     public function restore(string $id, int $n, int $rev, string $author, int $user): int
     {
         $zone = $this->zone($id, $n) ?? throw new RestError('maps_version_not_found', self::WORDS['none'], 404);
-        return (new BuilderStore($this->db))->write($id, $rev, static fn (\stdClass $_): array => [$zone, "version {$n}", 1], $author, $user, "Back to v{$n}")['rev'];
+        $name = array_column($this->of($id), 'name', 'n')[$n];
+        return (new BuilderStore($this->db))->write($id, $rev, static fn (\stdClass $_): array => [$zone, "version {$name}", 1], $author, $user, "Back to v{$name}")['rev'];
     }
 
     /** Every version of a map deleted (an archived draft purged for good). */

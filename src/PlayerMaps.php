@@ -96,10 +96,12 @@ use Minn\RestError;
  *   Versions (MapVersions, Austin 2026-12-22): once a map has one, players only ever get kept versions
  *   and the draft is its maker's own. Keeping and changing them is the owner's session only (a map key
  *   is 403 maps_key_scope: an agent edits the draft, the player decides when players get it):
- *   GET  maps/drafts/{id}/versions        {"id", "version", "versions":[Version], "max", "changed"}: the
+ *   GET  maps/drafts/{id}/versions        {"id", "version", "versions":[Version], "max", "next", "changed"}: the
  *                                         owner's (a key may read it); changed: the draft differs from the newest
- *   POST maps/drafts/{id}/versions {note?, rev?}   201 the same, with "made": n: the draft as it stands
- *                                         kept as the next version. 400 maps_version_note; 409 maps_versions_full
+ *   POST maps/drafts/{id}/versions {note?, name?, rev?}  201 the same, with "made": n: the draft as it
+ *                                         stands kept as the next version, called name ("3", "2.1"; left out,
+ *                                         "next"). 400 maps_version_name, maps_version_note; 409
+ *                                         maps_version_name_taken {next} (removed ones count); 409 maps_versions_full
  *                                         {max}, maps_version_same, builder_rev_conflict (the draft is past rev);
  *                                         422 maps_version_empty (no street yet); 413 maps_art_quota
  *   POST maps/drafts/{id}/versions/{n}/note {note}  its note changed
@@ -107,9 +109,10 @@ use Minn\RestError;
  *   POST maps/drafts/{id}/versions/{n}/remove       removed for good; 409 maps_version_last for the only one
  *   POST maps/drafts/{id}/versions/{n}/draft {rev}  put back in the draft as a new rev: the same, with "rev"
  *                                         All answer as GET does; 404 maps_version_not_found for no such n
- *   Version: {n, note, at, streets, facts, main, newest}. A number is never used again. facts (MapFacts):
+ *   Version: {n, name, note, at, streets, facts, main, newest}. n is its place in the order kept, name what
+ *   players see (v2.1); neither is ever used again. facts (MapFacts):
  *   {streets, animals, quests, pictures, bytes}, as on each map of maps/shared.
- *   GET  maps/drafts/{id}/play[?v=<n>|?v=draft]   the main version, or version n (404
+ *   GET  maps/drafts/{id}/play[?v=<name>|?v=draft]  the main version, or the one called that (404
  *                                         maps_version_not_found: never another in its place); v=draft is the
  *                                         draft as it stands, its owner's only. For a map with versions the
  *                                         bundle's draft has version (n, or null for the draft) and versions.
@@ -264,13 +267,13 @@ use Minn\RestError;
  *                                         nothing (the pieces are attached to the map in the same
  *                                         transaction). share: true shares it with testers at once.
  *                                         into: a map of the owner's, not archived: the pack becomes that
- *                                         map's next version (note) instead of a new map. With no versions yet
+ *                                         map's next version (note; as, its name) instead of a new map. With no versions yet
  *                                         its draft is first kept as v1 (firstNote); then the draft is replaced
  *                                         by the pack (a new rev, the old one stays in the revisions) and kept.
  *                                         Its address, votes, plays, sharing and entrance stay. Pieces the map
  *                                         holds already may be named again. All or nothing; share is not read.
- *                                         404 maps_not_found; 400 maps_version_note; 409 maps_versions_full,
- *                                         maps_version_same; 413 maps_art_quota (a version's, or the map's 96 MB)
+ *                                         404 maps_not_found; 400 maps_version_note, maps_version_name; 409
+ *                                         maps_versions_full, maps_version_same, maps_version_name_taken; 413 maps_art_quota (a version's, or the map's 96 MB)
  *                                         201 {id, rev, title, owner:{id, name}, shared, art:[{name, sha256, kept}]}
  *                                         and with into: version, versions, made: [n, ...]
  *                                         400 maps_import_bad {field}; 400 maps_bad_title; 404
@@ -727,7 +730,7 @@ final readonly class PlayerMaps
     }
 
     /**
-     * Which zone a play asks for (?v=): the main version, the numbered one, or the owner's draft
+     * Which zone a play asks for (?v=): the main version, the one of that name, or the owner's draft
      * (v=draft; or no versions, as ever). An unknown one is a 404, never another in its place.
      *
      * @param array<string, mixed> $row a playable map
@@ -745,8 +748,8 @@ final readonly class PlayerMaps
             }
             return [$row['zone'], null, $list];
         }
-        $n = $v === '' ? MapVersions::main($list) : (preg_match('/^[1-9][0-9]{0,6}$/', $v) === 1 ? (int) $v : 0);
-        $zone = in_array($n, array_column($list, 'n'), true) ? $store->zone($row['id'], (int) $n) : null;
+        $n = $v === '' ? MapVersions::main($list) : MapVersions::named($list, $v);
+        $zone = $n === null ? null : $store->zone($row['id'], $n);
         return [$zone ?? throw new RestError('maps_version_not_found', MapVersions::WORDS['none'], 404), $n, $list];
     }
 
@@ -765,11 +768,12 @@ final readonly class PlayerMaps
     {
         [$user, $body] = $this->versionWrite($request, $id);
         $note = self::versionNoteOf($body);
+        $name = MapVersions::name($body->name ?? null) ?? throw new RestError('maps_version_name', MapVersions::WORDS['name'], 400);
         if (($wait = $this->rateWait($user)) !== null) {
             return $wait;
         }
         $rev = $body->rev ?? null;
-        $n = (new MapVersions($this->minn->db))->keep($id, $note, (string) $user, is_int($rev) ? $rev : null);
+        $n = (new MapVersions($this->minn->db))->keep($id, $note, (string) $user, is_int($rev) ? $rev : null, null, $name);
         return $this->versionsOf($id, ['made' => $n], 201);
     }
 
@@ -817,7 +821,7 @@ final readonly class PlayerMaps
         $list = $store->of($id);
         $draft = $this->store()->find($id);
         $newest = $list === [] ? null : $store->zone($id, $list[0]['n']);
-        return self::fresh(Response::json(['id' => $id, 'version' => MapVersions::main($list), 'versions' => $list, 'max' => MapVersions::MAX, 'changed' => $draft !== null && ($newest === null || MapVersions::hash($newest) !== MapVersions::hash($draft['zone']))] + $more, $status));
+        return self::fresh(Response::json(['id' => $id, 'version' => MapVersions::main($list), 'versions' => $list, 'max' => MapVersions::MAX, 'next' => $store->next($id), 'changed' => $draft !== null && ($newest === null || MapVersions::hash($newest) !== MapVersions::hash($draft['zone']))] + $more, $status));
     }
 
     /** A change to a map's versions: the session's own map only, never a key's. @return array{0: int, 1: \stdClass} the user and the body */

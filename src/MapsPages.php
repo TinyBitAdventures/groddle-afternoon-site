@@ -504,7 +504,7 @@ final readonly class MapsPages
      * PURE: a map's versions on its card, when it has more than one: what Play opens, then the others,
      * each a plain link that plays it. $versions: MapVersions::of's list, newest first.
      *
-     * @param list<array{n: int, note: string, main: bool, newest: bool}> $versions
+     * @param list<array{n: int, name: string, note: string, main: bool, newest: bool}> $versions
      */
     public static function versionLinks(array $versions, string $title, string $play): string
     {
@@ -513,14 +513,14 @@ final readonly class MapsPages
         }
         $items = '';
         foreach ($versions as $v) {
-            $name = 'v' . $v['n'] . ($v['newest'] ? ', newest' : '');
+            $name = 'v' . Html::esc($v['name']) . ($v['newest'] ? ', newest' : '');
             $note = $v['note'] === '' ? '' : '<span class="map-version-note">' . Html::esc($v['note']) . '</span>';
             // The main one's are the card's own row, above.
             $what = $v['main'] ? '' : implode(', ', MapFacts::words($v['facts'] ?? []));
             $note .= $what === '' ? '' : '<span class="map-version-facts">' . Html::esc($what) . '</span>';
             $items .= $v['main']
                 ? '<li class="map-version map-version-main"><span class="map-version-n">' . $name . '</span><span class="map-version-what"><span class="map-version-is">Play opens this one</span>' . $note . '</span></li>'
-                : '<li class="map-version"><a class="map-version-n" href="' . Html::attr($play . '&v=' . $v['n']) . '" data-map-version="' . $v['n'] . '">Play ' . $name . '<span class="maps-sr"> of ' . Html::esc($title) . '</span></a><span class="map-version-what">' . $note . '</span></li>';
+                : '<li class="map-version"><a class="map-version-n" href="' . Html::attr($play . '&v=' . $v['name']) . '" data-map-version="' . Html::attr($v['name']) . '">Play ' . $name . '<span class="maps-sr"> of ' . Html::esc($title) . '</span></a><span class="map-version-what">' . $note . '</span></li>';
         }
         return '<ul class="map-versions" aria-label="' . Html::attr('Versions of ' . $title) . '">' . $items . '</ul>';
     }

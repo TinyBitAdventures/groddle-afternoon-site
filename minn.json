@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.109",
+  "version": "0.5.110",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1163,6 +1163,7 @@
       "ur_changed_at datetime NULL",
       "main_version int(10) unsigned NULL",
       "versions_made int(10) unsigned NOT NULL DEFAULT 0",
+      "version_names text NULL",
       "facts varchar(255) NOT NULL DEFAULT ''",
       "PRIMARY KEY  (id)",
       "KEY state_updated (state,updated_at)",
@@ -1184,6 +1185,7 @@
     "groddle_map_versions": [
       "map_id varchar(48) NOT NULL",
       "n int(10) unsigned NOT NULL",
+      "name varchar(8) NOT NULL DEFAULT ''",
       "note varchar(200) NOT NULL DEFAULT ''",
       "zone longblob NOT NULL",
       "sha256 char(64) NOT NULL",
