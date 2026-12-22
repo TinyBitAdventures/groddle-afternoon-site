@@ -116,6 +116,28 @@ function init(shell) {
     }
   }
 
+  /** A ref that is one of our own uploads is a picture under the card's head, not a chip. */
+  const PICTURE = /^\/wp-content\/uploads\/[\w./-]+\.(?:png|jpe?g|webp)$/i;
+
+  function renderPictures(call) {
+    const srcs = (call.refs || []).filter((r) => PICTURE.test(r));
+    if (!srcs.length) return null;
+    const wrap = el('div', 'exp-pics');
+    srcs.forEach((src, i) => {
+      const a = el('a', 'exp-pic');
+      a.href = src;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      const img = el('img');
+      img.src = src;
+      img.alt = `Picture ${i + 1} of ${srcs.length}: ${call.title}`;
+      img.loading = 'lazy';
+      a.append(img);
+      wrap.append(a);
+    });
+    return wrap;
+  }
+
   function renderRefChip(ref) {
     const ticket = /^#(\d+)$/.exec(ref);
     if (ticket) {
@@ -221,7 +243,8 @@ function init(shell) {
       const pick = c.chosen ? `Option ${c.chosen}` : 'Undecided';
       const opt = c.options.find((o) => o.key === c.chosen);
       const optTitle = opt?.title ? ` (${opt.title})` : '';
-      const refs = c.refs?.length ? ` [${c.refs.join(', ')}]` : '';
+      const shown = (c.refs || []).filter((r) => !PICTURE.test(r));
+      const refs = shown.length ? ` [${shown.join(', ')}]` : '';
       lines.push(`${idx + 1}. ${c.title}${refs}: ${pick}${optTitle}`);
       if (c.notes?.trim()) lines.push(`   Notes: ${c.notes.trim()}`);
     });
@@ -297,7 +320,7 @@ function init(shell) {
     titleGroup.append(titleRow);
 
     const chips = el('div', 'exp-card-chips');
-    for (const ref of call.refs || []) chips.append(renderRefChip(ref));
+    for (const ref of call.refs || []) if (!PICTURE.test(ref)) chips.append(renderRefChip(ref));
     if (call.tag) chips.append(renderRefChip(call.tag));
     if (call.size) chips.append(renderRefChip(`Size: ${call.size}`));
     if (chips.childElementCount) titleGroup.append(chips);
@@ -310,6 +333,8 @@ function init(shell) {
     headRight.append(statusSel);
     head.append(titleGroup, headRight);
     card.append(head);
+    const pics = renderPictures(call);
+    if (pics) card.append(pics);
 
     if (call.happening || call.found) {
       const ctx = el('div', 'exp-context');

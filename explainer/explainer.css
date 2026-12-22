@@ -245,6 +245,10 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-card-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
 
 /* Context */
+/* A call's pictures (refs that are our own uploads): each opens at full size. */
+.exp-pics { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin: 12px 0; }
+.exp-pic { display: block; border: 1px solid var(--row-line); border-radius: 10px; overflow: hidden; background: var(--track); }
+.exp-pic img { display: block; width: 100%; max-height: 460px; object-fit: contain; }
 .exp-context {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;
   padding: 12px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--row-line);
