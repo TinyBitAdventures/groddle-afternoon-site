@@ -1120,6 +1120,10 @@ final readonly class PlayerMaps
                     return 'new_art';
                 }
                 return null;
+            case 'wardrobe.set':
+                // Its name is read out to visitors, so it is held to a title's rules.
+                $outfit = ($op->outfit ?? null) instanceof \stdClass ? $op->outfit : null;
+                return $outfit !== null && self::titleRefused($outfit->name ?? null) !== null ? 'title' : null;
             case 'zone.set':
                 return property_exists($set, 'title') && self::titleRefused($set->title) !== null ? 'title' : null;
             case 'deco.add':

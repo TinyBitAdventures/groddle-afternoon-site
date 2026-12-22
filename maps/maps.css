@@ -86,3 +86,14 @@ a.maps-tab:hover { color: var(--fg); }
 .maps-page a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .map-pic-light { --map-far: rgba(48, 70, 44, 0.16); --map-near: rgba(48, 70, 44, 0.3); }
 .map-pic-light .map-pic-title { color: #24331f; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6), 0 0 14px rgba(255, 255, 255, 0.5); }
+
+/* Clothes beside the maps (CommunityClothes; MapsPages SHOWS) */
+.maps-bar .maps-count { margin-left: auto; }
+.maps-aside { margin: 0 0 28px; padding: 16px; border: 1px dashed var(--border); border-radius: var(--radius-lg); }
+.maps-aside h2 { margin: 0 0 12px; font-family: var(--font-title); font-size: 20px; }
+.clothes-pic { background: linear-gradient(180deg, var(--sky), var(--track)); }
+.clothes-pic img, .clothes-pic canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.map-acts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 8px; }
+.map-acts form { margin: 0; }
+.map-act { min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+.map-act:hover { color: var(--fg); }

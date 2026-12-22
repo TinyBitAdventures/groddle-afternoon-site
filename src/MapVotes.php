@@ -18,7 +18,9 @@ use Minn\RestError;
  * Votes on community maps (Austin 2026-11-29: "Everyone should be able to vote on maps"; the plan's
  * phase B rule, research/coverage/community-maps-plan-2026-11-29.md 3.2: up only, after playing,
  * never your own). A map here is a map shared with testers (PlayerMaps share) whose owner the maps
- * gate still allows: the maps /maps/ lists.
+ * gate still allows: the maps /maps/ lists. The clothes players submit (CommunityClothes, Austin 2026-12-22:
+ * "a unified voting system with filters for maps and clothing") are voted on by these same rules, routes and
+ * tables, under the key "c-<id>", which no map id can be; trying them on is what playing is to a map.
  *
  * - Up only: a vote is there or not. One a login (Logins: a login's characters share one vote, so
  *   alternate characters never stack), kept on the map (groddle_map_votes, PRIMARY KEY map_id and
@@ -95,6 +97,13 @@ final readonly class MapVotes
         'new' => 'You can vote once your account is 3 days old.',
         'not_played' => 'Play this map first, then you can vote on it.',
     ];
+    /** The same for clothes players submit (CommunityClothes, under the key "c-<id>"), where the words differ. */
+    public const WHY_CLOTHES = [
+        'signed_out' => 'Sign in and try it on to vote for it.',
+        'not_player' => 'Make a character to vote.',
+        'own' => 'You can\'t vote for your own.',
+        'not_played' => 'Try it on first, then you can vote for it.',
+    ];
     private const BASE = '/groddle/v1/maps';
 
     public function __construct(private Seams $minn)
@@ -131,7 +140,23 @@ final readonly class MapVotes
         return $row !== null && $row['state'] !== 'archived' && $row['owner'] > 0 && $row['shared'] && PlayerMaps::allowedUser($minn, $row['owner']) === 'allowed';
     }
 
-    /** Record that a character played a map today (UTC); nothing for a guest. */
+    /** PURE: a WHY key in words, for a map or a piece of clothing ("c-<id>"). */
+    public static function words(string $id, string $why): string
+    {
+        return (str_starts_with($id, 'c-') ? self::WHY_CLOTHES[$why] ?? null : null) ?? self::WHY[$why] ?? self::WHY['signed_out'];
+    }
+
+    /** Who made what players vote on: a listed map, or clothes on the rail ("c-<id>"); null when it is neither. */
+    public static function maker(Seams $minn, string $id): ?int
+    {
+        if (str_starts_with($id, 'c-')) {
+            return CommunityClothes::ownerOf($minn, $id);
+        }
+        $row = (new BuilderStore($minn->db))->find($id);
+        return self::listed($minn, $row) ? (int) $row['owner'] : null;
+    }
+
+    /** Record that a character played a map (or tried clothes on) today (UTC); nothing for a guest. */
     public static function recordPlay(Db $db, string $map, int $user, ?int $now = null): void
     {
         if ($user <= 0) {
@@ -244,24 +269,24 @@ final readonly class MapVotes
             throw new RestError('maps_suspended', AdminConsole::SUSPENDED, 403);
         }
         if ($standing !== 'player') {
-            throw new RestError('maps_not_player', self::WHY['not_player'], 403);
+            throw new RestError('maps_not_player', self::words($map, 'not_player'), 403);
         }
-        $row = (new BuilderStore($db))->find($map);
-        if (!self::listed($minn, $row)) {
-            throw new RestError('maps_not_found', 'There is no map like that to vote on.', 404);
+        $maker = self::maker($minn, $map);
+        if ($maker === null) {
+            throw new RestError('maps_not_found', str_starts_with($map, 'c-') ? 'That one is not on the rail any more.' : 'There is no map like that to vote on.', 404);
         }
-        $mine = self::mine($db, [$map => $row['owner']], $standing, $viewer)[$map];
+        $mine = self::mine($db, [$map => $maker], $standing, $viewer)[$map];
         $login = (new Logins($db))->loginOf($viewer);
         $votes = $db->table(self::VOTES);
         if ($up && !$mine['voted']) {
             if ($mine['why'] === 'own') {
-                throw new RestError('maps_vote_own', self::WHY['own'], 403);
+                throw new RestError('maps_vote_own', self::words($map, 'own'), 403);
             }
             if (in_array($mine['why'], ['level_new', 'level', 'new'], true)) {
                 throw new RestError('maps_vote_minimum', self::WHY[$mine['why']], 403, ['why' => $mine['why'], 'minLevel' => self::MIN_LEVEL, 'minDays' => self::MIN_DAYS]);
             }
             if ($mine['why'] === 'not_played') {
-                throw new RestError('maps_vote_not_played', self::WHY['not_played'], 403);
+                throw new RestError('maps_vote_not_played', self::words($map, 'not_played'), 403);
             }
             self::rateWait($db, $login, $now);
             if ($db->execute("INSERT IGNORE INTO {$votes} (map_id, login_id, user_id, created_at) VALUES (?, ?, ?, ?)", [$map, $login, $viewer, gmdate('Y-m-d H:i:s', $now)]) === 1) {
@@ -273,7 +298,7 @@ final readonly class MapVotes
                 self::log($db, $map, $login, $viewer, 'back', $now);
             }
         }
-        $after = self::mine($db, [$map => $row['owner']], $standing, $viewer)[$map];
+        $after = self::mine($db, [$map => $maker], $standing, $viewer)[$map];
         return ['id' => $map, 'votes' => self::counts($db, [$map])[$map], 'mine' => $after];
     }
 

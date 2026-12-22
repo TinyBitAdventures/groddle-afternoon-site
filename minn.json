@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.105",
+  "version": "0.5.107",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1428,6 +1428,38 @@
       "replaced_ms bigint(20) unsigned NOT NULL",
       "PRIMARY KEY  (id)",
       "KEY pair_line_id (a_id,b_id,line_id,line_at_ms,id)"
+    ],
+    "groddle_clothes": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "user_id bigint(20) unsigned NOT NULL",
+      "name varchar(64) NOT NULL DEFAULT ''",
+      "svg mediumtext NOT NULL",
+      "sha256 char(64) NOT NULL",
+      "state varchar(12) NOT NULL DEFAULT 'waiting'",
+      "created_at datetime NOT NULL",
+      "decided_at datetime NULL",
+      "decided_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (id)",
+      "KEY state_id (state,id)",
+      "KEY user_at (user_id,created_at)",
+      "KEY sha (sha256)"
+    ],
+    "groddle_clothes_reports": [
+      "cloth_id bigint(20) unsigned NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (cloth_id,login_id)",
+      "KEY user_id (user_id)"
+    ],
+    "groddle_clothing_inbox": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "code_hash char(64) NOT NULL",
+      "body mediumtext NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY code (code_hash,id)",
+      "KEY created_at (created_at)"
     ],
     "groddle_stuck_presses": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",

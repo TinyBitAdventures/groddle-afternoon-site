@@ -77,6 +77,30 @@ final readonly class MapsPages
         'votedTitle' => 'You voted for this map. Press again to take your vote back.',
         'noPicture' => 'No picture yet',
     ];
+    /**
+     * The listing's filters once players' clothes are open (CommunityClothes; Austin 2026-12-22: "Maybe it should
+     * be a unified voting system with filters for maps and clothing"): one page, one vote button, three
+     * addresses. While they are closed the page is Community maps alone, as before.
+     */
+    public const SHOWS = ['all' => ['Everything', '/creations/'], 'maps' => ['Maps', '/maps/'], 'clothes' => ['Clothes', '/clothes/']];
+    public const MADE_TITLE = 'Made by players';
+    public const MADE_COPY = [
+        'kicker' => 'Community creations',
+        'lead' => 'Maps to play and clothes to try on, all made by players. Vote for the ones you like. Nothing you do here changes your saved game.',
+        'signedOut' => 'Anyone can play the maps and try the clothes on. Sign in to use your own character and to vote.',
+        'makeMap' => 'Make a map',
+        'makeClothes' => 'Make clothes',
+        'empty' => ['all' => 'Nothing here yet.', 'maps' => 'No maps shared yet.', 'clothes' => 'No clothes on the rail yet. Yours could be the first.'],
+        'cc0' => 'Everything here is dedicated to the public domain (CC0), with its maker credited on its card.',
+        'votes' => 'One up-vote a player for each, after you have played it or tried it on, never for your own, from level 5 with an account at least 3 days old. Press it again to take your vote back.',
+        'try' => 'Try it on',
+        'waiting' => 'Waiting for you',
+        'mine' => 'Yours, not up yet',
+        'states' => ['waiting' => 'Waiting for a look', 'hidden' => 'Not shown'],
+        'voteTitle' => 'Vote for this outfit',
+        'votedTitle' => 'You voted for this outfit. Press again to take your vote back.',
+        'acts' => ['report' => 'Report', 'withdraw' => 'Take it down', 'allow' => 'Let it in', 'hide' => 'Hide it'],
+    ];
     /** What a vote posted without JavaScript came back with (?vote=). */
     public const VOTE_SAID = [
         'voted' => 'Thanks for voting.',
@@ -87,6 +111,10 @@ final readonly class MapsPages
         'rate' => 'That is a lot of voting at once. Try again in a moment.',
         'signed_out' => 'Sign in to vote.',
         'failed' => 'That didn\'t work. Try again in a moment.',
+        'report' => 'Thanks. I will take a look.',
+        'withdraw' => 'It is taken down.',
+        'allow' => 'It is up.',
+        'hide' => 'It is hidden.',
     ];
     /** The sorts: New (newest shared first) and Top (most votes, ties newest). */
     public const SORTS = ['new' => 'New', 'top' => 'Top'];
@@ -125,19 +153,49 @@ final readonly class MapsPages
     #[Route(Method::Get, self::LIST_PATH, policy: new Policy(Access::Public))]
     public function listing(Request $request): Response
     {
+        return $this->show($request, 'maps');
+    }
+
+    #[Route(Method::Get, '/{show:creations|clothes}/', policy: new Policy(Access::Public))]
+    public function made(Request $request, string $show): Response
+    {
+        if (!CommunityClothes::enabled($this->minn)) {
+            throw new RouteMiss();
+        }
+        return $this->show($request, $show === 'clothes' ? 'clothes' : 'all');
+    }
+
+    #[Route(Method::Get, '/{show:creations|clothes}', policy: new Policy(Access::Public))]
+    public function madeBare(Request $request, string $show): Response
+    {
+        if (!CommunityClothes::enabled($this->minn)) {
+            throw new RouteMiss();
+        }
+        return Response::redirect('/' . $show . '/', 301);
+    }
+
+    private function show(Request $request, string $show): Response
+    {
         [$status] = PlayerMaps::access($this->minn);
         if ($status === 'disabled') {
             throw new RouteMiss();
         }
+        $clothes = CommunityClothes::enabled($this->minn);
         [$standing, $user] = MapVotes::viewer($this->minn);
         $now = time();
         $sort = $request->query('sort') === 'top' ? 'top' : 'new';
+        $signedOut = $clothes ? self::MADE_COPY['signedOut'] : self::LIST_COPY['signedOut'];
         $note = $standing === 'signed_out'
-            ? '<div class="maps-signin"><p class="maps-note" data-maps-note>' . Html::esc(self::LIST_COPY['signedOut']) . '</p>' . CommunityPages::signInLinks() . '</div>'
+            ? '<div class="maps-signin"><p class="maps-note" data-maps-note>' . Html::esc($signedOut) . '</p>' . CommunityPages::signInLinks() . '</div>'
             : ($standing === 'suspended' ? '<p class="maps-note" data-maps-note>' . Html::esc(self::COPY['suspended']) . '</p>' : '');
         $said = (string) ($request->query('vote') ?? '');
         $reader = $this->minn->reader;
-        $body = self::listBody($this->cards($standing, $user, $sort), [
+        $cards = $show === 'clothes' ? [] : $this->cards($standing, $user, $sort);
+        $rail = $clothes && $show !== 'maps' ? CommunityClothes::cards($this->minn, $standing, $user) : null;
+        if ($rail !== null) {
+            $cards = self::together($cards, array_map(self::clothing(...), $rail['live']), $sort);
+        }
+        $body = self::listBody($cards, [
             'as' => $standing === 'player' ? PlayerMaps::nameOf($this->minn, $user) : '',
             'me' => $user,
             'now' => $now,
@@ -147,8 +205,23 @@ final readonly class MapsPages
             'agents' => MapsAgentsPage::available($this->minn),
             'nonce' => $standing === 'player' && $reader->sessionToken !== '' ? Nonce::create($reader->userId, $reader->sessionToken) : '',
             'said' => isset(self::VOTE_SAID[$said]) ? $said : '',
-        ]);
-        return $this->listPage($body);
+        ] + ($clothes ? ['show' => $show, 'admin' => $rail['admin'] ?? false, 'waiting' => array_map(self::clothing(...), $rail['waiting'] ?? []), 'yours' => array_map(self::clothing(...), $rail['mine'] ?? [])] : []));
+        return $this->listPage($body, $clothes ? $show : null);
+    }
+
+    /** PURE: a piece of clothing (CommunityClothes' Item) as a card's data. @param array<string, mixed> $i @return array<string, mixed> */
+    public static function clothing(array $i): array
+    {
+        return ['kind' => 'clothes', 'id' => 'c-' . $i['id'], 'n' => $i['id'], 'title' => $i['name'], 'author' => ['id' => $i['owner'], 'name' => $i['author'], 'slug' => null], 'svg' => $i['svg'], 'pieces' => $i['pieces'], 'state' => $i['state'], 'updatedAt' => $i['at'], 'votes' => $i['votes'], 'mine' => $i['mine']];
+    }
+
+    /** PURE: maps and clothes in one list, in the sort's order. @param list<array<string, mixed>> $maps @param list<array<string, mixed>> $clothes @return list<array<string, mixed>> */
+    public static function together(array $maps, array $clothes, string $sort): array
+    {
+        $all = [...$maps, ...$clothes];
+        $at = static fn (array $m): int => (int) strtotime((string) ($m['updatedAt'] ?? ''));
+        usort($all, static fn (array $a, array $b): int => ($sort === 'top' ? $b['votes'] <=> $a['votes'] : 0) ?: ($at($b) <=> $at($a)));
+        return $all;
     }
 
     /**
@@ -187,14 +260,37 @@ final readonly class MapsPages
                 }
             }
         }
-        return Response::redirect(self::listUrl($sort, ['vote' => $said]) . '#map-' . preg_replace('/[^a-z0-9-]/', '', $id), 303);
+        return Response::redirect(self::listUrl($sort, ['vote' => $said], (string) ($form['show'] ?? '')) . '#map-' . preg_replace('/[^a-z0-9-]/', '', $id), 303);
     }
 
-    /** PURE: the listing's address for a sort, with more query ($more). @param array<string, string> $more */
-    public static function listUrl(string $sort, array $more = []): string
+    /** A clothes card's own buttons (CommunityClothes::act), as the reader, with the page's nonce; then back to the page. */
+    #[Route(Method::Post, '/clothes/{id:[0-9]{1,18}}/{act:report|withdraw|allow|hide}/', policy: new Policy(Access::Public))]
+    public function clothes(Request $request, string $id, string $act): Response
+    {
+        if (!CommunityClothes::enabled($this->minn)) {
+            throw new RouteMiss();
+        }
+        $form = $request->json();
+        $reader = $this->minn->reader;
+        $nonce = is_string($form['_wpnonce'] ?? null) ? $form['_wpnonce'] : '';
+        [$standing, $user] = MapVotes::viewer($this->minn);
+        $said = 'signed_out';
+        if ($standing === 'player' && $nonce !== '' && $reader->sessionToken !== '' && Nonce::verify($nonce, $reader->userId, $reader->sessionToken)) {
+            try {
+                (new CommunityClothes($this->minn))->act((int) $id, $act, $user);
+                $said = $act;
+            } catch (RestError) {
+                $said = 'failed';
+            }
+        }
+        return Response::redirect(self::listUrl(($form['sort'] ?? '') === 'top' ? 'top' : 'new', ['vote' => $said], (string) ($form['show'] ?? 'clothes')), 303);
+    }
+
+    /** PURE: the listing's address for a sort and a filter (SHOWS), with more query ($more). @param array<string, string> $more */
+    public static function listUrl(string $sort, array $more = [], string $show = 'maps'): string
     {
         $q = ($sort === 'top' ? ['sort' => 'top'] : []) + $more;
-        return self::LIST_PATH . ($q === [] ? '' : '?' . http_build_query($q));
+        return (self::SHOWS[$show][1] ?? self::LIST_PATH) . ($q === [] ? '' : '?' . http_build_query($q));
     }
 
     #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]
@@ -273,6 +369,8 @@ final readonly class MapsPages
     public static function listBody(array $maps, array $o = []): string
     {
         $c = self::LIST_COPY;
+        $show = isset(self::SHOWS[$o['show'] ?? '']) ? (string) $o['show'] : null;
+        $m2 = self::MADE_COPY;
         $now = (int) ($o['now'] ?? time());
         $note = (string) ($o['note'] ?? '');
         $sort = ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new';
@@ -280,7 +378,13 @@ final readonly class MapsPages
         foreach (self::SORTS as $key => $label) {
             $tabs .= $key === $sort
                 ? '<span class="maps-tab" aria-current="page">' . $label . '</span>'
-                : '<a class="maps-tab" href="' . Html::attr(self::listUrl($key)) . '">' . $label . '</a>';
+                : '<a class="maps-tab" href="' . Html::attr(self::listUrl($key, [], $show ?? 'maps')) . '">' . $label . '</a>';
+        }
+        $filters = '';
+        foreach ($show === null ? [] : self::SHOWS as $key => [$label]) {
+            $filters .= $key === $show
+                ? '<span class="maps-tab" aria-current="page">' . $label . '</span>'
+                : '<a class="maps-tab" href="' . Html::attr(self::listUrl($sort, [], $key)) . '">' . $label . '</a>';
         }
         $maker = !empty($o['maker']) ? '' : '<span class="maps-make-who">' . Html::esc($c['makeTesters']) . '</span>';
         $head = '<header class="masthead note-head maps-head">' . "\n  <div class=\"wrap\">\n"
@@ -290,6 +394,16 @@ final readonly class MapsPages
             . '    <p class="maps-links"><span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($c['make']) . '</a>' . $maker . '</span>'
             . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a>' . (empty($o['agents']) ? ' <span class="maps-soon">(' . Html::esc($c['soon']) . ')</span>' : '') . "</span></p>\n"
             . "  </div>\n</header>\n";
+        if ($show !== null) {
+            $head = '<header class="masthead note-head maps-head">' . "\n  <div class=\"wrap\">\n"
+                . '    <p class="kicker">' . Html::esc($m2['kicker']) . "</p>\n"
+                . '    <h1>' . Html::esc(self::MADE_TITLE) . "</h1>\n"
+                . '    <p class="lead">' . Html::esc($m2['lead']) . "</p>\n"
+                . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-sandbox/">' . Html::esc($m2['makeClothes']) . '</a>')
+                . ($show === 'clothes' ? '' : '<span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($m2['makeMap']) . '</a>' . $maker . '</span>'
+                . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a></span>') . "</p>\n"
+                . "  </div>\n</header>\n";
+        }
         $main = "<main class=\"band maps\">\n  <div class=\"wrap\">\n";
         if ($note !== '') {
             $main .= '    ' . $note . "\n";
@@ -299,17 +413,32 @@ final readonly class MapsPages
             $main .= '    <p class="maps-said" role="status" data-maps-said="' . Html::attr($said) . '">' . Html::esc(self::VOTE_SAID[$said]) . "</p>\n";
         }
         $count = count($maps) === 1 ? '1 map' : number_format(count($maps)) . ' maps';
-        $main .= '    <div class="maps-bar"><nav class="maps-tabs" aria-label="Sort maps">' . $tabs . '</nav><p class="maps-count">' . $count . "</p></div>\n";
+        if ($show !== null) {
+            $n = count(array_filter($maps, static fn (array $m): bool => ($m['kind'] ?? '') === 'clothes'));
+            $count = implode(', ', array_filter([$show === 'clothes' ? '' : (count($maps) - $n === 1 ? '1 map' : number_format(count($maps) - $n) . ' maps'), $show === 'maps' ? '' : ($n === 1 ? '1 outfit' : number_format($n) . ' outfits')]));
+            foreach (['waiting', 'yours'] as $k) {
+                $aside = '';
+                foreach ($o[$k] ?? [] as $m) {
+                    $aside .= self::card($m, (string) ($o['as'] ?? ''), (int) ($o['me'] ?? 0), $now, ['nonce' => (string) ($o['nonce'] ?? ''), 'sort' => $sort, 'show' => $show, 'admin' => !empty($o['admin'])]);
+                }
+                if ($aside !== '') {
+                    $main .= '    <section class="maps-aside"><h2>' . Html::esc($m2[$k === 'waiting' ? 'waiting' : 'mine']) . "</h2>\n    <ul class=\"maps-grid\">{$aside}\n    </ul></section>\n";
+                }
+            }
+            $filters = '<nav class="maps-tabs maps-filters" aria-label="Show">' . $filters . '</nav>';
+        }
+        $main .= '    <div class="maps-bar">' . $filters . '<nav class="maps-tabs" aria-label="' . ($show === null ? 'Sort maps' : 'Sort') . '">' . $tabs . '</nav><p class="maps-count">' . $count . "</p></div>\n";
         if ($maps === []) {
-            $main .= '    <p class="maps-empty">' . Html::esc($c['empty']) . "</p>\n";
+            $main .= '    <p class="maps-empty">' . Html::esc($show === null ? $c['empty'] : $m2['empty'][$show]) . "</p>\n";
         } else {
             $items = '';
             foreach ($maps as $m) {
-                $items .= self::card($m, (string) ($o['as'] ?? ''), (int) ($o['me'] ?? 0), $now, ['nonce' => (string) ($o['nonce'] ?? ''), 'sort' => $sort]);
+                $items .= self::card($m, (string) ($o['as'] ?? ''), (int) ($o['me'] ?? 0), $now, ['nonce' => (string) ($o['nonce'] ?? ''), 'sort' => $sort] + ($show === null ? [] : ['show' => $show, 'admin' => !empty($o['admin'])]));
             }
             $main .= "    <ul class=\"maps-grid\">{$items}\n    </ul>\n";
         }
-        $main .= '    <p class="maps-foot">' . Html::esc($c['cc0']) . ' ' . Html::esc($c['votes']) . "</p>\n";
+        $foot = $show === null ? $c : $m2;
+        $main .= '    <p class="maps-foot">' . Html::esc($foot['cc0']) . ' ' . Html::esc($foot['votes']) . "</p>\n";
         return $head . $main . "  </div>\n</main>";
     }
 
@@ -344,6 +473,9 @@ final readonly class MapsPages
         if ($at !== false) {
             $facts[] = 'Updated ' . CommunityPages::time($at, $now);
         }
+        if (($m['kind'] ?? '') === 'clothes') {
+            return self::clothesCard($m, $hid, $title, $by . ($mine ? ' <span class="map-you">(you)</span>' : ''), $mine, $at === false ? '' : CommunityPages::time($at, $now), $o);
+        }
         $play = '/play/?mapdraft=' . rawurlencode($id);
         $buttons = $as !== ''
             ? '<a class="map-play-as" href="' . Html::attr($play . '&as=online') . '" data-map-play="online">Play as ' . Html::esc($as) . '</a>'
@@ -356,9 +488,44 @@ final readonly class MapsPages
             . '<p class="map-by">by ' . $by . ($mine ? ' <span class="map-you">(you)</span>' : '') . '</p>'
             . ($based !== '' ? '<p class="map-based">Based on <span>' . Html::esc($based) . '</span></p>' : '')
             . '<div class="map-meta"><p class="map-facts">' . implode('<span aria-hidden="true"> · </span>', $facts) . '</p>'
-            . self::voteControl($m, (string) ($o['nonce'] ?? ''), ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new') . '</div>'
+            . self::voteControl($m, (string) ($o['nonce'] ?? ''), ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new', (string) ($o['show'] ?? '')) . '</div>'
             . self::voteWhy($m)
             . '<div class="map-play">' . $buttons . '</div>'
+            . '</div></article></li>';
+    }
+
+    /**
+     * PURE: a card of clothes (card(), kind clothes): the drawing itself, which clothing-sandbox/cards.js swaps for
+     * the reader's own Glitchen wearing it, what it is made of, the same votes as a map's, and Try it on.
+     *
+     * @param array<string, mixed> $m
+     * @param array{nonce?: string, sort?: string, show?: string, admin?: bool} $o
+     */
+    private static function clothesCard(array $m, string $hid, string $title, string $by, bool $mine, string $when, array $o): string
+    {
+        $c = self::MADE_COPY;
+        $n = (int) $m['n'];
+        $live = ($m['state'] ?? 'live') === 'live';
+        $nonce = (string) ($o['nonce'] ?? '');
+        $sort = ($o['sort'] ?? 'new') === 'top' ? 'top' : 'new';
+        $show = (string) ($o['show'] ?? 'clothes');
+        $acts = array_keys(array_filter(['allow' => !empty($o['admin']) && !$live, 'hide' => !empty($o['admin']) && ($m['state'] ?? '') !== 'hidden', 'withdraw' => $mine && ($m['state'] ?? '') !== 'hidden', 'report' => !$mine && $live && empty($o['admin'])]));
+        $forms = '';
+        foreach ($nonce === '' ? [] : $acts as $act) {
+            $forms .= '<form method="post" action="/clothes/' . $n . '/' . $act . '/"><input type="hidden" name="_wpnonce" value="' . Html::attr($nonce) . '" /><input type="hidden" name="sort" value="' . $sort . '" /><input type="hidden" name="show" value="' . Html::attr($show) . '" />'
+                . '<button type="submit" class="map-act" aria-label="' . Html::attr($c['acts'][$act] . ': ' . $title) . '">' . Html::esc($c['acts'][$act]) . '</button></form>';
+        }
+        $facts = implode(', ', array_map('strval', (array) ($m['pieces'] ?? [])));
+        return "\n      <li class=\"map-card clothes-card\"><article class=\"map-card-in\" id=\"{$hid}\" aria-labelledby=\"{$hid}-title\">"
+            . '<div class="map-pic clothes-pic"><img data-outfit src="data:image/svg+xml;charset=utf-8,' . rawurlencode((string) $m['svg']) . '" width="640" height="493" alt="' . Html::attr($title . ', from the front and the back') . '" decoding="async" /></div>'
+            . '<div class="map-body">'
+            . '<h2 class="map-title" id="' . $hid . '-title">' . Html::esc($title) . ($live ? '' : ' <span class="map-chip">' . Html::esc($c['states'][$m['state']] ?? '') . '</span>') . '</h2>'
+            . '<p class="map-by">by ' . $by . '</p>'
+            . '<div class="map-meta"><p class="map-facts">' . Html::esc(ucfirst($facts)) . ($when === '' ? '' : '<span aria-hidden="true"> · </span>' . $when) . '</p>'
+            . ($live ? self::voteControl($m, $nonce, $sort, $show) : '') . '</div>'
+            . ($live ? self::voteWhy($m) : '')
+            . '<div class="map-play"><a class="map-play-as" href="/clothing-sandbox/?wear=' . $n . '">' . Html::esc($c['try']) . '</a></div>'
+            . ($forms === '' ? '' : '<div class="map-acts">' . $forms . '</div>')
             . '</div></article></li>';
     }
 
@@ -372,7 +539,7 @@ final readonly class MapsPages
     {
         $why = is_array($m['mine'] ?? null) && empty($m['mine']['voted']) ? (string) ($m['mine']['why'] ?? '') : '';
         return in_array($why, ['level_new', 'level', 'new', 'not_played'], true)
-            ? '<p class="map-vote-why" data-map-vote-why="' . Html::attr($why) . '">' . Html::esc(MapVotes::WHY[$why]) . '</p>'
+            ? '<p class="map-vote-why" data-map-vote-why="' . Html::attr($why) . '">' . Html::esc(MapVotes::words((string) ($m['id'] ?? ''), $why)) . '</p>'
             : '';
     }
 
@@ -383,9 +550,9 @@ final readonly class MapsPages
      *
      * @param array<string, mixed> $m
      */
-    public static function voteControl(array $m, string $nonce, string $sort): string
+    public static function voteControl(array $m, string $nonce, string $sort, string $show = ''): string
     {
-        $c = self::LIST_COPY;
+        $c = (($m['kind'] ?? '') === 'clothes' ? ['voteTitle' => self::MADE_COPY['voteTitle'], 'votedTitle' => self::MADE_COPY['votedTitle']] : []) + self::LIST_COPY;
         $id = (string) $m['id'];
         $votes = max(0, (int) ($m['votes'] ?? 0));
         $mine = is_array($m['mine'] ?? null) ? $m['mine'] : null;
@@ -396,7 +563,7 @@ final readonly class MapsPages
                 . ' data-label-vote="' . Html::attr($c['vote']) . '" data-label-voted="' . Html::attr($c['voted']) . '" data-title-vote="' . Html::attr($c['voteTitle']) . '" data-title-voted="' . Html::attr($c['votedTitle']) . '">'
                 . '<input type="hidden" name="_wpnonce" value="' . Html::attr($nonce) . '" />'
                 . '<input type="hidden" name="do" value="' . ($voted ? 'back' : 'up') . '" />'
-                . '<input type="hidden" name="sort" value="' . $sort . '" />'
+                . '<input type="hidden" name="sort" value="' . $sort . '" />' . ($show === '' ? '' : '<input type="hidden" name="show" value="' . Html::attr($show) . '" />')
                 . '<button type="submit" class="map-votes map-vote-btn" aria-pressed="' . ($voted ? 'true' : 'false') . '" title="' . Html::attr($voted ? $c['votedTitle'] : $c['voteTitle']) . '">'
                 . self::ICON_UP . '<span class="map-vote-n" aria-hidden="true">' . number_format($votes) . '</span>'
                 . '<span class="map-vote-word">' . Html::esc($voted ? $c['voted'] : $c['vote']) . '</span>'
@@ -404,7 +571,7 @@ final readonly class MapsPages
                 . '<span class="map-vote-note maps-sr" role="status"></span></form>';
         }
         $why = (string) ($mine['why'] ?? 'signed_out');
-        $reason = $voted ? $c['voted'] : (MapVotes::WHY[$why] ?? MapVotes::WHY['signed_out']);
+        $reason = $voted ? $c['voted'] : MapVotes::words($id, $why);
         return '<span class="map-votes' . ($voted ? ' map-votes-voted' : '') . '" data-map-votes="' . Html::attr($voted ? 'voted' : $why) . '" title="' . Html::attr($reason) . '">' . self::ICON_UP
             . '<span aria-hidden="true">' . number_format($votes) . '</span>' . ($voted ? '<span class="map-vote-word">' . Html::esc($c['voted']) . '</span>' : '')
             . '<span class="maps-sr">' . $words . '. ' . Html::esc($reason) . '</span></span>';
@@ -464,9 +631,12 @@ final readonly class MapsPages
     private const ICON_UP = '<svg class="map-votes-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2 13.4 10H9.8v3.4H6.2V10H2.6z" fill="currentColor"/></svg>';
 
     /** The listing in the site's look (PlayerPages' frame: header, the page, the footer). */
-    private function listPage(string $body): Response
+    private function listPage(string $body, ?string $show = null): Response
     {
-        $path = self::LIST_PATH;
+        $path = $show === null ? self::LIST_PATH : self::SHOWS[$show][1];
+        // The reader's own Glitchen in the clothes (the game's module, keyed by its bytes as the editor is).
+        $root = StaticRoot::fromSite($this->minn)->dir;
+        $cards = $show === null || $show === 'maps' ? '' : AdminBuilderPage::key($root, 'clothing-sandbox/cards.js');
         $footer = (string) preg_replace('/<!--.*?-->\s*/s', '', (string) @file_get_contents(dirname(__DIR__) . '/parts/footer.html'));
         $html = self::listDocument(
             SiteNav::nav(SiteNav::links($this->minn, 0), $path, SiteNav::badges($this->minn)),
@@ -474,6 +644,8 @@ final readonly class MapsPages
             trim($footer),
             Extension::head() . '<link rel="stylesheet" href="' . Html::attr(Extension::keyed(self::STYLESHEET)) . "\" />\n"
                 . '<script src="' . Html::attr(Extension::keyed(self::SCRIPT)) . "\" defer></script>\n"
+                . ($cards === '' ? '' : '<script type="module" src="/clothing-sandbox/cards.js?v=' . $cards . "\"></script>\n"),
+            $show === null ? self::LIST_TITLE : self::MADE_TITLE
         );
         return Response::html($this->minn->frontBar($html))
             ->withHeader('Cache-Control', 'no-store')
@@ -481,13 +653,13 @@ final readonly class MapsPages
     }
 
     /** PURE: the whole listing document around its parts (a static preview draws it too). */
-    public static function listDocument(string $nav, string $body, string $footer, string $head): string
+    public static function listDocument(string $nav, string $body, string $footer, string $head, string $title = self::LIST_TITLE): string
     {
         return "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<meta charset=\"UTF-8\" />\n"
             . "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n"
             . "<meta name=\"robots\" content=\"noindex\" />\n"
-            . '<title>' . Html::esc(self::LIST_TITLE) . " &#8211; Groddle Afternoon</title>\n"
-            . '<meta name="description" content="Maps made by Groddle Afternoon players, to play in solo." />' . "\n"
+            . '<title>' . Html::esc($title) . " &#8211; Groddle Afternoon</title>\n"
+            . '<meta name="description" content="' . ($title === self::LIST_TITLE ? 'Maps made by Groddle Afternoon players, to play in solo.' : 'Maps and clothes made by Groddle Afternoon players.') . '" />' . "\n"
             . $head
             . "</head>\n<body class=\"notes maps-page\">\n"
             . $nav . "\n" . $body . "\n" . $footer . "\n</body>\n</html>\n";

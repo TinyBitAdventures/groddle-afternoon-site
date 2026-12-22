@@ -194,7 +194,7 @@ final class BuilderStore
      * @param list<\stdClass> $streets
      * @param array{tsid: string, name: string, street: string}|null $basedOn
      */
-    public function create(string $id, string $title, ?\stdClass $hub, string $author, int $admin, ?int $now = null, int $owner = 0, array $streets = [], ?\stdClass $assets = null, ?array $basedOn = null): \stdClass
+    public function create(string $id, string $title, ?\stdClass $hub, string $author, int $admin, ?int $now = null, int $owner = 0, array $streets = [], ?\stdClass $assets = null, ?array $basedOn = null, array $wardrobe = []): \stdClass
     {
         $zone = (object) ['format' => 'groddle-zone/1', 'id' => $id, 'title' => $title, 'rev' => 1];
         if ($hub !== null) {
@@ -203,6 +203,10 @@ final class BuilderStore
         $zone->streets = $streets;
         $zone->edits = [];
         $zone->assets = $assets ?? new \stdClass();
+        // Outfits an imported map lends, each already through wardrobe.set (AdminMapImport).
+        if ($wardrobe !== []) {
+            $zone->wardrobe = $wardrobe;
+        }
         $bad = $owner === 0 ? BuilderOps::check($zone, $id) : BuilderOps::check($zone, $id, BuilderOps::PLAYER_LIMITS, $basedOn['street'] ?? null);
         if ($bad !== []) {
             throw new RestError('builder_invalid', $bad[0]['message'], 422, ['findings' => $bad]);

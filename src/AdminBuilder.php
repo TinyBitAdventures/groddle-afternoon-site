@@ -213,6 +213,8 @@ final readonly class AdminBuilder
             'ecology' => (object) $ecology,
             'spawns' => (object) $spawns,
             'wayOuts' => (object) $wayOuts,
+            // The outfits it lends (js/map-wardrobe.js), put on by its creatures' verbs.
+            'wardrobe' => is_array($zone->wardrobe ?? null) ? $zone->wardrobe : [],
             'hub' => $zone->hub ?? null,
             'edits' => is_array($zone->edits ?? null) ? $zone->edits : [],
             // The zone's own art (gz_), so the play-test draws it from /builder-art/<sha256>.

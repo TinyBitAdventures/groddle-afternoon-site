@@ -52,6 +52,12 @@ final class BuilderOps
     /** Zone ambient effects per street (the game's js/street-effects.js EFFECT_LIMITS). */
     public const MAX_EMITTERS = 40;
     public const EFFECT_KINDS = ['steam', 'lava', 'embers'];
+    /** A map's wardrobe: how many outfit drawings, how big, and their names (the game's js/outfit-rules.js WARDROBE_LIMITS, OUTFIT_ID). */
+    public const OUTFITS = 12;
+    public const OUTFIT_BYTES = 60_000;
+    public const OUTFIT_NAME = 48;
+    public const OUTFIT_ID = '/^[a-z][a-z0-9-]{0,31}\z/';
+
     /** A map maker's creatures per street, and what one may carry (the game's js/map-creatures.js CREATURE_LIMITS). */
     public const MAX_CREATURES = 60;
     public const CREATURE_MOVES = ['walk', 'float', 'pass'];
@@ -520,6 +526,49 @@ final class BuilderOps
                     $inverse['order'] = $keys;
                 }
                 return ['inverse' => self::op($inverse), 'changed' => ['hub']];
+            case 'wardrobe.set':
+                // An outfit drawing the map lends its visitors (the game's js/outfit-rules.js), as ops.js does it.
+                $id = self::prop($op, 'id');
+                self::need(is_string($id) && preg_match(self::OUTFIT_ID, $id) === 1, 'builder_bad_op', 'wardrobe.set needs an id: lowercase words joined by -.');
+                $o = self::prop($op, 'outfit');
+                if ($o !== null) {
+                    self::need(self::isObj($o) && is_string($o->name ?? null) && trim($o->name) !== '' && mb_strlen($o->name) <= self::OUTFIT_NAME && array_diff(array_keys(get_object_vars($o)), ['name', 'svg']) === [], 'builder_bad_op', 'An outfit has a name of 1 to ' . self::OUTFIT_NAME . ' characters and its svg.');
+                    $why = self::outfitRefusal(is_string($o->svg ?? null) ? $o->svg : '');
+                    self::need($why === null, 'builder_bad_op', (string) $why);
+                }
+                $keys = array_map('strval', array_keys(get_object_vars($zone)));
+                $fresh = !is_array($zone->wardrobe ?? null);
+                $list = $fresh ? [] : $zone->wardrobe;
+                $at = -1;
+                foreach ($list as $i => $x) {
+                    if (self::isObj($x) && ($x->id ?? null) === $id) {
+                        $at = $i;
+                        break;
+                    }
+                }
+                $inverse = ['op' => 'wardrobe.set', 'id' => $id, 'outfit' => $at < 0 ? null : (object) ['name' => $list[$at]->name, 'svg' => $list[$at]->svg]];
+                $new = $o === null ? null : (object) ['id' => $id, 'name' => $o->name, 'svg' => $o->svg];
+                if ($new === null) {
+                    self::need($at >= 0, 'builder_not_found', "There is no outfit \"{$id}\".");
+                    array_splice($list, $at, 1);
+                    $inverse['at'] = $at;
+                } elseif ($at >= 0) {
+                    $list[$at] = $new;
+                } else {
+                    self::need(count($list) < self::OUTFITS, 'builder_bad_op', 'A map lends at most ' . self::OUTFITS . ' outfits.');
+                    $to = self::prop($op, 'at');
+                    array_splice($list, is_int($to) ? max(0, min($to, count($list))) : count($list), 0, [$new]);
+                }
+                if ($list === []) {
+                    unset($zone->wardrobe);
+                    if (!$fresh) {
+                        $inverse['order'] = $keys;
+                    }
+                } else {
+                    $zone->wardrobe = $list;
+                }
+                self::reorder($zone, self::prop($op, 'order'));
+                return ['inverse' => self::op($inverse), 'changed' => ['wardrobe']];
             case 'edit.add':
                 $e = self::prop($op, 'edit');
                 self::need(self::isObj($e) && is_string($e->tsid ?? null) && in_array($e->op ?? null, self::EDIT_KINDS, true), 'builder_bad_op', 'edit.add needs an edit with a tsid and an op (add-connect or add-signpost).');
@@ -724,6 +773,21 @@ final class BuilderOps
         return $bad;
     }
 
+    /** PURE: why a body is not an outfit drawing, or null. As the game's js/outfit-rules.js outfitRefusal; whoever wears it reads the drawing itself (js/outfit-svg.js). */
+    public static function outfitRefusal(string $body, int $max = self::OUTFIT_BYTES): ?string
+    {
+        if (strlen($body) > $max) {
+            return 'The drawing is too big: at most ' . intdiv($max, 1000) . ' KB. Use fewer, larger shapes.';
+        }
+        if (!mb_check_encoding($body, 'UTF-8') || preg_match('/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<svg\b[^>]*\bdata-groddle-outfit\b/s', $body) !== 1 || !str_contains($body, '</svg>')) {
+            return 'Send the outfit drawing itself: one <svg data-groddle-outfit="1" ...> ... </svg>, as clothing-sandbox/claude.md describes.';
+        }
+        if (preg_match('/<\s*(?:script|image|foreignObject|iframe)\b|\bon[a-z]+\s*=|(?:data|javascript|https?):(?!\/\/www\.w3\.org\/)/i', $body) === 1) {
+            return 'Only shapes and colours: no scripts, pictures or links.';
+        }
+        return null;
+    }
+
     /**
      * What is wrong with a street's creatures (the game's js/map-creatures.js): the shape and sizes the game
      * relies on, and the words a player reads, which take the rules a street's name does. @return list<array{0: string, 1: string}>
@@ -797,6 +861,9 @@ final class BuilderOps
                 $said[] = [self::isObj($v) ? ($v->label ?? null) : null, 'label'];
                 if (self::isObj($v) && self::has($v, 'says')) {
                     $said[] = [$v->says, 'line'];
+                }
+                if (self::isObj($v) && self::has($v, 'wear') && (!is_string($v->wear) || preg_match(self::OUTFIT_ID, $v->wear) !== 1)) {
+                    $say('A verb\'s wear is the id of an outfit in the map\'s wardrobe.');
                 }
             }
             foreach ($said as [$v, $k]) {

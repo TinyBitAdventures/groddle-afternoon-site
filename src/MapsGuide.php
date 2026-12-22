@@ -33,7 +33,7 @@ final class MapsGuide
     public const ROLES = ['sky', 'bg', 'middleground', 'middleplus', 'foreground'];
     /** The ops BuilderOps::apply names; the geometry kinds' add/remove/set follow (BuilderOps::GEOMETRY). */
     public const NAMED_OPS = ['zone.set', 'hub.set', 'asset.set', 'street.add', 'street.remove', 'street.set', 'editor.set', 'layer.set', 'deco.add', 'deco.remove', 'deco.set', 'deco.move'];
-    public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'edit.add', 'edit.remove'];
+    public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'wardrobe.set', 'edit.add', 'edit.remove'];
     /** Ops a player's map never takes, with PlayerMaps::OP_REFUSED's key. */
     public const REFUSED_OPS = ['hub.set' => 'hub', 'edit.add' => 'edit', 'edit.remove' => 'edit'];
     /** Ops the allowlist looks inside (PlayerMaps::allow), and what it checks. */
@@ -49,6 +49,7 @@ final class MapsGuide
         'connect.add' => 'it leads only to one of the map\'s own streets',
         'connect.set' => 'tsid stays one of the map\'s own streets',
         'hubmap.set' => 'its lines are the map\'s own streets, its bg your own upload, no exits',
+        'wardrobe.set' => 'an outfit drawing (clothing-sandbox/claude.md) of at most 60 KB with a kind name, twelve a map',
         'zone.set' => 'a title of 1 to 48 characters, no rude words, no "glitch", no em dash',
     ];
 

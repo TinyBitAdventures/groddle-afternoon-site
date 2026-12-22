@@ -170,6 +170,12 @@ final readonly class AdminMapImport
             self::apply($built, (object) ['op' => 'hubmap.set', 'map' => $region], $names, 'hub/map');
         }
 
+        // The clothes it lends, each as the map maker's own op.
+        foreach (is_array($zone->wardrobe ?? null) ? $zone->wardrobe : [] as $i => $o) {
+            $outfit = $o instanceof \stdClass ? (object) ['name' => $o->name ?? null, 'svg' => $o->svg ?? null] : null;
+            self::apply($built, (object) ['op' => 'wardrobe.set', 'id' => $o->id ?? null, 'outfit' => $outfit], $names, "wardrobe/{$i}");
+        }
+
         // The art through intake, all of it before anything is kept.
         $root = StaticRoot::fromSite($this->minn)->dir;
         $author = PlayerMaps::nameOf($this->minn, $owner);
@@ -216,7 +222,7 @@ final readonly class AdminMapImport
             for ($try = 0; ; $try++) {
                 $id = 'm' . $owner . '-' . bin2hex(random_bytes(3));
                 try {
-                    $store->create($id, $title, $hub, $who->author, $who->admin, null, $owner, $built->streets, $built->assets, null);
+                    $store->create($id, $title, $hub, $who->author, $who->admin, null, $owner, $built->streets, $built->assets, null, is_array($built->wardrobe ?? null) ? $built->wardrobe : []);
                     break;
                 } catch (RestError $e) {
                     if ($e->errorCode !== 'builder_exists' || $try >= 3) {
