@@ -61,7 +61,7 @@ use Minn\RestError;
  *
  *   POST groddle/v1/ledger/quarter/move     (signed) {"op":"quarter-…","id":7,"street":"GQR…","lot":1115,"fromStreet":"GQR…","fromLot":1105}
  *        Moving house (Austin 2026-12-21): the caller's home at fromStreet/fromLot becomes the free lot named, in one
- *        step. It is a sale and a purchase at once (the new home's price, less 80% of what the old one cost), but the
+ *        step. It is a sale and a purchase at once (the new home's price and MOVING_FEE, less 80% of what the old one cost), but the
  *        player is never without a home of the kind, so nothing in it is packed: the row itself changes address and
  *        keeps its sign, name, house style and treehouse style, and the keys and door setting stay. Only between
  *        homes of one kind and one shape (shapeOf), so the furniture still fits.
@@ -125,6 +125,9 @@ final readonly class Quarter
     public const OPS = 'groddle_quarter_ops';
     /** Server-authoritative extra abode slot deeds unlocked per player (I502). */
     public const UNLOCKS = 'groddle_abode_unlocks';
+
+    /** What moving house costs on top of the homes' own prices (ours, Austin 2026-12-22; the game's js/home-move.js MOVING_FEE is the same). */
+    public const MOVING_FEE = 500;
 
     /** pols_sellHouse 126-158: selling a house back paid Math.floor(cost * 0.8) (4/5, exactly). */
     public const SELL_BACK_NUM = 4;
@@ -1369,8 +1372,8 @@ final readonly class Quarter
     /**
      * The move, in one transaction: an op asked before answers as it did; else the caller's row at (fromStreet,
      * fromLot) takes the new address. Judged as a claim that needs no extra slot (the old home leaves as the new
-     * one comes), and the currants as a sale and a purchase at once: the new price less sellBack of the old, so
-     * moving is never cheaper than selling and buying. The row keeps its claim time (which home of a kind comes
+     * one comes), and the currants as a sale and a purchase at once: the new price less sellBack of the old, and
+     * MOVING_FEE, so moving is never cheaper than selling and buying. The row keeps its claim time (which home of a kind comes
      * first stays as it was), its sign and its house style. A treehouse keeps the look it had: its owner's pick, or
      * the old lot's own style where the new lot's differs. Nothing here touches keys, door settings or the save.
      *
@@ -1410,7 +1413,7 @@ final readonly class Quarter
             return $refused('shape');
         }
         $price = self::priceOf($to, $call['lot']);
-        $cost = $price - self::sellBack((int) $mine['paid']);
+        $cost = $price + self::MOVING_FEE - self::sellBack((int) $mine['paid']);
         if ($cost > 0 && Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'] < $cost) {
             return $refused('currants');
         }
