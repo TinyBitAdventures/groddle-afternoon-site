@@ -309,7 +309,7 @@ final readonly class CommunityClothes
     {
         $this->on();
         if (MapKeys::tokenOf($request) !== null) {
-            throw new RestError('maps_key_scope', 'A map key cannot do that. Use the Clothing Sandbox page.', 403);
+            throw new RestError('maps_key_scope', 'A map key cannot do that. Use the Clothing maker page.', 403);
         }
         [$standing, $viewer] = MapVotes::viewer($this->minn);
         if ($standing !== 'player') {

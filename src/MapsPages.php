@@ -83,9 +83,9 @@ final readonly class MapsPages
      * addresses. While they are closed the page is Community maps alone, as before.
      */
     public const SHOWS = ['all' => ['Everything', '/creations/'], 'maps' => ['Maps', '/maps/'], 'clothes' => ['Clothes', '/clothes/']];
-    public const MADE_TITLE = 'Made by players';
+    public const MADE_TITLE = 'Community Creations';
     public const MADE_COPY = [
-        'kicker' => 'Community creations',
+        'kicker' => 'Made by players',
         'lead' => 'Maps to play and clothes to try on, all made by players. Vote for the ones you like. Nothing you do here changes your saved game.',
         'signedOut' => 'Anyone can play the maps and try the clothes on. Sign in to use your own character and to vote.',
         'makeMap' => 'Make a map',
