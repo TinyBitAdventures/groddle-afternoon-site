@@ -24,8 +24,25 @@
 .homes-places li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline; }
 .homes-places .homes-bar { grid-column: 1 / -1; height: 6px; }
 
-/* The key. */
-.homes-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 32px 0 0; padding: 0; color: var(--muted); font-size: 15px; }
+/* The key, and the filter (report 1713): each word shows only those homes. */
+#homes-key { scroll-margin-top: 16px; }
+.homes-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 32px 0 0; padding: 0; font-size: 15px; }
+.homes-legend a {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--fg); text-decoration: none;
+}
+.homes-legend a:hover { border-color: var(--accent); }
+.homes-legend a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.homes-legend a[aria-current] { border-color: var(--moss); background: color-mix(in srgb, var(--moss) 22%, var(--surface)); font-weight: 700; }
+.homes-legend .homes-count { margin-left: 6px; }
+.homes-list[data-show="claimed"] :is(.homes-lot, .homes-door):not([data-state="claimed"]),
+.homes-list[data-show="free"] :is(.homes-lot, .homes-door):not([data-state="free"]),
+.homes-list[data-show="soon"] :is(.homes-lot, .homes-door):not([data-state="soon"]),
+.homes-list[data-show="claimed"] :is(.homes-area, .homes-block, .homes-floor):not(:has([data-state="claimed"])),
+.homes-list[data-show="free"] :is(.homes-area, .homes-block, .homes-floor):not(:has([data-state="free"])),
+.homes-list[data-show="soon"] :is(.homes-area, .homes-block, .homes-floor):not(:has([data-state="soon"])),
+.homes-list[data-show] .homes-lift { display: none; }
+.homes-list[data-show] .homes-building:not([data-single]) .homes-doors { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .homes-key { display: inline-block; width: 20px; height: 14px; margin-right: 7px; vertical-align: -2px; border-radius: 3px; }
 .homes-key[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); box-shadow: inset 0 -4px 0 var(--moss); }
 .homes-key[data-state="free"] { border: 1.5px dashed var(--muted); }

@@ -51,7 +51,14 @@ final readonly class HomesPages
 
     public const TITLE = 'Homes';
     public const DESCRIPTION = 'Every Quarter lot, tower apartment and treehouse in Groddle Afternoon multiplayer, claimed or still for sale.';
-    public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse: buy them in the game.";
+    public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse, and two later quests make room for up to three more. Buy them in the game.";
+
+    /** The key's filters (#1713): the ?show= word => the box's data-state and the key's word. Any other word shows every home. */
+    public const SHOWS = [
+        'claimed' => ['claimed', 'Claimed'],
+        'for-sale' => ['free', 'For sale'],
+        'coming-soon' => ['soon', self::SOON],
+    ];
 
     /** A floor kept for something new: its words where the count and price are (ours, Austin 2026-12-12). */
     public const SOON = 'Coming soon';
@@ -73,7 +80,7 @@ final readonly class HomesPages
     public function page(Request $request): Response
     {
         $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::shown($this->minn->db, $this->minn->site));
-        return $this->document(self::body($snap, false), false)
+        return $this->document(self::body($snap, false, '/', '', (string) ($request->query('show') ?? '')), false)
             ->withHeader('Cache-Control', $this->minn->reader->userId > 0 ? 'private, no-cache' : 'public, max-age=60');
     }
 
@@ -94,7 +101,7 @@ final readonly class HomesPages
             return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
         }
         $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::shown($this->minn->db, $this->minn->site));
-        return $this->document(self::body($snap, true), true)
+        return $this->document(self::body($snap, true, '/', '', (string) ($request->query('show') ?? '')), true)
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Robots-Tag', 'noindex');
     }
@@ -132,11 +139,12 @@ final readonly class HomesPages
 
     /**
      * The page's body from a HomesMap snapshot. $assets is where the built game's files are ("/" on
-     * the site); $sample, when set, is a note shown on top (the preview's made-up claims).
+     * the site); $sample, when set, is a note shown on top (the preview's made-up claims); $show is
+     * the key's filter picked (SHOWS), '' for every home.
      *
      * @param array<string, mixed> $snap
      */
-    public static function body(array $snap, bool $admin, string $assets = '/', string $sample = ''): string
+    public static function body(array $snap, bool $admin, string $assets = '/', string $sample = '', string $show = ''): string
     {
         $out = '<header class="masthead note-head">' . "\n  <div class=\"wrap\">\n"
             . '    <p class="kicker"><span>Multiplayer</span>' . ($admin ? '<span>For administrators</span>' : '') . "</p>\n"
@@ -151,7 +159,13 @@ final readonly class HomesPages
             $out .= self::adminPart($snap);
         }
         $out .= self::summary($snap);
-        $out .= self::legend(self::anySoon($snap));
+        $counts = self::counts($snap);
+        $show = isset(self::SHOWS[$show]) ? $show : '';
+        $out .= self::legend($counts, $show, $admin ? self::ADMIN_PATH : self::PATH);
+        $out .= '    <div class="homes-list"' . ($show === '' ? '' : ' data-show="' . self::SHOWS[$show][0] . '"') . ">\n";
+        if ($show !== '' && $counts[$show] === 0) {
+            $out .= '    <p class="homes-empty">' . ($show === 'for-sale' ? 'Every home is taken right now.' : 'Nothing here right now.') . "</p>\n";
+        }
         foreach ($snap['areas'] as $area) {
             $out .= match ($area['kind']) {
                 'tower' => self::tower($area, $admin, $assets),
@@ -162,6 +176,7 @@ final readonly class HomesPages
         if ($snap['areas'] === []) {
             $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
         }
+        $out .= "    </div>\n";
         $out .= '    <p class="homes-foot">Counted every minute. A home shows its owner\'s name only where they show it (its sign, door plaque or treehouse) and their character has a public page. Every treehouse nobody holds is for sale: buy one in the game with a Groddle Gazette. A Quarter lot also shows its lot name when they gave it one.'
             . ($admin ? '' : ' <a href="/play/online/">Play Groddle Afternoon</a> to buy one.') . "</p>\n";
         return $out . "  </div>\n</main>";
@@ -190,27 +205,35 @@ final readonly class HomesPages
         return $out . "      </ul>\n    </section>\n";
     }
 
-    /** The key to the map; with $soon (a part kept for something new) its Coming soon too. */
-    public static function legend(bool $soon = false): string
+    /**
+     * The key to the map, and its filter (#1713): each word shows only those homes, a plain link with its
+     * own address (?show=for-sale) so it works without JavaScript and can be bookmarked. Coming soon
+     * is there only while something is kept for later. @param array<string, int> $counts
+     */
+    public static function legend(array $counts, string $show = '', string $path = self::PATH): string
     {
-        return "    <ul class=\"homes-legend\" aria-label=\"Key\">\n"
-            . "      <li><span class=\"homes-key\" data-state=\"claimed\" aria-hidden=\"true\"></span>Claimed</li>\n"
-            . "      <li><span class=\"homes-key\" data-state=\"free\" aria-hidden=\"true\"></span>For sale</li>\n"
-            . ($soon ? "      <li><span class=\"homes-key\" data-state=\"soon\" aria-hidden=\"true\"></span>" . self::SOON . "</li>\n" : '')
-            . "    </ul>\n";
+        $link = static fn (string $key, string $inner): string => '      <li><a href="' . self::esc($path . ($key === '' ? '' : "?show={$key}")) . '#homes-key"' . ($key === $show ? ' aria-current="true"' : '') . ">{$inner}</a></li>\n";
+        $out = "    <nav id=\"homes-key\" aria-label=\"Show homes\">\n    <ul class=\"homes-legend\">\n" . $link('', 'All homes');
+        foreach (self::SHOWS as $key => [$state, $word]) {
+            if ($key !== 'coming-soon' || $counts[$key] > 0) {
+                $out .= $link($key, "<span class=\"homes-key\" data-state=\"{$state}\" aria-hidden=\"true\"></span>{$word} <span class=\"homes-count\">{$counts[$key]}</span>");
+            }
+        }
+        return $out . "    </ul>\n    </nav>\n";
     }
 
-    /** True when some part of the snapshot is kept for something new (HomesMap's `soon`). @param array<string, mixed> $snap */
-    public static function anySoon(array $snap): bool
+    /** How many homes each filter shows (SHOWS' words => count). @param array<string, mixed> $snap @return array<string, int> */
+    public static function counts(array $snap): array
     {
+        $n = array_fill_keys(array_keys(self::SHOWS), 0);
         foreach ($snap['areas'] ?? [] as $area) {
             foreach ($area['parts'] ?? [] as $part) {
-                if (($part['soon'] ?? false) === true) {
-                    return true;
+                foreach ($part['lots'] ?? [] as $lot) {
+                    $n[$lot['claim'] !== null ? 'claimed' : (($part['soon'] ?? false) === true ? 'coming-soon' : 'for-sale')]++;
                 }
             }
         }
-        return false;
+        return $n;
     }
 
     /**
