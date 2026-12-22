@@ -267,8 +267,8 @@ use Minn\RestError;
  * bundle (for a shared map, or the caller's own) and maps/shared. Making, editing, art and sharing
  * stay with the testers.
  *
- * A player's map is held to BuilderOps::PLAYER_LIMITS (4 streets, 6,000 by 3,000, 512 KB, 200 ops
- * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 40 pieces and 16 MiB of own art) and
+ * A player's map is held to BuilderOps::PLAYER_LIMITS (6 streets, 6,000 by 3,000, 512 KB, 200 ops
+ * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 100 pieces and 32 MiB of own art) and
  * to the op allowlist (allow()): art is Tiny Speck's library (origin tinyspeck-cc0) or art its owner
  * uploaded into this map (origin player, gz_u<owner>_ names), nothing else; no ways in on shipped
  * streets (edit.*), no hub or hub map (hub.set, hubmap.set; every map is in hub HUB_ID, named after
@@ -1109,6 +1109,9 @@ final readonly class PlayerMaps
                 return property_exists($set, 'title') && self::titleRefused($set->title) !== null ? 'title' : null;
             case 'deco.add':
                 return self::newArt(($op->deco ?? null) instanceof \stdClass ? ($op->deco->sprite ?? null) : null, $own) ? 'new_art' : null;
+            case 'creature.add':
+                return self::newArt(($op->creature ?? null) instanceof \stdClass ? ($op->creature->sprite ?? null) : null, $own) ? 'new_art' : null;
+            case 'creature.set':
             case 'deco.set':
                 return self::newArt($set->sprite ?? null, $own) ? 'new_art' : null;
             case 'street.set':
@@ -1127,6 +1130,11 @@ final readonly class PlayerMaps
                         if ($d instanceof \stdClass && self::newArt($d->sprite ?? null, $own)) {
                             return 'new_art';
                         }
+                    }
+                }
+                foreach (is_array($s->creatures ?? null) ? $s->creatures : [] as $c) {
+                    if ($c instanceof \stdClass && self::newArt($c->sprite ?? null, $own)) {
+                        return 'new_art';
                     }
                 }
                 $inZone = self::tsids($zone);

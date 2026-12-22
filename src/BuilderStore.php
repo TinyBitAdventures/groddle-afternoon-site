@@ -98,7 +98,22 @@ final class BuilderStore
     }
 
     /**
-     * $sky: each row also carries `sky`, its first street's gradient {top, bottom} or null (the
+     * PURE: a map's own picture for its card: a piece of its maker's art named cover (gz_u7_cover, or
+     * gz_u7_zoo_cover), as the players' art route serves it, or null. It need not stand on a street.
+     */
+    public static function cover(string $id, mixed $zone): ?string
+    {
+        $assets = $zone instanceof \stdClass && ($zone->assets ?? null) instanceof \stdClass ? get_object_vars($zone->assets) : [];
+        foreach ($assets as $name => $row) {
+            if (preg_match('/^gz_u\d+_(?:[a-z0-9_]+_)?cover$/', (string) $name) === 1 && $row instanceof \stdClass && ($row->origin ?? null) === BuilderAssets::PLAYER && is_string($row->sha256 ?? null) && preg_match('/^[0-9a-f]{64}$/', $row->sha256) === 1) {
+                return "/maps-art/{$id}/{$row->sha256}";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * $sky: each row also carries `cover` (its card's own picture, or null) and `sky`, its first street's gradient {top, bottom} or null (the
      * shared maps, for the Community maps card's drawn picture, MapsPages::picture).
      *
      * @param list<array<string, mixed>> $rows @return list<array<string, mixed>>
@@ -131,7 +146,7 @@ final class BuilderStore
                 'updatedAt' => SaveShape::time((string) $r['updated_at']),
                 'createdAt' => SaveShape::time((string) $r['created_at']),
             ];
-            $out[] = $sky ? $row + ['sky' => $first] : $row;
+            $out[] = $sky ? $row + ['sky' => $first, 'cover' => self::cover($row['id'], $zone)] : $row;
         }
         return $out;
     }

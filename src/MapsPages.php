@@ -250,7 +250,7 @@ final readonly class MapsPages
                 'streets' => count($r['streets']),
                 'updatedAt' => $r['updatedAt'],
                 'sky' => $r['sky'] ?? null,
-                'thumb' => null,
+                'thumb' => $r['cover'] ?? null,
                 'votes' => $votes[$r['id']] ?? 0,
                 'mine' => $mine[$r['id']] ?? null,
             ];
@@ -411,7 +411,7 @@ final readonly class MapsPages
     }
 
     /**
-     * PURE: a card's picture: its thumbnail when it has one (640 x 272, plan 3.4), else one drawn
+     * PURE: a card's picture: its own cover when its maker uploaded one (BuilderStore::cover, 640 x 272 or that shape), else one drawn
      * here: its sky's two colours, two rows of hills shaped by its id, and its title.
      *
      * @param array<string, mixed> $m

@@ -198,6 +198,12 @@ final readonly class AdminMapImport
                     }
                 }
             }
+            foreach (is_array($row->street->creatures ?? null) ? $row->street->creatures : [] as $c) {
+                $sprite = $c->sprite ?? null;
+                if (is_string($sprite) && str_starts_with($sprite, 'gz_') && !property_exists($built->assets, $sprite)) {
+                    throw new RestError('maps_op_not_allowed', PlayerMaps::OP_REFUSED['new_art'], 403, ['op' => 'sprite ' . $sprite, 'reason' => 'new_art']);
+                }
+            }
         }
 
         $share = ($body->share ?? false) === true;

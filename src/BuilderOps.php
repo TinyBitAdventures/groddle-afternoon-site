@@ -19,9 +19,9 @@ namespace Groddle\Minn;
  */
 final class BuilderOps
 {
-    public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble'];
+    public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight'];
     public const LAYER_FIELDS = ['name', 'z', 'w', 'h', 'hidden', 'filters'];
-    public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated'];
+    public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated', 'alpha', 'frame'];
     private const ZONE_FIELDS = ['title', 'notes', 'ledges'];
 
     /** Geometry kinds: the street list each lives in, its id prefix and the fields an op may set. */
@@ -32,6 +32,8 @@ final class BuilderOps
         'signpost' => ['list' => 'signposts', 'prefix' => 'signpost_', 'fields' => ['x', 'y', 'w', 'h']],
         // Zone ambient effects (the game's js/street-effects.js): steam vents, lava squirts, embers.
         'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden']],
+        // A map maker's own animals and moving things (the game's js/map-creatures.js).
+        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden']],
     ];
     public const CONNECT_FIELDS = ['tsid', 'label', 'hub_id', 'hidden', 'arrive'];
     /** A zone edit's fields (schema $defs/streetEdit) and its two kinds. */
@@ -50,6 +52,11 @@ final class BuilderOps
     /** Zone ambient effects per street (the game's js/street-effects.js EFFECT_LIMITS). */
     public const MAX_EMITTERS = 40;
     public const EFFECT_KINDS = ['steam', 'lava', 'embers'];
+    /** A map maker's creatures per street, and what one may carry (the game's js/map-creatures.js CREATURE_LIMITS). */
+    public const MAX_CREATURES = 60;
+    public const CREATURE_MOVES = ['walk', 'float', 'pass'];
+    public const CREATURE_FRAMES = 240;
+    public const CREATURE_WORDS = ['name' => 40, 'about' => 60, 'line' => 160, 'label' => 24];
 
     /**
      * The limits check() holds a zone to: an administrator's draft (spec section 12, the constants
@@ -77,6 +84,7 @@ final class BuilderOps
         'writesPerMinute' => 120,
         'emitters' => self::MAX_EMITTERS,
         'particles' => 400,
+        'creatures' => self::MAX_CREATURES,
         'rumble' => null,
         'populationPerClass' => null,
         'population' => null,
@@ -87,7 +95,7 @@ final class BuilderOps
         'thumbBytes' => null,
     ];
     public const PLAYER_LIMITS = [
-        'streets' => 4,
+        'streets' => 6,
         'boundsW' => 6000,
         'boundsH' => 3000,
         'layers' => 12,
@@ -100,13 +108,14 @@ final class BuilderOps
         'writesPerMinute' => 20,
         'emitters' => 10,
         'particles' => 150,
+        'creatures' => 48,
         'rumble' => 8,
         'populationPerClass' => 12,
         'population' => 40,
         'quoins' => 30,
-        'textureMB' => 120,
-        'artPieces' => 40,
-        'artMB' => 16,
+        'textureMB' => 160,
+        'artPieces' => 100,
+        'artMB' => 32,
         'thumbW' => 640,
         'thumbH' => 272,
         'thumbBytes' => 153600,
@@ -565,7 +574,7 @@ final class BuilderOps
     }
 
     /**
-     * platform.*, barrier.*, ladder.*, signpost.* and emitter.* (ops.js applyGeometryOp).
+     * platform.*, barrier.*, ladder.*, signpost.*, emitter.* and creature.* (ops.js applyGeometryOp).
      *
      * @return array{inverse: \stdClass, changed: list<string>}
      */
@@ -680,6 +689,91 @@ final class BuilderOps
     }
 
     /**
+     * What is wrong with a street's creatures (the game's js/map-creatures.js): the shape and sizes the game
+     * relies on, and the words a player reads, which take the rules a street's name does. @return list<array{0: string, 1: string}>
+     */
+    private static function creatureProblems(mixed $list, ?int $max): array
+    {
+        if ($list === null) {
+            return [];
+        }
+        if (!is_array($list) || !array_is_list($list)) {
+            return [['', 'creatures is a list.']];
+        }
+        if ($max !== null && count($list) > $max) {
+            return [['', "At most {$max} creatures on a street."]];
+        }
+        $bad = [];
+        $words = static fn (mixed $v, string $k): bool => is_string($v) && trim($v) !== '' && mb_strlen($v) <= self::CREATURE_WORDS[$k] && preg_match('/[\x00-\x1f\x{2014}]|glitch/iu', $v) !== 1 && !WordFilter::has($v);
+        foreach ($list as $j => $c) {
+            $say = static function (string $why) use (&$bad, $j): void {
+                $bad[] = ["/{$j}", $why];
+            };
+            if (!self::isObj($c) || !is_string($c->sprite ?? null) || $c->sprite === '' || !is_numeric($c->x ?? null) || !is_numeric($c->y ?? null) || !is_numeric($c->w ?? null) || !is_numeric($c->h ?? null)) {
+                $say('A creature has a sprite, x, y, w and h.');
+                continue;
+            }
+            $sheet = $c->sheet ?? null;
+            $frames = 1;
+            if ($sheet !== null) {
+                $rects = self::isObj($sheet) ? ($sheet->rects ?? null) : null;
+                if (is_array($rects)) {
+                    $frames = count($rects);
+                    foreach ($rects as $r) {
+                        if (!is_array($r) || count($r) < 4 || count($r) > 6 || count(array_filter($r, 'is_numeric')) !== count($r)) {
+                            $say('Each of a sheet\'s rects is [x, y, w, h, ox, oy].');
+                            break;
+                        }
+                    }
+                } elseif (self::isObj($sheet) && is_int($sheet->cols ?? null) && is_int($sheet->rows ?? null) && $sheet->cols > 0 && $sheet->rows > 0) {
+                    $frames = $sheet->cols * $sheet->rows;
+                } else {
+                    $say('A sheet has cols and rows, or rects.');
+                }
+                if ($frames < 1 || $frames > self::CREATURE_FRAMES) {
+                    $say('A sheet has 1 to ' . self::CREATURE_FRAMES . ' frames.');
+                }
+            }
+            $clips = $c->clips ?? null;
+            if ($clips !== null && (!self::isObj($clips) || count(get_object_vars($clips)) > 16)) {
+                $say('clips is an object of up to 16 runs of frames.');
+            }
+            $move = $c->move ?? null;
+            if ($move !== null && (!self::isObj($move) || !in_array($move->kind ?? null, self::CREATURE_MOVES, true) || !is_numeric($move->from ?? null) || !is_numeric($move->to ?? null))) {
+                $say('A move has a kind (walk, float or pass), from and to.');
+            }
+            $said = [];
+            foreach (['name', 'about'] as $k) {
+                if (self::has($c, $k)) {
+                    $said[] = [$c->{$k}, $k];
+                }
+            }
+            $says = $c->says ?? [];
+            $verbs = $c->verbs ?? [];
+            if (!is_array($says) || !array_is_list($says) || count($says) > 8 || !is_array($verbs) || !array_is_list($verbs) || count($verbs) > 4) {
+                $say('A creature says at most 8 lines and has at most 4 verbs.');
+                continue;
+            }
+            foreach ($says as $line) {
+                $said[] = [$line, 'line'];
+            }
+            foreach ($verbs as $v) {
+                $said[] = [self::isObj($v) ? ($v->label ?? null) : null, 'label'];
+                if (self::isObj($v) && self::has($v, 'says')) {
+                    $said[] = [$v->says, 'line'];
+                }
+            }
+            foreach ($said as [$v, $k]) {
+                if (!$words($v, $k)) {
+                    $say('A creature\'s ' . ['name' => 'name', 'about' => 'line under its name', 'line' => 'words', 'label' => 'verb'][$k] . ' is 1 to ' . self::CREATURE_WORDS[$k] . ' characters, with no rude words.');
+                    break;
+                }
+            }
+        }
+        return $bad;
+    }
+
+    /**
      * The store's structural check before anything is kept: the shape the editor and the game
      * rely on, and the limits of spec section 12 (LIMITS), or a player's map's (PLAYER_LIMITS, with
      * $forkTsid the street of it that was forked from a shipped street and keeps forkDecos). A list
@@ -783,6 +877,12 @@ final class BuilderOps
                         }
                     }
                 }
+            }
+            foreach (self::creatureProblems($s->creatures ?? null, $limit('creatures')) as [$at, $why]) {
+                $say("{$p}/street/creatures{$at}", $why);
+            }
+            if (self::has($s, 'ownLight') && !is_bool($s->ownLight)) {
+                $say("{$p}/street/ownLight", 'ownLight is true or false.');
             }
             $rumble = $s->rumble ?? null;
             if ($rumble !== null && (!self::isObj($rumble) || !is_array($rumble->every ?? null) || count($rumble->every) !== 2 || !is_numeric($rumble->duration ?? null) || !is_numeric($rumble->strength ?? null))) {

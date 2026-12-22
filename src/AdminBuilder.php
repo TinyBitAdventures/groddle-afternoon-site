@@ -180,7 +180,7 @@ final readonly class AdminBuilder
     /** @return array<string, mixed> */
     public static function bundle(\stdClass $zone): array
     {
-        $streets = $index = $ecology = $keys = [];
+        $streets = $index = $ecology = $keys = $spawns = [];
         foreach (is_array($zone->streets ?? null) ? $zone->streets : [] as $row) {
             $s = $row->street ?? null;
             if (!$s instanceof \stdClass || !is_string($s->tsid ?? null)) {
@@ -190,6 +190,11 @@ final readonly class AdminBuilder
             $streets[$tsid] = $s;
             $keys[(string) ($row->key ?? '')] = $tsid;
             $index[$tsid] = ['label' => (string) ($s->label ?? $tsid), 'hubId' => (string) ($s->hubId ?? ''), 'hubName' => (string) ($s->hubName ?? ''), 'draft' => true];
+            // Where a player starts when the street opens first (editor.spawn, screen space as an arrival).
+            $spawn = ($row->editor ?? null) instanceof \stdClass ? ($row->editor->spawn ?? null) : null;
+            if ($spawn instanceof \stdClass && is_numeric($spawn->x ?? null) && is_numeric($spawn->y ?? null)) {
+                $spawns[$tsid] = ['x' => (int) round((float) $spawn->x), 'y' => (int) round((float) $spawn->y)];
+            }
             $pop = $row->population ?? null;
             if ($pop instanceof \stdClass) {
                 $ecology[$tsid] = (object) (['label' => (string) ($s->label ?? $tsid)] + get_object_vars($pop));
@@ -201,6 +206,7 @@ final readonly class AdminBuilder
             'streets' => (object) $streets,
             'index' => (object) $index,
             'ecology' => (object) $ecology,
+            'spawns' => (object) $spawns,
             'hub' => $zone->hub ?? null,
             'edits' => is_array($zone->edits ?? null) ? $zone->edits : [],
             // The zone's own art (gz_), so the play-test draws it from /builder-art/<sha256>.
