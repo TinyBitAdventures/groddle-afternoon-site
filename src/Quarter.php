@@ -59,6 +59,15 @@ use Minn\RestError;
  *        lot it gives up), or the only one held; several held and none named: refused "which".
  *        200 {"status":"settled","street":"GQR…","lot":1105,"currants":3200,"lots":[Row]} | 409 {"status":"refused","why":"none|which","text":"…","lots":[Row]}
  *
+ *   POST groddle/v1/ledger/quarter/move     (signed) {"op":"quarter-…","id":7,"street":"GQR…","lot":1115,"fromStreet":"GQR…","fromLot":1105}
+ *        Moving house (Austin 2026-12-21): the caller's home at fromStreet/fromLot becomes the free lot named, in one
+ *        step. It is a sale and a purchase at once (the new home's price, less 80% of what the old one cost), but the
+ *        player is never without a home of the kind, so nothing in it is packed: the row itself changes address and
+ *        keeps its sign, name, house style and treehouse style, and the keys and door setting stay. Only between
+ *        homes of one kind and one shape (shapeOf), so the furniture still fits.
+ *        200 {"status":"settled","street","lot","fromStreet","fromLot","currants":300,"lots":[Row]} (`currants` what the
+ *        move cost, below 0 when it brought some back) | 409 {"status":"refused","why":"lot|closed|taken|none|shape|currants|no_home|newxp","text":"…","lots":[Row]}
+ *
  *   Row: {"street","lot","owner":7,"name":"Ada","at":1764979200}. `at`: when the lot was claimed, unix
  *   seconds (UTC), so the realtime server's treehouse listing can name the lots sold today. `currants`: what this op took out of the
  *   character's ledger (a claim: the price) or put back (a release: floor(paid * 0.8)), recorded once
@@ -126,6 +135,7 @@ final readonly class Quarter
     public const LOTS = '/groddle/v1/ledger/quarter/lots';
     public const CLAIM = '/groddle/v1/ledger/quarter/claim';
     public const RELEASE = '/groddle/v1/ledger/quarter/release';
+    public const MOVE = '/groddle/v1/ledger/quarter/move';
     public const UNLOCK_ROUTE = '/groddle/v1/quarter/unlock';
 
     /**
@@ -188,6 +198,7 @@ final readonly class Quarter
     public const MIGRATED_SLOTS = 'groddle_quarter_abode_slots';
     public const TEXT_CURRANTS = 'Not enough currants!'; // inc_pols.js:83 (pols_buyHouse)
     public const TEXT_LOT = 'There is no lot like that here.'; // ours
+    public const TEXT_SHAPE = "The rooms there are a different shape, so your things couldn't stay where they are."; // ours (js/home-move.js)
     public const TEXT_NONE = "You don't have a lot in the Quarter."; // ours
 
     /** #807: the longest lot name (the game's quarter-lot-look.js LOT_NAME_MAX). */
@@ -280,6 +291,24 @@ final readonly class Quarter
         // Which holding: the exact (street, lot) when named, else the kind named, else the street's kind, else the only one.
         $kind = $call['kind'] !== '' ? $call['kind'] : ($call['street'] !== '' && ($street = $this->blockStreet($call['street'])) !== null ? self::kindOf($street) : '');
         $out = Ledger::atomically($this->minn->db, fn () => $this->release($call['op'], $call['id'], $kind, $call['street'], $call['lot'], time()));
+        $out['lots'] = $this->table();
+        return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** Moving house: one of the caller's homes to a free lot of the same kind and shape (move). */
+    #[Route(Method::Post, self::MOVE, policy: new Policy(Access::Public))]
+    public function moveRoute(Request $request): Response
+    {
+        $this->signed($request, self::MOVE);
+        $call = self::moveCall(json_decode($request->body, true));
+        if ($call === null) {
+            throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
+        }
+        $this->migrate();
+        $to = $this->blockStreet($call['street']);
+        $from = $this->blockStreet($call['fromStreet']);
+        $state = Neighbours::state($this->minn->db, $call['id']);
+        $out = Ledger::atomically($this->minn->db, fn () => $this->move($call, $to, $from, Neighbours::hasHome($state), Neighbours::inTutorial($state), time()));
         $out['lots'] = $this->table();
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -434,7 +463,7 @@ final readonly class Quarter
         $unlocked = self::unlockedTiersOf($db, $me);
         $slots = self::slotSummary($holdings, $unlocked['bonus'], $unlocked['tiers']);
         // signKinds (#854): the kinds whose own sign look/look keeps, so a game knows an apartment's plaque may be hidden here.
-        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'holdings' => $holdings, 'slots' => $slots, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES]);
+        return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'holdings' => $holdings, 'slots' => $slots, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES, 'moves' => true]);
     }
 
     /**
@@ -799,6 +828,40 @@ final readonly class Quarter
     }
 
     /**
+     * A move as the realtime server sends it, checked: a claim's fields and the home moved out of; null when it
+     * is not one, or when both are the same place.
+     *
+     * @return array{op: string, id: int, street: string, lot: int, fromStreet: string, fromLot: int}|null
+     */
+    public static function moveCall(mixed $body): ?array
+    {
+        $to = self::call($body, true);
+        $from = is_array($body) ? self::call(['street' => $body['fromStreet'] ?? null, 'lot' => $body['fromLot'] ?? null] + $body, true) : null;
+        if ($to === null || $from === null || ($to['street'] === $from['street'] && $to['lot'] === $from['lot'])) {
+            return null;
+        }
+        return ['op' => $to['op'], 'id' => $to['id'], 'street' => $to['street'], 'lot' => $to['lot'], 'fromStreet' => $from['street'], 'fromLot' => $from['lot']];
+    }
+
+    /**
+     * The shape of the home behind a lot, from its block's street JSON: homes of one shape have the same rooms, so
+     * what stands in one stands in the other (the game's js/home-move.js homeShape reads the same). Every Quarter
+     * lot leads to its owner's own home street: one shape. An apartment is a tower's or a Bottletree building's
+     * (`quarter.single`); a treehouse hangs or stands on the ground (its lot's own style). '' for no such lot.
+     */
+    public static function shapeOf(mixed $street, int $lot): string
+    {
+        if (!in_array($lot, self::lotsOf($street), true)) {
+            return '';
+        }
+        return match (self::kindOf($street)) {
+            self::KIND_APARTMENT => ($street['quarter']['single'] ?? false) === true ? 'apartment-bog' : 'apartment-tower',
+            self::KIND_TREEHOUSE => in_array(self::lotStyle($street, $lot), self::GROUND_TREE_STYLES, true) ? 'treehouse-ground' : 'treehouse-hanging',
+            default => 'lot',
+        };
+    }
+
+    /**
      * pols_canBuy for one lot: null when $me may claim $lot, else why ('lot' not on the block,
      * 'taken' owned by another, 'have' a home of the block's kind already (one of each), 'currants' fewer than its $price (no_money,
      * inc_pols.js 38-43), 'newxp' in the tutorial, 'no_home' no home street for the front to lead
@@ -856,6 +919,7 @@ final readonly class Quarter
                 default => self::TEXT_NONE,
             },
             'unlisted' => self::TEXT_UNLISTED,
+            'shape' => self::TEXT_SHAPE,
             'closed' => self::TEXT_SOON,
             'newxp' => Neighbours::TEXT_NEWXP_US,
             'no_home' => Neighbours::TEXT_NO_HOME,
@@ -1300,6 +1364,75 @@ final readonly class Quarter
         }
         $this->record($op, $id, 'release', $mineStreet, $mineLot, $back, $now);
         return ['status' => 'settled', 'street' => $mineStreet, 'lot' => $mineLot, 'currants' => $back];
+    }
+
+    /**
+     * The move, in one transaction: an op asked before answers as it did; else the caller's row at (fromStreet,
+     * fromLot) takes the new address. Judged as a claim that needs no extra slot (the old home leaves as the new
+     * one comes), and the currants as a sale and a purchase at once: the new price less sellBack of the old, so
+     * moving is never cheaper than selling and buying. The row keeps its claim time (which home of a kind comes
+     * first stays as it was), its sign and its house style. A treehouse keeps the look it had: its owner's pick, or
+     * the old lot's own style where the new lot's differs. Nothing here touches keys, door settings or the save.
+     *
+     * @return array{status: string, why?: string, text?: string, street?: string, lot?: int, fromStreet?: string, fromLot?: int, currants?: int}
+     */
+    private function move(array $call, mixed $to, mixed $from, bool $hasHome, bool $tutorial, int $now): array
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $settled = static fn (int $cost): array => ['status' => 'settled', 'street' => $call['street'], 'lot' => $call['lot'], 'fromStreet' => $call['fromStreet'], 'fromLot' => $call['fromLot'], 'currants' => $cost];
+        $asked = $this->asked($call['op'], $call['id'], 'move');
+        if ($asked !== null) {
+            return $settled($asked['currants']);
+        }
+        $kind = self::kindOf($to);
+        $refused = static fn (string $why): array => ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $kind)];
+        // The same order of locks as claim: the player, their homes, the lot asked for, then the ledger.
+        $db->row('SELECT ID FROM ' . $db->table('users') . ' WHERE ID = ? FOR UPDATE', [$call['id']]);
+        $mine = null;
+        foreach ($db->rows("SELECT street, lot, kind, paid, tree_style FROM {$t} WHERE user_id = ? FOR UPDATE", [$call['id']]) as $row) {
+            if ((string) $row['street'] === $call['fromStreet'] && (int) $row['lot'] === $call['fromLot']) {
+                $mine = $row;
+            }
+        }
+        $held = $db->row("SELECT user_id FROM {$t} WHERE street = ? AND lot = ? FOR UPDATE", [$call['street'], $call['lot']]);
+        $why = self::judgeClaim(self::lotsOf($to), $call['lot'], $held === null ? 0 : (int) $held['user_id'], $call['id'], 0, $hasHome, $tutorial, PHP_INT_MAX, 0, self::soonOf($to));
+        if ($why !== null) {
+            return $refused($why);
+        }
+        if ($held !== null) {
+            return $refused('taken'); // your own other home: nothing to move into
+        }
+        if ($mine === null) {
+            return $refused('none');
+        }
+        if ((string) $mine['kind'] !== $kind || self::shapeOf($to, $call['lot']) !== self::shapeOf($from, $call['fromLot'])) {
+            return $refused('shape');
+        }
+        $price = self::priceOf($to, $call['lot']);
+        $cost = $price - self::sellBack((int) $mine['paid']);
+        if ($cost > 0 && Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'] < $cost) {
+            return $refused('currants');
+        }
+        $style = '';
+        if ($kind === self::KIND_TREEHOUSE) {
+            $shown = self::treeStyle($mine['tree_style'] ?? '') ?: self::lotStyle($from, $call['fromLot']);
+            $style = $shown !== self::lotStyle($to, $call['lot']) ? self::treeStyle($shown) : '';
+        }
+        // PRIMARY KEY (street, lot): two players racing for one lot, one of them moves nothing.
+        $moved = $db->execute("UPDATE IGNORE {$t} SET street = ?, lot = ?, paid = ?, tree_style = ? WHERE user_id = ? AND street = ? AND lot = ?", [$call['street'], $call['lot'], $price, $style, $call['id'], $call['fromStreet'], $call['fromLot']]);
+        if ($moved === 0) {
+            return $refused('taken');
+        }
+        if ($cost !== 0) {
+            $paid = (new LedgerProject($this->minn))->settle($call['op'], $call['id'], ['items' => [], 'currants' => max(0, $cost)], ['items' => [], 'currants' => max(0, -$cost)], $now);
+            if ($paid['status'] !== 'settled') {
+                // Checked above under the same lock; undoes the move with the transaction.
+                throw new \RuntimeException("quarter: move {$call['op']} found its trade {$paid['status']}");
+            }
+        }
+        $this->record($call['op'], $call['id'], 'move', $call['street'], $call['lot'], $cost, $now);
+        return $settled($cost);
     }
 
     /** A settled op of this player and kind, locked, or null (an op of someone else or the other kind is never answered). @return array{street: string, lot: int, currants: int}|null */
