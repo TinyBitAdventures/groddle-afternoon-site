@@ -15,8 +15,8 @@ use Minn\RestError;
 
 /**
  * The console's Daily cleanups card (console/upkeep.js; lane upkeep, the game's js/upkeep.js, the realtime
- * server's upkeep.go). Ours: Glitch never had upkeep projects. Automatic cleanups run at 9 AM Eastern on Mon, Wed,
- * Fri, Sat (restored apartment towers in turn) and Sun, with Tue and Thu as rest days. This card shows what cleanup
+ * server's upkeep.go). Ours: Glitch never had upkeep projects. Automatic cleanups run at 9 AM Eastern every day:
+ * Sat (restored apartment towers in turn) and Sun to Fri (a random street). This card shows what cleanup
  * is running (or finished), lets an administrator pause or resume the automatic schedule, and lets them start or
  * force-start a cleanup now. Administrators only (manage_options, as every admin/* route); each press writes one
  * line in groddle_admin_actions (kind upkeep, player 0), as the other console actions do.

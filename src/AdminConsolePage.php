@@ -114,7 +114,7 @@ final readonly class AdminConsolePage
     /** Bumped when console/apt-towers.js changes (the Players tab's Apartment towers card, AdminAptTowers, lane apttower). */
     public const APT_TOWERS_ASSET_KEY = 'apt-towers-1';
     /** Bumped when console/upkeep.js changes (the Players tab's Daily cleanups card, AdminUpkeep, lane upkeep). */
-    public const UPKEEP_ASSET_KEY = 'upkeep-1';
+    public const UPKEEP_ASSET_KEY = 'upkeep-2';
 
     /** Bumped when console/maps.js changes (the Proposed for Ur card, #1551, MapVotes admin/maps/proposals). */
     public const MAPS_ASSET_KEY = 'maps-1';

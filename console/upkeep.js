@@ -1,7 +1,7 @@
 /**
  * The console's Daily cleanups card (lane upkeep; src/AdminUpkeep.php, the realtime server's upkeep.go,
  * the game's js/upkeep.js). Ours: Glitch never had upkeep projects. Automatic cleanups run at 9 AM Eastern
- * on Mon, Wed, Fri, Sat (restored apartment towers in turn) and Sun, with Tue & Thu off. This card shows
+ * every day: Sat (restored apartment towers in turn) and Sun to Fri (a random street). This card shows
  * the current cleanup and schedule status, lets an administrator pause or resume automatic starts, and lets
  * them start or force-start a cleanup now. Each press is one line in the Activity log (kind upkeep,
  * console.js upkeepLogWords).
@@ -11,7 +11,7 @@
  */
 
 export const POLL_MS = 30000;
-export const SCHEDULE_NOTE = 'Mon, Wed, Fri, Sat (towers), Sun; Tue & Thu off';
+export const SCHEDULE_NOTE = 'Daily: Sat (towers), Sun to Fri (streets)';
 
 export const UPKEEP_CHOICES = Object.freeze([
   ['', 'Auto (next scheduled)'],
