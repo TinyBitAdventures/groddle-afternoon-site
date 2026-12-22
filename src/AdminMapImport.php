@@ -164,6 +164,11 @@ final readonly class AdminMapImport
             $op = (object) ['op' => 'street.add', 'street' => $key, 'draftStreet' => $row];
             self::apply($built, $op, $names, "streets/{$i}", $probe);
         }
+        // The map's region map (hub.map), as the map maker's own op.
+        $region = ($zone->hub ?? null) instanceof \stdClass ? ($zone->hub->map ?? null) : null;
+        if ($region instanceof \stdClass) {
+            self::apply($built, (object) ['op' => 'hubmap.set', 'map' => $region], $names, 'hub/map');
+        }
 
         // The art through intake, all of it before anything is kept.
         $root = StaticRoot::fromSite($this->minn)->dir;

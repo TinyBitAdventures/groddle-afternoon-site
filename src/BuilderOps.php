@@ -19,7 +19,7 @@ namespace Groddle\Minn;
  */
 final class BuilderOps
 {
-    public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight'];
+    public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight', 'ownEnds'];
     public const LAYER_FIELDS = ['name', 'z', 'w', 'h', 'hidden', 'filters'];
     public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated', 'alpha', 'frame'];
     private const ZONE_FIELDS = ['title', 'notes', 'ledges'];
@@ -689,6 +689,42 @@ final class BuilderOps
     }
 
     /**
+     * What is wrong with a hub's map (the game's js/map-region.js and hub maps): a line a street on the
+     * 760 x 460 map, #rrggbb colours, the name of the picture it is painted with. @return list<string>
+     */
+    private static function hubMapProblems(mixed $map, int $max): array
+    {
+        if (!self::isObj($map) || !is_array($map->streets ?? null) || !array_is_list($map->streets)) {
+            return ['A hub map has a list of streets.'];
+        }
+        $bad = [];
+        if (count($map->streets) > $max * 2) {
+            $bad[] = 'A hub map has a line for each street.';
+        }
+        foreach ($map->streets as $l) {
+            $ok = self::isObj($l) && is_string($l->tsid ?? null) && is_string($l->name ?? null) && mb_strlen($l->name) <= 80;
+            foreach (['x1' => 760, 'y1' => 460, 'x2' => 760, 'y2' => 460] as $k => $to) {
+                $v = $ok ? ($l->{$k} ?? null) : null;
+                $ok = $ok && (is_int($v) || is_float($v)) && $v >= 0 && $v <= $to;
+            }
+            if (!$ok) {
+                $bad[] = 'A street on the hub map has a tsid, a name, and x1, y1, x2, y2 on the 760 by 460 map.';
+                break;
+            }
+        }
+        foreach (['color', 'top_color', 'btm_color'] as $k) {
+            if (self::has($map, $k) && (!is_string($map->{$k}) || preg_match('/^#?[0-9a-f]{6}$/i', $map->{$k}) !== 1)) {
+                $bad[] = 'A hub map\'s colours are written #rrggbb.';
+                break;
+            }
+        }
+        if (self::has($map, 'bg') && (!is_string($map->bg) || preg_match('/^[A-Za-z0-9_.-]{1,96}$/', $map->bg) !== 1)) {
+            $bad[] = 'A hub map\'s bg is the name of a picture.';
+        }
+        return $bad;
+    }
+
+    /**
      * What is wrong with a street's creatures (the game's js/map-creatures.js): the shape and sizes the game
      * relies on, and the words a player reads, which take the rules a street's name does. @return list<array{0: string, 1: string}>
      */
@@ -811,6 +847,11 @@ final class BuilderOps
         if (!self::isObj($zone->assets ?? null)) {
             $say('/assets', 'assets is an object.');
         }
+        if (self::isObj($zone->hub ?? null) && self::has($zone->hub, 'map')) {
+            foreach (self::hubMapProblems($zone->hub->map, (int) $limit('streets')) as $why) {
+                $say('/hub/map', $why);
+            }
+        }
         $streets = $zone->streets ?? null;
         if (!is_array($streets) || !array_is_list($streets)) {
             $say('/streets', 'streets is a list.');
@@ -881,8 +922,10 @@ final class BuilderOps
             foreach (self::creatureProblems($s->creatures ?? null, $limit('creatures')) as [$at, $why]) {
                 $say("{$p}/street/creatures{$at}", $why);
             }
-            if (self::has($s, 'ownLight') && !is_bool($s->ownLight)) {
-                $say("{$p}/street/ownLight", 'ownLight is true or false.');
+            foreach (['ownLight', 'ownEnds'] as $k) {
+                if (self::has($s, $k) && !is_bool($s->{$k})) {
+                    $say("{$p}/street/{$k}", "{$k} is true or false.");
+                }
             }
             $rumble = $s->rumble ?? null;
             if ($rumble !== null && (!self::isObj($rumble) || !is_array($rumble->every ?? null) || count($rumble->every) !== 2 || !is_numeric($rumble->duration ?? null) || !is_numeric($rumble->strength ?? null))) {

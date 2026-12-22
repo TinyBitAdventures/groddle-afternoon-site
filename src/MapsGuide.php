@@ -35,7 +35,7 @@ final class MapsGuide
     public const NAMED_OPS = ['zone.set', 'hub.set', 'asset.set', 'street.add', 'street.remove', 'street.set', 'editor.set', 'layer.set', 'deco.add', 'deco.remove', 'deco.set', 'deco.move'];
     public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'edit.add', 'edit.remove'];
     /** Ops a player's map never takes, with PlayerMaps::OP_REFUSED's key. */
-    public const REFUSED_OPS = ['hub.set' => 'hub', 'hubmap.set' => 'hub', 'edit.add' => 'edit', 'edit.remove' => 'edit'];
+    public const REFUSED_OPS = ['hub.set' => 'hub', 'edit.add' => 'edit', 'edit.remove' => 'edit'];
     /** Ops the allowlist looks inside (PlayerMaps::allow), and what it checks. */
     public const CHECKED_OPS = [
         'asset.set' => 'library art (origin tinyspeck-cc0) or your own upload into this map (gz_u<you>_..., origin player)',
@@ -48,6 +48,7 @@ final class MapsGuide
         'signpost.add' => 'its connects lead only to the map\'s own streets',
         'connect.add' => 'it leads only to one of the map\'s own streets',
         'connect.set' => 'tsid stays one of the map\'s own streets',
+        'hubmap.set' => 'its lines are the map\'s own streets, its bg your own upload, no exits',
         'zone.set' => 'a title of 1 to 48 characters, no rude words, no "glitch", no em dash',
     ];
 

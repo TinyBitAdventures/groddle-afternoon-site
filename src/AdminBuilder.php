@@ -180,7 +180,7 @@ final readonly class AdminBuilder
     /** @return array<string, mixed> */
     public static function bundle(\stdClass $zone): array
     {
-        $streets = $index = $ecology = $keys = $spawns = [];
+        $streets = $index = $ecology = $keys = $spawns = $wayOuts = [];
         foreach (is_array($zone->streets ?? null) ? $zone->streets : [] as $row) {
             $s = $row->street ?? null;
             if (!$s instanceof \stdClass || !is_string($s->tsid ?? null)) {
@@ -195,6 +195,11 @@ final readonly class AdminBuilder
             if ($spawn instanceof \stdClass && is_numeric($spawn->x ?? null) && is_numeric($spawn->y ?? null)) {
                 $spawns[$tsid] = ['x' => (int) round((float) $spawn->x), 'y' => (int) round((float) $spawn->y)];
             }
+            // Where a community map's way out stands (editor.wayOut, screen space too: its foot, and the size of what is clicked).
+            $way = ($row->editor ?? null) instanceof \stdClass ? ($row->editor->wayOut ?? null) : null;
+            if ($way instanceof \stdClass && is_numeric($way->x ?? null) && is_numeric($way->y ?? null)) {
+                $wayOuts[$tsid] = ['x' => (int) round((float) $way->x), 'y' => (int) round((float) $way->y), 'w' => (int) max(40, min(600, round((float) ($way->w ?? 140)))), 'h' => (int) max(40, min(600, round((float) ($way->h ?? 180))))];
+            }
             $pop = $row->population ?? null;
             if ($pop instanceof \stdClass) {
                 $ecology[$tsid] = (object) (['label' => (string) ($s->label ?? $tsid)] + get_object_vars($pop));
@@ -207,6 +212,7 @@ final readonly class AdminBuilder
             'index' => (object) $index,
             'ecology' => (object) $ecology,
             'spawns' => (object) $spawns,
+            'wayOuts' => (object) $wayOuts,
             'hub' => $zone->hub ?? null,
             'edits' => is_array($zone->edits ?? null) ? $zone->edits : [],
             // The zone's own art (gz_), so the play-test draws it from /builder-art/<sha256>.

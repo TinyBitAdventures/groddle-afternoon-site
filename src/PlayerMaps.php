@@ -124,6 +124,9 @@ use Minn\RestError;
  *   Draft: BuilderStore::list's row {id,title,rev,state,streets,hub,owner,basedOn,shared,updatedBy,updatedAt,createdAt}
  *   and, on maps/me and maps/drafts, ur (Ur, above)
  *
+ *   Entrances: a shared map's way in from a street of Ur, which an administrator puts up, is MapGates'
+ *   (GET maps/gates, admin/maps/gates); on maps/me an administrator also has entrances: true.
+ *
  *   Agent access (MapKeys; Austin 2026-11-29: a tester points an AI agent at /maps/agents.md and lets
  *   it work in their own maps with a key, as /groddle-make does for administrators). A map key is
  *   one player's, made, listed and revoked with the session only (a key here is 403 maps_key_scope):
@@ -271,7 +274,7 @@ use Minn\RestError;
  * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 100 pieces and 32 MiB of own art) and
  * to the op allowlist (allow()): art is Tiny Speck's library (origin tinyspeck-cc0) or art its owner
  * uploaded into this map (origin player, gz_u<owner>_ names), nothing else; no ways in on shipped
- * streets (edit.*), no hub or hub map (hub.set, hubmap.set; every map is in hub HUB_ID, named after
+ * streets (edit.*), no hub (hub.set; its region map, hubmap.set, draws its own streets only; every map is in hub HUB_ID, named after
  * the map, which this keeps when the title changes), and signposts lead only to the map's own
  * streets. Titles: 1 to 48 characters, nothing the word filter catches, no "glitch", no em dash.
  */
@@ -298,7 +301,8 @@ final readonly class PlayerMaps
     /** The upload form's tick, word for word (the game shows it; cc0: true says it was ticked). */
     public const CC0_TICK = 'I made this art, or it is already CC0, and I dedicate it to the public domain (CC0).';
     public const OP_REFUSED = [
-        'hub' => 'A map keeps its own hub: hubs and hub maps are not changed in the map maker.',
+        'hub' => 'A map keeps its own hub, named after it.',
+        'region' => 'A map\'s region map draws only the map\'s own streets, with no ways out.',
         'edit' => 'A map cannot add ways in on the world\'s streets.',
         'new_art' => 'Maps use Tiny Speck\'s art library and art you uploaded into this map.',
         'connect_out' => 'A signpost in a map leads only to the map\'s own streets.',
@@ -522,7 +526,9 @@ final readonly class PlayerMaps
             'maxDrafts' => self::MAX_DRAFTS,
             'limits' => BuilderOps::PLAYER_LIMITS,
             'hubId' => self::HUB_ID,
-        ] + ($key === null ? [] : ['key' => ['id' => $key]])));
+        ] + ($key === null ? [] : ['key' => ['id' => $key]])
+            // An administrator may put a shared map's entrance on a street of Ur (MapGates), from the map maker.
+            + ($key === null && $allowed && Capabilities::fromDb($this->minn->db)->can($user, 'manage_options') ? ['entrances' => true] : [])));
     }
 
     #[Route(Method::Get, self::BASE . '/drafts', policy: new Policy(Access::Public))]
@@ -1089,8 +1095,17 @@ final readonly class PlayerMaps
         $set = ($op->set ?? null) instanceof \stdClass ? $op->set : new \stdClass();
         switch ($op->op) {
             case 'hub.set':
-            case 'hubmap.set':
                 return 'hub';
+            case 'hubmap.set':
+                // The map's own region map: its own streets, painted with its own art, no ways out.
+                $map = ($op->map ?? null) instanceof \stdClass ? $op->map : null;
+                if ($map === null) {
+                    return null;
+                }
+                if (($map->hubs ?? []) !== [] || !self::connectsIn($map->streets ?? null, self::tsids($zone))) {
+                    return 'region';
+                }
+                return property_exists($map, 'bg') && (!is_string($map->bg) || !isset($own[$map->bg])) ? 'new_art' : null;
             case 'edit.add':
             case 'edit.remove':
                 return 'edit';
