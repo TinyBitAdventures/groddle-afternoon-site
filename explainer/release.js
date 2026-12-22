@@ -241,6 +241,9 @@ function init(shell) {
     };
   }
 
+  /** On the game modules this page imports: a new address each load, so the preview runs the code as it is now. */
+  const fresh = `?at=${Date.now()}`;
+
   /** A frame running the game's own code on the draft. `kind` is 'window' or 'card'. */
   function gameFrame(kind, d) {
     const frame = el('iframe', `exp-rel-frame is-${kind}`);
@@ -255,14 +258,14 @@ function init(shell) {
         return reply({ ...all, releases: [data.releases[0], ...all.releases] });
       };`;
     const run = kind === 'window'
-      ? `import { createWhatsNewWindow } from '/js/ui/whats-new-window.js';
+      ? `import { createWhatsNewWindow } from '/js/ui/whats-new-window.js${fresh}';
          ${setup}
          const notes = createWhatsNewWindow(document, { fetch: fakeFetch });
          await notes.open();
          document.activeElement?.blur?.();
          // Got it and the X close it as in the game; here it comes back so the preview never goes empty.
          document.addEventListener('click', () => setTimeout(() => { if (!notes.isOpen()) notes.open(); }, 500));`
-      : `import { startWhatsNew } from '/js/whats-new.js';
+      : `import { startWhatsNew } from '/js/whats-new.js${fresh}';
          ${setup}
          const store = { getItem: () => JSON.stringify({ version: seen, at: Date.now() }), setItem() {} };
          await startWhatsNew(document, { fetch: fakeFetch, storage: store });`;
@@ -562,7 +565,7 @@ function init(shell) {
   async function load() {
     setPill('saving', 'Refreshing...');
     try {
-      state.rules ??= await import('/js/whats-new.js').then((m) => m.validateWhatsNew, () => null);
+      state.rules ??= await import(`/js/whats-new.js${fresh}`).then((m) => m.validateWhatsNew, () => null);
       state.data = await fetchSnapshot();
       els.preview = null;
       renderAll();
