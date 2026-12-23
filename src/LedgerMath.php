@@ -60,6 +60,18 @@ final class LedgerMath
     public const FEAT_SLICE = 'solo-feats';
     public const FEAT_PREFIX = 'feat-';
 
+    /** #1754: Animal Husbandry sticks & collectors/feeders placed in owned rooms/yards (js/animal-husbandry.js). */
+    public const HUSBANDRY_PLACED_CLASSES = [
+        'magic_pig_stick' => true,
+        'magic_chicken_stick' => true,
+        'magic_butterfly_stick' => true,
+        'meat_collector' => true,
+        'butterfly_milker' => true,
+        'piggy_feeder' => true,
+    ];
+    /** #1754: one-time baseline mark seeding pre-existing placed husbandry devices from the stored save. */
+    public const HUSBANDRY_PLACED_MARK = 'husbandry_placed';
+
     /**
      * Ours: purchases a day of one repeatable imagination card that are
      * credited. Purchases past the count wait for a later day's count, and
@@ -447,6 +459,12 @@ final class LedgerMath
             if (($features['funpickle']['out'] ?? null) === true && self::count($state['inventory']['special_item_that_only_beta_testers_get'] ?? 0) === 0) {
                 $add('special_item_that_only_beta_testers_get', 1);
             }
+            // #1754: Animal Husbandry sticks and collectors/feeders placed in owned rooms/yards
+            // (features/animal-husbandry-feature.js streetSlot 'animal-husbandry', plus its nested
+            // tower slot on RH_HOME_INT). Counting them makes placing and picking up a move, not a gain.
+            foreach (self::husbandryPlacedFromState($state, $economy) as $class => $n) {
+                $add($class, $n);
+            }
         }
         if (is_array($dropped)) {
             foreach ((array) ($dropped['streets'] ?? []) as $rows) {
@@ -460,6 +478,52 @@ final class LedgerMath
         self::walkStoredItems(is_array($state) ? $state : null, is_array($dropped) ? $dropped : null, $add);
         ksort($items);
         return ['items' => $items, 'currants' => $currants];
+    }
+
+    /**
+     * #1754: tradeable Animal Husbandry sticks & collectors/feeders placed in a save's world street slots
+     * (playerState.world.streets[*].features['animal-husbandry'], including RH_HOME_INT's nested `tower` slot).
+     *
+     * @return array<string, int>
+     */
+    public static function husbandryPlaced(array $entries, Economy $economy): array
+    {
+        $state = self::decode($entries['playerState'] ?? null);
+        return is_array($state) ? self::husbandryPlacedFromState($state, $economy) : [];
+    }
+
+    /** @return array<string, int> */
+    private static function husbandryPlacedFromState(array $state, Economy $economy): array
+    {
+        $out = [];
+        $countSlot = static function (mixed $slot) use (&$out, $economy): void {
+            if (!is_array($slot)) {
+                return;
+            }
+            foreach (['sticks', 'machines'] as $key) {
+                foreach (is_array($slot[$key] ?? null) ? $slot[$key] : [] as $row) {
+                    $class = is_array($row) ? ($row['classTsid'] ?? null) : null;
+                    if (is_string($class) && isset(self::HUSBANDRY_PLACED_CLASSES[$class]) && $economy->tradeable($class)) {
+                        $out[$class] = ($out[$class] ?? 0) + 1;
+                    }
+                }
+            }
+        };
+        $streets = $state['world']['streets'] ?? null;
+        if (is_array($streets)) {
+            foreach ($streets as $street) {
+                $ah = is_array($street) ? ($street['features']['animal-husbandry'] ?? null) : null;
+                if (!is_array($ah)) {
+                    continue;
+                }
+                $countSlot($ah);
+                if (is_array($ah['tower'] ?? null)) {
+                    $countSlot($ah['tower']);
+                }
+            }
+        }
+        ksort($out);
+        return $out;
     }
 
     /** @return list<array> every home decor map (ground floor, tower floors, upper house floors, apartment, treehouse, and the further apartments and treehouses, #1746) */
@@ -2149,6 +2213,49 @@ final class LedgerMath
                         $fp->out = false;
                     } elseif (($goods['items'][$fpClass] ?? 0) > 0) {
                         $fp->out = false;
+                    }
+                }
+            }
+            // 11. #1754: world.streets[*].features['animal-husbandry'] sticks & machines (plus nested tower slot).
+            $streets = ($state->world ?? null) instanceof \stdClass ? ($state->world->streets ?? null) : null;
+            if ($streets instanceof \stdClass) {
+                $stripAhSlot = static function (mixed $slot) use (&$want): void {
+                    if (!$slot instanceof \stdClass) {
+                        return;
+                    }
+                    foreach (['sticks', 'machines'] as $key) {
+                        if (is_array($slot->{$key} ?? null)) {
+                            $keep = [];
+                            foreach ($slot->{$key} as $row) {
+                                $cls = $row instanceof \stdClass ? ($row->classTsid ?? null) : null;
+                                if (is_string($cls) && isset(self::HUSBANDRY_PLACED_CLASSES[$cls]) && ($want[$cls] ?? 0) > 0) {
+                                    $want[$cls] -= 1;
+                                    continue;
+                                }
+                                $keep[] = $row;
+                            }
+                            $slot->{$key} = $keep;
+                        } elseif (($slot->{$key} ?? null) instanceof \stdClass) {
+                            foreach (get_object_vars($slot->{$key}) as $rk => $row) {
+                                $cls = $row instanceof \stdClass ? ($row->classTsid ?? null) : null;
+                                if (is_string($cls) && isset(self::HUSBANDRY_PLACED_CLASSES[$cls]) && ($want[$cls] ?? 0) > 0) {
+                                    $want[$cls] -= 1;
+                                    unset($slot->{$key}->{$rk});
+                                }
+                            }
+                        }
+                    }
+                };
+                foreach (get_object_vars($streets) as $street) {
+                    $ah = $street instanceof \stdClass && ($street->features ?? null) instanceof \stdClass
+                        ? ($street->features->{'animal-husbandry'} ?? null)
+                        : null;
+                    if (!$ah instanceof \stdClass) {
+                        continue;
+                    }
+                    $stripAhSlot($ah);
+                    if (($ah->tower ?? null) instanceof \stdClass) {
+                        $stripAhSlot($ah->tower);
                     }
                 }
             }

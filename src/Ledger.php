@@ -474,6 +474,26 @@ final readonly class Ledger
             $this->credit($user, LedgerMath::floorsBaseline($empty ? null : $loadStored(), $entries, $credited), $day, $now);
             $credited = $this->credited($user, $day);
         }
+        // #1754: existing characters already had placed Animal Husbandry sticks/collectors/feeders in their
+        // stored save before LedgerMath::holdings() counted them. Seed what the stored save already held once
+        // so the first write after deploy is a clean no-op and never clamps pre-existing devices.
+        if (!isset($credited[LedgerMath::MARK][LedgerMath::HUSBANDRY_PLACED_MARK])) {
+            $empty = $state['seeded'] === 'zeroing' || in_array($user, $this->startEmpty, true);
+            $prev = $empty ? null : $loadStored();
+            if (is_array($prev)) {
+                $already = LedgerMath::husbandryPlaced($prev, $this->economy);
+                if ($already !== []) {
+                    $nextItems = $ledger['items'];
+                    foreach ($already as $class => $n) {
+                        $nextItems[$class] = ($nextItems[$class] ?? 0) + $n;
+                    }
+                    $this->writeItems($user, $ledger['items'], $nextItems);
+                    $ledger['items'] = $nextItems;
+                }
+            }
+            $this->credit($user, [[LedgerMath::MARK, LedgerMath::HUSBANDRY_PLACED_MARK, 1]], $day, $now);
+            $credited = $this->credited($user, $day);
+        }
         $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
         if ($stateArr === null && $rawState !== null) {
             $decoded = json_decode($rawState, true);
