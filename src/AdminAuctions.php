@@ -25,7 +25,8 @@ use Minn\RestError;
  *        409 groddle_admin_auction_ended (sold, cancelled or expired meanwhile) | 404 groddle_admin_auction_gone
  *
  *   AuctionReport: {"id","status":"active"|"sold"|"cancelled"|"expired"|"removed","title","body",
- *        "author":{id,name}|null,"remake","seller":{id,name},"cost","removed":{"by":{id,name},"at"(ms)}|null}
+ *        "author":{id,name}|null,"remake","seller":{id,name},"cost","removed":{"by":{id,name},"at"(ms)}|null,
+ *        "slip"?: the seller's own words with it (I718), "item"?: what it sells ("3 Cherries") when no note}
  *
  * Taking down ends the listing as a cancel does (LedgerAuction::takeDown): the note goes back to its
  * seller by mail, with its words and writer, and the seller collects it at a mailbox (or the Frog
@@ -73,9 +74,10 @@ final readonly class AdminAuctions
             $closed[] = (int) $r['ticket_id'];
         }
         $listing = self::listing($db, $row);
-        $detail = ['auction' => $id, 'title' => mb_substr($listing['title'], 0, 80), 'by' => $listing['remake'] ? 'the remake' : ($listing['author']['name'] ?? ''), 'seller' => $listing['seller']['name'], 'cost' => $listing['cost'], 'tickets' => $closed];
+        $detail = ['auction' => $id, 'title' => mb_substr($listing['title'], 0, 80), 'by' => $listing['remake'] ? 'the remake' : ($listing['author']['name'] ?? ''), 'seller' => $listing['seller']['name'], 'cost' => $listing['cost'], 'tickets' => $closed]
+            + (isset($listing['item']) ? ['item' => $listing['item']] : []) + (isset($listing['slip']) ? ['slip' => mb_substr($listing['slip'], 0, 80)] : []);
         AdminConsole::recordAction($db, $admin->id, (int) $row['seller_id'], 'auction_down', $detail, 'stored', $now);
-        return Response::json(['id' => $id, 'status' => 'taken_down', 'closed' => $closed, 'listing' => $listing, 'text' => self::doneText($listing['seller']['name'], count($closed))]);
+        return Response::json(['id' => $id, 'status' => 'taken_down', 'closed' => $closed, 'listing' => $listing, 'text' => self::doneText($listing['seller']['name'], count($closed), isset($listing['item']) ? 'item' : 'note')]);
     }
 
     /**
@@ -122,18 +124,19 @@ final readonly class AdminAuctions
             'seller' => ['id' => $seller, 'name' => $names[$seller] ?? "#{$seller}"],
             'cost' => (int) $row['cost'],
             'removed' => $by > 0 ? ['by' => ['id' => $by, 'name' => $names[$by] ?? "#{$by}"], 'at' => (int) strtotime((string) $row['removed_at'] . ' UTC') * 1000] : null,
-        ];
+        ] + ((string) ($row['slip'] ?? '') !== '' ? ['slip' => (string) $row['slip']] : [])
+            + ($note === null && $row['class_tsid'] !== CopyTags::NOTE ? ['item' => Economy::shared()->label((string) $row['class_tsid'], (int) $row['count'])] : []);
     }
 
     /** PURE: what the console says after a takedown. */
-    public static function doneText(string $seller, int $closed): string
+    public static function doneText(string $seller, int $closed, string $what = 'note'): string
     {
         $reports = match ($closed) {
             0 => '',
             1 => ' Its report is closed.',
             default => " Its {$closed} reports are closed.",
         };
-        return "The listing is down. The note goes back to {$seller} by mail, as a cancelled auction does.{$reports}";
+        return "The listing is down. The {$what} goes back to {$seller} by mail, as a cancelled auction does.{$reports}";
     }
 
     /** PURE: why a listing can't be taken down any more. */

@@ -27,8 +27,11 @@ use Minn\RestError;
  *   GET  groddle/v1/auctions                 active listings: ?q= (3+ letters: an item's name or a seller's) &cat= &c= &seller=<id> &others=1 (not your own) &sort=new|unit|price|ends &page=
  *        {"auctions":[Listing],"total","page","per","cats":[[key,name]],"rules":{…}}
  *   GET  groddle/v1/auctions/mine            {"active":[Listing],"ended":[Listing],"deliveries":[Delivery],"receipts":[Receipt],"listable":{c:{n,v}},"rules":{…}}
- *   POST groddle/v1/auctions                 {"id":"<16 hex>","c":"cherry","n":3,"cost":45,"r"?:40,"t"?:…}
+ *   POST groddle/v1/auctions                 {"id":"<16 hex>","c":"cherry","n":3,"cost":45,"r"?:40,"t"?:…,"slip"?:"…"}
  *        (t: a one-copy listing's own words, a Cubimal's name ...: CopyTags; they go with it to the buyer)
+ *        (slip, I718: the seller's own few words to whoever looks at or buys it, SLIP_MAX characters on one
+ *        line (slipText). Flavour only: a Listing carries it as "slip", never among the item's own words or
+ *        facts, no search reads it, and the buyer's Delivery has it too. No slip, no field.)
  *        200 {"status":"listed","auction":Listing,"receipt":Receipt} | 409 {"status":"refused","why","text"}
  *   POST groddle/v1/auctions/{id}/buy        200 {"status":"bought","auction":Listing,"receipt":Receipt,"delivery":Delivery} | 409 refused
  *   POST groddle/v1/auctions/{id}/cancel     200 {"status":"cancelled","auction":Listing,"delivery":Delivery} | 409 refused
@@ -38,6 +41,7 @@ use Minn\RestError;
  *        sees its words and writer (R63), so a note somebody else wrote can go to the administrators,
  *        as one on the ground does (GroundNotes::report): a ticket with the words, the writer and the
  *        listing, never an IM; once a login a listing (groddle_board_reports, note id "auction-<id>").
+ *        A listing with a slip (I718) can be reported the same way, whatever it sells.
  *        An administrator takes a reported listing down from the console (AdminAuctions, takeDown):
  *        it ends as a cancel does, the stack back to its seller by mail, removed_by and removed_at kept;
  *        its Delivery says "why":"reported", so the seller's letter says it was taken down after a report.
@@ -92,6 +96,8 @@ final readonly class LedgerAuction
     public const MAILBOX_MAX = 50;
     /** One stack: MakingSlot.as:25 MAX_COUNT, as a trade slot. */
     public const COUNT_MAX = 9999;
+    /** Ours (inventions: auction-slip): the longest slip a seller can write, in characters. */
+    public const SLIP_MAX = 140;
 
     /** glitch.com /auctions/create/ (2012-04-27): costs. */
     public const LIST_PERCENT = 1.5;
@@ -247,14 +253,15 @@ final readonly class LedgerAuction
         if ($tag !== null && $c === CopyTags::NOTE) {
             $tag = GroundNotes::settledTag($this->minn->db, $me, GroundNotes::claim(CopyTags::decode($tag)));
         }
+        $slip = self::slipText($body['slip'] ?? null);
         $now = time();
         $this->sweep($now);
-        $out = Ledger::atomically($this->minn->db, fn () => $this->list($id, $me, $c, $n, $cost, is_int($r) && $r >= 0 && $r <= 1000000 ? $r : null, $now, $tag));
+        $out = Ledger::atomically($this->minn->db, fn () => $this->list($id, $me, $c, $n, $cost, is_int($r) && $r >= 0 && $r <= 1000000 ? $r : null, $now, $tag, $slip));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
     /** @return array{status: string, why?: string, text?: string, auction?: array, receipt?: array} */
-    private function list(string $id, int $me, string $c, int $n, int $cost, ?int $r, int $now, ?string $tag = null): array
+    private function list(string $id, int $me, string $c, int $n, int $cost, ?int $r, int $now, ?string $tag = null, ?string $slip = null): array
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
@@ -280,8 +287,8 @@ final readonly class LedgerAuction
             return $waiting ?? ($moved === 'currants' ? self::refused('fee', self::TEXT_FEE) : self::refused('short', self::TEXT_SHORT));
         }
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        $db->execute("INSERT INTO {$t} (id, seller_id, class_tsid, count, cost, fee, r, tag, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)", [
-            $id, $me, $c, $n, $cost, $fee, $r, $tag, $stamp, gmdate('Y-m-d H:i:s', $now + self::DURATION),
+        $db->execute("INSERT INTO {$t} (id, seller_id, class_tsid, count, cost, fee, r, tag, slip, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)", [
+            $id, $me, $c, $n, $cost, $fee, $r, $tag, $slip, $stamp, gmdate('Y-m-d H:i:s', $now + self::DURATION),
         ]);
         $row = $db->row("SELECT * FROM {$t} WHERE id = ?", [$id]);
         return ['status' => 'listed', 'auction' => $this->listings([$row])[0], 'receipt' => $this->receipt($op)];
@@ -405,7 +412,7 @@ final readonly class LedgerAuction
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
-    /** Ours (inventions: auction-note-report): a written note listed here, reported to the administrators. */
+    /** Ours (inventions: auction-note-report, auction-slip): a written note or a seller's slip listed here, reported to the administrators. */
     #[Route(Method::Post, '/groddle/v1/auctions/{id:[0-9a-f]+}/report', policy: new Policy(Access::SignedIn))]
     public function report(Request $request, string $id): Response
     {
@@ -415,10 +422,11 @@ final readonly class LedgerAuction
             throw new RestError('groddle_feedback_signed_out', 'Sign in to send us feedback.', 401);
         }
         $db = $this->minn->db;
-        $row = $db->row('SELECT id, seller_id, class_tsid, count, cost, tag, status, expires_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$id]);
-        if ($row === null || $row['class_tsid'] !== CopyTags::NOTE || (int) $row['count'] !== 1 || $row['status'] !== 'active' || strtotime((string) $row['expires_at'] . ' UTC') <= time()
-            || GroundNotes::outOne($db, $row['tag'] ?? null) === null) {
-            throw new RestError('groddle_auction_no_note', 'That note is no longer listed.', 404);
+        $row = $db->row('SELECT id, seller_id, class_tsid, count, cost, tag, slip, status, expires_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$id]);
+        $note = $row !== null && $row['class_tsid'] === CopyTags::NOTE && (int) $row['count'] === 1 ? GroundNotes::outOne($db, $row['tag'] ?? null) : null;
+        $slip = (string) ($row['slip'] ?? '');
+        if ($row === null || $row['status'] !== 'active' || strtotime((string) $row['expires_at'] . ' UTC') <= time() || ($note === null && $slip === '')) {
+            throw new RestError('groddle_auction_no_note', 'That is no longer listed.', 404);
         }
         $noteId = self::reportId($id);
         $reports = $db->table(LedgerBoard::REPORTS);
@@ -434,9 +442,8 @@ final readonly class LedgerAuction
         $body = $request->json();
         $why = BugReports::clean(is_string($body['why'] ?? null) ? $body['why'] : '', GroundNotes::WHY_MAX, true);
         $seller = (int) $row['seller_id'];
-        $note = GroundNotes::outOne($db, $row['tag']);
         $names = (new Characters($db))->namesOf([$seller]);
-        $message = self::reportMessage($id, $note, $names[$seller] ?? 'Someone', $seller, (int) $row['cost'], $why);
+        $message = self::reportMessage($id, $note, $names[$seller] ?? 'Someone', $seller, (int) $row['cost'], $why, $slip, Economy::shared()->label((string) $row['class_tsid'], (int) $row['count']));
         $ticket = $store->open($user->id, $message, BugReports::context(['page' => "auction-note:{$id}"]), $now);
         if ($ticket <= 0) {
             throw new RestError('groddle_feedback_failed', 'That didn\'t send. Try again in a moment.', 500);
@@ -484,19 +491,25 @@ final readonly class LedgerAuction
 
     /**
      * PURE: a report's first message (its first line is the ticket's subject): the note's words, who wrote
-     * it, who listed it and for how much, and why (the reporter's own, when given). Never an IM.
+     * it, who listed it and for how much, and why (the reporter's own, when given). Never an IM. A listing
+     * that is no written note (null) is reported for its seller's slip (I718), with what it sells.
      *
-     * @param array{title: string, body: string, author: ?array{id: int, name: string}, remake?: bool} $note
+     * @param array{title: string, body: string, author: ?array{id: int, name: string}, remake?: bool}|null $note
      */
-    public static function reportMessage(string $id, array $note, string $seller, int $sellerId, int $cost, string $why): string
+    public static function reportMessage(string $id, ?array $note, string $seller, int $sellerId, int $cost, string $why, string $slip = '', string $what = ''): string
     {
+        $end = [$why === '' ? 'Why: (no reason given)' : "Why: {$why}", "Listing: {$id}", 'The listing ends when it sells, its seller cancels it, or after 72 hours.'];
+        if ($note === null) {
+            $lines = ["Reporting a seller's slip at the Auction House", '', "On: {$what}", "Written and listed by: {$seller} (#{$sellerId}) for {$cost} currants", '', $slip, ''];
+            return mb_substr(implode("\n", [...$lines, ...$end]), 0, BugReports::MAX_MESSAGE);
+        }
         $by = ($note['remake'] ?? false) === true ? 'the remake' : (($note['author']['name'] ?? '') !== '' ? $note['author']['name'] . ' (#' . $note['author']['id'] . ')' : 'nobody (a blank note)');
         $lines = ['Reporting a note listed at the Auction House', '', 'Title: ' . ($note['title'] === '' ? '(none)' : $note['title']), "Written by: {$by}", "Listed by: {$seller} (#{$sellerId}) for {$cost} currants", '',
             $note['body'] === '' ? '(The note is blank.)' : $note['body'], ''];
-        $lines[] = $why === '' ? 'Why: (no reason given)' : "Why: {$why}";
-        $lines[] = "Listing: {$id}";
-        $lines[] = 'The listing ends when it sells, its seller cancels it, or after 72 hours.';
-        return mb_substr(implode("\n", $lines), 0, BugReports::MAX_MESSAGE);
+        if ($slip !== '') {
+            array_push($lines, "The seller's slip: {$slip}", '');
+        }
+        return mb_substr(implode("\n", [...$lines, ...$end]), 0, BugReports::MAX_MESSAGE);
     }
 
     // —— The ledger ——
@@ -676,6 +689,10 @@ final readonly class LedgerAuction
                 // R63: a note's words go out with their writer's name, as on the ground.
                 $row['t'] = $r['class_tsid'] === CopyTags::NOTE ? GroundNotes::out($tag, $names) : $tag;
             }
+            // I718: the seller's own words, apart from the item's (t): the game marks them as the seller's.
+            if ((string) ($r['slip'] ?? '') !== '') {
+                $row['slip'] = (string) $r['slip'];
+            }
             if ($r['status'] !== 'active') {
                 $row['ended'] = self::ms($r['ended_at']);
             }
@@ -714,6 +731,10 @@ final readonly class LedgerAuction
         if ($r['r'] !== null) {
             $out['item']['r'] = (int) $r['r'];
         }
+        // I718: the slip goes to the buyer with the letter; one coming back to its seller has none.
+        if ($kind === 'purchased' && (string) ($r['slip'] ?? '') !== '') {
+            $out['slip'] = (string) $r['slip'];
+        }
         // The listing's own words go with it, to the buyer or back to the seller.
         if (isset($r['tag']) && ($tag = CopyTags::decode($r['tag'])) !== null && (int) $r['count'] === 1) {
             $out['item']['t'] = $tag;
@@ -751,7 +772,7 @@ final readonly class LedgerAuction
     /** The rules the game shows (the create page's copy). */
     public static function rules(): array
     {
-        return ['listPercent' => self::LIST_PERCENT, 'listMin' => self::LIST_MIN, 'commission' => self::COMMISSION, 'hours' => intdiv(self::DURATION, 3600), 'delivery' => self::DELIVERY, 'maxActive' => self::MAX_ACTIVE, 'costMax' => self::COST_MAX, 'searchMin' => self::SEARCH_MIN];
+        return ['listPercent' => self::LIST_PERCENT, 'listMin' => self::LIST_MIN, 'commission' => self::COMMISSION, 'hours' => intdiv(self::DURATION, 3600), 'delivery' => self::DELIVERY, 'maxActive' => self::MAX_ACTIVE, 'costMax' => self::COST_MAX, 'searchMin' => self::SEARCH_MIN, 'slip' => self::SLIP_MAX];
     }
 
     /** inc_auctions.js:168-171: intval(cost / 100 * fee_percent), at least fee_min. */
@@ -765,6 +786,21 @@ final readonly class LedgerAuction
     public static function proceeds(int $cost): int
     {
         return (int) floor($cost * ((100 - self::COMMISSION) / 100) + 0.5);
+    }
+
+    /**
+     * Ours (inventions: auction-slip): a seller's slip as it is kept, or null for none: one line of plain text
+     * (no tags, control or invisible direction characters), at most SLIP_MAX characters, with the word filter
+     * a gift note and a letter have (LedgerGift::text).
+     */
+    public static function slipText(mixed $raw): ?string
+    {
+        if (!is_string($raw) || strlen($raw) > 4000) {
+            return null;
+        }
+        $line = (string) preg_replace('/\s+/u', ' ', BugReports::clean($raw, 1000, false));
+        $slip = LedgerGift::text($line, self::SLIP_MAX, false);
+        return $slip === '' ? null : $slip;
     }
 
     /** Why a listing is refused before the ledger is asked ([why, words]), or null. */

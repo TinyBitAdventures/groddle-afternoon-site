@@ -433,7 +433,7 @@ export const COPY = Object.freeze({
   groundRemoveNote: 'It comes off the ground for everyone there. Nobody gets the note back, and the player who dropped it is not told.',
   boardRemoveNote: 'It comes off the board for everyone there. Nobody gets the note back, and the player who pinned it is not told.',
   auctionTakeDownConfirm: (seller) => `Take down ${seller}'s listing?`,
-  auctionTakeDownNote: (seller) => `The listing ends now and nobody can buy it. The note goes back to ${seller} by mail with its words and writer, as a cancelled auction does, and its reports are closed. ${seller}'s letter says it was taken down after a report, never who reported it.`,
+  auctionTakeDownNote: (seller, item = '') => `The listing ends now and nobody can buy it. ${item ? `The item goes back to ${seller} by mail without the slip` : `The note goes back to ${seller} by mail with its words and writer`}, as a cancelled auction does, and its reports are closed. ${seller}'s letter says it was taken down after a report, never who reported it.`,
   communityNone: { reported: 'No post has been reported.', recent: 'Nobody has posted on the boards yet.', removed: 'No post has been removed.' },
   communityRemoveConfirm: (first) => (first ? 'Remove this thread from its board?' : 'Remove this post?'),
   communityRemoveNote: (first) => (first ? 'Its first post is removed and the whole thread leaves its board for everyone. Restore brings it back.' : 'Its words are hidden for everyone; the thread says a moderator removed it. Restore brings it back.'),
@@ -474,9 +474,15 @@ export function auctionReportStatus(a) {
   if (!a) return '';
   if (a.status === 'removed') {
     const at = a.removed?.at ? ` on ${new Date(a.removed.at).toLocaleString()}` : '';
-    return `Taken down by ${a.removed?.by?.name || 'an administrator'}${at}. The note went back to ${a.seller?.name || 'its seller'} by mail.`;
+    return `Taken down by ${a.removed?.by?.name || 'an administrator'}${at}. The ${a.item ? 'item' : 'note'} went back to ${a.seller?.name || 'its seller'} by mail.`;
   }
   return ({ active: 'Still listed', sold: 'Sold', cancelled: 'Cancelled by its seller', expired: 'Ended without a buyer' })[a.status] || a.status || '';
+}
+
+/** What a reported listing says: a note's title and words, or what is sold, and its seller's slip (I718) under either. */
+export function auctionReportWords(a) {
+  const words = a?.item ? a.item : `${a?.title || '(no title)'}\n\n${a?.body || '(blank)'}`;
+  return a?.slip ? `${words}\n\nThe seller's slip: ${a.slip}` : words;
 }
 
 /** Whether Take down is offered: only on a listing still up. */
@@ -972,7 +978,7 @@ export function logWords(line) {
     // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
     case 'greeter': return greeterLogWords(who, d, line.delivery);
     // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
-    case 'auction_down': return `took down ${d.seller || who}'s Auction House listing of ${d.title ? `the note “${d.title}”` : 'a note'}${d.by ? ` by ${d.by}` : ''}${typeof d.cost === 'number' ? ` (${d.cost} currants)` : ''}`;
+    case 'auction_down': return `took down ${d.seller || who}'s Auction House listing of ${d.item ? `${d.item}${d.slip ? ` with the slip “${d.slip}”` : ''}` : d.title ? `the note “${d.title}”` : 'a note'}${d.by ? ` by ${d.by}` : ''}${typeof d.cost === 'number' ? ` (${d.cost} currants)` : ''}`;
     case 'board_remove': {
       const street = d.street?.label || d.street?.tsid || 'a board';
       const title = d.title ? `“${d.title}”` : 'a note';
@@ -2302,14 +2308,14 @@ function boot() {
     if (!a) return box.replaceChildren();
     box.replaceChildren(
       el('h3', { text: `Auction House listing: ${a.seller?.name || ''}, ${a.cost} currants` }),
-      el('p', { class: 'console-quote', text: `${a.title || '(no title)'}\n\n${a.body || '(blank)'}` }),
-      el('p', { class: 'console-sub', text: `Written by ${a.remake ? 'the remake' : a.author?.name || 'nobody (blank)'}. ${auctionReportStatus(a)}` }),
-      auctionTakeDownable(a) ? el('button', { type: 'button', class: 'console-small console-danger', 'data-console-auction-takedown': a.id, text: 'Take down', 'aria-label': `Take down ${a.seller?.name || 'the seller'}'s listing of “${a.title || 'untitled'}”`, onclick: () => takeDownAuction(a) }) : null);
+      el('p', { class: 'console-quote', text: auctionReportWords(a) }),
+      el('p', { class: 'console-sub', text: `${a.item ? `The slip is written by ${a.seller?.name || 'its seller'}` : `Written by ${a.remake ? 'the remake' : a.author?.name || 'nobody (blank)'}`}. ${auctionReportStatus(a)}` }),
+      auctionTakeDownable(a) ? el('button', { type: 'button', class: 'console-small console-danger', 'data-console-auction-takedown': a.id, text: 'Take down', 'aria-label': `Take down ${a.seller?.name || 'the seller'}'s listing of “${a.item || a.title || 'untitled'}”`, onclick: () => takeDownAuction(a) }) : null);
   }
   /** Take down a reported listing: outward-facing, so a confirm step first. */
   function takeDownAuction(a) {
     const seller = a.seller?.name || 'the seller';
-    dialog(COPY.auctionTakeDownConfirm(seller), [el('p', { class: 'console-quote', text: `${a.title || '(no title)'}\n\n${a.body || '(blank)'}` }), el('p', { class: 'console-sub', text: COPY.auctionTakeDownNote(seller) })], 'Take down', async () => {
+    dialog(COPY.auctionTakeDownConfirm(seller), [el('p', { class: 'console-quote', text: auctionReportWords(a) }), el('p', { class: 'console-sub', text: COPY.auctionTakeDownNote(seller, a.item) })], 'Take down', async () => {
       const r = await api.call('admin/auction_takedown', { method: 'POST', body: { id: a.id } });
       say(r.text || 'Taken down.', 'ok');
       openTicket(tickets.open, false);
