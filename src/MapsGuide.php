@@ -33,7 +33,7 @@ final class MapsGuide
     public const ROLES = ['sky', 'bg', 'middleground', 'middleplus', 'foreground'];
     /** The ops BuilderOps::apply names; the geometry kinds' add/remove/set follow (BuilderOps::GEOMETRY). */
     public const NAMED_OPS = ['zone.set', 'hub.set', 'asset.set', 'street.add', 'street.remove', 'street.set', 'editor.set', 'layer.set', 'deco.add', 'deco.remove', 'deco.set', 'deco.move'];
-    public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'wardrobe.set', 'edit.add', 'edit.remove'];
+    public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'wardrobe.set', 'item.set', 'item.remove', 'badge.set', 'badge.remove', 'station.set', 'station.remove', 'recipe.set', 'recipe.remove', 'quest.set', 'quest.remove', 'shop.set', 'shop.remove', 'journal.set', 'edit.add', 'edit.remove'];
     /** Ops a player's map never takes, with PlayerMaps::OP_REFUSED's key. */
     public const REFUSED_OPS = ['hub.set' => 'hub', 'edit.add' => 'edit', 'edit.remove' => 'edit'];
     /** Ops the allowlist looks inside (PlayerMaps::allow), and what it checks. */
@@ -43,9 +43,18 @@ final class MapsGuide
         'deco.set' => 'the sprite is library art or your own upload into this map',
         'creature.add' => 'its picture, and those of things it hands over, are library art or your own uploads into this map; its words are kind',
         'creature.set' => 'its picture, and those of things it hands over, are library art or your own uploads into this map; its words are kind',
+        'emitter.add' => 'its picture, if it has one, is library art or your own upload into this map',
+        'emitter.set' => 'its picture, if it has one, is library art or your own upload into this map',
+        'journal.set' => 'a kind name of at most 24 characters',
+        'item.set' => 'its picture is library art or your own upload into this map; its words are kind; 48 a map',
+        'badge.set' => 'its picture is library art or your own upload into this map; its words are kind; 16 a map',
+        'station.set' => 'its picture, if it has one, is library art or your own upload into this map; 6 a map',
+        'recipe.set' => '1 to 4 kinds of item in, one kind out; 32 a map',
+        'quest.set' => 'its words are kind; 16 a map',
+        'shop.set' => 'sells at most 16 kinds of item; 6 a map',
         'gadget.add' => 'its picture, if it has one, is library art or your own upload into this map',
         'gadget.set' => 'its picture, if it has one, is library art or your own upload into this map',
-        'street.add' => 'hubId is the map\'s hub; its decos, creatures and gadgets use allowed art; its signposts lead only to the map\'s own streets',
+        'street.add' => 'hubId is the map\'s hub; its decos, creatures, gadgets and effects use allowed art; its signposts lead only to the map\'s own streets',
         'street.set' => 'hubId stays the map\'s hub',
         'signpost.add' => 'its connects lead only to the map\'s own streets',
         'connect.add' => 'it leads only to one of the map\'s own streets',
@@ -182,6 +191,8 @@ final class MapsGuide
             ],
             'templates' => is_string($templatesText) ? self::templates($templatesText) : [],
             'ops' => $ops,
+            // The map's own items, badges, recipes, shops and quests (MapReal): how many, how long, how much.
+            'own' => ['limits' => MapReal::LIMITS, 'words' => MapReal::WORDS, 'ranges' => MapReal::RANGES, 'giants' => MapReal::GIANTS, 'counts' => array_keys(MapReal::COUNTS)],
             'refused' => PlayerMaps::OP_REFUSED,
             'street' => [
                 'size' => $bands['size'] ?? null,

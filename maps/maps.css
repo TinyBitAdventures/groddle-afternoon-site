@@ -115,3 +115,14 @@ a.map-version-n:hover { text-decoration-color: currentColor; }
 .map-stat { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .map-stat-icon { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .maps-grid:has(.map-versions) { align-items: start; }
+
+/* The way to one map's own page (/maps/<id>/, maps/inside.css). */
+.map-inside-link { margin: 8px 0 0; font-size: 15px; }
+.map-inside-link a { display: inline-flex; align-items: center; min-height: 32px; color: var(--fg); font-weight: 700; }
+.map-version-votes { display: inline-block; margin-right: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; font-weight: 700; color: var(--fg); }
+/* A version's own button (versionLinks): the card's, smaller, on its own line. */
+.map-vote-of { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; margin: 2px 0 4px; }
+.map-vote-of .map-votes, .map-votes-of { min-height: 32px; padding: 0 10px 0 6px; font-size: 14px; }
+.map-votes-of { margin: 2px 0 4px; }
+.map-version-what:has(.map-votes-of, .map-vote-of) { display: flex; flex-direction: column; align-items: flex-start; }
+@media (pointer: coarse) { .map-vote-of .map-votes { min-height: 44px; padding-right: 14px; } }

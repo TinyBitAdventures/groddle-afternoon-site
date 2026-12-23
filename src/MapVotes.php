@@ -17,7 +17,7 @@ use Minn\RestError;
 /**
  * Votes on community maps (Austin 2026-11-29: "Everyone should be able to vote on maps"; the plan's
  * phase B rule, research/coverage/community-maps-plan-2026-11-29.md 3.2: up only, after playing,
- * never your own). A map here is a map shared with testers (PlayerMaps share) whose owner the maps
+ * your own too, below). A map here is a map shared with testers (PlayerMaps share) whose owner the maps
  * gate still allows: the maps /maps/ lists. The clothes players submit (CommunityClothes, Austin 2026-12-22:
  * "a unified voting system with filters for maps and clothing") are voted on by these same rules, routes and
  * tables, under the key "c-<id>", which no map id can be; trying them on is what playing is to a map.
@@ -29,10 +29,17 @@ use Minn\RestError;
  *   (PlayerMaps play, the session's, any of a login's characters counts; once a day a character:
  *   groddle_map_plays). A guest's play is not recorded, and a map key's fetch never is (an agent
  *   playing is not the person playing).
- * - Never your own: the owner's whole login (any of the owner's characters) cannot vote on it.
+ * - Your own too (Austin 2026-12-22, "Let makers vote too"; until then a maker's login could not): the same rules,
+ *   so a maker plays it first and has the one vote.
  * - A minimum (Austin 2026-11-29): the voter's login has a character at MIN_LEVEL (5) or higher and
  *   an account at least MIN_DAYS (3) old (minimum()). Below it the button says why. Taking a vote
  *   back never needs it.
+ * - Versions (Austin 2026-12-22: "For voting on community creations, votes need tracked per version"): a vote is
+ *   for the version it was cast on (groddle_map_version_votes), and each version shows its own. The map's own
+ *   count stays one number over all of them: groddle_map_votes still has one row a login, so a player who
+ *   votes for v1, v2 and v2.1 counts once for the map and once for each. A version is voted on after playing
+ *   that version (groddle_map_version_plays). Votes and plays from before a map had versions, or before they
+ *   were tracked, are the first version's: that is what was there to vote on.
  * - Players only: signed in, with a character, not suspended. A map key cannot vote (a vote is
  *   the person's): 403 maps_key_scope.
  * - Rate: PER_MINUTE changes a minute and PER_HOUR an hour a login (a cast or a take-back, logged in
@@ -42,13 +49,15 @@ use Minn\RestError;
  * Routes (groddle/v1/, the session's cookie and REST nonce; behind groddle_maps_enabled like the
  * rest of the maps, 404 maps_disabled when it is off):
  *
- *   POST   maps/{id}/vote          {"id","votes","mine":Mine}: the caller's login votes (200 the same
+ *   POST   maps/{id}/vote[?v=<name>]  the version called that (else the main one; none on a map without any);
+ *                                  the answer then has version and versionVotes too. 404 maps_version_not_found
+ *                                  {"id","votes","mine":Mine}: the caller's login votes (200 the same
  *                                  when it already had). 401 signed out; 403 maps_key_scope,
- *                                  maps_not_player, maps_suspended, maps_vote_own,
+ *                                  maps_not_player, maps_suspended,
  *                                  maps_vote_minimum {why, minLevel, minDays}, maps_vote_not_played;
  *                                  404 maps_not_found (not a listed map); 429 maps_rate
  *   DELETE maps/{id}/vote          {"id","votes","mine":Mine}: the vote taken back (200 the same when
- *                                  there was none); the same refusals but own, the minimum and not played
+ *                                  there was none); the same refusals but the minimum and not played
  *   GET    admin/maps/votes[?map=] {"maps":[{id, title, owner:{id, name}, votes, plays,
  *                                  voters:[{user:{id, name}, login, at}]}]}: manage_options only,
  *                                  every listed map (or the one asked for), most votes first;
@@ -68,7 +77,7 @@ use Minn\RestError;
  *   PlayerMaps' Ur, decidedBy:{id, name}|null, play: "/play/?mapdraft=<id>", card: "/maps/#map-<id>"}
  *
  *   Mine: {voted, played, canVote, why}: why is null when canVote, else signed_out, not_player,
- *   suspended, own, level_new, level, new (the minimum) or not_played (the reason the vote button
+ *   suspended, level_new, level, new (the minimum) or not_played (the reason the vote button
  *   is off; WHY has each in words). The play bundle carries the
  *   same under draft.vote with the count (PlayerMaps play), and maps/shared on each row.
  *
@@ -80,6 +89,8 @@ final readonly class MapVotes
     public const VOTES = 'groddle_map_votes';
     public const PLAYS = 'groddle_map_plays';
     public const LOG = 'groddle_map_vote_log';
+    public const VERSION_VOTES = 'groddle_map_version_votes';
+    public const VERSION_PLAYS = 'groddle_map_version_plays';
     /** Vote changes (cast or take back) a login may make in a minute, and in an hour. */
     public const PER_MINUTE = 10;
     public const PER_HOUR = 60;
@@ -91,7 +102,6 @@ final readonly class MapVotes
         'signed_out' => 'Sign in and play a map to vote on it.',
         'not_player' => 'Make a character to vote on maps.',
         'suspended' => 'This account is suspended.',
-        'own' => 'You can\'t vote on your own map.',
         'level_new' => 'You can vote once you reach level 5 and your account is 3 days old.',
         'level' => 'You can vote once you reach level 5.',
         'new' => 'You can vote once your account is 3 days old.',
@@ -101,7 +111,6 @@ final readonly class MapVotes
     public const WHY_CLOTHES = [
         'signed_out' => 'Sign in and try it on to vote for it.',
         'not_player' => 'Make a character to vote.',
-        'own' => 'You can\'t vote for your own.',
         'not_played' => 'Try it on first, then you can vote for it.',
     ];
     private const BASE = '/groddle/v1/maps';
@@ -157,10 +166,18 @@ final readonly class MapVotes
     }
 
     /** Record that a character played a map (or tried clothes on) today (UTC); nothing for a guest. */
-    public static function recordPlay(Db $db, string $map, int $user, ?int $now = null): void
+    public static function recordPlay(Db $db, string $map, int $user, ?int $now = null, ?int $n = null): void
     {
         if ($user <= 0) {
             return;
+        }
+        if ($n !== null) {
+            // Played before versions were tracked: that was the first one, and stays so beside this.
+            $first = (int) $db->value('SELECT MIN(n) FROM ' . $db->table(MapVersions::TABLE) . ' WHERE map_id = ?', [$map]);
+            if ($first > 0 && $db->value('SELECT 1 FROM ' . $db->table(self::PLAYS) . ' WHERE map_id = ? AND user_id = ? LIMIT 1', [$map, $user]) !== null && $db->value('SELECT 1 FROM ' . $db->table(self::VERSION_PLAYS) . ' WHERE map_id = ? AND user_id = ? LIMIT 1', [$map, $user]) === null) {
+                $db->execute('INSERT IGNORE INTO ' . $db->table(self::VERSION_PLAYS) . ' (map_id, n, user_id) VALUES (?, ?, ?)', [$map, $first, $user]);
+            }
+            $db->execute('INSERT IGNORE INTO ' . $db->table(self::VERSION_PLAYS) . ' (map_id, n, user_id) VALUES (?, ?, ?)', [$map, $n, $user]);
         }
         $db->execute('INSERT IGNORE INTO ' . $db->table(self::PLAYS) . ' (map_id, user_id, day) VALUES (?, ?, ?)', [$map, $user, gmdate('Y-m-d', $now ?? time())]);
     }
@@ -185,12 +202,76 @@ final readonly class MapVotes
     }
 
     /**
-     * The viewer's own side of each map ($owners: map id => owner id): Mine per map.
+     * PURE: which of a map's versions a vote is about: the one called $name, else the main one; and the first,
+     * whose the votes from before versions are. Null for a map without versions, false for a name it has not.
+     *
+     * @param list<array<string, mixed>> $versions MapVersions::of's list, newest first
+     * @return array{n: int, first: int, name: string}|null|false
+     */
+    public static function at(array $versions, string $name = ''): array|null|false
+    {
+        if ($versions === []) {
+            return $name === '' ? null : false;
+        }
+        foreach ($versions as $v) {
+            if ($name === '' ? $v['main'] : $v['name'] === $name) {
+                return ['n' => (int) $v['n'], 'first' => min(array_column($versions, 'n')), 'name' => (string) $v['name']];
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Votes for each version: map id => n => count. A login that voted for the map and for no version in
+     * particular (before they were tracked) counts for the first.
+     *
+     * @param array<string, list<array<string, mixed>>> $versions map id => MapVersions::of's list
+     * @return array<string, array<int, int>>
+     */
+    public static function versionCounts(Db $db, array $versions): array
+    {
+        $versions = array_filter($versions);
+        $out = [];
+        foreach ($versions as $id => $list) {
+            $out[$id] = array_fill_keys(array_column($list, 'n'), 0);
+        }
+        if ($out === []) {
+            return [];
+        }
+        $ids = array_map('strval', array_keys($out));
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        [$votes, $by] = [$db->table(self::VOTES), $db->table(self::VERSION_VOTES)];
+        foreach ($db->rows("SELECT map_id, n, COUNT(*) AS votes FROM {$by} WHERE map_id IN ({$marks}) GROUP BY map_id, n", $ids) as $r) {
+            if (isset($out[$r['map_id']][(int) $r['n']])) {
+                $out[$r['map_id']][(int) $r['n']] = (int) $r['votes'];
+            }
+        }
+        foreach ($db->rows("SELECT v.map_id, COUNT(*) AS votes FROM {$votes} v WHERE v.map_id IN ({$marks}) AND NOT EXISTS (SELECT 1 FROM {$by} b WHERE b.map_id = v.map_id AND b.login_id = v.login_id) GROUP BY v.map_id", $ids) as $r) {
+            $out[$r['map_id']][min(array_keys($out[$r['map_id']]))] += (int) $r['votes'];
+        }
+        return $out;
+    }
+
+    /** Each map's versions with the votes each has: MapVersions::lists' shape, plus votes. @param array<string, list<array<string, mixed>>> $versions @return array<string, list<array<string, mixed>>> */
+    public static function withVotes(Db $db, array $versions): array
+    {
+        $counts = self::versionCounts($db, $versions);
+        $out = [];
+        foreach (array_filter($versions) as $id => $list) {
+            $out[$id] = array_map(static fn (array $v): array => $v + ['votes' => $counts[$id][$v['n']] ?? 0], $list);
+        }
+        return $out;
+    }
+
+    /**
+     * The viewer's own side of each map ($owners: map id => owner id): Mine per map; of one version of it
+     * where $at says which (at()).
      *
      * @param array<string, int> $owners
+     * @param array<string, array{n: int, first: int}|null|false> $at
      * @return array<string, array{voted: bool, played: bool, canVote: bool, why: ?string}>
      */
-    public static function mine(Db $db, array $owners, string $standing, int $viewer): array
+    public static function mine(Db $db, array $owners, string $standing, int $viewer, array $at = []): array
     {
         $out = [];
         $maps = array_map('strval', array_keys($owners));
@@ -208,6 +289,27 @@ final readonly class MapVotes
             foreach ($db->rows('SELECT DISTINCT map_id FROM ' . $db->table(self::PLAYS) . " WHERE user_id IN ({$cm}) AND map_id IN ({$marks})", [...$chars, ...$maps]) as $r) {
                 $played[(string) $r['map_id']] = true;
             }
+            // Of one version: its own votes and plays; the first also has those of no version in particular.
+            $asked = array_filter(array_intersect_key($at, $owners));
+            if ($asked !== []) {
+                $ids = array_map('strval', array_keys($asked));
+                $am = implode(',', array_fill(0, count($ids), '?'));
+                foreach ([
+                    [&$voted, $db->rows('SELECT map_id, n FROM ' . $db->table(self::VERSION_VOTES) . " WHERE login_id = ? AND map_id IN ({$am})", [$login, ...$ids])],
+                    [&$played, $db->rows('SELECT DISTINCT map_id, n FROM ' . $db->table(self::VERSION_PLAYS) . " WHERE user_id IN ({$cm}) AND map_id IN ({$am})", [...$chars, ...$ids])],
+                ] as [&$have, $rows]) {
+                    $ns = [];
+                    foreach ($rows as $r) {
+                        $ns[(string) $r['map_id']][(int) $r['n']] = true;
+                    }
+                    foreach ($asked as $map => $a) {
+                        if (!(isset($ns[$map]) ? isset($ns[$map][$a['n']]) : isset($have[$map]) && $a['n'] === $a['first'])) {
+                            unset($have[$map]);
+                        }
+                    }
+                }
+                unset($have);
+            }
         }
         $ownerLogins = $logins->loginsOf(array_values($owners));
         $short = $viewer > 0 && $standing === 'player' ? self::minimum($db, $viewer) : null;
@@ -217,12 +319,35 @@ final readonly class MapVotes
             $why = match (true) {
                 $standing === 'signed_out' => 'signed_out',
                 $standing !== 'player' => $standing,
-                $own => 'own',
                 $short !== null => $short,
                 !isset($played[$map]) => 'not_played',
                 default => null,
             };
-            $out[$map] = ['voted' => isset($voted[$map]), 'played' => isset($played[$map]), 'canVote' => $why === null, 'why' => $why];
+            $out[$map] = ['voted' => isset($voted[$map]), 'played' => isset($played[$map]), 'canVote' => $why === null, 'why' => $why] + ($own ? ['own' => true] : []);
+        }
+        return $out;
+    }
+
+    /**
+     * The viewer's own side of every version of each map: map id => n => Mine, for the button each version has
+     * (Austin 2026-12-22: "Each item and version should be votable").
+     *
+     * @param array<string, int> $owners
+     * @param array<string, list<array<string, mixed>>> $versions map id => MapVersions::of's list
+     * @return array<string, array<int, array{voted: bool, played: bool, canVote: bool, why: ?string}>>
+     */
+    public static function mineByVersion(Db $db, array $owners, array $versions, string $standing, int $viewer): array
+    {
+        $out = [];
+        $versions = array_intersect_key(array_filter($versions), $owners);
+        for ($i = 0; ($row = array_filter(array_map(static fn (array $l): ?array => array_values($l)[$i] ?? null, $versions))) !== []; $i++) {
+            $at = [];
+            foreach ($row as $id => $v) {
+                $at[$id] = self::at($versions[$id], (string) $v['name']);
+            }
+            foreach (self::mine($db, array_intersect_key($owners, $at), $standing, $viewer, $at) as $id => $mine) {
+                $out[$id][(int) $row[$id]['n']] = $mine;
+            }
         }
         return $out;
     }
@@ -258,7 +383,7 @@ final readonly class MapVotes
      *
      * @return array{id: string, votes: int, mine: array{voted: bool, played: bool, canVote: bool, why: ?string}}
      */
-    public static function change(Seams $minn, string $map, bool $up, string $standing, int $viewer, ?int $now = null): array
+    public static function change(Seams $minn, string $map, bool $up, string $standing, int $viewer, ?int $now = null, string $version = ''): array
     {
         $now ??= time();
         $db = $minn->db;
@@ -275,13 +400,16 @@ final readonly class MapVotes
         if ($maker === null) {
             throw new RestError('maps_not_found', str_starts_with($map, 'c-') ? 'That one is not on the rail any more.' : 'There is no map like that to vote on.', 404);
         }
-        $mine = self::mine($db, [$map => $maker], $standing, $viewer)[$map];
+        $versions = str_starts_with($map, 'c-') ? [] : (new MapVersions($db))->of($map);
+        $at = self::at($versions, $version);
+        if ($at === false) {
+            throw new RestError('maps_version_not_found', MapVersions::WORDS['none'], 404);
+        }
+        $mine = self::mine($db, [$map => $maker], $standing, $viewer, [$map => $at])[$map];
         $login = (new Logins($db))->loginOf($viewer);
         $votes = $db->table(self::VOTES);
+        $by = $db->table(self::VERSION_VOTES);
         if ($up && !$mine['voted']) {
-            if ($mine['why'] === 'own') {
-                throw new RestError('maps_vote_own', self::words($map, 'own'), 403);
-            }
             if (in_array($mine['why'], ['level_new', 'level', 'new'], true)) {
                 throw new RestError('maps_vote_minimum', self::WHY[$mine['why']], 403, ['why' => $mine['why'], 'minLevel' => self::MIN_LEVEL, 'minDays' => self::MIN_DAYS]);
             }
@@ -289,17 +417,31 @@ final readonly class MapVotes
                 throw new RestError('maps_vote_not_played', self::words($map, 'not_played'), 403);
             }
             self::rateWait($db, $login, $now);
-            if ($db->execute("INSERT IGNORE INTO {$votes} (map_id, login_id, user_id, created_at) VALUES (?, ?, ?, ?)", [$map, $login, $viewer, gmdate('Y-m-d H:i:s', $now)]) === 1) {
+            $when = gmdate('Y-m-d H:i:s', $now);
+            $cast = 0;
+            if ($at !== null) {
+                // A vote from before versions were tracked is the first one's, and stays so beside this.
+                $db->execute("INSERT IGNORE INTO {$by} (map_id, n, login_id, user_id, created_at) SELECT v.map_id, ?, v.login_id, v.user_id, v.created_at FROM {$votes} v WHERE v.map_id = ? AND v.login_id = ? AND NOT EXISTS (SELECT 1 FROM {$by} b WHERE b.map_id = v.map_id AND b.login_id = v.login_id)", [$at['first'], $map, $login]);
+                $cast = $db->execute("INSERT IGNORE INTO {$by} (map_id, n, login_id, user_id, created_at) VALUES (?, ?, ?, ?, ?)", [$map, $at['n'], $login, $viewer, $when]);
+            }
+            $cast += $db->execute("INSERT IGNORE INTO {$votes} (map_id, login_id, user_id, created_at) VALUES (?, ?, ?, ?)", [$map, $login, $viewer, $when]);
+            if ($cast > 0) {
                 self::log($db, $map, $login, $viewer, 'up', $now);
             }
         } elseif (!$up && $mine['voted']) {
             self::rateWait($db, $login, $now);
-            if ($db->execute("DELETE FROM {$votes} WHERE map_id = ? AND login_id = ?", [$map, $login]) === 1) {
+            $gone = $at === null ? 0 : $db->execute("DELETE FROM {$by} WHERE map_id = ? AND n = ? AND login_id = ?", [$map, $at['n'], $login]);
+            // The map's own vote goes with the last of them.
+            if ($db->value("SELECT 1 FROM {$by} WHERE map_id = ? AND login_id = ?", [$map, $login]) === null) {
+                $gone += $db->execute("DELETE FROM {$votes} WHERE map_id = ? AND login_id = ?", [$map, $login]);
+            }
+            if ($gone > 0) {
                 self::log($db, $map, $login, $viewer, 'back', $now);
             }
         }
-        $after = self::mine($db, [$map => $maker], $standing, $viewer)[$map];
-        return ['id' => $map, 'votes' => self::counts($db, [$map])[$map], 'mine' => $after];
+        $after = self::mine($db, [$map => $maker], $standing, $viewer, [$map => $at])[$map];
+        return ['id' => $map, 'votes' => self::counts($db, [$map])[$map], 'mine' => $after]
+            + ($at === null ? [] : ['version' => $at['name'], 'versionVotes' => self::versionCounts($db, [$map => $versions])[$map][$at['n']]]);
     }
 
     /** Throws 429 maps_rate when the login has made PER_MINUTE changes in a minute or PER_HOUR in an hour. */
@@ -342,7 +484,8 @@ final readonly class MapVotes
         }
         [$standing, $viewer] = self::viewer($this->minn);
         try {
-            $done = self::change($this->minn, $id, $up, $standing, $viewer);
+            $v = $request->query('v');
+            $done = self::change($this->minn, $id, $up, $standing, $viewer, null, is_string($v) ? $v : '');
         } catch (RestError $e) {
             if ($e->errorCode === 'maps_rate') {
                 return BuilderAuth::refusal($e);

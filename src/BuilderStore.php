@@ -194,8 +194,9 @@ final class BuilderStore
      *
      * @param list<\stdClass> $streets
      * @param array{tsid: string, name: string, street: string}|null $basedOn
+     * @param array<string, mixed> $story its own items, badges, quests and the rest (MapReal::of)
      */
-    public function create(string $id, string $title, ?\stdClass $hub, string $author, int $admin, ?int $now = null, int $owner = 0, array $streets = [], ?\stdClass $assets = null, ?array $basedOn = null, array $wardrobe = []): \stdClass
+    public function create(string $id, string $title, ?\stdClass $hub, string $author, int $admin, ?int $now = null, int $owner = 0, array $streets = [], ?\stdClass $assets = null, ?array $basedOn = null, array $wardrobe = [], array $story = []): \stdClass
     {
         $zone = (object) ['format' => 'groddle-zone/1', 'id' => $id, 'title' => $title, 'rev' => 1];
         if ($hub !== null) {
@@ -207,6 +208,12 @@ final class BuilderStore
         // Outfits an imported map lends, each already through wardrobe.set (AdminMapImport).
         if ($wardrobe !== []) {
             $zone->wardrobe = $wardrobe;
+        }
+        // And its own items, badges, quests and the rest, each already through its own op.
+        foreach (MapReal::KEYS as $k) {
+            if (isset($story[$k])) {
+                $zone->{$k} = $story[$k];
+            }
         }
         $bad = $owner === 0 ? BuilderOps::check($zone, $id) : BuilderOps::check($zone, $id, BuilderOps::PLAYER_LIMITS, $basedOn['street'] ?? null);
         if ($bad !== []) {

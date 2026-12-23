@@ -205,6 +205,16 @@ final readonly class AdminMapImport
             self::apply($built, (object) ['op' => 'wardrobe.set', 'id' => $o->id ?? null, 'outfit' => $outfit], $names, "wardrobe/{$i}");
         }
 
+        // Its own items, badges, stations, recipes, quests and shops, and its journal's name (MapReal), the same way.
+        foreach (MapReal::KINDS as $kind => $key) {
+            foreach (is_array($zone->{$key} ?? null) ? $zone->{$key} : [] as $i => $v) {
+                self::apply($built, (object) ['op' => "{$kind}.set", $kind => $v], $names, "{$key}/{$i}");
+            }
+        }
+        if (($zone->journal ?? null) !== null) {
+            self::apply($built, (object) ['op' => 'journal.set', 'journal' => $zone->journal], $names, 'journal');
+        }
+
         // The art through intake, all of it before anything is kept.
         $root = StaticRoot::fromSite($this->minn)->dir;
         $author = PlayerMaps::nameOf($this->minn, $owner);
@@ -245,6 +255,17 @@ final readonly class AdminMapImport
                     }
                 }
             }
+            foreach ([...(is_array($row->street->gadgets ?? null) ? $row->street->gadgets : []), ...(is_array($row->street->emitters ?? null) ? $row->street->emitters : [])] as $g) {
+                $sprite = $g->sprite ?? null;
+                if (is_string($sprite) && str_starts_with($sprite, 'gz_') && !property_exists($built->assets, $sprite)) {
+                    throw new RestError('maps_op_not_allowed', PlayerMaps::OP_REFUSED['new_art'], 403, ['op' => 'sprite ' . $sprite, 'reason' => 'new_art']);
+                }
+            }
+        }
+        foreach (MapReal::sprites($built) as $sprite) {
+            if (is_string($sprite) && str_starts_with($sprite, 'gz_') && !property_exists($built->assets, $sprite)) {
+                throw new RestError('maps_op_not_allowed', PlayerMaps::OP_REFUSED['new_art'], 403, ['op' => 'sprite ' . $sprite, 'reason' => 'new_art']);
+            }
         }
 
         $share = ($body->share ?? false) === true;
@@ -255,7 +276,7 @@ final readonly class AdminMapImport
             for ($try = 0; ; $try++) {
                 $id = 'm' . $owner . '-' . bin2hex(random_bytes(3));
                 try {
-                    $store->create($id, $title, $hub, $who->author, $who->admin, null, $owner, $built->streets, $built->assets, null, is_array($built->wardrobe ?? null) ? $built->wardrobe : []);
+                    $store->create($id, $title, $hub, $who->author, $who->admin, null, $owner, $built->streets, $built->assets, null, is_array($built->wardrobe ?? null) ? $built->wardrobe : [], MapReal::of($built));
                     break;
                 } catch (RestError $e) {
                     if ($e->errorCode !== 'builder_exists' || $try >= 3) {

@@ -19,7 +19,7 @@ namespace Groddle\Minn;
  */
 final class BuilderOps
 {
-    public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight', 'ownEnds'];
+    public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight', 'ownEnds', 'shrine'];
     public const LAYER_FIELDS = ['name', 'z', 'w', 'h', 'hidden', 'filters'];
     public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated', 'alpha', 'frame'];
     private const ZONE_FIELDS = ['title', 'notes', 'ledges'];
@@ -31,13 +31,13 @@ final class BuilderOps
         'ladder' => ['list' => 'ladders', 'prefix' => 'ladder_', 'fields' => ['x', 'y', 'w', 'h', 'tiling']],
         'signpost' => ['list' => 'signposts', 'prefix' => 'signpost_', 'fields' => ['x', 'y', 'w', 'h']],
         // Zone ambient effects (the game's js/street-effects.js): steam vents, lava squirts, embers.
-        'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden']],
+        'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden', 'when', 'w', 'sway', 'speed', 'frame']],
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
-        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods']],
-        // Lava, steam lifts and rafts (the game's js/map-gadgets.js).
-        'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden']],
+        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods', 'when', 'flicker', 'hearts']],
+        // Lava, steam lifts, rafts and floors that come and go (the game's js/map-gadgets.js).
+        'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden', 'when']],
     ];
-    public const CONNECT_FIELDS = ['tsid', 'label', 'hub_id', 'hidden', 'arrive'];
+    public const CONNECT_FIELDS = ['tsid', 'label', 'hub_id', 'hidden', 'arrive', 'when', 'why'];
     /** A zone edit's fields (schema $defs/streetEdit) and its two kinds. */
     public const EDIT_FIELDS = ['tsid', 'op', 'signpost', 'connect', 'newSignpost'];
     public const EDIT_KINDS = ['add-connect', 'add-signpost'];
@@ -53,7 +53,9 @@ final class BuilderOps
     public const MAX_PLATFORMS = 600;
     /** Zone ambient effects per street (the game's js/street-effects.js EFFECT_LIMITS). */
     public const MAX_EMITTERS = 40;
-    public const EFFECT_KINDS = ['steam', 'lava', 'embers'];
+    public const EFFECT_KINDS = ['steam', 'lava', 'embers', 'fall'];
+    /** The numbers only what falls has, and how far down a fall or up a plume goes (EFFECT_RANGES). */
+    public const EFFECT_NUMBERS = ['w' => [40, 6000], 'sway' => [0, 200], 'speed' => [10, 300], 'height' => [10, 3000]];
     /** A map's wardrobe: how many outfit drawings, how big, and their names (the game's js/outfit-rules.js WARDROBE_LIMITS, OUTFIT_ID). */
     public const OUTFITS = 12;
     public const OUTFIT_BYTES = 60_000;
@@ -62,20 +64,28 @@ final class BuilderOps
 
     /** A map maker's creatures per street, and what one may carry (the game's js/map-creatures.js CREATURE_LIMITS). */
     public const MAX_CREATURES = 60;
-    public const CREATURE_MOVES = ['walk', 'float', 'pass'];
+    public const CREATURE_MOVES = ['walk', 'float', 'pass', 'path'];
+    /** A path's points: how many, and the most seconds it waits at one. */
+    public const CREATURE_POINTS = [2, 12];
+    public const CREATURE_WAIT = 120;
     public const CREATURE_FRAMES = 240;
-    public const CREATURE_WORDS = ['name' => 40, 'about' => 60, 'line' => 160, 'label' => 24, 'tip' => 80, 'why' => 120, 'thing' => 40];
-    public const CREATURE_VERBS = 6;
+    public const CREATURE_WORDS = ['name' => 40, 'about' => 60, 'line' => 160, 'label' => 24, 'tip' => 80, 'why' => 120, 'thing' => 40, 'armWhy' => 80];
+    public const CREATURE_VERBS = 12;
 
     /**
      * A creature's routine (the game's js/map-routines.js): what its flags look like, its numbers' ranges, how
      * many of each, and the game's own sounds a verb may make (CREATURE_SOUNDS there; a test holds them equal).
      */
     public const ROUTINE_FLAG = '/^[a-z][a-z0-9_]{0,23}\z/';
-    public const ROUTINE_CONDITION = '/^!?(?:(?:map|has):)?[a-z][a-z0-9_]{0,23}\z/';
+    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39})\z/';
+    /** One that is the whole map's, for a gadget, an effect, a road or a quest (MAP_CONDITION there). */
+    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39})\z/';
+    public const MAP_SETTING = '/^-?map:[a-z][a-z0-9_]{0,23}\z/';
     public const ROUTINE_SETTING = '/^-?(?:map:)?[a-z][a-z0-9_]{0,23}\z/';
-    public const ROUTINE_RANGES = ['secs' => [1, 600], 'dist' => [20, 800], 'rest' => [1, 600], 'run' => [40, 1000], 'back' => [1, 60], 'pic' => [4, 400]];
-    public const ROUTINE_COUNTS = ['flags' => 10, 'moods' => 6, 'nearSays' => 4];
+    public const ROUTINE_RANGES = ['secs' => [1, 600], 'dist' => [20, 800], 'rest' => [1, 600], 'run' => [40, 1000], 'back' => [1, 60], 'pic' => [4, 400], 'count' => [1, 99]];
+    public const ROUTINE_COUNTS = ['flags' => 10, 'moods' => 6, 'nearSays' => 4, 'gives' => 4, 'afters' => 4];
+    /** What a verb may open (OPENS there). */
+    public const ROUTINE_OPENS = ['journal', 'map', 'quests'];
     public const CREATURE_SOUNDS = [
         'PET_PIGGY', 'FEED_PIGGY', 'NIBBLE_PIGGY', 'PIGGY_SCOFFS', 'PIGGY_PLOP', 'HAPPY_CHICKEN',
         'CHICKEN_SQUEEZED', 'BUTTERFLY_SING', 'BUTTERFLY_MILK', 'BUTTERFLY_LOTION', 'KITTY_MEW', 'FLYING_KITTY_PURR',
@@ -88,7 +98,7 @@ final class BuilderOps
 
     /** Gadgets per street, their kinds and each number's range (the game's js/map-gadgets.js GADGET_RANGES). */
     public const MAX_GADGETS = 32;
-    public const GADGET_KINDS = ['pool', 'vent', 'mover'];
+    public const GADGET_KINDS = ['pool', 'vent', 'mover', 'floor'];
     public const GADGET_LOOKS = ['lava', 'mud', 'water'];
     public const GADGET_RANGES = ['w' => [40, 3000], 'rise' => [60, 1500], 'secs' => [1, 60], 'wait' => [0, 30], 'on' => [0.5, 60], 'off' => [0, 60], 'fps' => [1, 30]];
 
@@ -130,7 +140,7 @@ final class BuilderOps
         'thumbBytes' => null,
     ];
     public const PLAYER_LIMITS = [
-        'streets' => 6,
+        'streets' => 8,
         'boundsW' => 6000,
         'boundsH' => 3000,
         'layers' => 12,
@@ -143,14 +153,14 @@ final class BuilderOps
         'writesPerMinute' => 20,
         'emitters' => 10,
         'particles' => 150,
-        'creatures' => 48,
+        'creatures' => 60,
         'gadgets' => 16,
         'rumble' => 8,
         'populationPerClass' => 12,
         'population' => 40,
         'quoins' => 30,
         'textureMB' => 160,
-        'artPieces' => 100,
+        'artPieces' => 160,
         'artMB' => 32,
         'thumbW' => 640,
         'thumbH' => 272,
@@ -599,6 +609,24 @@ final class BuilderOps
                 }
                 self::reorder($zone, self::prop($op, 'order'));
                 return ['inverse' => self::op($inverse), 'changed' => ['wardrobe']];
+            case 'journal.set':
+                // What the map's journal is called (the game's js/map-real.js), as ops.js does it.
+                $v = self::prop($op, 'journal');
+                $why = $v === null ? null : MapReal::problem('journal', $v);
+                self::need($why === null, 'builder_bad_op', (string) $why);
+                $before = self::has($zone, 'journal') ? $zone->journal : null;
+                $keys = array_map('strval', array_keys(get_object_vars($zone)));
+                if ($v === null) {
+                    unset($zone->journal);
+                } else {
+                    $zone->journal = self::copy($v);
+                }
+                self::reorder($zone, self::prop($op, 'order'));
+                $inverse = ['op' => 'journal.set', 'journal' => $before];
+                if ($v === null && $before !== null) {
+                    $inverse['order'] = $keys;
+                }
+                return ['inverse' => self::op($inverse), 'changed' => ['journal']];
             case 'edit.add':
                 $e = self::prop($op, 'edit');
                 self::need(self::isObj($e) && is_string($e->tsid ?? null) && in_array($e->op ?? null, self::EDIT_KINDS, true), 'builder_bad_op', 'edit.add needs an edit with a tsid and an op (add-connect or add-signpost).');
@@ -648,8 +676,60 @@ final class BuilderOps
                 if (array_key_exists($kind, self::GEOMETRY) && in_array($verb, ['add', 'remove', 'set'], true)) {
                     return self::applyGeometry($zone, $op, $kind, $verb);
                 }
+                if (isset(MapReal::KINDS[$kind]) && in_array($verb, ['set', 'remove'], true)) {
+                    return self::applyReal($zone, $op, $kind, $verb);
+                }
                 throw new BuilderOpError('builder_bad_op', "Unknown op \"{$op->op}\".");
         }
+    }
+
+    /**
+     * item.*, badge.*, station.*, recipe.*, quest.* and shop.*: one of the map's own, put in, changed or taken
+     * out by its id (the game's js/map-real.js), as ops.js applyRealOp does it.
+     *
+     * @return array{inverse: \stdClass, changed: list<string>}
+     */
+    private static function applyReal(\stdClass $zone, \stdClass $op, string $kind, string $verb): array
+    {
+        $key = MapReal::KINDS[$kind];
+        $list = is_array($zone->{$key} ?? null) ? $zone->{$key} : [];
+        $v = $verb === 'set' ? self::prop($op, $kind) : null;
+        if ($verb === 'set') {
+            $why = MapReal::problem($kind, $v);
+            self::need($why === null, 'builder_bad_op', (string) $why);
+        }
+        $id = $v === null ? self::prop($op, 'id') : $v->id;
+        $at = -1;
+        foreach ($list as $i => $x) {
+            if (self::isObj($x) && ($x->id ?? null) === $id) {
+                $at = $i;
+                break;
+            }
+        }
+        $changed = ["{$kind}/" . (is_string($id) ? $id : '')];
+        if ($v === null) {
+            self::need($at >= 0, 'builder_not_found', "There is no {$kind} \"" . (is_string($id) ? mb_substr($id, 0, 40) : '') . '".');
+            $inverse = ['op' => "{$kind}.set", $kind => $list[$at], 'at' => $at];
+            array_splice($list, $at, 1);
+            if ($list === []) {
+                $inverse['order'] = array_map('strval', array_keys(get_object_vars($zone)));
+                unset($zone->{$key});
+            } else {
+                $zone->{$key} = $list;
+            }
+            return ['inverse' => self::op($inverse), 'changed' => $changed];
+        }
+        if ($at >= 0) {
+            $inverse = ['op' => "{$kind}.set", $kind => $list[$at]];
+            $list[$at] = self::copy($v);
+            $zone->{$key} = $list;
+            return ['inverse' => self::op($inverse), 'changed' => $changed];
+        }
+        self::need(count($list) < MapReal::LIMITS[$key], 'builder_bad_op', 'A map has at most ' . MapReal::LIMITS[$key] . " {$key}.");
+        array_splice($list, self::at(self::prop($op, 'at'), count($list)), 0, [self::copy($v)]);
+        $zone->{$key} = $list;
+        self::reorder($zone, self::prop($op, 'order'));
+        return ['inverse' => self::op(['op' => "{$kind}.remove", 'id' => $id]), 'changed' => $changed];
     }
 
     /**
@@ -869,8 +949,12 @@ final class BuilderOps
                 $say('clips is an object of up to 16 runs of frames.');
             }
             $move = $c->move ?? null;
-            if ($move !== null && (!self::isObj($move) || !in_array($move->kind ?? null, self::CREATURE_MOVES, true) || !is_numeric($move->from ?? null) || !is_numeric($move->to ?? null))) {
-                $say('A move has a kind (walk, float or pass), from and to.');
+            if ($move !== null && self::isObj($move) && ($move->kind ?? null) === 'path') {
+                foreach (self::pathProblems($move) as $why) {
+                    $say($why);
+                }
+            } elseif ($move !== null && (!self::isObj($move) || !in_array($move->kind ?? null, self::CREATURE_MOVES, true) || !is_numeric($move->from ?? null) || !is_numeric($move->to ?? null))) {
+                $say('A move has a kind (walk, float or pass), from and to, or is a path with points.');
             } elseif ($move !== null && self::has($move, 'ground') && !is_bool($move->ground)) {
                 $say('A move\'s ground is true or false.');
             }
@@ -897,6 +981,12 @@ final class BuilderOps
                 if (self::isObj($v) && self::has($v, 'wear') && (!is_string($v->wear) || preg_match(self::OUTFIT_ID, $v->wear) !== 1)) {
                     $say('A verb\'s wear is the id of an outfit in the map\'s wardrobe.');
                 }
+            }
+            if (self::has($c, 'when') && !self::conditions($c->when, self::ROUTINE_CONDITION)) {
+                $say('when is a list of 1 to ' . self::ROUTINE_COUNTS['flags'] . ' conditions.');
+            }
+            if (self::has($c, 'flicker') && !is_bool($c->flicker)) {
+                $say('flicker is true or false.');
             }
             foreach (self::routineProblems($c, $said) as $why) {
                 $say($why);
@@ -974,6 +1064,14 @@ final class BuilderOps
             }
         };
         $thing = static function (mixed $t) use (&$bad, &$said, $only, $range): void {
+            // An id alone (and maybe how many) is a real item, the map's own or the game's.
+            if (is_string($t) || (self::isObj($t) && !self::has($t, 'name'))) {
+                $id = is_string($t) ? $t : ($t->id ?? null);
+                if (!is_string($id) || preg_match(MapReal::ITEM, $id) !== 1 || (self::isObj($t) && (array_diff(array_keys(get_object_vars($t)), ['id', 'n']) !== [] || (self::has($t, 'n') && !self::counts($t->n))))) {
+                    $bad[] = 'gives is an item\'s id, or { id, n } with n from 1 to 99, or a thing to hold with a name.';
+                }
+                return;
+            }
             if (!$only($t, ['id', 'name', 'pic'], 'A thing to hold')) {
                 return;
             }
@@ -995,6 +1093,26 @@ final class BuilderOps
             $range($t->pic, 'w', 'pic', 'A thing\'s width');
             $range($t->pic, 'h', 'pic', 'A thing\'s height');
         };
+        $things = static function (mixed $g) use (&$bad, $thing): void {
+            if (is_array($g) && ($g === [] || !array_is_list($g) || count($g) > self::ROUTINE_COUNTS['gives'])) {
+                $bad[] = 'gives is a thing, or a list of up to ' . self::ROUTINE_COUNTS['gives'] . '.';
+                return;
+            }
+            foreach (is_array($g) ? $g : [$g] as $t) {
+                $thing($t);
+            }
+        };
+        if (self::has($c, 'hearts')) {
+            $why = MapReal::problem('hearts', $c->hearts);
+            if ($why !== null) {
+                $bad[] = $why;
+            }
+            foreach ($why === null && is_array($c->hearts->at ?? null) ? $c->hearts->at : [] as $h) {
+                if (self::has($h, 'gives')) {
+                    $things($h->gives);
+                }
+            }
+        }
         if (self::has($c, 'friend') && (!is_string($c->friend) || preg_match(self::ROUTINE_FLAG, $c->friend) !== 1)) {
             $bad[] = 'friend is one of its flags.';
         }
@@ -1035,7 +1153,7 @@ final class BuilderOps
             }
         }
         foreach (is_array($c->verbs ?? null) ? $c->verbs : [] as $v) {
-            if (!$only($v, ['label', 'clip', 'says', 'wear', 'tip', 'needs', 'takes', 'why', 'refuse', 'hide', 'sets', 'gives', 'sound', 'once', 'after'], 'A verb')) {
+            if (!$only($v, ['label', 'clip', 'says', 'wear', 'tip', 'needs', 'takes', 'why', 'refuse', 'hide', 'sets', 'gives', 'sound', 'once', 'after', 'cancel', 'open', ...array_keys(MapReal::verb())], 'A verb')) {
                 continue;
             }
             foreach (['tip', 'why'] as $k) {
@@ -1049,13 +1167,22 @@ final class BuilderOps
             if (self::has($v, 'sets')) {
                 $flags($v->sets, self::ROUTINE_SETTING, 'sets');
             }
-            if (self::has($v, 'takes') && (!is_string($v->takes) || preg_match(self::ROUTINE_FLAG, $v->takes) !== 1)) {
-                $bad[] = 'takes is the id of a thing.';
+            foreach (array_keys(MapReal::verb()) as $k) {
+                $why = self::has($v, $k) ? MapReal::verbProblem($k, $v->{$k}) : null;
+                if ($why !== null) {
+                    $bad[] = $why;
+                }
             }
-            $bools($v, ['hide', 'once']);
+            if (self::has($v, 'open') && !in_array($v->open, self::ROUTINE_OPENS, true)) {
+                $bad[] = 'open is journal, map or quests.';
+            }
+            if (self::has($v, 'hide') && !is_bool($v->hide) && $v->hide !== 'needs') {
+                $bad[] = 'hide is true, false or "needs".';
+            }
+            $bools($v, ['once', 'cancel']);
             $sound($v);
             if (self::has($v, 'gives')) {
-                $thing($v->gives);
+                $things($v->gives);
             }
             if (self::has($v, 'refuse') && $only($v->refuse, ['says', 'clip'], 'refuse')) {
                 $clips($v->refuse, ['clip']);
@@ -1063,21 +1190,29 @@ final class BuilderOps
                     $said[] = [$v->refuse->says, 'line'];
                 }
             }
-            if (self::has($v, 'after') && $only($v->after, ['secs', 'sets', 'clip', 'says', 'gives', 'sound'], 'after')) {
-                if (!self::has($v->after, 'secs')) {
+            $afters = $v->after ?? null;
+            if (is_array($afters) && ($afters === [] || !array_is_list($afters) || count($afters) > self::ROUTINE_COUNTS['afters'])) {
+                $bad[] = 'after is something later, or a list of up to ' . self::ROUTINE_COUNTS['afters'] . ' of them.';
+                continue;
+            }
+            foreach (is_array($afters) ? $afters : (self::has($v, 'after') ? [$afters] : []) as $a) {
+                if (!$only($a, ['secs', 'sets', 'clip', 'says', 'gives', 'sound'], 'after')) {
+                    continue;
+                }
+                if (!self::has($a, 'secs')) {
                     $bad[] = 'after needs secs.';
                 }
-                $range($v->after, 'secs', 'secs', 'after\'s secs');
-                $clips($v->after, ['clip']);
-                $sound($v->after);
-                if (self::has($v->after, 'sets')) {
-                    $flags($v->after->sets, self::ROUTINE_SETTING, 'after\'s sets');
+                $range($a, 'secs', 'secs', 'after\'s secs');
+                $clips($a, ['clip']);
+                $sound($a);
+                if (self::has($a, 'sets')) {
+                    $flags($a->sets, self::ROUTINE_SETTING, 'after\'s sets');
                 }
-                if (self::has($v->after, 'says')) {
-                    $said[] = [$v->after->says, 'line'];
+                if (self::has($a, 'says')) {
+                    $said[] = [$a->says, 'line'];
                 }
-                if (self::has($v->after, 'gives')) {
-                    $thing($v->after->gives);
+                if (self::has($a, 'gives')) {
+                    $things($a->gives);
                 }
             }
         }
@@ -1095,13 +1230,63 @@ final class BuilderOps
         }
         $out = property_exists($c, 'sprite') ? [$c->sprite] : [];
         foreach (is_array($c->verbs ?? null) ? $c->verbs : [] as $v) {
-            foreach ([$v->gives ?? null, $v->after->gives ?? null] as $t) {
-                if ($t instanceof \stdClass && ($t->pic ?? null) instanceof \stdClass) {
-                    $out[] = $t->pic->sprite ?? null;
-                }
+            $later = $v->after ?? null;
+            foreach ([$v, ...(is_array($later) ? $later : [$later])] as $from) {
+                $out = [...$out, ...self::thingSprites($from->gives ?? null)];
             }
         }
         return $out;
+    }
+
+    /** The pictures of a thing, or a list of them. @return list<mixed> */
+    private static function thingSprites(mixed $gives): array
+    {
+        $out = [];
+        foreach (is_array($gives) ? $gives : [$gives] as $t) {
+            if ($t instanceof \stdClass && ($t->pic ?? null) instanceof \stdClass) {
+                $out[] = $t->pic->sprite ?? null;
+            }
+        }
+        return $out;
+    }
+
+    /** A list of 1 to 10 conditions of a shape (ROUTINE_CONDITION or MAP_CONDITION). */
+    private static function conditions(mixed $v, string $re = self::MAP_CONDITION): bool
+    {
+        return is_array($v) && array_is_list($v) && $v !== [] && count($v) <= self::ROUTINE_COUNTS['flags'] && count(array_filter($v, static fn (mixed $f): bool => is_string($f) && preg_match($re, $f) === 1)) === count($v);
+    }
+
+    private static function counts(mixed $n): bool
+    {
+        return is_int($n) && $n >= self::ROUTINE_RANGES['count'][0] && $n <= self::ROUTINE_RANGES['count'][1];
+    }
+
+    /** Whether words may be read by a visitor: this long, and kind (CREATURE_WORDS). */
+    private static function kind(mixed $v, string $k): bool
+    {
+        return is_string($v) && trim($v) !== '' && mb_strlen($v) <= self::CREATURE_WORDS[$k] && preg_match('/[\x00-\x1f\x{2014}]|glitch/iu', $v) !== 1 && !WordFilter::has($v);
+    }
+
+    /** What is wrong with a creature's path (the game's js/map-creatures.js). @return list<string> */
+    private static function pathProblems(\stdClass $move): array
+    {
+        [$lo, $hi] = self::CREATURE_POINTS;
+        $points = $move->points ?? null;
+        $ok = is_array($points) && array_is_list($points) && count($points) >= $lo && count($points) <= $hi;
+        foreach ($ok ? $points : [] as $p) {
+            $ok = $ok && is_array($p) && array_is_list($p) && (count($p) === 2 || count($p) === 3) && count(array_filter($p, self::finite(...))) === count($p) && ($p[2] ?? 0) >= 0 && ($p[2] ?? 0) <= self::CREATURE_WAIT;
+        }
+        $bad = $ok ? [] : ["A path has {$lo} to {$hi} points, each [x, y] or [x, y, seconds to wait]."];
+        if (self::has($move, 'loop') && !in_array($move->loop, ['round', 'back'], true)) {
+            $bad[] = 'A path goes round or back.';
+        }
+        if (self::has($move, 'speed') && (!self::finite($move->speed) || $move->speed < 2 || $move->speed > 600)) {
+            $bad[] = 'A path\'s speed is 2 to 600.';
+        }
+        if (array_diff(array_keys(get_object_vars($move)), ['kind', 'points', 'loop', 'speed']) !== []) {
+            $bad[] = 'A path has points, a speed and a loop.';
+        }
+        return $bad;
     }
 
     /** What is wrong with a street's gadgets (the game's js/map-gadgets.js). @return list<array{0: string, 1: string}> */
@@ -1119,11 +1304,14 @@ final class BuilderOps
         $bad = [];
         foreach ($list as $j => $g) {
             if (!self::isObj($g) || !in_array($g->kind ?? null, self::GADGET_KINDS, true) || !self::finite($g->x ?? null) || !self::finite($g->y ?? null) || !self::finite($g->w ?? null)) {
-                $bad[] = ["/{$j}", 'A gadget has a kind (pool, vent or mover), x, y and w.'];
+                $bad[] = ["/{$j}", 'A gadget has a kind (pool, vent, mover or floor), x, y and w.'];
                 continue;
             }
             if (self::has($g, 'look') && !in_array($g->look, self::GADGET_LOOKS, true)) {
                 $bad[] = ["/{$j}", 'A pool looks like lava, mud or water.'];
+            }
+            if (self::has($g, 'when') && !self::conditions($g->when)) {
+                $bad[] = ["/{$j}", 'A gadget\'s when is a list of 1 to ' . self::ROUTINE_COUNTS['flags'] . ' conditions of the map\'s (map:, has: or quest:).'];
             }
             foreach (['x2', 'y2', 'z'] as $k) {
                 if (self::has($g, $k) && !self::finite($g->{$k})) {
@@ -1144,6 +1332,27 @@ final class BuilderOps
             if (self::has($g, 'sheet') && !self::sheetOk($g->sheet)) {
                 $bad[] = ["/{$j}", 'A sheet has cols and rows, or rects, and 1 to ' . self::CREATURE_FRAMES . ' frames.'];
             }
+        }
+        return $bad;
+    }
+
+    /** What is wrong with the later parts of an effect (the game's js/street-effects.js). @return list<string> */
+    private static function effectProblems(\stdClass $e): array
+    {
+        $bad = [];
+        foreach (self::EFFECT_NUMBERS as $k => [$lo, $hi]) {
+            if (self::has($e, $k) && (!self::finite($e->{$k}) || $e->{$k} < $lo || $e->{$k} > $hi)) {
+                $bad[] = "An effect's {$k} is {$lo} to {$hi}.";
+            }
+        }
+        if (self::has($e, 'when') && !self::conditions($e->when)) {
+            $bad[] = 'An effect\'s when is a list of 1 to ' . self::ROUTINE_COUNTS['flags'] . ' conditions of the map\'s (map:, has: or quest:).';
+        }
+        if (self::has($e, 'frame') && (!is_array($e->frame) || !array_is_list($e->frame) || count($e->frame) !== 4 || count(array_filter($e->frame, static fn (mixed $n): bool => self::finite($n) && $n >= 0)) !== 4)) {
+            $bad[] = 'An effect\'s frame is [x, y, w, h].';
+        }
+        if (self::has($e, 'sprite') && (!is_string($e->sprite) || preg_match('/^[A-Za-z0-9_.-]{1,96}\z/', $e->sprite) !== 1)) {
+            $bad[] = 'An effect\'s sprite is the name of a picture.';
         }
         return $bad;
     }
@@ -1217,6 +1426,9 @@ final class BuilderOps
                 $say('/hub/map', $why);
             }
         }
+        foreach (MapReal::zoneProblems($zone) as [$at, $why]) {
+            $say($at, $why);
+        }
         $streets = $zone->streets ?? null;
         if (!is_array($streets) || !array_is_list($streets)) {
             $say('/streets', 'streets is a list.');
@@ -1279,7 +1491,11 @@ final class BuilderOps
                 } else {
                     foreach ($emitters as $j => $e) {
                         if (!self::isObj($e) || !in_array($e->kind ?? null, self::EFFECT_KINDS, true) || !is_numeric($e->x ?? null) || !is_numeric($e->y ?? null)) {
-                            $say("{$p}/street/emitters/{$j}", 'An effect has a kind (steam, lava or embers), x and y.');
+                            $say("{$p}/street/emitters/{$j}", 'An effect has a kind (steam, lava, embers or fall), x and y.');
+                            continue;
+                        }
+                        foreach (self::effectProblems($e) as $why) {
+                            $say("{$p}/street/emitters/{$j}", $why);
                         }
                     }
                 }
@@ -1289,6 +1505,10 @@ final class BuilderOps
             }
             foreach (self::creatureProblems($s->creatures ?? null, $limit('creatures')) as [$at, $why]) {
                 $say("{$p}/street/creatures{$at}", $why);
+            }
+            $why = self::has($s, 'shrine') ? MapReal::problem('shrine', $s->shrine) : null;
+            if ($why !== null) {
+                $say("{$p}/street/shrine", $why);
             }
             foreach (['ownLight', 'ownEnds'] as $k) {
                 if (self::has($s, $k) && !is_bool($s->{$k})) {
@@ -1300,6 +1520,13 @@ final class BuilderOps
                 $say("{$p}/street/rumble", 'A rumble has every [min, max], a duration and a strength.');
             } elseif ($rumble !== null && $limit('rumble') !== null && abs((float) $rumble->strength) > $limit('rumble')) {
                 $say("{$p}/street/rumble", 'A rumble shakes at most ' . $limit('rumble') . ' px.');
+            }
+            foreach (is_array($s->signposts ?? null) ? $s->signposts : [] as $j => $post) {
+                foreach (self::isObj($post) && is_array($post->connects ?? null) ? $post->connects : [] as $c) {
+                    if (self::isObj($c) && ((self::has($c, 'when') && !self::conditions($c->when)) || (self::has($c, 'why') && !self::kind($c->why, 'armWhy')))) {
+                        $say("{$p}/street/signposts/{$j}/connects", 'An arm opens when up to ' . self::ROUTINE_COUNTS['flags'] . ' conditions of the map\'s hold, and its why is 1 to ' . self::CREATURE_WORDS['armWhy'] . ' characters, with no rude words.');
+                    }
+                }
             }
             if ($limit('connects') !== null) {
                 foreach (is_array($s->signposts ?? null) ? $s->signposts : [] as $j => $post) {

@@ -1,0 +1,110 @@
+/*
+ * What is inside a community map (/maps/<id>/, src/MapsPages.php inside(); drawn by the game's
+ * js/map-inside.js). The look is the item map drawn for Old Growth (Austin 2026-12-22), in the
+ * site's own tokens, with two colours taken from the map itself: --in-map (its region map's) and
+ * --in-sky (its first street's sky). Phone first.
+ */
+.maps-inside { --in-map: #2f5c50; --in-sky: #e9b98a; --in-deep: color-mix(in oklab, var(--in-map) 42%, #0c1413); --in-glow: color-mix(in oklab, var(--in-sky) 78%, #fff3df); --in-pale: #f7ecd9; --in-glow-ink: #2a1f1c; display: block; }
+.maps-inside ul, .maps-inside ol { margin: 0; padding: 0; list-style: none; }
+.maps-inside h2 { margin: 0; font-family: var(--font-title); font-weight: 800; font-size: clamp(25px, 3.4vw, 34px); line-height: 1.1; text-wrap: balance; }
+.maps-inside h3 { margin: 0; font-family: var(--font-title); font-weight: 800; font-size: 19px; line-height: 1.2; overflow-wrap: anywhere; }
+.maps-inside p { margin: 0; }
+.maps-inside small { display: block; font-size: 14px; line-height: 1.3; color: var(--muted); }
+.maps-inside b { overflow-wrap: anywhere; }
+.in-lead { margin-top: 8px !important; max-width: 62ch; color: var(--muted); }
+
+.in-head { background: var(--in-deep); color: var(--in-pale); }
+.in-head .map-pic { aspect-ratio: auto; height: clamp(170px, 31vw, 400px); border: 0; }
+.in-head .map-pic img { object-position: 50% 78%; }
+.in-head .wrap { padding-block: 22px 28px; }
+.in-head h1 { margin: 6px 0 4px; font-family: var(--font-title); font-weight: 900; font-size: clamp(34px, 5.4vw, 54px); line-height: 1.04; color: inherit; overflow-wrap: anywhere; }
+.in-head a:not(.cbutton) { color: inherit; }
+.in-back, .in-by { font-size: 16px; color: color-mix(in oklab, var(--in-pale) 78%, var(--in-deep)); }
+.in-head .map-stats, .in-head .map-stats * { color: var(--in-pale); }
+.in-play { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+
+.in-part { padding-block: 40px; }
+.in-part + .in-part { border-top: 1px solid var(--border); }
+.in-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.in-ic img, .in-ic canvas { display: block; object-fit: contain; }
+.in-pic { display: block; }
+.in-pic-none { display: block; width: 70%; aspect-ratio: 1; border-radius: 30%; background: var(--track); border: 1px solid var(--border); }
+.in-to { flex: none; width: 26px; height: 18px; background: currentColor; opacity: 0.5; clip-path: polygon(0 36%, 58% 36%, 58% 0, 100% 50%, 58% 100%, 58% 64%, 0 64%); }
+
+/* The worked example, on the map's own dark. */
+.in-chain { background: var(--in-deep); color: var(--in-pale); border: 0 !important; padding-top: 8px; }
+.in-chain .in-lead { color: color-mix(in oklab, var(--in-pale) 80%, var(--in-deep)); }
+.in-flow { display: grid; gap: 14px; align-items: center; margin-top: 22px; }
+.in-flow > ul { display: grid; gap: 10px; }
+.in-flow li { display: flex; gap: 10px; align-items: center; min-height: 60px; padding: 8px 12px; border-radius: 14px; background: color-mix(in oklab, var(--in-map) 55%, #15211f); line-height: 1.25; }
+.in-flow small { color: color-mix(in oklab, var(--in-pale) 76%, var(--in-map)); }
+.in-end { display: grid; justify-items: center; gap: 4px; padding: 18px 12px; border-radius: 16px; background: var(--in-glow); color: var(--in-glow-ink); text-align: center; }
+.in-end b { font-family: var(--font-title); font-size: 20px; }
+.in-end small { color: color-mix(in oklab, var(--in-glow-ink) 78%, var(--in-glow)); }
+.in-flow > .in-to { justify-self: center; rotate: 90deg; }
+
+.in-region { position: relative; aspect-ratio: 760 / 460; margin-top: 20px; border-radius: var(--radius-lg); overflow: hidden; background: var(--in-map); }
+.in-region img, .in-region svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.in-region span { position: absolute; translate: -50% -135%; padding: 2px 9px; border-radius: 999px; background: rgba(20, 16, 14, 0.82); color: #fff; font-size: clamp(11px, 1.7vw, 15px); font-weight: 700; white-space: nowrap; }
+
+.in-who { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 18px; margin-top: 24px !important; }
+.in-who > li { border-top: 3px solid var(--border); padding-top: 12px; }
+.in-who > li > .in-pic { max-width: 100%; margin-bottom: 8px; }
+.in-who p { margin-top: 3px; font-size: 14px; color: var(--muted); }
+.in-gives { margin-top: 6px !important; }
+.in-gives li { display: flex; gap: 8px; align-items: center; margin-top: 7px; line-height: 1.2; }
+
+.in-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px 22px; margin-top: 20px !important; }
+.in-row > li { display: flex; gap: 10px; align-items: center; line-height: 1.25; }
+.in-row-wide { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+.in-row-wide > li { display: block; border-top: 3px solid var(--border); padding-top: 12px; }
+.in-row-wide > li > span > b { font-family: var(--font-title); font-size: 19px; }
+.in-needs { margin-top: 6px !important; }
+.in-needs li { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+/* An outfit's drawing holds its front, then its back: the front half. */
+.in-outfit { width: 104px; height: 160px; object-fit: cover; object-position: 0 0; }
+
+.in-station { display: grid; gap: 14px; margin-top: 26px; padding-top: 20px; border-top: 3px solid var(--border); }
+.in-station h3 { margin-top: 8px; font-size: 21px; }
+.in-station p { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.in-recipes > li { display: grid; gap: 8px; align-items: center; padding: 12px 0; }
+.in-recipes > li + li { border-top: 1px solid var(--border); }
+.in-recipes > li > ul { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.in-recipes > li > ul > li { display: flex; gap: 7px; align-items: center; font-size: 15px; }
+.in-recipes .in-to { rotate: 90deg; margin-left: 12px; }
+.in-out { display: flex; gap: 12px; align-items: center; line-height: 1.25; }
+
+.in-two { display: grid; gap: 26px; margin-top: 18px; }
+.in-items table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; align-self: start; }
+.in-items thead th { padding: 6px 4px; font-size: 14px; color: var(--muted); text-align: right; border: 0; }
+.in-items thead th:first-child { text-align: left; }
+.in-items tbody th, .in-items td { padding: 5px 4px; border: 0; border-top: 1px solid var(--border); text-align: right; font-weight: 400; background: none; }
+.in-items tbody th { display: flex; gap: 10px; align-items: center; text-align: left; font-weight: 700; line-height: 1.2; }
+
+.in-qs { margin-top: 18px !important; }
+.in-qs > li { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 8px 14px; align-items: start; padding: 16px 0; border-top: 1px solid var(--border); }
+.in-qs > li > .in-pic { max-width: 100%; height: auto !important; }
+.in-nobadge { width: 52px; height: 52px; border: 2px dashed var(--border); border-radius: 50%; }
+.in-qs p { font-size: 14px; color: var(--muted); margin-top: 4px; }
+.in-qs p b { color: var(--fg); }
+.in-qs details, .in-pay { grid-column: 2; }
+.in-qs summary { min-height: 32px; display: list-item; padding: 4px 0; cursor: pointer; font-size: 15px; font-weight: 700; }
+.in-qs ol { padding-left: 20px !important; list-style: decimal !important; font-size: 15px; }
+.in-pay > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.in-pay > div > span { display: inline-flex; gap: 5px; align-items: center; min-height: 30px; padding: 2px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 14px; font-weight: 700; }
+.in-pay small { margin-top: 7px; }
+
+@media (min-width: 760px) {
+  .in-who { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 30px 24px; }
+  .in-station { grid-template-columns: 220px minmax(0, 1fr); gap: 28px; }
+  .in-recipes > li { grid-template-columns: minmax(0, 1fr) 26px 240px; gap: 16px; padding: 9px 0; }
+  .in-recipes .in-to { rotate: none; margin: 0; }
+  .in-two { grid-template-columns: 1fr 1fr; gap: 40px; }
+  .in-qs > li { grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1.2fr) 280px; gap: 20px; }
+  .in-qs details, .in-pay { grid-column: auto; }
+}
+@media (min-width: 960px) {
+  .in-flow { display: flex; }
+  .in-flow > ul, .in-flow > .in-end { flex: 1 1 0; min-width: 0; }
+  .in-flow > .in-to { rotate: none; }
+}

@@ -119,7 +119,7 @@ use Minn\RestError;
  *   maps/shared, maps/me and maps/drafts carry version and versions on each map that has any.
  *
  *   Votes on shared maps: POST and DELETE maps/{id}/vote, and the administrators' GET
- *   admin/maps/votes, are MapVotes' (up only, after playing, never your own, one a login).
+ *   admin/maps/votes, are MapVotes' (up only, after playing, one a login).
  *
  *   Propose for Ur (#1551, Austin 2026-12-18 pick A; ours, Glitch had no player maps): the maker
  *   of a shared map asks for it to be considered for the world. Owner only, the session only (a
@@ -306,8 +306,8 @@ use Minn\RestError;
  * bundle (for a shared map, or the caller's own) and maps/shared. Making, editing, art and sharing
  * stay with the testers.
  *
- * A player's map is held to BuilderOps::PLAYER_LIMITS (6 streets, 6,000 by 3,000, 512 KB, 200 ops
- * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 100 pieces and 32 MiB of own art) and
+ * A player's map is held to BuilderOps::PLAYER_LIMITS (8 streets, 6,000 by 3,000, 512 KB, 200 ops
+ * a batch, 20 writes a minute: 429 maps_rate with Retry-After, 160 pieces and 32 MiB of own art) and
  * to the op allowlist (allow()): art is Tiny Speck's library (origin tinyspeck-cc0) or art its owner
  * uploaded into this map (origin player, gz_u<owner>_ names), nothing else; no ways in on shipped
  * streets (edit.*), no hub (hub.set; its region map, hubmap.set, draws its own streets only; every map is in hub HUB_ID, named after
@@ -716,13 +716,14 @@ final readonly class PlayerMaps
         $listed = MapVotes::listed($this->minn, $row);
         // The play that unlocks voting: a player's own session loading a listed map (never a guest's, never a key's).
         if ($listed && $standing === 'player') {
-            MapVotes::recordPlay($db, $id, $user);
+            MapVotes::recordPlay($db, $id, $user, null, $version);
         }
         $art = self::artFor($row['zone'], $id, (new BuilderAssets($db))->ownedNames($id, $row['owner']));
         $extra = ['shared' => $row['shared'], 'mine' => $user > 0 && $row['owner'] === $user, 'author' => ['id' => $row['owner'], 'name' => self::nameOf($this->minn, $row['owner'])]];
         $extra['vote'] = $listed && $standing !== 'key'
-            ? ['votes' => MapVotes::counts($db, [$id])[$id]] + MapVotes::mine($db, [$id => $row['owner']], $standing, $user)[$id]
+            ? ['votes' => MapVotes::counts($db, [$id])[$id]] + MapVotes::mine($db, [$id => $row['owner']], $standing, $user, [$id => $version === null ? null : ['n' => $version, 'first' => min(array_column($versions, 'n'))]])[$id]
             : null;
+        $versions = MapVotes::withVotes($db, [$id => $versions])[$id] ?? [];
         if ($versions !== []) {
             $extra += ['version' => $version, 'versions' => $versions];
         }
@@ -1151,7 +1152,8 @@ final readonly class PlayerMaps
         $db = $this->minn->db;
         $ids = array_column($rows, 'id');
         $votes = MapVotes::counts($db, $ids);
-        $mine = $standing === 'key' ? [] : MapVotes::mine($db, array_column($rows, 'owner', 'id'), $standing, $user);
+        $versions = MapVotes::withVotes($db, array_column($rows, 'versions', 'id'));
+        $mine = $standing === 'key' ? [] : MapVotes::mine($db, array_column($rows, 'owner', 'id'), $standing, $user, array_map(MapVotes::at(...), $versions));
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_column($rows, 'owner'))));
         $out = [];
         foreach ($rows as $r) {
@@ -1164,7 +1166,7 @@ final readonly class PlayerMaps
                 'updatedAt' => $r['updatedAt'],
                 'votes' => $votes[$r['id']] ?? 0,
                 'facts' => $r['facts'] ?? MapFacts::NONE,
-            ] + (isset($r['versions']) ? ['version' => $r['version'], 'versions' => $r['versions']] : []) + (isset($mine[$r['id']]) ? ['mine' => $mine[$r['id']]] : []);
+            ] + (isset($r['versions']) ? ['version' => $r['version'], 'versions' => $versions[$r['id']] ?? $r['versions']] : []) + (isset($mine[$r['id']]) ? ['mine' => $mine[$r['id']]] : []);
         }
         if ($request->query('sort') === 'top') {
             $out = self::topFirst($out);
@@ -1287,6 +1289,19 @@ final readonly class PlayerMaps
                 // Its name is read out to visitors, so it is held to a title's rules.
                 $outfit = ($op->outfit ?? null) instanceof \stdClass ? $op->outfit : null;
                 return $outfit !== null && self::titleRefused($outfit->name ?? null) !== null ? 'title' : null;
+            case 'journal.set':
+                // Its name is read out to visitors too; MapReal judges its shape.
+                $j = $op->journal ?? null;
+                return $j instanceof \stdClass && self::titleRefused($j->name ?? null) !== null ? 'title' : null;
+            case 'item.set':
+            case 'badge.set':
+            case 'station.set':
+                $own1 = $op->{substr($op->op, 0, -4)} ?? null;
+                return $own1 instanceof \stdClass && self::newArtIn([($own1->pic ?? null) instanceof \stdClass ? ($own1->pic->sprite ?? null) : null], $own) ? 'new_art' : null;
+            case 'emitter.add':
+                return ($op->emitter ?? null) instanceof \stdClass && self::newArt($op->emitter->sprite ?? null, $own) ? 'new_art' : null;
+            case 'emitter.set':
+                return self::newArt($set->sprite ?? null, $own) ? 'new_art' : null;
             case 'zone.set':
                 return property_exists($set, 'title') && self::titleRefused($set->title) !== null ? 'title' : null;
             case 'deco.add':
@@ -1324,7 +1339,7 @@ final readonly class PlayerMaps
                         return 'new_art';
                     }
                 }
-                foreach (is_array($s->gadgets ?? null) ? $s->gadgets : [] as $g) {
+                foreach ([...(is_array($s->gadgets ?? null) ? $s->gadgets : []), ...(is_array($s->emitters ?? null) ? $s->emitters : [])] as $g) {
                     if ($g instanceof \stdClass && property_exists($g, 'sprite') && self::newArt($g->sprite, $own)) {
                         return 'new_art';
                     }

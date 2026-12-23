@@ -1258,6 +1258,23 @@
       "PRIMARY KEY  (map_id,user_id,day)",
       "KEY user_id (user_id)"
     ],
+    "groddle_map_version_votes": [
+      "map_id varchar(48) NOT NULL",
+      "n int(10) unsigned NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (map_id,n,login_id)",
+      "KEY user_id (user_id)",
+      "KEY login_id (login_id)"
+    ],
+    "groddle_map_version_plays": [
+      "map_id varchar(48) NOT NULL",
+      "n int(10) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "PRIMARY KEY  (map_id,n,user_id)",
+      "KEY user_id (user_id)"
+    ],
     "groddle_map_vote_log": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
       "map_id varchar(48) NOT NULL",
