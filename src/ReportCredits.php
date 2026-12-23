@@ -79,10 +79,10 @@ final readonly class ReportCredits
 
     /**
      * A Lab feature in the report's `panels` line (the game's bug-report-feature.js reportContext):
-     * the realtime Lab street, the Climb Lab and Housing Showroom states, and a visit to one of them
+     * the realtime Lab street, the Climb Lab and Housing Showroom states, the Key Ring open (a Lab opt-in), and a visit to one of them
      * or to a map maker map or draft.
      */
-    public const LAB_PANELS = '/(?:^|,\s*)(?:rt LAB_TESTERS\b|climblab:|showroom:|visit:(?:climblab|showroom|mapdraft|map):)/';
+    public const LAB_PANELS = '/(?:^|,\s*)(?:rt LAB_TESTERS\b|climblab:|showroom:|keyring\b|visit:(?:climblab|showroom|mapdraft|map):)/';
 
     /** A report sent from the map maker's own pages. */
     public const LAB_PAGES = '#^/maps/#';
