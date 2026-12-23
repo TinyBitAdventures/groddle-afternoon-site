@@ -6,53 +6,61 @@ namespace Groddle\Minn;
 
 /**
  * The built-in things of a Firebog Bottletree apartment as its owner set them (#1715): the way out, and where the
- * exit door, the light switch and the stock lanterns are. The game keeps them with the apartment's room as
- * `bogFixtures[layout] = { exit, door: { pod, x }, switch: { pod, x, y }, lights: { <lantern>: { pod, x } } }`
+ * exit door, the light switch, the stock lanterns and the stock wall shelves (idea I601) are. The game keeps them
+ * with the apartment's room as
+ * `bogFixtures[layout] = { exit, door: { pod, x }, switch: { pod, x, y }, lights: { <lantern>: { pod, x } },
+ * shelves: { <shelf>: { pod, x, y } } }`
  * (its js/apartment-fixtures.js, which also fits each to its exact spot). Here a save keeps only what is one of
  * those, inside its pod; anything else is left out, and the room shows the layout's own spot.
  */
 final class ApartmentFixtures
 {
     /**
-     * Each layout's lanterns that move, and by pod where a door, the switch ([x from, x to, y from, y to]) and a
-     * lantern may be: the game's fixtureLimits (spike tests/apartment-fixtures-1715.test.js holds the two together).
+     * Each layout's lanterns and shelves that move, and by pod where a door, the switch ([x from, x to, y from,
+     * y to]), a lantern and a shelf (as the switch) may be: the game's fixtureLimits (spike
+     * tests/apartment-fixtures-1715.test.js holds the two together).
      */
     public const LAYOUTS = [
         'twin' => [
             'lights' => ['right'],
+            'shelves' => ['bog-wall-shelf'],
             'pods' => [
-                'left' => ['door' => [437, 461], 'switch' => [209, 520, 200, 314], 'light' => [217, 511]],
-                'right' => ['door' => [729, 1098], 'switch' => [602, 1247, 296, 416], 'light' => [617, 1233]],
+                'left' => ['door' => [437, 461], 'switch' => [209, 520, 200, 314], 'light' => [217, 511], 'shelf' => null],
+                'right' => ['door' => [729, 1098], 'switch' => [602, 1247, 296, 416], 'light' => [617, 1233], 'shelf' => [701, 1148, 246, 416]],
             ],
         ],
         'stacked' => [
             'lights' => ['upper', 'lower'],
+            'shelves' => ['bog-wall-shelf-upper'],
             'pods' => [
-                'upper' => ['door' => null, 'switch' => [206, 764, 98, 214], 'light' => [216, 754]],
-                'lower' => ['door' => [299, 583], 'switch' => [152, 728, 412, 532], 'light' => [164, 618]],
+                'upper' => ['door' => [342, 583], 'switch' => [206, 764, 98, 214], 'light' => [216, 754], 'shelf' => [304, 535, 124, 214]],
+                'lower' => ['door' => [299, 583], 'switch' => [152, 728, 412, 532], 'light' => [164, 618], 'shelf' => [250, 535, 424, 532]],
             ],
         ],
         'grand' => [
             'lights' => ['lowerLeft'],
+            'shelves' => ['bog-wall-shelf'],
             'pods' => [
-                'upperLeft' => ['door' => null, 'switch' => [327, 592, 128, 214], 'light' => [334, 584]],
-                'lowerLeft' => ['door' => [286, 551], 'switch' => [136, 694, 392, 508], 'light' => [146, 684]],
-                'upperRight' => ['door' => [956, 1145], 'switch' => [698, 1292, 106, 224], 'light' => [707, 1283]],
+                'upperLeft' => ['door' => null, 'switch' => [327, 592, 128, 214], 'light' => [334, 584], 'shelf' => null],
+                'lowerLeft' => ['door' => [286, 551], 'switch' => [136, 694, 392, 508], 'light' => [146, 684], 'shelf' => [220, 610, 418, 508]],
+                'upperRight' => ['door' => [766, 1145], 'switch' => [698, 1292, 106, 224], 'light' => [707, 1283], 'shelf' => [782, 1109, 132, 224]],
             ],
         ],
         'loft' => [
             'lights' => ['left', 'right'],
+            'shelves' => ['bog-wall-shelf'],
             'pods' => [
-                'left' => ['door' => [362, 611], 'switch' => [138, 665, 296, 416], 'light' => [154, 653]],
-                'right' => ['door' => [829, 1143], 'switch' => [778, 1302, 296, 416], 'light' => [786, 1286]],
+                'left' => ['door' => [362, 611], 'switch' => [138, 665, 296, 416], 'light' => [154, 653], 'shelf' => [237, 566, 220, 416]],
+                'right' => ['door' => [829, 1143], 'switch' => [778, 1302, 296, 416], 'light' => [786, 1286], 'shelf' => [877, 1094, 220, 416]],
             ],
         ],
         'den' => [
             'lights' => ['mainLeft', 'downstairs'],
+            'shelves' => ['bog-wall-shelf', 'bog-wall-shelf-den'],
             'pods' => [
-                'mainLeft' => ['door' => [288, 613], 'switch' => [138, 661, 110, 230], 'light' => [150, 654]],
-                'mainRight' => ['door' => [1095, 1145], 'switch' => [778, 1302, 110, 230], 'light' => [785, 1290]],
-                'downstairs' => ['door' => [875, 1145], 'switch' => [533, 1193, 416, 536], 'light' => [540, 1178]],
+                'mainLeft' => ['door' => [288, 613], 'switch' => [138, 661, 110, 230], 'light' => [150, 654], 'shelf' => [237, 562, 128, 230]],
+                'mainRight' => ['door' => [827, 1145], 'switch' => [778, 1302, 110, 230], 'light' => [785, 1290], 'shelf' => [877, 1094, 128, 230]],
+                'downstairs' => ['door' => [710, 1145], 'switch' => [533, 1193, 416, 536], 'light' => [540, 1178], 'shelf' => [632, 1094, 434, 536]],
             ],
         ],
     ];
@@ -100,7 +108,7 @@ final class ApartmentFixtures
         return $copy;
     }
 
-    /** PURE: a `bogFixtures` value with only known layouts, exits, pods and lanterns, whole numbers, each inside its limits; null for none. */
+    /** PURE: a `bogFixtures` value with only known layouts, exits, pods, lanterns and shelves, whole numbers, each inside its limits; null for none. */
     public static function clean(mixed $raw): ?\stdClass
     {
         $out = new \stdClass();
@@ -121,15 +129,17 @@ final class ApartmentFixtures
             if ($switch !== null) {
                 $kept->switch = $switch;
             }
-            $lights = new \stdClass();
-            foreach ($limits['lights'] as $id) {
-                $light = self::spot(($row->lights ?? null) instanceof \stdClass ? ($row->lights->{$id} ?? null) : null, $limits['pods'], 'light');
-                if ($light !== null) {
-                    $lights->{$id} = $light;
+            foreach (['lights' => 'light', 'shelves' => 'shelf'] as $group => $kind) {
+                $spots = new \stdClass();
+                foreach ($limits[$group] as $id) {
+                    $spot = self::spot(($row->{$group} ?? null) instanceof \stdClass ? ($row->{$group}->{$id} ?? null) : null, $limits['pods'], $kind);
+                    if ($spot !== null) {
+                        $spots->{$id} = $spot;
+                    }
                 }
-            }
-            if ((array) $lights !== []) {
-                $kept->lights = $lights;
+                if ((array) $spots !== []) {
+                    $kept->{$group} = $spots;
+                }
             }
             if ((array) $kept !== []) {
                 $out->{$layout} = $kept;
@@ -139,7 +149,7 @@ final class ApartmentFixtures
     }
 
     /**
-     * One place: { pod, x } (and y for the switch) clamped to the pod's limits, or null.
+     * One place: { pod, x } (and y for the switch and a shelf) clamped to the pod's limits, or null.
      *
      * @param array<string, array<string, list<int>|null>> $pods
      */
@@ -152,7 +162,7 @@ final class ApartmentFixtures
             return null;
         }
         $out = (object) ['pod' => $pod, 'x' => $x];
-        if ($kind === 'switch') {
+        if ($kind === 'switch' || $kind === 'shelf') {
             $y = self::whole($raw->y ?? null, $limits, 2);
             if ($y === null) {
                 return null;
