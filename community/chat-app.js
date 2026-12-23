@@ -1231,16 +1231,20 @@ function aroundToggle(on) {
   for (const b of document.querySelectorAll('[data-cx-around-open]')) b.setAttribute('aria-expanded', String(next));
 }
 
+/** Both Appear offline boxes: Who's around's, and the list's own on a narrow window (#1761). */
+function drawOffline({ busy = false } = {}) {
+  for (const box of main.querySelectorAll('[data-cx-offline]')) {
+    if (!busy) box.checked = off;
+    box.disabled = busy;
+  }
+}
+
 async function setOffline(next) {
-  const box = $('[data-cx-offline]', main);
-  if (box) box.disabled = true;
+  drawOffline({ busy: true });
   const r = await call('account/presence', { method: 'PUT', body: { off: next } });
-  if (box) box.disabled = false;
-  if (r.ok) {
-    off = Boolean(r.data.off);
-    if (box) box.checked = off;
-    drawAround();
-  } else if (box) box.checked = off;
+  if (r.ok) off = Boolean(r.data.off);
+  drawOffline();
+  if (r.ok) drawAround();
 }
 
 // —— Live: the socket, else polling ——
@@ -1311,8 +1315,7 @@ async function connect() {
     try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'hello') {
       off = Boolean(m.off);
-      const box = $('[data-cx-offline]', main);
-      if (box) box.checked = off;
+      drawOffline();
       sock.send(JSON.stringify({ t: 'web_watch', buddies: tokens.buddies, groups: tokens.groups }));
       return;
     }
@@ -1482,8 +1485,7 @@ function onMessage(m) {
       return;
     case 'presence_you': {
       off = Boolean(m.off);
-      const box = $('[data-cx-offline]', main);
-      if (box) box.checked = off;
+      drawOffline();
       drawAround();
       return;
     }
@@ -1576,7 +1578,7 @@ export function start(helpers) {
     if (thread) closeThread({ note: true });
     else if (main.dataset.cxAround === 'on' && !matchMedia('(min-width: 1181px)').matches) aroundToggle(false);
   });
-  $('[data-cx-offline]', main)?.addEventListener('change', (e) => setOffline(e.target.checked));
+  for (const box of main.querySelectorAll('[data-cx-offline]')) box.addEventListener('change', (e) => setOffline(e.target.checked));
   try {
     const saved = localStorage.getItem('groddle-chat-around');
     if (matchMedia('(min-width: 1181px)').matches) main.dataset.cxAround = saved === 'off' ? 'off' : 'on';
@@ -1600,11 +1602,7 @@ export function start(helpers) {
   call('account/presence').then((r) => {
     if (!r.ok) return;
     off = Boolean(r.data.off);
-    const box = $('[data-cx-offline]', main);
-    if (box) {
-      box.checked = off;
-      box.disabled = false;
-    }
+    drawOffline();
   });
   setLive(false);
   connect();

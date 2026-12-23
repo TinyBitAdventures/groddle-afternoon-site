@@ -82,7 +82,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-34';
+    public const ASSET_KEY = 'community-35';
 
     /** The words the pages share. */
     public const COPY = [
@@ -704,9 +704,13 @@ final readonly class CommunityPages
                 . '<ul class="cx-list cx-people" data-cx-people><li class="cx-empty">Connecting…</li></ul>'
                 . '</aside>';
         }
+        // Appear offline over the list (#1761, I751): Who's around, where the switch is, is a screen away on anything narrower than a wide window.
+        $railOffline = $signed
+            ? '<div class="cx-rail-offline"><label class="cx-switch"><input type="checkbox" data-cx-offline disabled /> <span>Appear offline</span></label></div>'
+            : '';
         $socket = RealtimeTicket::socketUrl() ?? '';
         return '<main class="cx community" ' . self::data($viewer, $extra + ['cx-active' => $active, 'cx-view' => $view, 'socket' => $socket, 'me' => (int) ($viewer['id'] ?? 0), 'me-name' => (string) ($viewer['name'] ?? '')]) . '>'
-            . '<div class="cx-rail"><nav class="cx-rail-list" aria-label="Community">' . $rail . '</nav>' . self::RAIL_FOOT . '</div>'
+            . '<div class="cx-rail"><nav class="cx-rail-list" aria-label="Community">' . $railOffline . $rail . '</nav>' . self::RAIL_FOOT . '</div>'
             . '<div class="cx-pane" data-cx-pane>' . $main . '</div>'
             . $side
             . '</main>';
