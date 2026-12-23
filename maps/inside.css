@@ -47,6 +47,22 @@
 .in-region img, .in-region svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .in-region span { position: absolute; translate: -50% -135%; padding: 2px 9px; border-radius: 999px; background: rgba(20, 16, 14, 0.82); color: #fff; font-size: clamp(11px, 1.7vw, 15px); font-weight: 700; white-space: nowrap; }
 
+/* A ride's route on the region (the game's js/map-rides.js draws it; --ride-c is the ride's own colour). */
+.in-region .map-ride :is(.ride-under, .ride-line) { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.in-region .ride-under { stroke: #fff; stroke-width: 7; opacity: 0.85; }
+.in-region .ride-line { stroke: var(--ride-c); stroke-width: 3.5; stroke-dasharray: 1 7; }
+.in-region .ride-ring { fill: #fff; stroke: var(--ride-c); stroke-width: 2.5; }
+.in-region :is(.ride-dot, .ride-body) { fill: var(--ride-c); }
+.in-region .ride-car :is(path, rect, circle) { stroke: #fff; stroke-width: 1.4; }
+.in-region .ride-cab { fill: #6d6250; }
+.in-region .ride-glass { fill: #fffdf6; }
+.in-region .ride-wheel { fill: #14100e; }
+.in-changes small { display: block; margin-top: 4px; }
+.in-proposal details { margin-top: 14px; max-width: 68ch; }
+.in-proposal summary { cursor: pointer; font-weight: 700; }
+.in-proposal h3 { margin-top: 20px; }
+.in-proposal p { margin-top: 8px; line-height: 1.5; }
+
 .in-who { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 18px; margin-top: 24px !important; }
 .in-who > li { border-top: 3px solid var(--border); padding-top: 12px; }
 .in-who > li > .in-pic { max-width: 100%; margin-bottom: 8px; }

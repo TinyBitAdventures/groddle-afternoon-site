@@ -857,6 +857,10 @@ final readonly class PlayerMaps
         $b = AdminBuilder::bundle($zone);
         $b['draft']['basedOn'] = $basedOn === null ? null : ['tsid' => $basedOn['tsid'], 'name' => $basedOn['name']];
         $b['draft'] += $extra;
+        // What it would take to bring it to Ur, in its maker's words: public, on the map's own page.
+        if (is_string($zone->proposal ?? null) && BuilderOps::proposal($zone->proposal) && trim($zone->proposal) !== '') {
+            $b['proposal'] = $zone->proposal;
+        }
         $b['edits'] = [];
         $b['art'] = (object) $art;
         return $b;

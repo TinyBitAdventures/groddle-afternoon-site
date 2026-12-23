@@ -210,7 +210,7 @@ final class BuilderStore
             $zone->wardrobe = $wardrobe;
         }
         // And its own items, badges, quests and the rest, each already through its own op.
-        foreach (MapReal::KEYS as $k) {
+        foreach ([...MapReal::KEYS, 'proposal'] as $k) {
             if (isset($story[$k])) {
                 $zone->{$k} = $story[$k];
             }

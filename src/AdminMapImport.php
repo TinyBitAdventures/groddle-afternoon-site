@@ -211,6 +211,9 @@ final readonly class AdminMapImport
                 self::apply($built, (object) ['op' => "{$kind}.set", $kind => $v], $names, "{$key}/{$i}");
             }
         }
+        if (($zone->proposal ?? null) !== null) {
+            self::apply($built, (object) ['op' => 'zone.set', 'set' => (object) ['proposal' => $zone->proposal]], $names, 'proposal');
+        }
         if (($zone->journal ?? null) !== null) {
             self::apply($built, (object) ['op' => 'journal.set', 'journal' => $zone->journal], $names, 'journal');
         }
@@ -276,7 +279,7 @@ final readonly class AdminMapImport
             for ($try = 0; ; $try++) {
                 $id = 'm' . $owner . '-' . bin2hex(random_bytes(3));
                 try {
-                    $store->create($id, $title, $hub, $who->author, $who->admin, null, $owner, $built->streets, $built->assets, null, is_array($built->wardrobe ?? null) ? $built->wardrobe : [], MapReal::of($built));
+                    $store->create($id, $title, $hub, $who->author, $who->admin, null, $owner, $built->streets, $built->assets, null, is_array($built->wardrobe ?? null) ? $built->wardrobe : [], MapReal::of($built) + (isset($built->proposal) ? ['proposal' => $built->proposal] : []));
                     break;
                 } catch (RestError $e) {
                     if ($e->errorCode !== 'builder_exists' || $try >= 3) {

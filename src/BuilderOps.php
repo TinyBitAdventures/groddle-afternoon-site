@@ -22,7 +22,7 @@ final class BuilderOps
     public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight', 'ownEnds', 'shrine'];
     public const LAYER_FIELDS = ['name', 'z', 'w', 'h', 'hidden', 'filters'];
     public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated', 'alpha', 'frame', 'seat'];
-    private const ZONE_FIELDS = ['title', 'notes', 'ledges'];
+    private const ZONE_FIELDS = ['title', 'notes', 'proposal', 'ledges'];
 
     /** Geometry kinds: the street list each lives in, its id prefix and the fields an op may set. */
     public const GEOMETRY = [
@@ -107,7 +107,7 @@ final class BuilderOps
      * above; null where the store has never checked a limit) and a player's map (the community maps
      * plan, 2.4: PlayerMaps). The game's public/js/builder/limits.js keeps the same player table and
      * a test there holds the two equal. bounds are width and height; decos is per street, forkDecos
-     * the street a player's map was forked from (a shipped street keeps its decos); zoneBytes the
+     * a copy of a shipped street (it keeps its decos), forkW, forkH, forkLayers and forkPlatforms how big such a copy may be; zoneBytes the
      * document; opsPerBatch and writesPerMinute the routes'; emitters, particles and rumble (px) a
      * street's effects; populationPerClass, population and quoins a street's population;
      * textureMB, thumbW, thumbH and thumbBytes are the game's and phase B's (not checked here);
@@ -121,6 +121,10 @@ final class BuilderOps
         'layers' => self::MAX_LAYERS,
         'decos' => self::MAX_DECOS,
         'forkDecos' => self::MAX_DECOS,
+        'forkW' => 8000,
+        'forkH' => 6000,
+        'forkLayers' => self::MAX_LAYERS,
+        'forkPlatforms' => self::MAX_PLATFORMS,
         'platforms' => self::MAX_PLATFORMS,
         'connects' => null,
         'zoneBytes' => self::MAX_ZONE_BYTES,
@@ -146,6 +150,10 @@ final class BuilderOps
         'layers' => 12,
         'decos' => 800,
         'forkDecos' => 1500,
+        'forkW' => 8000,
+        'forkH' => 6000,
+        'forkLayers' => 24,
+        'forkPlatforms' => 600,
         'platforms' => 200,
         'connects' => 4,
         'zoneBytes' => 524288,
@@ -883,6 +891,66 @@ final class BuilderOps
         return $bad;
     }
 
+    /** PURE: whether a map's proposal may stand: anybody reads it on the map's own page. */
+    public static function proposal(mixed $v): bool
+    {
+        return is_string($v) && mb_strlen($v) <= 4000 && preg_match('/[\x00-\x08\x0b-\x1f]/', $v) !== 1 && !WordFilter::has($v);
+    }
+
+    /**
+     * What is wrong with the rides a hub's map draws (the game's js/map-rides.js rideProblems, the same rules): each
+     * goes round in whole seconds, stands at two to eight stops in turn, and only on the map's own streets. @return list<string>
+     */
+    private static function rideProblems(mixed $rides, mixed $streets): array
+    {
+        if ($rides === null) {
+            return [];
+        }
+        if (!is_array($rides) || !array_is_list($rides) || count($rides) > 4) {
+            return ['rides is a list of up to 4.'];
+        }
+        $own = [];
+        foreach (is_array($streets) ? $streets : [] as $row) {
+            $own[] = $row->street->tsid ?? null;
+        }
+        $name = static fn (mixed $v): bool => is_string($v) && trim($v) !== '' && mb_strlen($v) <= 40;
+        $on = static fn (mixed $v, int $to): bool => (is_int($v) || is_float($v)) && $v >= 0 && $v <= $to;
+        $ids = [];
+        foreach ($rides as $r) {
+            $id = self::isObj($r) ? ($r->id ?? null) : null;
+            if (!is_string($id) || preg_match('/^[a-z][a-z0-9_]{0,23}$/', $id) !== 1 || isset($ids[$id]) || !$name($r->name ?? null)) {
+                return ['A ride has an id of its own and a name of up to 40 letters.'];
+            }
+            $ids[$id] = true;
+            if (array_diff(array_keys(get_object_vars($r)), ['id', 'name', 'kind', 'color', 'round', 'inside', 'stops']) !== []
+                || (self::has($r, 'kind') && !in_array($r->kind, ['truck', 'bus', 'train', 'boat', 'balloon'], true))
+                || (self::has($r, 'color') && (!is_string($r->color) || preg_match('/^#[0-9a-f]{6}$/i', $r->color) !== 1))
+                || !is_int($r->round ?? null) || $r->round < 10 || $r->round > 3600
+                || (self::has($r, 'inside') && !in_array($r->inside, $own, true))) {
+                return ['A ride is a truck, bus, train, boat or balloon with a #rrggbb colour, goes round in 10 to 3600 whole seconds, and is ridden in one of the map\'s own streets.'];
+            }
+            $stops = $r->stops ?? null;
+            if (!is_array($stops) || !array_is_list($stops) || count($stops) < 2 || count($stops) > 8) {
+                return ['A ride has 2 to 8 stops.'];
+            }
+            $last = -1;
+            foreach ($stops as $s) {
+                $ok = self::isObj($s) && in_array($s->tsid ?? null, $own, true) && $name($s->name ?? null) && $on($s->x ?? null, 760) && $on($s->y ?? null, 460)
+                    && is_int($s->from ?? null) && is_int($s->to ?? null) && $s->from > $last && $s->to > $s->from && $s->to <= $r->round;
+                $via = $ok ? ($s->via ?? []) : null;
+                $ok = $ok && is_array($via) && array_is_list($via) && count($via) <= 6;
+                foreach ($ok ? $via : [] as $p) {
+                    $ok = $ok && is_array($p) && count($p) === 2 && $on($p[0] ?? null, 760) && $on($p[1] ?? null, 460);
+                }
+                if (!$ok) {
+                    return ['A ride\'s stop is on one of the map\'s own streets, with a name, a place on the 760 by 460 map, and the seconds it stands there, after the stop before.'];
+                }
+                $last = $s->to;
+            }
+        }
+        return [];
+    }
+
     /** PURE: why a body is not an outfit drawing, or null. As the game's js/outfit-rules.js outfitRefusal; whoever wears it reads the drawing itself (js/outfit-svg.js). */
     public static function outfitRefusal(string $body, int $max = self::OUTFIT_BYTES): ?string
     {
@@ -1445,6 +1513,9 @@ final class BuilderOps
         if (!is_string($title) || $title === '' || mb_strlen($title) > 80) {
             $say('/title', 'A title of 1 to 80 characters.');
         }
+        if (self::has($zone, 'proposal') && !self::proposal($zone->proposal)) {
+            $say('/proposal', 'What it would take to bring the map to Ur: up to 4,000 letters, with no rude words.');
+        }
         if (self::has($zone, 'hub') && (!self::isObj($zone->hub) || !is_string($zone->hub->id ?? null) || preg_match('/^[0-9]{1,4}$/', $zone->hub->id) !== 1 || !is_string($zone->hub->name ?? null))) {
             $say('/hub', 'A hub has an id (digits) and a name.');
         }
@@ -1454,6 +1525,9 @@ final class BuilderOps
         if (self::isObj($zone->hub ?? null) && self::has($zone->hub, 'map')) {
             foreach (self::hubMapProblems($zone->hub->map, (int) $limit('streets')) as $why) {
                 $say('/hub/map', $why);
+            }
+            foreach (self::rideProblems($zone->hub->map->rides ?? null, $zone->streets ?? null) as $why) {
+                $say('/hub/map/rides', $why);
             }
         }
         foreach (MapReal::zoneProblems($zone) as [$at, $why]) {
@@ -1500,17 +1574,20 @@ final class BuilderOps
             if (!is_string($label) || $label === '' || mb_strlen($label) > 48) {
                 $say("{$p}/street/label", 'A label of 1 to 48 characters.');
             }
+            // A copy of one of the game's streets (its source names it, js/street-changes.js originalOf) keeps that street's size and scenery.
+            $copy = is_string($s->source ?? null) && preg_match('/\(fork of [GL][0-9A-Z]{5,24}\)/', $s->source) === 1;
+            [$maxW, $maxH] = $copy ? [$limit('forkW'), $limit('forkH')] : [$limit('boundsW'), $limit('boundsH')];
             $b = $s->bounds ?? null;
             if (!self::isObj($b) || !is_numeric($b->l ?? null) || !is_numeric($b->r ?? null) || !is_numeric($b->t ?? null) || !is_numeric($b->b ?? null)) {
                 $say("{$p}/street/bounds", 'bounds has l, r, t and b.');
-            } elseif ($b->r - $b->l > $limit('boundsW') || $b->b - $b->t > $limit('boundsH') || $b->r <= $b->l || $b->b <= $b->t) {
-                $say("{$p}/street/bounds", 'A street is at most ' . number_format((int) $limit('boundsW')) . ' by ' . number_format((int) $limit('boundsH')) . '.');
+            } elseif ($b->r - $b->l > $maxW || $b->b - $b->t > $maxH || $b->r <= $b->l || $b->b <= $b->t) {
+                $say("{$p}/street/bounds", 'A street is at most ' . number_format((int) $maxW) . ' by ' . number_format((int) $maxH) . '.');
             }
             $plats = $s->platforms ?? null;
             if (!is_array($plats) || $plats === []) {
                 $say("{$p}/street/platforms", 'A street has at least one platform.');
-            } elseif (count($plats) > $limit('platforms')) {
-                $say("{$p}/street/platforms", 'At most ' . $limit('platforms') . ' platforms.');
+            } elseif (count($plats) > $limit($copy ? 'forkPlatforms' : 'platforms')) {
+                $say("{$p}/street/platforms", 'At most ' . $limit($copy ? 'forkPlatforms' : 'platforms') . ' platforms.');
             }
             $emitters = $s->emitters ?? null;
             if ($emitters !== null) {
@@ -1587,8 +1664,8 @@ final class BuilderOps
                 $say("{$p}/street/layers", 'A street has layers.');
                 continue;
             }
-            if (count($layers) > $limit('layers')) {
-                $say("{$p}/street/layers", 'At most ' . $limit('layers') . ' layers.');
+            if (count($layers) > $limit($copy ? 'forkLayers' : 'layers')) {
+                $say("{$p}/street/layers", 'At most ' . $limit($copy ? 'forkLayers' : 'layers') . ' layers.');
             }
             $middle = 0;
             $decos = 0;
@@ -1624,7 +1701,7 @@ final class BuilderOps
             if ($middle !== 1) {
                 $say("{$p}/street/layers", 'A street has exactly one middleground layer.');
             }
-            $maxDecos = (int) ($forkTsid !== null && $tsid === $forkTsid ? $limit('forkDecos') : $limit('decos'));
+            $maxDecos = (int) ($copy || ($forkTsid !== null && $tsid === $forkTsid) ? $limit('forkDecos') : $limit('decos'));
             if ($decos > $maxDecos) {
                 $say("{$p}/street/layers", 'At most ' . number_format($maxDecos) . ' decos on a street.');
             }
