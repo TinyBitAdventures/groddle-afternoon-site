@@ -29,11 +29,11 @@ final class BuilderOps
         'platform' => ['list' => 'platforms', 'prefix' => 'plat_', 'fields' => ['x1', 'y1', 'x2', 'y2', 'pc_perm', 'item_perm']],
         'barrier' => ['list' => 'barriers', 'prefix' => 'wall_', 'fields' => ['x', 'y', 'h', 'pc_perm']],
         'ladder' => ['list' => 'ladders', 'prefix' => 'ladder_', 'fields' => ['x', 'y', 'w', 'h', 'tiling']],
-        'signpost' => ['list' => 'signposts', 'prefix' => 'signpost_', 'fields' => ['x', 'y', 'w', 'h']],
+        'signpost' => ['list' => 'signposts', 'prefix' => 'signpost_', 'fields' => ['x', 'y', 'w', 'h', 'bare']],
         // Zone ambient effects (the game's js/street-effects.js): steam vents, lava squirts, embers.
         'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden', 'when', 'w', 'sway', 'speed', 'frame']],
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
-        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods', 'when', 'flicker', 'hearts']],
+        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'click', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods', 'when', 'flicker', 'hearts']],
         // Lava, steam lifts, rafts and floors that come and go (the game's js/map-gadgets.js).
         'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden', 'when', 'speed', 'runs']],
     ];
@@ -77,9 +77,9 @@ final class BuilderOps
      * many of each, and the game's own sounds a verb may make (CREATURE_SOUNDS there; a test holds them equal).
      */
     public const ROUTINE_FLAG = '/^[a-z][a-z0-9_]{0,23}\z/';
-    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39})\z/';
+    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
     /** One that is the whole map's, for a gadget, an effect, a road or a quest (MAP_CONDITION there). */
-    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39})\z/';
+    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
     public const MAP_SETTING = '/^-?map:[a-z][a-z0-9_]{0,23}\z/';
     public const ROUTINE_SETTING = '/^-?(?:map:)?[a-z][a-z0-9_]{0,23}\z/';
     public const ROUTINE_RANGES = ['secs' => [1, 600], 'dist' => [20, 800], 'rest' => [1, 600], 'run' => [40, 1000], 'back' => [1, 60], 'pic' => [4, 400], 'count' => [1, 99]];
@@ -1116,7 +1116,10 @@ final class BuilderOps
         if (self::has($c, 'friend') && (!is_string($c->friend) || preg_match(self::ROUTINE_FLAG, $c->friend) !== 1)) {
             $bad[] = 'friend is one of its flags.';
         }
-        if (self::has($c, 'near') && $only($c->near, ['dist', 'clip', 'says', 'when', 'sets', 'once', 'rest'], 'near')) {
+        if (self::has($c, 'near') && $only($c->near, ['dist', 'clip', 'says', 'when', 'sets', 'once', 'rest', 'goes'], 'near')) {
+            if (self::has($c->near, 'goes') && (!is_string($c->near->goes) || preg_match('/^signpost_[0-9]{1,6}\z/', $c->near->goes) !== 1)) {
+                $bad[] = 'near goes by one of the street\'s signposts.';
+            }
             $range($c->near, 'dist', 'dist', 'near\'s dist');
             $range($c->near, 'rest', 'rest', 'near\'s rest');
             $clips($c->near, ['clip']);
@@ -1277,8 +1280,8 @@ final class BuilderOps
             $ok = $ok && is_array($p) && array_is_list($p) && (count($p) === 2 || count($p) === 3) && count(array_filter($p, self::finite(...))) === count($p) && ($p[2] ?? 0) >= 0 && ($p[2] ?? 0) <= self::CREATURE_WAIT;
         }
         $bad = $ok ? [] : ["A path has {$lo} to {$hi} points, each [x, y] or [x, y, seconds to wait]."];
-        if (self::has($move, 'loop') && !in_array($move->loop, ['round', 'back'], true)) {
-            $bad[] = 'A path goes round or back.';
+        if (self::has($move, 'loop') && !in_array($move->loop, ['round', 'back', 'once'], true)) {
+            $bad[] = 'A path goes round, back or once.';
         }
         if (self::has($move, 'speed') && (!self::finite($move->speed) || $move->speed < 2 || $move->speed > 600)) {
             $bad[] = 'A path\'s speed is 2 to 600.';

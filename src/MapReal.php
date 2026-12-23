@@ -44,7 +44,7 @@ final class MapReal
             'takes' => self::portions(4), 'secs' => ['num', 0.3, 12], 'energy' => ['int', -50, 50], 'mood' => ['int', -50, 50], 'img' => ['int', 0, 30],
             'every' => ['any', [['enum', ['day']], ['int', 10, 86400]]], 'times' => ['int', 1, 20], 'gone' => ['bool'], 'hearts' => ['enum', [1]],
             'maybe' => ['list', ['obj', ['id', 'chance'], ['id' => ['id', self::ITEM], 'n' => self::range('n'), 'chance' => ['num', 0.01, 1]]], 0, 4],
-            'offers' => $flag, 'make' => $flag, 'shop' => $flag, 'teaches' => ['list', $flag, 0, 4],
+            'offers' => $flag, 'goes' => ['id', '/^signpost_[0-9]{1,6}\z/'], 'make' => $flag, 'shop' => $flag, 'teaches' => ['list', $flag, 0, 4],
         ];
     }
 
