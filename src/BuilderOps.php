@@ -35,7 +35,7 @@ final class BuilderOps
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
         'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods', 'when', 'flicker', 'hearts']],
         // Lava, steam lifts, rafts and floors that come and go (the game's js/map-gadgets.js).
-        'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden', 'when']],
+        'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden', 'when', 'speed', 'runs']],
     ];
     public const CONNECT_FIELDS = ['tsid', 'label', 'hub_id', 'hidden', 'arrive', 'when', 'why'];
     /** A zone edit's fields (schema $defs/streetEdit) and its two kinds. */
@@ -98,9 +98,9 @@ final class BuilderOps
 
     /** Gadgets per street, their kinds and each number's range (the game's js/map-gadgets.js GADGET_RANGES). */
     public const MAX_GADGETS = 32;
-    public const GADGET_KINDS = ['pool', 'vent', 'mover', 'floor'];
+    public const GADGET_KINDS = ['pool', 'vent', 'mover', 'floor', 'stream'];
     public const GADGET_LOOKS = ['lava', 'mud', 'water'];
-    public const GADGET_RANGES = ['w' => [40, 3000], 'rise' => [60, 1500], 'secs' => [1, 60], 'wait' => [0, 30], 'on' => [0.5, 60], 'off' => [0, 60], 'fps' => [1, 30]];
+    public const GADGET_RANGES = ['w' => [40, 3000], 'rise' => [60, 1500], 'secs' => [1, 60], 'wait' => [0, 30], 'on' => [0.5, 60], 'off' => [0, 60], 'fps' => [1, 30], 'speed' => [-900, 900]];
 
     /**
      * The limits check() holds a zone to: an administrator's draft (spec section 12, the constants
@@ -1283,8 +1283,23 @@ final class BuilderOps
         if (self::has($move, 'speed') && (!self::finite($move->speed) || $move->speed < 2 || $move->speed > 600)) {
             $bad[] = 'A path\'s speed is 2 to 600.';
         }
-        if (array_diff(array_keys(get_object_vars($move)), ['kind', 'points', 'loop', 'speed']) !== []) {
-            $bad[] = 'A path has points, a speed and a loop.';
+        if (array_diff(array_keys(get_object_vars($move)), ['kind', 'points', 'loop', 'speed', 'clips', 'ease']) !== [] || (self::has($move, 'ease') && !is_bool($move->ease))) {
+            $bad[] = 'A path has points, a speed, a loop, clips and ease (true or false).';
+        }
+        // One for each point: the clip it waits there in, and the clip it goes on in.
+        $clips = $move->clips ?? [];
+        $fine = is_array($clips) && array_is_list($clips) && count($clips) <= $hi;
+        foreach ($fine ? $clips : [] as $c) {
+            if ($c === null) {
+                continue;
+            }
+            $fine = $fine && self::isObj($c) && array_diff(array_keys(get_object_vars($c)), ['wait', 'walk']) === [];
+            foreach ($fine ? get_object_vars($c) : [] as $name) {
+                $fine = $fine && is_string($name) && preg_match('/^[a-z][a-z0-9_]{0,23}$/D', $name) === 1;
+            }
+        }
+        if (!$fine) {
+            $bad[] = 'A path\'s clips are one for each point: { wait, walk }, each the name of a clip, or null.';
         }
         return $bad;
     }
@@ -1304,7 +1319,7 @@ final class BuilderOps
         $bad = [];
         foreach ($list as $j => $g) {
             if (!self::isObj($g) || !in_array($g->kind ?? null, self::GADGET_KINDS, true) || !self::finite($g->x ?? null) || !self::finite($g->y ?? null) || !self::finite($g->w ?? null)) {
-                $bad[] = ["/{$j}", 'A gadget has a kind (pool, vent, mover or floor), x, y and w.'];
+                $bad[] = ["/{$j}", 'A gadget has a kind (pool, vent, mover, floor or stream), x, y and w.'];
                 continue;
             }
             if (self::has($g, 'look') && !in_array($g->look, self::GADGET_LOOKS, true)) {
@@ -1312,6 +1327,9 @@ final class BuilderOps
             }
             if (self::has($g, 'when') && !self::conditions($g->when)) {
                 $bad[] = ["/{$j}", 'A gadget\'s when is a list of 1 to ' . self::ROUTINE_COUNTS['flags'] . ' conditions of the map\'s (map:, has: or quest:).'];
+            }
+            if (self::has($g, 'runs') && !self::conditions($g->runs)) {
+                $bad[] = ["/{$j}", 'Scenery\'s runs is a list of 1 to ' . self::ROUTINE_COUNTS['flags'] . ' conditions of the map\'s (map:, has: or quest:).'];
             }
             foreach (['x2', 'y2', 'z'] as $k) {
                 if (self::has($g, $k) && !self::finite($g->{$k})) {
