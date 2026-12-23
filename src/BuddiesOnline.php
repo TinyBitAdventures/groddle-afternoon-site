@@ -90,7 +90,7 @@ final readonly class BuddiesOnline
         $out = [];
         foreach ($players as $p) {
             $id = is_array($p) && is_int($p['id'] ?? null) ? $p['id'] : 0;
-            if ($id <= 0 || $id === $me || !isset($hold[$id]) || isset($block[$id]) || isset($out[$id])) {
+            if ($id <= 0 || $id === $me || !empty($p['off']) || !isset($hold[$id]) || isset($block[$id]) || isset($out[$id])) {
                 continue;
             }
             $out[$id] = ['id' => $id, 'name' => is_string($p['name'] ?? null) ? $p['name'] : '', 'street' => is_string($p['street'] ?? null) ? $p['street'] : ''];

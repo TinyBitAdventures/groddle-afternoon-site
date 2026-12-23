@@ -442,7 +442,7 @@ final readonly class Groups
         $on = [$me => true];
         foreach ($live ? $answer['players'] : [] as $p) {
             $pid = is_array($p) && is_int($p['id'] ?? null) ? $p['id'] : 0;
-            if ($pid > 0 && in_array($pid, $members, true)) {
+            if ($pid > 0 && ($pid === $me || empty($p['off'])) && in_array($pid, $members, true)) {
                 $on[$pid] = true;
             }
         }

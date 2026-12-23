@@ -36,10 +36,23 @@ final readonly class PresenceSetting
     {
     }
 
-    /** Whether a player has it on. */
+    /** Whether a player (or their login) has Appear offline on (#1761). */
     public static function off(\Minn\Db $db, int $id): bool
     {
-        return $id > 0 && (string) ((new Users($db))->meta($id, self::META) ?? '') === '1';
+        if ($id <= 0) {
+            return false;
+        }
+        $users = new Users($db);
+        $val = $users->meta($id, self::META);
+        if ($val !== null) {
+            return (string) $val === '1';
+        }
+        try {
+            $login = (new Logins($db))->loginOf($id);
+        } catch (\Throwable) {
+            return false;
+        }
+        return $login > 0 && $login !== $id && (string) ($users->meta($login, self::META) ?? '') === '1';
     }
 
     #[Route(Method::Get, '/groddle/v1/account/presence', policy: new Policy(Access::SignedIn))]
@@ -56,9 +69,26 @@ final readonly class PresenceSetting
         if (!is_bool($off)) {
             throw new RestError('groddle_presence_bad', 'Say on or off.', 400);
         }
-        (new Users($this->minn->db))->setMeta($me, self::META, $off ? '1' : '0');
-        $answer = (new RealtimeCall($this->minn))->post('presence_hide', ['player' => $me, 'off' => $off]);
-        return self::private(Response::json(['off' => $off, 'live' => in_array($answer['status'] ?? null, ['ok', 'offline'], true)]));
+        $ids = [$me];
+        try {
+            $sibs = (new Logins($this->minn->db))->siblings($me);
+            if ($sibs !== []) {
+                $ids = $sibs;
+            }
+        } catch (\Throwable) {
+            // Minimal fixtures without character_logins table: update only the caller.
+        }
+        $users = new Users($this->minn->db);
+        $rt = new RealtimeCall($this->minn);
+        $live = false;
+        foreach ($ids as $id) {
+            $users->setMeta($id, self::META, $off ? '1' : '0');
+            $answer = $rt->post('presence_hide', ['player' => $id, 'off' => $off]);
+            if ($id === $me) {
+                $live = in_array($answer['status'] ?? null, ['ok', 'offline'], true);
+            }
+        }
+        return self::private(Response::json(['off' => $off, 'live' => $live]));
     }
 
     private function me(): int
