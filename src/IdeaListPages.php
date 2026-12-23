@@ -89,7 +89,7 @@ final readonly class IdeaListPages
         $tools = '<form class="cidea-tools" method="get" action="' . self::BASE . '" role="search">'
             . '<input type="hidden" name="tab" value="' . Html::attr($tab) . '" />'
             . '<input type="search" name="q" value="' . Html::attr($q) . '" placeholder="Search ideas" aria-label="Search ideas" maxlength="80" />'
-            . '<select name="area" aria-label="Area">' . $options . '</select>'
+            . '<select name="area" aria-label="Area" data-idea-area="">' . $options . '</select>'
             . '<button type="submit" class="cx-chip">Search</button></form>';
 
         $rows = '';
@@ -107,7 +107,9 @@ final readonly class IdeaListPages
             . $tools . $intro . $signIn
             . ($rows === '' ? '<p class="cempty cx-empty">' . Html::esc($empty) . '</p>' : "<ul class=\"cidea-list\">{$rows}\n    </ul>")
             . CommunityPages::pager($page, $pages, static fn (int $n): string => $link($tab, $n))
-            . '</div></section>';
+            . '</div></section>'
+            // The area picker as an autocomplete; without the script the select stays as it is.
+            . '<script type="module" src="' . CommunityPages::ASSETS . 'area-combo.js?v=' . CommunityPages::ASSET_KEY . '"></script>';
         $title = self::COPY['name'] . ' · Community' . ($tab !== 'all' ? ' · ' . ($tab === 'yours' ? 'Yours' : self::TABS[$tab]) : '') . ($page > 1 ? " · page {$page}" : '');
         return (new CommunityPages($this->minn))->appPage($community, $viewer, self::ACTIVE, $main, $title, self::COPY['lead']);
     }

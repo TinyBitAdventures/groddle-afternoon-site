@@ -743,6 +743,21 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cidea-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
 .cidea-tools input[type="search"] { flex: 1 1 200px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; }
 .cidea-tools select { min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; }
+.cidea-tools select[hidden] { display: none; }
+/* community/area-combo.js: the area picker, a field like the search beside it with the header menu's panel under it. */
+.cidea-combo { position: relative; flex: 0 1 190px; min-width: 150px; }
+.cidea-combo-field { width: 100%; box-sizing: border-box; min-height: 32px; padding: 0 30px 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; text-overflow: ellipsis; }
+.cidea-combo::after { content: ''; position: absolute; right: 14px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); pointer-events: none; }
+.cidea-combo.is-open::after { transform: rotate(225deg); margin-top: -1px; }
+.cidea-combo-field:hover, .cidea-combo.is-open .cidea-combo-field { border-color: var(--accent); }
+.cidea-combo-panel { position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: 100%; min-width: 210px; box-sizing: border-box; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--fg); box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.45); }
+.cidea-combo-panel[hidden] { display: none; }
+.cidea-combo-list { list-style: none; margin: 0; padding: 0; max-height: min(300px, 45vh); overflow-y: auto; overscroll-behavior: contain; }
+.cidea-combo-opt { position: relative; padding: 7px 30px 7px 10px; border-radius: 8px; cursor: pointer; }
+.cidea-combo-opt.is-active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.cidea-combo-opt[aria-selected="true"] { font-weight: 800; }
+.cidea-combo-opt[aria-selected="true"]::after { content: ''; position: absolute; right: 11px; top: 50%; width: 9px; height: 5px; margin-top: -5px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
+.cidea-combo-none { margin: 0; padding: 8px 10px; color: var(--muted); }
 .cidea-intro { margin: 4px 14px 6px; color: var(--muted); }
 .cidea-intro .csignin { display: inline; }
 .cidea-list { list-style: none; margin: 0; padding: 0 12px 12px; }
@@ -773,4 +788,8 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .cidea-row { flex-wrap: wrap; }
   .cidea-main { flex-basis: 100%; }
   .cidea-tags { justify-content: flex-start; }
+  .cidea-combo { flex: 1 1 150px; }
+  .cidea-tools input { font-size: 16px; }
+  .cidea-combo-panel { right: auto; left: 0; }
+  .cidea-combo-opt { padding-top: 10px; padding-bottom: 10px; }
 }
