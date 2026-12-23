@@ -77,9 +77,9 @@ final class BuilderOps
      * many of each, and the game's own sounds a verb may make (CREATURE_SOUNDS there; a test holds them equal).
      */
     public const ROUTINE_FLAG = '/^[a-z][a-z0-9_]{0,23}\z/';
-    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
+    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|buff:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
     /** One that is the whole map's, for a gadget, an effect, a road or a quest (MAP_CONDITION there). */
-    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
+    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|buff:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
     public const MAP_SETTING = '/^-?map:[a-z][a-z0-9_]{0,23}\z/';
     public const ROUTINE_SETTING = '/^-?(?:map:)?[a-z][a-z0-9_]{0,23}\z/';
     public const ROUTINE_RANGES = ['secs' => [1, 600], 'dist' => [20, 800], 'rest' => [1, 600], 'run' => [40, 1000], 'back' => [1, 60], 'pic' => [4, 400], 'count' => [1, 99]];

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Groddle\Minn;
 
 /**
- * A community map's own items, badges, stations, recipes, quests, shops and shrines (the game's js/map-real.js):
+ * A community map's own items, badges, stations, recipes, quests, shops, buffs and shrines (the game's js/map-real.js):
  * what each may look like, as the store checks it before it keeps one. The shapes are written down as data
  * (SHAPES), read by one small checker, so a field here is a field there; the game's tests hold the limits, words
  * and ranges equal. Whether the names in them lead anywhere is the game's validator's to say.
@@ -17,18 +17,19 @@ namespace Groddle\Minn;
 final class MapReal
 {
     /** Op kind to the zone's list of them (REAL_KINDS). */
-    public const KINDS = ['item' => 'items', 'badge' => 'badges', 'station' => 'stations', 'recipe' => 'recipes', 'quest' => 'quests', 'shop' => 'shops'];
+    public const KINDS = ['item' => 'items', 'badge' => 'badges', 'station' => 'stations', 'recipe' => 'recipes', 'quest' => 'quests', 'shop' => 'shops', 'buff' => 'buffs'];
     /** The zone keys (REAL_KEYS). */
-    public const KEYS = ['items', 'badges', 'stations', 'recipes', 'quests', 'shops', 'journal'];
+    public const KEYS = ['items', 'badges', 'stations', 'recipes', 'quests', 'shops', 'buffs', 'journal'];
     /** REAL_LIMITS, REAL_WORDS and REAL_RANGES. */
-    public const LIMITS = ['items' => 48, 'badges' => 16, 'stations' => 6, 'recipes' => 32, 'quests' => 16, 'shops' => 6, 'sells' => 16, 'offer' => 6, 'closing' => 4, 'steps' => 8, 'takes' => 4, 'rewardItems' => 4, 'rewardRecipes' => 4, 'conditions' => 10];
+    public const LIMITS = ['items' => 48, 'badges' => 16, 'stations' => 6, 'recipes' => 32, 'quests' => 16, 'shops' => 6, 'buffs' => 8, 'sells' => 16, 'offer' => 6, 'closing' => 4, 'steps' => 8, 'takes' => 4, 'rewardItems' => 4, 'rewardRecipes' => 4, 'conditions' => 10];
     public const WORDS = [
-        'itemName' => 40, 'itemAbout' => 160, 'eatSays' => 160, 'badgeName' => 48, 'badgeAbout' => 120, 'badgeSays' => 240, 'stationName' => 40, 'shopName' => 40, 'recipeName' => 40,
+        'itemName' => 40, 'itemAbout' => 160, 'eatSays' => 160, 'badgeName' => 48, 'badgeAbout' => 120, 'badgeSays' => 240, 'stationName' => 40, 'shopName' => 40, 'recipeName' => 40, 'buffName' => 32, 'buffAbout' => 120,
         'questTitle' => 48, 'questAbout' => 240, 'questFrom' => 40, 'offerSays' => 300, 'offerAnswer' => 60, 'stepText' => 100, 'bookName' => 24, 'why' => 80,
     ];
     public const RANGES = [
         'stack' => [1, 250], 'cost' => [0, 2000], 'price' => [1, 5000], 'eatEnergy' => [-100, 200], 'eatMood' => [-100, 200], 'eatImg' => [0, 50], 'n' => [1, 99],
         'recipeSecs' => [1, 6], 'recipeEnergy' => [0, 30], 'recipeImg' => [0, 30], 'img' => [0, 500], 'currants' => [0, 500], 'mood' => [0, 200], 'energy' => [0, 200], 'favor' => [0, 50],
+        'buffSecs' => [10, 3600], 'buffEvery' => [5, 600], 'buffTick' => [-10, 10], 'buffMove' => [0.5, 1.5],
     ];
     public const GIANTS = ['alph', 'cosma', 'friendly', 'grendaline', 'humbaba', 'lem', 'mab', 'pot', 'spriggan', 'ti', 'zille'];
     public const ITEM = '/^[a-z][a-z0-9_]{0,39}\z/';
@@ -45,6 +46,7 @@ final class MapReal
             'every' => ['any', [['enum', ['day']], ['int', 10, 86400]]], 'times' => ['int', 1, 20], 'gone' => ['bool'], 'hearts' => ['enum', [1]],
             'maybe' => ['list', ['obj', ['id', 'chance'], ['id' => ['id', self::ITEM], 'n' => self::range('n'), 'chance' => ['num', 0.01, 1]]], 0, 4],
             'offers' => $flag, 'goes' => ['id', '/^signpost_[0-9]{1,6}\z/'], 'make' => $flag, 'shop' => $flag, 'teaches' => ['list', $flag, 0, 4],
+            'buffs' => ['list', ['id', '/^-?[a-z][a-z0-9_]{0,23}\z/'], 1, 4], 'pose' => ['enum', ['sit', 'nap']],
         ];
     }
 
@@ -78,6 +80,7 @@ final class MapReal
             'item' => ['obj', ['id', 'name', 'pic'], ['id' => $item, 'name' => $w('itemName'), 'plural' => $w('itemName'), 'about' => $w('itemAbout'), 'pic' => $pic, 'stack' => $r('stack'), 'cost' => $r('cost'), 'keep' => ['bool'],
                 'eat' => ['obj', ['verb'], ['verb' => ['enum', ['Eat', 'Drink']], 'energy' => $r('eatEnergy'), 'mood' => $r('eatMood'), 'img' => $r('eatImg'), 'says' => $w('eatSays')]]]],
             'badge' => ['obj', ['id', 'name', 'pic'], ['id' => $flag, 'name' => $w('badgeName'), 'about' => $w('badgeAbout'), 'says' => $w('badgeSays'), 'pic' => $pic, 'rewards' => ['obj', [], $pays]]],
+            'buff' => ['obj', ['id', 'name', 'secs'], ['id' => $flag, 'name' => $w('buffName'), 'about' => $w('buffAbout'), 'pic' => $pic, 'secs' => $r('buffSecs'), 'bad' => ['bool'], 'every' => $r('buffEvery'), 'energy' => $r('buffTick'), 'mood' => $r('buffTick'), 'speed' => ['num', ...self::RANGES['buffMove']], 'jump' => ['num', ...self::RANGES['buffMove']]]],
             'station' => ['obj', ['id', 'name'], ['id' => $flag, 'name' => $w('stationName'), 'pic' => $pic]],
             'recipe' => ['obj', ['id', 'at', 'takes', 'gives'], ['id' => $flag, 'at' => $flag, 'name' => $w('recipeName'), 'takes' => ['list', self::portions(), 1, $L['takes']], 'gives' => self::portions(), 'secs' => ['num', ...self::RANGES['recipeSecs']], 'energy' => $r('recipeEnergy'), 'img' => $r('recipeImg'), 'secret' => ['bool']]],
             'shop' => ['obj', ['id', 'name'], ['id' => $flag, 'name' => $w('shopName'), 'sells' => ['list', ['obj', ['id'], ['id' => $item, 'price' => $r('price')]], 0, $L['sells']], 'buys' => ['bool']]],
@@ -215,7 +218,7 @@ final class MapReal
     public static function sprites(\stdClass $zone): array
     {
         $out = [];
-        foreach (['items', 'badges', 'stations'] as $key) {
+        foreach (['items', 'badges', 'stations', 'buffs'] as $key) {
             foreach (is_array($zone->{$key} ?? null) ? $zone->{$key} : [] as $x) {
                 if ($x instanceof \stdClass && ($x->pic ?? null) instanceof \stdClass) {
                     $out[] = $x->pic->sprite ?? null;

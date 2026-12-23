@@ -33,7 +33,7 @@ final class MapsGuide
     public const ROLES = ['sky', 'bg', 'middleground', 'middleplus', 'foreground'];
     /** The ops BuilderOps::apply names; the geometry kinds' add/remove/set follow (BuilderOps::GEOMETRY). */
     public const NAMED_OPS = ['zone.set', 'hub.set', 'asset.set', 'street.add', 'street.remove', 'street.set', 'editor.set', 'layer.set', 'deco.add', 'deco.remove', 'deco.set', 'deco.move'];
-    public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'wardrobe.set', 'item.set', 'item.remove', 'badge.set', 'badge.remove', 'station.set', 'station.remove', 'recipe.set', 'recipe.remove', 'quest.set', 'quest.remove', 'shop.set', 'shop.remove', 'journal.set', 'edit.add', 'edit.remove'];
+    public const LATER_OPS = ['connect.add', 'connect.remove', 'connect.set', 'population.set', 'hubmap.set', 'wardrobe.set', 'item.set', 'item.remove', 'badge.set', 'badge.remove', 'station.set', 'station.remove', 'recipe.set', 'recipe.remove', 'quest.set', 'quest.remove', 'shop.set', 'shop.remove', 'buff.set', 'buff.remove', 'journal.set', 'edit.add', 'edit.remove'];
     /** Ops a player's map never takes, with PlayerMaps::OP_REFUSED's key. */
     public const REFUSED_OPS = ['hub.set' => 'hub', 'edit.add' => 'edit', 'edit.remove' => 'edit'];
     /** Ops the allowlist looks inside (PlayerMaps::allow), and what it checks. */
@@ -52,6 +52,7 @@ final class MapsGuide
         'recipe.set' => '1 to 4 kinds of item in, one kind out; 32 a map',
         'quest.set' => 'its words are kind; 16 a map',
         'shop.set' => 'sells at most 16 kinds of item; 6 a map',
+        'buff.set' => 'its picture, if it has one, is library art or your own upload into this map; its words are kind; 8 a map',
         'gadget.add' => 'its picture, if it has one, is library art or your own upload into this map',
         'gadget.set' => 'its picture, if it has one, is library art or your own upload into this map',
         'street.add' => 'hubId is the map\'s hub; its decos, creatures, gadgets and effects use allowed art; its signposts lead only to the map\'s own streets',

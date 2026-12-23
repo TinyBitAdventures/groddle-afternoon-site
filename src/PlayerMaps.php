@@ -1300,6 +1300,7 @@ final readonly class PlayerMaps
             case 'item.set':
             case 'badge.set':
             case 'station.set':
+            case 'buff.set':
                 $own1 = $op->{substr($op->op, 0, -4)} ?? null;
                 return $own1 instanceof \stdClass && self::newArtIn([($own1->pic ?? null) instanceof \stdClass ? ($own1->pic->sprite ?? null) : null], $own) ? 'new_art' : null;
             case 'emitter.add':
