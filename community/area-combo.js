@@ -108,8 +108,9 @@ export function areaCombo(select) {
   input.value = now().label;
   select.hidden = true;
   select.after(wrap);
-  // Back to this page from the browser's own memory: the form may hold another area than the field says.
-  window.addEventListener('pageshow', () => { if (panel.hidden) input.value = now().label; });
+  // Back to this page: the browser may restore the area picked just before leaving, but the list shows the page's own.
+  const own = [...select.options].find((o) => o.defaultSelected)?.value ?? '';
+  window.addEventListener('pageshow', () => { select.value = own; close(); });
   return input;
 }
 
