@@ -19,7 +19,8 @@ use Minn\Http\RouteMiss;
  * path at the new place, query kept. The Giants page went the same way, from
  * /giants/ to the encyclopedia's Giants section (Austin 2026-11-05). Archimedes Acres's group hall street
  * page moved from /encyclopedia/streets/a-group-hall/ to its TSID-suffixed slug when Doon Way's hall street
- * (G1312) gave a second street the same name (2026-12-02). Registered before StaticPages, so it
+ * (G1312) gave a second street the same name (2026-12-02). The Clothing maker left /clothing-sandbox/ for
+ * /clothing-maker/, beside /map-maker/ (Austin 2026-12-23). Registered before StaticPages, so it
  * answers first. On groddle.localhost every folder address reaches PHP (Caddy
  * serves files, not folder indexes); on Kinsta nginx serves a folder's
  * index.html itself, so this only answers there once the old folder is gone
@@ -31,6 +32,7 @@ final readonly class MovedPages
     public const MOVED = [
         'items' => '/encyclopedia/items',
         'giants' => '/encyclopedia/giants',
+        'clothing-sandbox' => '/clothing-maker',
         'encyclopedia/streets/a-group-hall' => '/encyclopedia/streets/a-group-hall-ga51318odpb2uf7',
     ];
 
@@ -46,6 +48,13 @@ final readonly class MovedPages
     public function giants(Request $request, string $rest = ''): Response
     {
         return Response::redirect(self::target('giants', $rest, $request->query), 301);
+    }
+
+    /** /clothing-sandbox, /clothing-sandbox/ and everything under it: the Clothing maker's first address (2026-12-23). */
+    #[Route(Method::Get, '/clothing-sandbox{rest:(?:/[A-Za-z0-9_.@-]*)*}', policy: new Policy(Access::Public))]
+    public function clothingMaker(Request $request, string $rest = ''): Response
+    {
+        return Response::redirect(self::target('clothing-sandbox', $rest, $request->query), 301);
     }
 
     /** /encyclopedia/streets/a-group-hall and its slash: Archimedes Acres's hall street, now under its TSID slug. */

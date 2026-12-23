@@ -890,7 +890,7 @@ final class BuilderOps
             return 'The drawing is too big: at most ' . intdiv($max, 1000) . ' KB. Use fewer, larger shapes.';
         }
         if (!mb_check_encoding($body, 'UTF-8') || preg_match('/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<svg\b[^>]*\bdata-groddle-outfit\b/s', $body) !== 1 || !str_contains($body, '</svg>')) {
-            return 'Send the outfit drawing itself: one <svg data-groddle-outfit="1" ...> ... </svg>, as clothing-sandbox/claude.md describes.';
+            return 'Send the outfit drawing itself: one <svg data-groddle-outfit="1" ...> ... </svg>, as clothing-maker/claude.md describes.';
         }
         if (preg_match('/<\s*(?:script|image|foreignObject|iframe)\b|\bon[a-z]+\s*=|(?:data|javascript|https?):(?!\/\/www\.w3\.org\/)/i', $body) === 1) {
             return 'Only shapes and colours: no scripts, pictures or links.';

@@ -471,7 +471,7 @@ final readonly class MapsPages
                 . '    <p class="kicker">' . Html::esc($m2['kicker']) . "</p>\n"
                 . '    <h1>' . Html::esc(self::MADE_TITLE) . "</h1>\n"
                 . '    <p class="lead">' . Html::esc($m2['lead']) . "</p>\n"
-                . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-sandbox/">' . Html::esc($m2['makeClothes']) . '</a>')
+                . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-maker/">' . Html::esc($m2['makeClothes']) . '</a>')
                 . ($show === 'clothes' ? '' : '<span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($m2['makeMap']) . '</a>' . $maker . '</span>'
                 . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a></span>') . "</p>\n"
                 . "  </div>\n</header>\n";
@@ -603,7 +603,7 @@ final readonly class MapsPages
     }
 
     /**
-     * PURE: a card of clothes (card(), kind clothes): the drawing itself, which clothing-sandbox/cards.js swaps for
+     * PURE: a card of clothes (card(), kind clothes): the drawing itself, which clothing-maker/cards.js swaps for
      * the reader's own Glitchen wearing it, what it is made of, the same votes as a map's, and Try it on.
      *
      * @param array<string, mixed> $m
@@ -632,7 +632,7 @@ final readonly class MapsPages
             . '<div class="map-meta"><p class="map-facts">' . Html::esc(ucfirst($facts)) . ($when === '' ? '' : '<span aria-hidden="true"> · </span>' . $when) . '</p>'
             . ($live ? self::voteControl($m, $nonce, $sort, $show) : '') . '</div>'
             . ($live ? self::voteWhy($m) : '')
-            . '<div class="map-play"><a class="map-play-as" href="/clothing-sandbox/?wear=' . $n . '">' . Html::esc($c['try']) . '</a></div>'
+            . '<div class="map-play"><a class="map-play-as" href="/clothing-maker/?wear=' . $n . '">' . Html::esc($c['try']) . '</a></div>'
             . ($forms === '' ? '' : '<div class="map-acts">' . $forms . '</div>')
             . '</div></article></li>';
     }
@@ -749,7 +749,7 @@ final readonly class MapsPages
         $path = $show === null ? self::LIST_PATH : self::SHOWS[$show][1];
         // The reader's own Glitchen in the clothes (the game's module, keyed by its bytes as the editor is).
         $root = StaticRoot::fromSite($this->minn)->dir;
-        $cards = $show === null || $show === 'maps' ? '' : AdminBuilderPage::key($root, 'clothing-sandbox/cards.js');
+        $cards = $show === null || $show === 'maps' ? '' : AdminBuilderPage::key($root, 'clothing-maker/cards.js');
         $footer = (string) preg_replace('/<!--.*?-->\s*/s', '', (string) @file_get_contents(dirname(__DIR__) . '/parts/footer.html'));
         $html = self::listDocument(
             SiteNav::nav(SiteNav::links($this->minn, 0), $path, SiteNav::badges($this->minn)),
@@ -757,7 +757,7 @@ final readonly class MapsPages
             trim($footer),
             Extension::head() . '<link rel="stylesheet" href="' . Html::attr(Extension::keyed(self::STYLESHEET)) . "\" />\n"
                 . '<script src="' . Html::attr(Extension::keyed(self::SCRIPT)) . "\" defer></script>\n"
-                . ($cards === '' ? '' : '<script type="module" src="/clothing-sandbox/cards.js?v=' . $cards . "\"></script>\n") . $more,
+                . ($cards === '' ? '' : '<script type="module" src="/clothing-maker/cards.js?v=' . $cards . "\"></script>\n") . $more,
             $title ?? ($show === null ? self::LIST_TITLE : self::MADE_TITLE)
         );
         return Response::html($this->minn->frontBar($html))

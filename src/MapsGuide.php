@@ -60,7 +60,7 @@ final class MapsGuide
         'connect.add' => 'it leads only to one of the map\'s own streets',
         'connect.set' => 'tsid stays one of the map\'s own streets',
         'hubmap.set' => 'its lines are the map\'s own streets, its bg your own upload, no exits',
-        'wardrobe.set' => 'an outfit drawing (clothing-sandbox/claude.md) of at most 60 KB with a kind name, twelve a map',
+        'wardrobe.set' => 'an outfit drawing (clothing-maker/claude.md) of at most 60 KB with a kind name, twelve a map',
         'zone.set' => 'a title of 1 to 48 characters, no rude words, no "glitch", no em dash',
     ];
 

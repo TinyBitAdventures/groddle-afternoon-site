@@ -15,9 +15,9 @@ use Minn\RestError;
 
 /**
  * The Clothing Sandbox's inbox (Austin 2026-12-22: "How can I have other Claude users point to
- * /clothing-sandbox/ and just prompt whatever they want and see the images loaded up in their clothing
+ * /clothing-maker/ and just prompt whatever they want and see the images loaded up in their clothing
  * sandbox?"). The open page asks for a code; a player gives the code to their own Claude, which sends its
- * outfit drawing to it (the game's clothing-sandbox/claude.md says how); the page picks the drawing up and
+ * outfit drawing to it (the game's clothing-maker/claude.md says how); the page picks the drawing up and
  * puts it on. No account and no key: the code is the only link, a random one, good for a day.
  *
  *   POST clothing/inbox                 201 {"code","expiresIn"}: a new code (CODES_PER_HOUR an address)

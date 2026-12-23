@@ -32,7 +32,7 @@ use Minn\RestError;
  *   others to see"). With the option groddle_clothes_review set to 'first' it waits until an administrator lets
  *   it in (an administrator's own goes straight in). Either way REPORTS_HIDE reports from
  *   different logins put it back to waiting, and an administrator can hide it for good.
- * - Trying it on is what playing is to a map: wearing it in the sandbox (clothing-sandbox/?wear=<id>) records it.
+ * - Trying it on is what playing is to a map: wearing it in the sandbox (clothing-maker/?wear=<id>) records it.
  *
  * Routes (the session's; behind the option groddle_clothes_enabled, 404 clothes_disabled when it is off):
  *
