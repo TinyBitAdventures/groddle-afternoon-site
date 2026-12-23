@@ -21,7 +21,7 @@ final class BuilderOps
 {
     public const STREET_FIELDS = ['label', 'internalLabel', 'hubId', 'hubName', 'gradient', 'musicFile', 'noMap', 'fogMap', 'bounds', 'rumble', 'ownLight', 'ownEnds', 'shrine'];
     public const LAYER_FIELDS = ['name', 'z', 'w', 'h', 'hidden', 'filters'];
-    public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated', 'alpha', 'frame'];
+    public const DECO_FIELDS = ['sprite', 'name', 'signText', 'x', 'y', 'w', 'h', 'z', 'r', 'flip', 'hidden', 'animated', 'alpha', 'frame', 'seat'];
     private const ZONE_FIELDS = ['title', 'notes', 'ledges'];
 
     /** Geometry kinds: the street list each lives in, its id prefix and the fields an op may set. */
@@ -1336,6 +1336,15 @@ final class BuilderOps
         return $bad;
     }
 
+    /** A deco's own seat (the game's js/deco-seats.js mapSeat). */
+    private static function seat(mixed $s): bool
+    {
+        $in = static fn (string $k, float $lo, float $hi): bool => self::finite($s->{$k} ?? null) && $s->{$k} >= $lo && $s->{$k} <= $hi;
+        return self::isObj($s) && array_diff(array_keys(get_object_vars($s)), ['kind', 'x', 'y', 'w', 'label']) === []
+            && in_array($s->kind ?? null, ['chair', 'couch'], true) && $in('y', 0, 1) && $in('w', 0.05, 1) && (!self::has($s, 'x') || $in('x', -0.5, 0.5))
+            && (!self::has($s, 'label') || (is_string($s->label) && mb_strlen($s->label) <= 24 && preg_match('/[<>`]/', $s->label) !== 1));
+    }
+
     /** What is wrong with the later parts of an effect (the game's js/street-effects.js). @return list<string> */
     private static function effectProblems(\stdClass $e): array
     {
@@ -1585,6 +1594,9 @@ final class BuilderOps
                             $say("{$lp}/decos/{$j}/id", "Two decos share the id {$d->id}.");
                         }
                         $decoIds[$d->id] = true;
+                    }
+                    if (self::has($d, 'seat') && !self::seat($d->seat)) {
+                        $say("{$lp}/decos/{$j}/seat", 'A seat is a chair or a couch: kind, y (0 to 1, how high), w (0.05 to 1, how wide), x (-0.5 to 0.5) and a label of up to 24 letters.');
                     }
                 }
             }
