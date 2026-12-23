@@ -215,7 +215,7 @@ final readonly class CommunityClothes
     public static function pieces(string $svg): array
     {
         preg_match_all('/data-piece="([a-z]+)"/', $svg, $m);
-        $words = ['hat' => 'hat', 'shirt' => 'shirt', 'coat' => 'coat', 'dress' => 'dress', 'skirt' => 'skirt', 'pants' => 'pants', 'shoes' => 'shoes', 'gloves' => 'gloves', 'necklace' => 'neckwear'];
+        $words = ['hat' => 'hat', 'glasses' => 'glasses', 'shirt' => 'shirt', 'coat' => 'coat', 'dress' => 'dress', 'skirt' => 'skirt', 'pants' => 'pants', 'shoes' => 'shoes', 'gloves' => 'gloves', 'necklace' => 'neckwear'];
         return array_values(array_unique(array_filter(array_map(static fn (string $k): ?string => $words[$k] ?? null, $m[1]))));
     }
 
