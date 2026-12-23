@@ -259,6 +259,12 @@ final class LedgerMath
     /** C2: daily credited kind tracking net positive transform value surplus (ref "surplus") per UTC day. */
     public const TRANSFORM_DAY = 'xfday';
     public const TRANSFORM_SURPLUS_DAILY = 20000.0;
+    /**
+     * #1754: a player's gardens have a day's room of their own (TRANSFORM_DAY ref "garden"). A run counts at the
+     * triple super harvest (economy garden:*), 501 for Yellow Crumb Flowers, so the 20,000 shared with machines and
+     * crafting ended after 40 plots. This is 300 of the dearest plots a day. Ours.
+     */
+    public const GARDEN_SURPLUS_DAILY = 150000.0;
     /** C2: minimum age (seconds) for a pooled garden seed before its crop can stand (allows double-Guano Spinach). */
     public const GARDEN_MIN_AGE = 15;
 
@@ -1218,7 +1224,9 @@ final class LedgerMath
         $surplusRoom = max(0.0, self::TRANSFORM_SURPLUS_DAILY - $surplusUsed);
         $startSurplus = $surplusRoom;
         $pool = self::poolOf($credited, $now);
-        $timed = self::fromPool($view, $holdings, $pool['avail'], $economy, true, $surplusRoom);
+        $gardenUsed = (int) ($credited[self::TRANSFORM_DAY]['garden'] ?? 0);
+        $gardenRoom = $startGarden = max(0.0, self::GARDEN_SURPLUS_DAILY - $gardenUsed);
+        $timed = self::fromPool($view, $holdings, $pool['avail'], $economy, true, $surplusRoom, $gardenRoom);
         $owed = self::add($owed, $timed['goods']);
         foreach ($timed['goods']['items'] as $c => $n) {
             $view['items'][$c] = ($view['items'][$c] ?? 0) + $n;
@@ -1248,6 +1256,9 @@ final class LedgerMath
         $rows = array_merge($credits['rows'], self::waitRows((array) ($credited[self::WAIT_DAY] ?? []), $held));
         if ($startSurplus - $surplusRoom > 0.0) {
             $rows[] = [self::TRANSFORM_DAY, 'surplus', $surplusUsed + (int) ceil($startSurplus - $surplusRoom)];
+        }
+        if ($startGarden - $gardenRoom > 0.0) {
+            $rows[] = [self::TRANSFORM_DAY, 'garden', $gardenUsed + (int) ceil($startGarden - $gardenRoom)];
         }
         // G905: what waits now is remembered for the next write (0 once it no longer waits).
         foreach (array_unique(array_merge(array_keys($waited), array_keys($r['held']))) as $c) {
@@ -1383,12 +1394,13 @@ final class LedgerMath
      * first the output of timed transforms only (economy w, explain), then an input that came back as
      * itself. Returns the goods that stand (outside the budget) and the pool inputs used. $pool false:
      * the realtime server's unused receipts in the same write instead (any transform, nothing comes
-     * back as itself: covered took those already).
+     * back as itself: covered took those already). $gardenRoom (#1754): the gardens' own room for the day,
+     * used before $surplusRoom.
      *
      * @param array<string,int> $avail
      * @return array{goods: array{items: array<string,int>, currants: int}, used: array<string,int>}
      */
-    public static function fromPool(array $view, array $holdings, array $avail, Economy $economy, bool $pool = true, ?float &$surplusRoom = null): array
+    public static function fromPool(array $view, array $holdings, array $avail, Economy $economy, bool $pool = true, ?float &$surplusRoom = null, ?float &$gardenRoom = null): array
     {
         $out = ['goods' => ['items' => [], 'currants' => 0], 'used' => []];
         if ($avail === []) {
@@ -1402,25 +1414,38 @@ final class LedgerMath
             }
         }
         $none = 0.0;
+        $take = static function (array $x) use (&$out, &$gain, &$avail): void {
+            foreach ($x['made'] as $c => $n) {
+                $out['goods']['items'][$c] = ($out['goods']['items'][$c] ?? 0) + $n;
+                $gain[$c] -= $n;
+                if ($gain[$c] <= 0) {
+                    unset($gain[$c]);
+                }
+            }
+            foreach ($x['used'] as $c => $n) {
+                $out['used'][$c] = ($out['used'][$c] ?? 0) + $n;
+                $avail[$c] -= $n;
+            }
+        };
         if ($pool) {
-            $x = self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => !empty($t['w']), $surplusRoom);
+            if ($gardenRoom !== null) {
+                $take(self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => !empty($t['w']) && str_starts_with((string) ($t['s'] ?? ''), 'garden:'), $gardenRoom));
+            }
+            $take(self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => !empty($t['w']), $surplusRoom));
         } else {
             $exempt = null;
-            $x = self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => empty($t['r']), $exempt);
+            $take(self::explain($gain, $avail, $economy, $none, static fn (array $t): bool => empty($t['r']), $exempt));
         }
-        foreach ($x['made'] as $c => $n) {
-            $out['goods']['items'][$c] = $n;
-            $gain[$c] -= $n;
-        }
-        $out['used'] = $x['used'];
         if (!$pool) {
             ksort($out['goods']['items']);
             return $out;
         }
-        // A pooled input that comes back stands as itself (a failed job's ingredients, collected).
+        // A pooled input that comes back stands as itself (a failed job's ingredients, collected). Not a garden's
+        // seed (#1754): new ones (a Piggy Plop's) would use up the planted ones' record. The few an apartment given
+        // up hands back (js/garden.js plotGivenBack) come from the budget.
         foreach ($avail as $c => $n) {
-            $k = min($n - ($out['used'][$c] ?? 0), $gain[$c] ?? 0);
-            if ($k > 0) {
+            $k = min($n, $gain[$c] ?? 0);
+            if ($k > 0 && !$economy->gardenSeed((string) $c)) {
                 $out['goods']['items'][$c] = ($out['goods']['items'][$c] ?? 0) + $k;
                 $out['used'][$c] = ($out['used'][$c] ?? 0) + $k;
             }
