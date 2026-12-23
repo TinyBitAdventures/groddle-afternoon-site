@@ -37,7 +37,11 @@ use Minn\RestError;
  * place whoever the new setting no longer lets in. Giving the apartment or the treehouse up forgets its row
  * (Quarter release), so a new one starts as knock.
  *
- * - GET groddle/v1/homes/access: {access: {house, apartment, treehouse}, places: {house, apartment, treehouse}}
+ * Every home its own room (#1746): an apartment or a treehouse past the first has a door setting of its own, under its
+ * place name "apartment:1", "treehouse:2" (Neighbours::placeName). The answers list only those held; what a player
+ * reads names the kind alone.
+ *
+ * - GET groddle/v1/homes/access: {access: {house, apartment, treehouse, "apartment:1"?...}, places: {the same}}
  *   (places: which of them you hold).
  * - PUT groddle/v1/homes/access {at, access}: sets one; answers as GET with `text` and `told` (the proof).
  */
@@ -81,7 +85,7 @@ final readonly class PlaceAccess
         $body = $request->json();
         $place = $body['at'] ?? null;
         $state = $body['access'] ?? null;
-        if (!in_array($place, self::PLACES, true) || !in_array($state, self::STATES, true)) {
+        if (Neighbours::placeParts($place) === null || !in_array($state, self::STATES, true)) {
             throw new RestError('groddle_access_bad', self::TEXT_BAD, 400);
         }
         $db = $this->minn->db;
@@ -97,28 +101,30 @@ final readonly class PlaceAccess
     private function answer(int $me): array
     {
         $db = $this->minn->db;
+        $access = self::of($db, $me);
         $places = [];
-        foreach (self::PLACES as $place) {
+        foreach (array_keys($access) as $place) {
             $places[$place] = self::holds($db, $me, $place);
         }
-        return ['access' => self::of($db, $me), 'places' => $places];
+        return ['access' => $access, 'places' => $places];
     }
 
-    /** Whether id holds place: a home street for the house, a Quarter row for the apartment and the treehouse. */
+    /** Whether id holds that very place: a home street for the house, the Quarter row with its room for an apartment or a treehouse. */
     public static function holds(Db $db, int $id, string $place): bool
     {
-        return match ($place) {
+        $at = Neighbours::placeParts($place);
+        return match ($at['kind'] ?? null) {
+            null => false,
             Neighbours::PLACE_HOUSE => Neighbours::hasHome(Neighbours::state($db, $id)),
-            Neighbours::PLACE_APARTMENT => Neighbours::hasApartment($db, $id),
-            Neighbours::PLACE_TREEHOUSE => Neighbours::hasTreehouse($db, $id),
-            default => false,
+            default => Quarter::holdsRoom($db, $id, $at['kind'], $at['room']),
         };
     }
 
     /**
-     * Every place's setting for owner, knock where none is kept.
+     * Every place's setting for owner, knock where none is kept: the house, the apartment and the treehouse always,
+     * and each further apartment and treehouse they hold (#1746).
      *
-     * @return array{house: string, apartment: string, treehouse: string}
+     * @return array<string, string>
      */
     public static function of(Db $db, int $owner): array
     {
@@ -126,6 +132,7 @@ final readonly class PlaceAccess
         if ($owner <= 0) {
             return $out;
         }
+        $out += array_fill_keys(Quarter::roomPlaces($db, $owner), self::DEFAULT);
         foreach ($db->rows('SELECT place, access FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ?', [$owner]) as $row) {
             if (isset($out[$row['place']]) && in_array($row['access'], self::STATES, true)) {
                 $out[$row['place']] = (string) $row['access'];
@@ -181,12 +188,13 @@ final readonly class PlaceAccess
     /** PURE: what a visitor hears at a locked place (the realtime server's homeLockedText says the same). */
     public static function lockedText(string $place): string
     {
-        return 'That ' . (in_array($place, self::PLACES, true) ? $place : Neighbours::PLACE_HOUSE) . ' is locked.';
+        return 'That ' . (Neighbours::placeParts($place)['kind'] ?? Neighbours::PLACE_HOUSE) . ' is locked.';
     }
 
-    /** PURE: what the owner reads after a change. */
+    /** PURE: what the owner reads after a change: the kind of place, never a room's number. */
     public static function changedText(string $place, string $state): string
     {
+        $place = Neighbours::placeParts($place)['kind'] ?? $place;
         return match ($state) {
             self::OPEN => "Your {$place} is open. Anyone you don't block can come in.",
             self::LOCKED => "Your {$place} is locked. Only key holders can come in.",

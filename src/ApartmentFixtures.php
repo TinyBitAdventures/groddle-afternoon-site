@@ -66,8 +66,8 @@ final class ApartmentFixtures
     ];
 
     /**
-     * PURE: the save's entries with the apartment's `bogFixtures` cleaned; the same entries when it has none or
-     * they are already clean.
+     * PURE: the save's entries with every apartment's `bogFixtures` cleaned (the first's and, #1746, each further one's
+     * in homes.apartmentRooms); the same entries when there are none or they are already clean.
      *
      * @param array<string, string> $entries
      * @return array<string, string>
@@ -80,18 +80,25 @@ final class ApartmentFixtures
         }
         $state = json_decode($raw, false, 128);
         $homes = $state->systems->features->homes ?? null;
-        $room = $homes instanceof \stdClass ? ($homes->apartment ?? null) : null;
-        if (!$room instanceof \stdClass || !property_exists($room, 'bogFixtures')) {
-            return $entries;
+        $rooms = $homes instanceof \stdClass ? array_merge([$homes->apartment ?? null], array_values((array) ($homes->apartmentRooms ?? []))) : [];
+        $changed = false;
+        foreach ($rooms as $room) {
+            if (!$room instanceof \stdClass || !property_exists($room, 'bogFixtures')) {
+                continue;
+            }
+            $clean = self::clean($room->bogFixtures);
+            if ($clean !== null && json_encode($clean) === json_encode($room->bogFixtures)) {
+                continue;
+            }
+            $changed = true;
+            if ($clean === null) {
+                unset($room->bogFixtures);
+            } else {
+                $room->bogFixtures = $clean;
+            }
         }
-        $clean = self::clean($room->bogFixtures);
-        if ($clean !== null && json_encode($clean) === json_encode($room->bogFixtures)) {
+        if (!$changed) {
             return $entries;
-        }
-        if ($clean === null) {
-            unset($room->bogFixtures);
-        } else {
-            $room->bogFixtures = $clean;
         }
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return $entries;

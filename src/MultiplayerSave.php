@@ -259,6 +259,8 @@ final readonly class MultiplayerSave
                 throw self::refusal($did, $row);
             }
             $ledger = Ledger::fromSeams($this->minn);
+            // #1746: the rooms a tab from before them does not send (HomeRooms), before anything counts the save.
+            $save['entries'] = HomeRooms::carry($save['entries'], (string) ($row['data'] ?? ''));
             $entries = $save['entries'];
             if ($did === 'takeover') {
                 // H10: server-tracked writer timestamp only (never trust client-supplied `since`).

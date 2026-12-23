@@ -456,14 +456,16 @@ final class LedgerMath
         return ['items' => $items, 'currants' => $currants];
     }
 
-    /** @return list<array> every home decor map (ground floor, tower floors, upper house floors, apartment, treehouse) */
+    /** @return list<array> every home decor map (ground floor, tower floors, upper house floors, apartment, treehouse, and the further apartments and treehouses, #1746) */
     private static function homeDecors(array $homes): array
     {
         $raw = array_merge(
             [$homes['decor'] ?? null],
             is_array($homes['towerDecor'] ?? null) ? $homes['towerDecor'] : [],
             is_array($homes['floors']['upper'] ?? null) ? $homes['floors']['upper'] : [],
-            [$homes['apartment'] ?? null, $homes['treehouse'] ?? null]
+            [$homes['apartment'] ?? null, $homes['treehouse'] ?? null],
+            is_array($homes['apartmentRooms'] ?? null) ? array_values($homes['apartmentRooms']) : [],
+            is_array($homes['treehouseRooms'] ?? null) ? array_values($homes['treehouseRooms']) : []
         );
         return array_values(array_filter($raw, 'is_array'));
     }
@@ -1595,7 +1597,9 @@ final class LedgerMath
                     $decors[] = $homes->decor;
                 }
                 $upper = ($homes->floors ?? null) instanceof \stdClass ? ($homes->floors->upper ?? null) : null;
-                foreach (array_merge(is_array($homes->towerDecor ?? null) ? $homes->towerDecor : [], is_array($upper) ? $upper : [], [$homes->apartment ?? null, $homes->treehouse ?? null]) as $d) {
+                // #1746: and the apartments and treehouses past the first of each, {"1": {...}} by room.
+                $rooms = array_merge(array_values((array) ($homes->apartmentRooms ?? [])), array_values((array) ($homes->treehouseRooms ?? [])));
+                foreach (array_merge(is_array($homes->towerDecor ?? null) ? $homes->towerDecor : [], is_array($upper) ? $upper : [], [$homes->apartment ?? null, $homes->treehouse ?? null], $rooms) as $d) {
                     if ($d instanceof \stdClass) {
                         $decors[] = $d;
                     }

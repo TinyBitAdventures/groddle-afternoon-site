@@ -125,6 +125,10 @@ use Minn\RestError;
  * (pet, nibble, massage, milk, squeeze; the same limits, pool and receipts). Their ids carry the
  * place: "b:a3" in the back yard, "t:a3" in the treehouse, "p:a3" in the apartment.
  *   GET  groddle/v1/homes/{owner}/yard?place=treehouse|apartment[&in=…]   that place's animals, to those who may enter it
+ *
+ * #1746 (every home its own room): an apartment or a treehouse past the first is asked by its place name
+ * (?place=treehouse:1, Neighbours::placeName), its animals are named "t1:a3" / "p1:a3", and the save keeps its world
+ * under the first's key and its number (RH_HOME_TREE_1, RH_HOME_APT_1).
  */
 final readonly class HomeYard
 {
@@ -149,6 +153,9 @@ final readonly class HomeYard
     /** #1258: each place's prefix (the street's none) and the save's tsid its animals live in. */
     public const PLACE_PREFIX = ['yard' => self::BACK, 'treehouse' => self::TREE, 'apartment' => self::APT];
     public const PLACE_TSID = ['yard' => self::INTERIOR, 'treehouse' => self::TREEHOUSE, 'apartment' => self::APARTMENT];
+    /** #1746: the prefix of a thing in a treehouse or an apartment past the first ("t1:", "p2:"), and such a place's name. */
+    public const ROOM_PREFIX = '/^([tp])([1-9][0-9]?):/';
+    public const ROOM_NAME = '/^(treehouse|apartment):([1-9][0-9]?)$/D';
     /** The table's target column (minn.json varchar(24)). */
     public const TARGET_MAX = 24;
     public const TEXT_NOT_INSIDE = "You can't see into their back yard from here."; // the remake's line (G1018)
@@ -260,6 +267,10 @@ final readonly class HomeYard
             return Response::json(['status' => 'refused', 'why' => 'blocked', 'text' => self::TEXT_BLOCKED], 409);
         }
         $db = $this->minn->db;
+        // #1746: a room past the first is a place only while its owner holds that home.
+        if (preg_match(self::ROOM_NAME, self::placeOf($id), $room) === 1 && !Quarter::holdsRoom($db, $owner, $room[1], (int) $room[2])) {
+            return Response::json(['status' => 'refused', 'why' => 'gone', 'text' => self::TEXT_GONE], 409);
+        }
         $rules = self::rules();
         $ledger = Ledger::fromSeams($this->minn);
         $out = Ledger::atomically($db, function () use ($db, $ledger, $rules, $op, $owner, $visitor, $kind, $id, $verb, $what, $help): array {
@@ -362,21 +373,24 @@ final readonly class HomeYard
             throw new RestError('groddle_yard_blocked', self::TEXT_BLOCKED, 403);
         }
         $asked = $request->query('place');
-        $place = is_string($asked) && isset(self::PLACE_PREFIX[$asked]) ? $asked : 'street';
+        $place = is_string($asked) && self::prefixOf($asked) !== null ? $asked : 'street';
+        // #1258, #1746: any of the owner's treehouses and apartments.
+        $kind = explode(':', $place)[0];
+        $home = $kind === 'treehouse' || $kind === 'apartment';
         $neighbours = new Neighbours($this->minn);
         if ($place === 'yard' && !$neighbours->mayEnter($request, $owner, $me)) {
             throw new RestError('groddle_yard_inside', self::TEXT_NOT_INSIDE, 403);
         }
-        // #1258: the treehouse and the apartment, each to whoever its own door lets in.
-        if (($place === 'treehouse' || $place === 'apartment') && !$neighbours->mayEnter($request, $owner, $me, $place)) {
-            throw new RestError('groddle_yard_inside', self::TEXT_NOT_INSIDE_PLACE[$place], 403);
+        // #1258: a treehouse or an apartment, each to whoever its own door lets in.
+        if ($home && !$neighbours->mayEnter($request, $owner, $me, $place)) {
+            throw new RestError('groddle_yard_inside', self::TEXT_NOT_INSIDE_PLACE[$kind], 403);
         }
         $saved = Neighbours::state($db, $owner);
         if (!Neighbours::hasHome($saved)) {
             throw new RestError('groddle_yard_none', HomePool::TEXT_NO_HOME, 404);
         }
         $all = self::unapplied($saved, $db->rows('SELECT id, kind, target, verb, took, what, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id', [$owner]));
-        if ($place === 'treehouse' || $place === 'apartment') {
+        if ($home) {
             return Response::json(self::placeAnimalsView($saved, $place, self::mineOf($db, $owner, $me, HomePool::today()))
                 + ['owner' => $owner, 'name' => (new Characters($db))->namesOf([$owner])[$owner] ?? '', 'day' => HomePool::today()]);
         }
@@ -522,7 +536,8 @@ final readonly class HomeYard
 
     /**
      * #1258: the owner's animals in their treehouse or apartment as they stand now (place
-     * 'treehouse' or 'apartment'), named "t:…" or "p:…", and my uses of them today (`mine`).
+     * 'treehouse' or 'apartment', or "treehouse:1" for one past the first), named "t:…" or "p:…" ("t1:…"), and my uses
+     * of them today (`mine`).
      * Nothing else of those places is a visitor's to use here: no Patches, rocks or nodes, and no
      * sticks or machines (they work only in a home location, js/animal-husbandry.js herdHomeKey).
      *
@@ -531,13 +546,13 @@ final readonly class HomeYard
      */
     public static function placeAnimalsView(?object $saved, string $place, array $uses): array
     {
-        $prefix = self::PLACE_PREFIX[$place];
+        $prefix = (string) self::prefixOf($place);
         $mine = [];
         foreach (self::placeKeyed($uses, $place) as $what => $n) {
             [$verb, $thing] = explode(':', $what, 2);
             $mine[$verb . ':' . $prefix . $thing] = $n;
         }
-        $tsid = self::PLACE_TSID[$place];
+        $tsid = (string) self::tsidOf($place);
         return [
             'place' => $place,
             'cult' => (object) [],
@@ -573,9 +588,24 @@ final readonly class HomeYard
         return $out;
     }
 
-    /** G1018: 'yard' for a thing in the back yard ("b:…"), #1258 'treehouse' ("t:…") or 'apartment' ("p:…"), else 'street'. */
+    /** What names a thing in that place ('yard', 'treehouse', "apartment:1"), or null for the street or no such place. */
+    public static function prefixOf(string $place): ?string
+    {
+        return self::PLACE_PREFIX[$place] ?? (preg_match(self::ROOM_NAME, $place, $m) === 1 ? substr(self::PLACE_PREFIX[$m[1]], 0, 1) . $m[2] . ':' : null);
+    }
+
+    /** The save's key for that place's world ("apartment:1": RH_HOME_APT_1), or null for the street or no such place. */
+    public static function tsidOf(string $place): ?string
+    {
+        return self::PLACE_TSID[$place] ?? (preg_match(self::ROOM_NAME, $place, $m) === 1 ? self::PLACE_TSID[$m[1]] . '_' . $m[2] : null);
+    }
+
+    /** G1018: 'yard' for a thing in the back yard ("b:…"), #1258 'treehouse' ("t:…") or 'apartment' ("p:…"), #1746 one past the first ("t1:…": "treehouse:1"), else 'street'. */
     public static function placeOf(string $id): string
     {
+        if (preg_match(self::ROOM_PREFIX, $id, $m) === 1) {
+            return ($m[1] === 't' ? 'treehouse' : 'apartment') . ':' . $m[2];
+        }
         foreach (self::PLACE_PREFIX as $place => $prefix) {
             if (str_starts_with($id, $prefix)) {
                 return $place;
@@ -588,7 +618,7 @@ final readonly class HomeYard
     public static function bare(string $id): string
     {
         $place = self::placeOf($id);
-        return $place === 'street' ? $id : substr($id, strlen(self::PLACE_PREFIX[$place]));
+        return $place === 'street' ? $id : substr($id, strlen((string) self::prefixOf($place)));
     }
 
     /**
@@ -600,12 +630,13 @@ final readonly class HomeYard
      */
     public static function placeState(?object $state, string $place): ?object
     {
-        if ($place === 'street' || !isset(self::PLACE_PREFIX[$place]) || $state === null) {
+        $tsid = self::tsidOf($place);
+        if ($tsid === null || $state === null) {
             return $state;
         }
         $features = $state->systems->features ?? null;
         // #1258: the place's herd, as the street's is kept (the house's: its ground floor, the back yard's).
-        $herd = $state->world->streets->{self::PLACE_TSID[$place]}->features->{'animal-husbandry'}->animals ?? [];
+        $herd = $state->world->streets->{$tsid}->features->{'animal-husbandry'}->animals ?? [];
         $herd = array_values(array_filter(is_array($herd) ? $herd : [], static fn (mixed $r): bool => is_object($r) && self::groundFloor($r)));
         if ($place !== 'yard') {
             return (object) [
@@ -1532,17 +1563,20 @@ final readonly class HomeYard
      * (homes.treehouse.yard, keyed as the game's soilKeyMap) as it stands now (plotNow: its regrowth
      * and a Seedling's growing, no waiting acts: nobody but the owner works them), from the owner's
      * save (the patches slot of RH_HOME_TREE). To look at only: a visit has no verbs on them.
+     * $room: which treehouse (#1746: homes.treehouseRooms.<room>.yard and RH_HOME_TREE_<room> past the first).
      *
      * @return array<string, object> plot key => plot
      */
-    public static function treeYardPlots(?object $state, int $nowMs): array
+    public static function treeYardPlots(?object $state, int $nowMs, int $room = 0): array
     {
-        $yard = $state?->systems?->features?->homes?->treehouse?->yard ?? null;
+        $homes = $state?->systems?->features?->homes ?? null;
+        $tree = $room > 0 ? ($homes?->treehouseRooms?->{(string) $room} ?? null) : ($homes?->treehouse ?? null);
+        $yard = is_object($tree) ? ($tree->yard ?? null) : null;
         if (!is_object($yard)) {
             return [];
         }
         $keys = self::patchItems((object) ['systems' => (object) ['features' => (object) ['homes' => (object) ['cult' => $yard]]]]);
-        $stored = $state?->world?->streets?->{self::TREEHOUSE}?->features?->patches?->plots ?? null;
+        $stored = $state?->world?->streets?->{self::TREEHOUSE . ($room > 0 ? '_' . $room : '')}?->features?->patches?->plots ?? null;
         $rules = self::rules();
         $out = [];
         foreach (array_slice(array_keys($keys), 0, 24) as $key) {

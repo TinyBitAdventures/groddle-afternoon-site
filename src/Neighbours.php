@@ -83,6 +83,14 @@ use Minn\RestError;
  * each open, knock (the default, everything above) or locked, read here for the visit view, mayEnter and
  * the pass ("acc": the places not knock), which the realtime server holds to at the door.
  *
+ * Every home its own room (#1746, #1747, Austin 2026-12-23): an apartment or a treehouse past the first of its kind
+ * is a room of its own (Quarter's `room`), kept in the save as homes.apartmentRooms / homes.treehouseRooms ({"1":
+ * {...}}, shaped as homes.apartment / homes.treehouse, which stay the first's). Its place name is "apartment:1",
+ * "treehouse:2" (placeName): its door setting and a let-in proof's "at" name that one place; the keys stay the
+ * kind's (an apartment key opens every apartment of that owner, the house's key every treehouse). The visit view
+ * adds `rooms` ([{at, kind, room, street, lot, style?}]) and those rooms' furniture for the ones the visitor may
+ * enter, and says nothing at all of any other (roomsFor, forVisitor).
+ *
  * R5 (G1313, Austin 2026-11-25: "as Glitch: key holders and let-in visitors
  * go upstairs; upper floors shared like the ground floor"): every floor of the
  * house is the house (isHousePlace). Glitch's house was one location, its
@@ -102,6 +110,12 @@ final readonly class Neighbours
     public const PLACE_APARTMENT = 'apartment';
     /** Ours: the treehouse's door (homes.go TREE_<owner>); its keys are the house's. */
     public const PLACE_TREEHOUSE = 'treehouse';
+    /** #1746: the place name of an apartment or a treehouse past the first of its kind: "apartment:1" to "treehouse:99". */
+    public const ROOM_PLACE = '/^(apartment|treehouse):([1-9][0-9]?)$/D';
+    /** #1746: the highest room number a home may have (Quarter's `room`; six homes are the most a player holds). */
+    public const ROOM_MAX = 99;
+    /** #1746: where the save keeps those rooms, by kind (homes.<key>.<room>). */
+    public const ROOM_KEYS = [self::PLACE_APARTMENT => 'apartmentRooms', self::PLACE_TREEHOUSE => 'treehouseRooms'];
 
     public const KEYS = 'groddle_house_keys';
 
@@ -211,9 +225,11 @@ final readonly class Neighbours
         // Austin 2026-12-01: a visit through a Quarter lot's front or an apartment door (`via`) names an
         // owner who hides their name there only to those Quarter::nameShownTo allows.
         $via = (string) ($request->query('via') ?? '');
-        // A treehouse's (2026-12-06) by its own show_name, apart from the house's and the apartment's.
-        $hide = in_array($via, Quarter::SIGN_KINDS, true)
-            && !Quarter::nameShownTo($this->minn->db, $owner, $me, $via, Quarter::showsName($this->minn->db, $owner, $via));
+        // A treehouse's (2026-12-06) by its own show_name, apart from the house's and the apartment's; and each
+        // apartment's and treehouse's by its own door (#1746: via=apartment:1; the bare kind is the first).
+        $door = preg_match(self::ROOM_PLACE, $via) === 1 ? self::placeParts($via) : ['kind' => $via, 'room' => 0];
+        $hide = in_array($door['kind'], Quarter::SIGN_KINDS, true)
+            && !Quarter::nameShownTo($this->minn->db, $owner, $me, $door['kind'], Quarter::showsName($this->minn->db, $owner, $door['kind'], $door['room']));
         $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner), $hide);
         if (is_string($view)) {
             throw self::refusal($view);
@@ -396,10 +412,31 @@ final readonly class Neighbours
         return $id > 0 && $db->value('SELECT 1 FROM ' . $db->table(Quarter::TABLE) . " WHERE user_id = ? AND kind = 'apartment'", [$id]) !== null;
     }
 
-    /** Whether a player holds a treehouse (Quarter: a row of kind treehouse). */
-    public static function hasTreehouse(Db $db, int $id): bool
+    /** PURE (#1746): the place name of a player's home of that kind and room number: the kind alone for the first (0). */
+    public static function placeName(string $kind, int $room): string
     {
-        return $id > 0 && $db->value('SELECT 1 FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, Quarter::KIND_TREEHOUSE]) !== null;
+        return $room > 0 ? $kind . ':' . $room : $kind;
+    }
+
+    /**
+     * PURE (#1746): the kind and room number a place name names ("house", "apartment", "treehouse:2"), or null for
+     * anything else.
+     *
+     * @return array{kind: string, room: int}|null
+     */
+    public static function placeParts(mixed $place): ?array
+    {
+        if (in_array($place, [self::PLACE_HOUSE, self::PLACE_APARTMENT, self::PLACE_TREEHOUSE], true)) {
+            return ['kind' => $place, 'room' => 0];
+        }
+        return is_string($place) && preg_match(self::ROOM_PLACE, $place, $m) === 1 ? ['kind' => $m[1], 'room' => (int) $m[2]] : null;
+    }
+
+    /** PURE (#1746): a player's room of that kind in their homes slice: homes.apartment for 0, homes.apartmentRooms.<n> past it; null for none. */
+    public static function savedRoom(?object $homes, string $kind, int $room): ?object
+    {
+        $row = $room === 0 ? ($homes?->{$kind} ?? null) : ($homes?->{self::ROOM_KEYS[$kind] ?? ''}?->{(string) $room} ?? null);
+        return is_object($row) ? $row : null;
     }
 
     /** Whether holder has a key to owner's place (pure on the tables; a block is the caller's to check). */
@@ -459,13 +496,28 @@ final readonly class Neighbours
         // The treehouse by the house's key, or a let-in at the treehouse's own door (a house let-in is not one).
         $treehouse = PlaceAccess::opens($access[self::PLACE_TREEHOUSE], $key, $letIn === self::PLACE_TREEHOUSE);
         $tree = Quarter::treehouseOf($this->minn, $owner);
-        $aptRow = Quarter::heldRow($db, $owner, Quarter::KIND_APARTMENT);
+        $aptRow = Quarter::heldRow($db, $owner, Quarter::KIND_APARTMENT, 0);
         $aptPlace = $aptRow !== null ? ['street' => $aptRow['street'], 'lot' => (int) $aptRow['lot']] : null;
         if ($tree === null && is_object($homes) && property_exists($homes, 'treehouse')) {
             // Given up (or never held): its furniture is no room anyone can stand in.
             $homes = clone $homes;
             unset($homes->treehouse);
         }
+        // #1746: the apartments and treehouses past the first of each, only those this visitor may enter.
+        $held = Quarter::roomsOf($this->minn, $owner);
+        $others = array_column($held, 'kind');
+        if ($aptRow === null && in_array(self::PLACE_APARTMENT, $others, true)) {
+            // The first apartment given up while another is held: no room anyone can stand in, as above.
+            $apartment = false;
+            if (is_object($homes)) {
+                $homes = clone $homes;
+                unset($homes->apartment);
+            }
+        }
+        if ($tree === null && in_array(self::PLACE_TREEHOUSE, $others, true)) {
+            $treehouse = false;
+        }
+        $rooms = self::roomsFor($held, $access, $aptKey, $key, $letIn);
         // A hidden name (home() `via`): none in the answer, nor in the pass the realtime server reads.
         if ($hideName) {
             $name = '';
@@ -496,9 +548,51 @@ final readonly class Neighbours
             // Where the owner's apartment is ({street, lot}, null for none): forVisitor keeps it for who may enter (so Bog Apartments show their Shimla Mirch view).
             'apartment' => $aptPlace,
             // Each place's door setting (PlaceAccess): the door's verb and a locked door's line.
-            'access' => $access,
+            'access' => $owner === $me ? $access : self::accessShown($access, $held, $rooms),
+            // The realtime server holds the door to every setting, so its pass carries them all.
             'pass' => $this->pass($me, $owner, $name, $key, $aptKey, PlaceAccess::passClaim($access)),
-        ], $house, $apartment, $treehouse);
+        ], $house, $apartment, $treehouse, $rooms);
+    }
+
+    /**
+     * PURE (#1746): the held rooms (Quarter::roomsOf) a visitor may enter, each by its own door setting: an apartment
+     * with the apartment's key, a treehouse with the house's, or with a let-in at that very door ($letIn: the one place
+     * its proof names). Each as the visit says it, without whether its name shows.
+     *
+     * @param list<array<string, mixed>> $held
+     * @param array<string, string> $access PlaceAccess::of
+     * @return list<array{at: string, kind: string, room: int, street: string, lot: int, style?: string}>
+     */
+    public static function roomsFor(array $held, array $access, bool $aptKey, bool $key, ?string $letIn): array
+    {
+        $out = [];
+        foreach ($held as $r) {
+            if (PlaceAccess::opens($access[$r['at']] ?? PlaceAccess::DEFAULT, $r['kind'] === self::PLACE_APARTMENT ? $aptKey : $key, $letIn === $r['at'])) {
+                unset($r['showName']);
+                $out[] = $r;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * PURE (#1746): the door settings a visitor is told: the house's, the apartment's and the treehouse's as always, and
+     * a further home's only when they may enter it or its owner shows their name there, so a hidden home stays unknown.
+     *
+     * @param array<string, string> $access PlaceAccess::of
+     * @param list<array<string, mixed>> $held Quarter::roomsOf
+     * @param list<array<string, mixed>> $rooms roomsFor
+     * @return array<string, string>
+     */
+    public static function accessShown(array $access, array $held, array $rooms): array
+    {
+        $told = array_column($rooms, 'at');
+        foreach ($held as $r) {
+            if (!$r['showName'] && !in_array($r['at'], $told, true)) {
+                unset($access[$r['at']]);
+            }
+        }
+        return $access;
     }
 
     /**
@@ -509,12 +603,21 @@ final readonly class Neighbours
      * (`apartment`), no back yard (`backYard`, `yardStyle`), and no gnome, stack or Icon on any floor of the house (R5).
      * The treehouse (`homes.treehouse` and where it is, `treehouse`) goes only with $treehouse (the owner, a
      * house key, or a let-in at its door); `insideTreehouse` says which.
+     * #1746: the further apartments' and treehouses' rooms go only for the $rooms given (roomsFor); with none, neither
+     * they nor `rooms` are in the answer, the same as for an owner who has no other home.
      *
      * @param array<string, mixed> $view
+     * @param list<array<string, mixed>> $rooms
      * @return array<string, mixed>
      */
-    public static function forVisitor(array $view, bool $inside, bool $apartment = false, bool $treehouse = false): array
+    public static function forVisitor(array $view, bool $inside, bool $apartment = false, bool $treehouse = false, array $rooms = []): array
     {
+        if (is_object($view['homes'] ?? null)) {
+            $view['homes'] = self::onlyRooms($view['homes'], $rooms);
+        }
+        if ($rooms !== []) {
+            $view['rooms'] = $rooms;
+        }
         $view['inside'] = $inside;
         $view['insideApartment'] = $apartment;
         $view['insideTreehouse'] = $treehouse;
@@ -550,6 +653,29 @@ final readonly class Neighbours
         return $view;
     }
 
+    /** PURE (#1746): a homes slice with only the rooms named ({kind, room}) of apartmentRooms and treehouseRooms, neither when it has none of them. */
+    private static function onlyRooms(object $homes, array $rooms): object
+    {
+        foreach (self::ROOM_KEYS as $kind => $key) {
+            if (!property_exists($homes, $key)) {
+                continue;
+            }
+            $kept = (object) [];
+            foreach ($rooms as $r) {
+                $room = $r['kind'] === $kind ? self::savedRoom($homes, $kind, (int) $r['room']) : null;
+                if ($room !== null) {
+                    $kept->{(string) $r['room']} = $room;
+                }
+            }
+            $homes = clone $homes;
+            unset($homes->{$key});
+            if ((array) $kept !== []) {
+                $homes->{$key} = $kept;
+            }
+        }
+        return $homes;
+    }
+
     /** R5 (G1313): whether a place is a floor of the house, any of them (HOUSE_PLACE). */
     public static function isHousePlace(string $place): bool
     {
@@ -561,21 +687,22 @@ final readonly class Neighbours
      * key-holder, or someone the realtime server let in (the proof in ?in=, insideProof); and, by the
      * house's own door setting (PlaceAccess), anyone not blocked while it is open, and no let-in while locked.
      * #1258: $place PLACE_APARTMENT or PLACE_TREEHOUSE asks the same of that place (its own door setting and
-     * let-in; the apartment's key, the house's for the treehouse), for the animals kept there (HomeYard).
+     * let-in; the apartment's key, the house's for the treehouse), for the animals kept there (HomeYard); #1746: or of
+     * one past the first by its place name ("apartment:1").
      */
     public function mayEnter(Request $request, int $owner, int $me, string $place = self::PLACE_HOUSE): bool
     {
         // #1258: the apartment and the treehouse by their own doors; one given up (or never held) is no place to stand in.
-        if ($owner !== $me && (($place === self::PLACE_APARTMENT && !self::hasApartment($this->minn->db, $owner))
-            || ($place === self::PLACE_TREEHOUSE && Quarter::treehouseOf($this->minn, $owner) === null))) {
+        $at = self::placeParts($place);
+        if ($at === null || ($owner !== $me && $at['kind'] !== self::PLACE_HOUSE && !Quarter::holdsRoom($this->minn->db, $owner, $at['kind'], $at['room']))) {
             return false;
         }
         $access = $owner === $me ? PlaceAccess::DEFAULT : PlaceAccess::get($this->minn->db, $owner, $place);
         if ($access === PlaceAccess::OPEN && $this->ignoring($owner, $me)) {
             $access = PlaceAccess::LOCKED;
         }
-        // The apartment opens to its own key; the house's opens the house and the treehouse.
-        $key = $owner !== $me && $this->holdsKeyTo($owner, $me, $place === self::PLACE_APARTMENT ? self::PLACE_APARTMENT : self::PLACE_HOUSE);
+        // An apartment opens to the apartment's key; the house's opens the house and every treehouse.
+        $key = $owner !== $me && $this->holdsKeyTo($owner, $me, $at['kind'] === self::PLACE_APARTMENT ? self::PLACE_APARTMENT : self::PLACE_HOUSE);
         return self::mayEnterWith($owner, $me, $key, $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time(), $access, $place);
     }
 
@@ -608,7 +735,8 @@ final readonly class Neighbours
 
     /**
      * The place a good let-in proof lets me into (homes.go insideProof's "at"): PLACE_HOUSE (the house and
-     * its back yard), PLACE_APARTMENT or PLACE_TREEHOUSE (ours: the treehouse only), or null for a bad proof.
+     * its back yard), PLACE_APARTMENT or PLACE_TREEHOUSE (ours: the treehouse only), a further one's place name
+     * ("apartment:1", #1746: that one only), or null for a bad proof.
      * A proof from before "at" (an older realtime server) is the house's, the one place it meant then.
      */
     public static function insidePlace(string $token, ?string $secret, int $me, int $owner, int $now): ?string
@@ -627,7 +755,7 @@ final readonly class Neighbours
             return null;
         }
         $at = $claims['at'] ?? self::PLACE_HOUSE;
-        return in_array($at, [self::PLACE_HOUSE, self::PLACE_APARTMENT, self::PLACE_TREEHOUSE], true) ? $at : null;
+        return self::placeParts($at) !== null ? $at : null;
     }
 
     private static function refusal(string $error): RestError
@@ -1225,13 +1353,7 @@ final readonly class Neighbours
         // house's as the apartment is, for who may enter it (forVisitor: the house's keys or its own let-in).
         if ($furniture && is_object($homes->treehouse ?? null)) {
             $out->treehouse = clone self::withoutCabinets($homes->treehouse);
-            // Lane treeyard: its yard's Patches as they stand now (HomeYard::treeYardPlots), so a visitor sees what grows there.
-            $plots = is_object($homes->treehouse->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000)) : [];
-            if ($plots !== []) {
-                $out->treehouse->plots = (object) $plots;
-            } else {
-                unset($out->treehouse->plots);
-            }
+            self::livePlots($out->treehouse, 0, $state);
         }
         foreach (['streetStyle', 'yardStyle'] as $key) {
             $value = $homes->{$key} ?? null;
@@ -1274,6 +1396,47 @@ final readonly class Neighbours
         if (!is_string($json) || strlen($json) > self::HOME_BUDGET) {
             return null;
         }
+        // #1746: the further apartments and treehouses, each a room as the first is, measured apart from the home above
+        // so that a room a visitor may not enter never changes what they are told of the rest (forVisitor keeps those
+        // they may). Past the same budget again a room is left out, as the Tower's floors are.
+        $left = self::HOME_BUDGET;
+        foreach ($furniture ? self::ROOM_KEYS : [] as $kind => $key) {
+            $rooms = (object) [];
+            for ($n = 1; $n <= self::ROOM_MAX && is_object($homes->{$key} ?? null); $n++) {
+                $room = self::savedRoom($homes, $kind, $n);
+                $room = $room === null ? null : self::visitRoom($room, $kind, $n, $state);
+                $size = $room === null ? 0 : strlen((string) json_encode($room, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+                if ($size > 0 && $size <= $left) {
+                    $left -= $size;
+                    $rooms->{(string) $n} = $room;
+                }
+            }
+            if ((array) $rooms !== []) {
+                $out->{$key} = $rooms;
+            }
+        }
         return $out;
+    }
+
+    /** A further apartment or treehouse as a visitor is given it, as the first is above: no cabinet's slots, an apartment's fixtures cleaned, a treehouse's Patches as they stand now. */
+    private static function visitRoom(object $saved, string $kind, int $n, ?object $state): object
+    {
+        $room = clone self::withoutCabinets($saved);
+        if ($kind === self::PLACE_APARTMENT) {
+            return property_exists($room, 'bogFixtures') ? ApartmentFixtures::cleanRoom($room) : $room;
+        }
+        self::livePlots($room, $n, $state);
+        return $room;
+    }
+
+    /** Lane treeyard: a treehouse's yard's Patches as they stand now (HomeYard::treeYardPlots), so a visitor sees what grows there. */
+    private static function livePlots(object $room, int $n, ?object $state): void
+    {
+        $plots = is_object($room->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000), $n) : [];
+        if ($plots !== []) {
+            $room->plots = (object) $plots;
+        } else {
+            unset($room->plots);
+        }
     }
 }

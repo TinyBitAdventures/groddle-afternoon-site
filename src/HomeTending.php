@@ -58,6 +58,11 @@ use Minn\RestError;
  * garden is tended by the owner and the house's key-holders, as the treehouse's door and cabinets
  * are opened (Neighbours::PLACE_TREEHOUSE, its keys the house's); a let-in tends nothing.
  *
+ * #1746 (every home its own room): the gardens of an apartment or a treehouse past the first are in yard
+ * "balcony:<room>" / "tree:<room>" (homes.apartmentRooms.<room>.balcony, homes.treehouseRooms.<room>.yard), with the
+ * same keys, while the owner holds that home. The table's yard column is 8 wide: a room's is kept as "p<room>" /
+ * "t<room>" (yardKept) and read back by its name (yardNamed).
+ *
  *   POST groddle/v1/homes/{owner}/tend  {"acts":[{"yard":"street"|"back"|"balcony"|"tree","garden":"<item id>","plot":"1-2","act":"water|plant|clear|harvest|guano","seed":"seed_carrot"}]}
  *        200 {"acts":[{"id":"tend-…","ok":true,…}|{"ok":false,"text":"…","plot":Plot}],"tell":"<proof>"}
  *   GET  groddle/v1/homes/tending        the signed-in owner's waiting acts, oldest first
@@ -82,6 +87,9 @@ final readonly class HomeTending
     public const TELL_TTL = 120;
 
     public const ACTS = ['water', 'plant', 'clear', 'harvest', 'guano'];
+
+    /** #1746: a garden's yard in an apartment or a treehouse past the first: the yard and the room. */
+    public const ROOM_YARD = '/^(balcony|tree):([1-9][0-9]?)$/D';
 
     public const TEXT_NO_KEY = 'Only a key-holder can tend these gardens.';
     /** GardenView.as 484: someone else's crop in its planter's first minute. */
@@ -134,7 +142,7 @@ final readonly class HomeTending
             $db->value("SELECT version FROM {$saves} WHERE user_id = ? FOR UPDATE", [$owner]);
             $homes = self::homesOf(Neighbours::state($db, $owner));
             $t = $db->table(self::TABLE);
-            $waiting = $db->rows("SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM {$t} WHERE owner_id = ? ORDER BY at_ms, id", [$owner]);
+            $waiting = self::named($db->rows("SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM {$t} WHERE owner_id = ? ORDER BY at_ms, id", [$owner]));
             if (count($waiting) >= self::WAITING_MAX) {
                 throw new RestError('groddle_tend_busy', self::TEXT_BUSY, 429);
             }
@@ -151,7 +159,7 @@ final readonly class HomeTending
                     $results[] = $act + ['ok' => false, 'text' => self::TEXT_NO_KEY];
                     continue;
                 }
-                $garden = self::garden($homes, $act['yard'], $act['garden']);
+                $garden = self::yardHeld($db, $owner, $act['yard']) ? self::garden($homes, $act['yard'], $act['garden']) : null;
                 $plot = $garden !== null ? self::plotAt($garden, $act, $waiting, $nowMs, $seeds) : null;
                 if ($plot === null) {
                     $results[] = $act + ['ok' => false, 'text' => self::TEXT_NO_PLOT];
@@ -165,7 +173,7 @@ final readonly class HomeTending
                 }
                 $rowId = 'tend-' . bin2hex(random_bytes(8));
                 $at = $nowMs + $i;
-                $db->execute("INSERT INTO {$t} (id, owner_id, visitor_id, yard, garden, plot, act, seed, at_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [$rowId, $owner, $me, $act['yard'], $act['garden'], $act['plot'], $act['act'], $act['seed'], $at, gmdate('Y-m-d H:i:s')]);
+                $db->execute("INSERT INTO {$t} (id, owner_id, visitor_id, yard, garden, plot, act, seed, at_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [$rowId, $owner, $me, self::yardKept($act['yard']), $act['garden'], $act['plot'], $act['act'], $act['seed'], $at, gmdate('Y-m-d H:i:s')]);
                 $waiting[] = ['id' => $rowId, 'visitor_id' => $me, 'yard' => $act['yard'], 'garden' => $act['garden'], 'plot' => $act['plot'], 'act' => $act['act'], 'seed' => $act['seed'], 'at_ms' => $at];
                 $results[] = $act + ['ok' => true, 'id' => $rowId, 'at' => $at];
                 if ($act['act'] === 'harvest' && $act['yard'] === 'street') {
@@ -190,7 +198,7 @@ final readonly class HomeTending
         if ($applied !== []) {
             $db->execute("DELETE FROM {$t} WHERE owner_id = ? AND id IN (?)", [$me, $applied]);
         }
-        $rows = $db->rows("SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM {$t} WHERE owner_id = ? ORDER BY at_ms, id LIMIT " . self::WAITING_MAX, [$me]);
+        $rows = self::named($db->rows("SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM {$t} WHERE owner_id = ? ORDER BY at_ms, id LIMIT " . self::WAITING_MAX, [$me]));
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['visitor_id'], $rows));
         $out = [];
         foreach ($rows as $r) {
@@ -203,7 +211,32 @@ final readonly class HomeTending
     /** The waiting acts for an owner, oldest first (for Neighbours' visit view). */
     public static function rowsFor(Db $db, int $owner): array
     {
-        return $db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id LIMIT ' . self::WAITING_MAX, [$owner]);
+        return self::named($db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id LIMIT ' . self::WAITING_MAX, [$owner]));
+    }
+
+    /** PURE (#1746): a yard as the table keeps it: "balcony:2" is "p2", "tree:1" is "t1", any other itself. */
+    public static function yardKept(string $yard): string
+    {
+        return preg_match(self::ROOM_YARD, $yard, $m) === 1 ? ($m[1] === 'balcony' ? 'p' : 't') . $m[2] : $yard;
+    }
+
+    /** PURE (#1746): the yard a kept one names (yardKept, the other way). */
+    public static function yardNamed(string $kept): string
+    {
+        return preg_match('/^([pt])([1-9][0-9]?)$/D', $kept, $m) === 1 ? ($m[1] === 'p' ? 'balcony' : 'tree') . ':' . $m[2] : $kept;
+    }
+
+    /** The table's rows with each yard by its name. */
+    private static function named(array $rows): array
+    {
+        return array_map(static fn (array $r): array => ['yard' => self::yardNamed((string) $r['yard'])] + $r, $rows);
+    }
+
+    /** #1746: whether a yard is one to tend: an apartment's or a treehouse's past the first only while the owner holds that home. */
+    private static function yardHeld(Db $db, int $owner, string $yard): bool
+    {
+        return preg_match(self::ROOM_YARD, $yard, $m) !== 1
+            || Quarter::holdsRoom($db, $owner, $m[1] === 'balcony' ? Quarter::KIND_APARTMENT : Quarter::KIND_TREEHOUSE, (int) $m[2]);
     }
 
     /** A visit's homes slice with the waiting acts on its gardens (display: a copy, the save is untouched). */
@@ -332,11 +365,11 @@ final readonly class HomeTending
      * Whether a visitor may tend a garden in that yard (G777): the home street's are public
      * (include/garden.js isPublic 1244-1247, main.js doGardenAction 6513-6518), the back
      * yard's need the house's key, the apartment balcony's the apartment's, the treehouse yard's
-     * ("tree") the house's (its keys are the house's).
+     * ("tree") the house's (its keys are the house's); the same for each apartment and treehouse (#1746).
      */
     public static function mayTend(string $yard, bool $key, bool $aptKey = false): bool
     {
-        return match ($yard) {
+        return match (explode(':', $yard)[0]) {
             'street' => true,
             'balcony' => $aptKey,
             default => $key,
@@ -471,7 +504,13 @@ final readonly class HomeTending
         if (!is_array($raw)) {
             return null;
         }
-        $yard = in_array($raw['yard'] ?? 'street', ['back', 'balcony', 'tree'], true) ? $raw['yard'] : 'street';
+        $yard = $raw['yard'] ?? 'street';
+        if (!in_array($yard, ['back', 'balcony', 'tree'], true) && !(is_string($yard) && preg_match(self::ROOM_YARD, $yard) === 1)) {
+            if (is_string($yard) && str_contains($yard, ':')) {
+                return null; // no such room
+            }
+            $yard = 'street';
+        }
         $garden = $raw['garden'] ?? null;
         $plot = $raw['plot'] ?? null;
         $act = $raw['act'] ?? null;
@@ -492,10 +531,13 @@ final readonly class HomeTending
     /** The garden's plots: the home street's cultivations (cult), the back yard's, the apartment balcony's, or the treehouse yard's. */
     private static function garden(?object $homes, string $yard, string $id): ?object
     {
-        $where = match ($yard) {
-            'back' => $homes?->backYard ?? null,
-            'balcony' => $homes?->apartment?->balcony ?? null,
-            'tree' => $homes?->treehouse?->yard ?? null,
+        $room = preg_match(self::ROOM_YARD, $yard, $m) === 1 ? $m : null;
+        $where = match (true) {
+            $room !== null && $room[1] === 'balcony' => $homes?->apartmentRooms?->{$room[2]}?->balcony ?? null,
+            $room !== null => $homes?->treehouseRooms?->{$room[2]}?->yard ?? null,
+            $yard === 'back' => $homes?->backYard ?? null,
+            $yard === 'balcony' => $homes?->apartment?->balcony ?? null,
+            $yard === 'tree' => $homes?->treehouse?->yard ?? null,
             default => $homes?->cult ?? null,
         };
         $garden = is_object($where?->gardens ?? null) ? ($where->gardens->{$id} ?? null) : null;

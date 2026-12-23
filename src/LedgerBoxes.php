@@ -124,6 +124,10 @@ use Minn\RestError;
  * is TREEHOUSE_UID_BASE + its piece id (past every apartment uid). The game's boxSiteUid and the realtime
  * server's cabinetStreet (TREE_<owner>) must key it the same.
  *
+ * Every home its own room (#1746): a cabinet in an apartment or a treehouse past the first is ROOM_UID x its room
+ * number further on (a room's piece ids stay under that): apartment 2's piece 5 is APARTMENT_UID_BASE + 2000005. The
+ * keys are the kind's; a key-holder reaches it while the owner holds that home (roomHeld).
+ *
  * Find Sellers (Austin 2026-11-29): also a box on a floor of the owner's Tower
  * (systems.features.homes.towerDecor[floor].placed), which every visitor may
  * buy from, as Glitch's Tower was a public home location (GSJS
@@ -156,6 +160,9 @@ final readonly class LedgerBoxes
 
     /** A cabinet in the owner's treehouse: TREEHOUSE_UID_BASE + its piece id (past every apartment uid; ours). */
     public const TREEHOUSE_UID_BASE = 200000000;
+
+    /** #1746: how far one apartment's (or treehouse's) cabinets are from the next one's, as the Tower's floors are. */
+    public const ROOM_UID = 1000000;
 
     /**
      * classProps width (cols) x height (rows): bag_furniture_cabinet.js and its variants, and (G683)
@@ -295,7 +302,7 @@ final readonly class LedgerBoxes
         if ($me !== $owner && (!self::hasKey($db, $owner, $me, self::keyPlace((int) $uid)) || self::blocked($db, $owner, $me))) {
             throw new RestError('groddle_box_key', self::TEXT_NO_KEY, 403);
         }
-        $row = self::cabinetRow(Neighbours::state($db, $owner), (int) $uid);
+        $row = $me === $owner || self::roomHeld($db, $owner, (int) $uid) ? self::cabinetRow(Neighbours::state($db, $owner), (int) $uid) : null;
         if ($row === null || !isset(self::CABINETS[(string) ($row->classTsid ?? '')])) {
             throw new RestError('groddle_box_here', self::TEXT_NOT_HERE, 404);
         }
@@ -519,7 +526,7 @@ final readonly class LedgerBoxes
             return $refuse('blocked', self::blockingText($db, $owner));
         }
         $cabinet = $row !== null ? (string) ($row->classTsid ?? '') : '';
-        if ($version === null || !isset(self::CABINETS[$cabinet])) {
+        if ($version === null || !isset(self::CABINETS[$cabinet]) || !self::roomHeld($db, $owner, $uid)) {
             return $refuse('gone', self::TEXT_NOT_HERE);
         }
         if (LedgerFurniture::opId(self::listingOf($db, $owner, $uid))) {
@@ -1004,14 +1011,17 @@ final readonly class LedgerBoxes
      * Where a box's uid stands: ['tower' => floor or null, 'apartment' => true for the owner's apartment,
      * 'id' => the room's piece id], with 'treehouse' => true for one in the owner's treehouse only (read it as
      * `$at['treehouse'] ?? false`); tower null and apartment false with no treehouse is the house's ground floor.
+     * 'room' => the room number of an apartment or a treehouse past the first (#1746; read it as `$at['room'] ?? 0`).
      */
     public static function place(int $uid): array
     {
         if ($uid >= self::TREEHOUSE_UID_BASE) {
-            return ['tower' => null, 'apartment' => false, 'treehouse' => true, 'id' => $uid - self::TREEHOUSE_UID_BASE];
+            $rest = $uid - self::TREEHOUSE_UID_BASE;
+            return ['tower' => null, 'apartment' => false, 'treehouse' => true, 'id' => $rest % self::ROOM_UID] + ($rest >= self::ROOM_UID ? ['room' => intdiv($rest, self::ROOM_UID)] : []);
         }
         if ($uid >= self::APARTMENT_UID_BASE) {
-            return ['tower' => null, 'apartment' => true, 'id' => $uid - self::APARTMENT_UID_BASE];
+            $rest = $uid - self::APARTMENT_UID_BASE;
+            return ['tower' => null, 'apartment' => true, 'id' => $rest % self::ROOM_UID] + ($rest >= self::ROOM_UID ? ['room' => intdiv($rest, self::ROOM_UID)] : []);
         }
         if ($uid < self::TOWER_UID_BASE) {
             return ['tower' => null, 'apartment' => false, 'id' => $uid];
@@ -1019,16 +1029,30 @@ final readonly class LedgerBoxes
         return ['tower' => intdiv($uid, self::TOWER_UID_BASE) - 1, 'apartment' => false, 'id' => $uid % self::TOWER_UID_BASE];
     }
 
-    /** The uid of piece $id in the owner's apartment. */
-    public static function apartmentUid(int $id): int
+    /** The uid of piece $id in the owner's apartment with that room number. */
+    public static function apartmentUid(int $id, int $room = 0): int
     {
-        return self::APARTMENT_UID_BASE + $id;
+        return self::APARTMENT_UID_BASE + self::ROOM_UID * $room + $id;
     }
 
-    /** The uid of piece $id in the owner's treehouse. */
-    public static function treehouseUid(int $id): int
+    /** The uid of piece $id in the owner's treehouse with that room number. */
+    public static function treehouseUid(int $id, int $room = 0): int
     {
-        return self::TREEHOUSE_UID_BASE + $id;
+        return self::TREEHOUSE_UID_BASE + self::ROOM_UID * $room + $id;
+    }
+
+    /** The saved room of an apartment's or a treehouse's cabinet: homes.apartment, or homes.apartmentRooms.<room> past the first (#1746). @param array<string, mixed> $at place() */
+    private static function roomOf(?object $homes, array $at): ?object
+    {
+        return Neighbours::savedRoom($homes, $at['apartment'] ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_TREEHOUSE, $at['room'] ?? 0);
+    }
+
+    /** #1746: whether the owner holds the home a cabinet's uid is in, asked only of an apartment or a treehouse past the first. */
+    private static function roomHeld(Db $db, int $owner, int $uid): bool
+    {
+        $at = self::place($uid);
+        $room = $at['room'] ?? 0;
+        return $room === 0 || Quarter::holdsRoom($db, $owner, $at['apartment'] ? Quarter::KIND_APARTMENT : Quarter::KIND_TREEHOUSE, $room);
     }
 
     /** The place whose key opens a cabinet: the apartment's for one in it, else the house's (the treehouse's are the house's). */
@@ -1046,7 +1070,7 @@ final readonly class LedgerBoxes
             return $at['tower'] === null ? LedgerFurniture::placed($state, $uid) : null;
         }
         $homes = $state?->systems?->features?->homes ?? null;
-        $placed = $tree ? ($homes?->treehouse?->placed ?? null) : ($homes?->apartment?->placed ?? null);
+        $placed = self::roomOf($homes, $at)?->placed ?? null;
         foreach (is_array($placed) ? $placed : [] as $row) {
             if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $at['id'] && $at['id'] > 0) {
                 return $row;
@@ -1264,7 +1288,7 @@ final readonly class LedgerBoxes
         }
         $at = self::place((int) $o['uid']);
         $homes = $state->systems->features->homes ?? null;
-        $decor = ($at['treehouse'] ?? false) ? ($homes->treehouse ?? null) : ($at['apartment'] ? ($homes->apartment ?? null) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null)));
+        $decor = $at['apartment'] || ($at['treehouse'] ?? false) ? self::roomOf(is_object($homes) ? $homes : null, $at) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null));
         $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : [];
         $uid = $at['id'];
         $class = (string) $o['class_tsid'];
