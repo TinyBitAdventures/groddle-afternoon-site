@@ -23,11 +23,15 @@ use Minn\RestError;
  *
  *   /chat/groups/<id>/             the group's members with their roles, for its members (anyone else: the
  *                                  site's 404, as a private group is missing to them); its administrator
- *                                  also renames it, changes its description, names and unnames officers
+ *                                  also renames it, changes its description and who can join (I461), names
+ *                                  and unnames officers
  *                                  and hands the role over; anyone leaves
  *   ?ask=admin-<uid>, ?ask=leave   the question before a hand-over or a leave, naming the person: the
  *                                  form that does it is drawn only here, so neither happens unasked
+ *   ?ask=public                    the question before a private group goes public (I461), the same way
  *   POST <id>/edit/                name, description (Groups::edit)
+ *   POST <id>/mode/                mode public|private (Groups::edit); public with confirm=yes, else back to
+ *                                  the question. A plain form: community/group-manage.js leaves it alone
  *   POST <id>/members/<uid>/       role officer|member (Groups::setMember); admin with confirm=yes is the
  *                                  hand-over (without it, back to the question)
  *   POST <id>/leave/               confirm=yes (Groups::leave), then /chat/
@@ -69,6 +73,14 @@ final readonly class GroupPages
         'chat' => 'Chat',
         'yes' => 'Yes',
         'neverMind' => 'Never mind',
+        // I461 (ours), the game's words (js/group-privacy.js).
+        'who' => 'Who can join',
+        'isPublic' => 'Public: anyone can join.',
+        'isPrivate' => 'Private: by invitation.',
+        'goPublic' => 'Make public',
+        'goPrivate' => 'Make private',
+        'nowPublic' => 'The group is public now.',
+        'nowPrivate' => 'The group is private now.',
         'public' => 'Public',
         'private' => 'Private',
     ];
@@ -95,6 +107,28 @@ final readonly class GroupPages
         return $this->write($request, (int) $id, function (Groups $groups) use ($request, $id): string {
             $groups->edit($request, $id);
             return 'saved';
+        });
+    }
+
+    /** Who can join (I461): private at once, public only after the question. */
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/mode/', policy: new Policy(Access::Public))]
+    public function mode(Request $request, string $id): Response
+    {
+        $form = $request->json();
+        $mode = ($form['mode'] ?? '') === 'public' ? 'public' : 'private';
+        if ($mode === 'public' && ($form['confirm'] ?? '') !== 'yes') {
+            return Response::redirect(self::BASE . (int) $id . '/?ask=public', 303);
+        }
+        return $this->write($request, (int) $id, function (Groups $groups) use ($request, $id, $mode): string {
+            try {
+                $groups->edit($request, $id);
+            } catch (RestError $e) {
+                // Already so (pressed twice, or changed in the game a moment ago): the page says how it is.
+                if ($e->errorCode !== 'groddle_group_unchanged') {
+                    throw $e;
+                }
+            }
+            return $mode;
         });
     }
 
@@ -192,7 +226,7 @@ final readonly class GroupPages
         if ($error !== '') {
             $log .= '<p class="csaid cgroup-said" role="status" data-tone="bad">' . Html::esc($error) . '</p>';
         }
-        $log .= $this->ask($request, $gid, $me, $admin, $officers, $people, $nameOf, $name, $hall, $viewer);
+        $log .= $this->ask($request, $gid, $me, $admin, $officers, $people, $nameOf, $name, $hall, $viewer, (string) $group['mode']);
         if ($admin) {
             $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-about"><h3 class="cgroup-title" id="cgroup-about">' . Html::esc(self::COPY['about']) . '</h3>'
                 . '<form class="cform cgroup-edit" method="post" action="' . Html::attr($base . 'edit/') . '" data-gm-edit="">' . self::nonceField($viewer)
@@ -201,6 +235,14 @@ final readonly class GroupPages
                 . '<label class="cgroup-label" for="cgroup-description">' . Html::esc(self::COPY['description']) . '</label>'
                 . '<textarea class="ctext cinput" id="cgroup-description" name="description" rows="3" maxlength="' . Groups::DESCRIPTION_MAX . '">' . Html::esc((string) $group['description']) . '</textarea>'
                 . '<p class="cgroup-row"><button class="cbutton" type="submit">' . Html::esc(self::COPY['save']) . '</button></p></form></section>';
+            $private = $group['mode'] === 'private';
+            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-who" data-group-mode="' . ($private ? 'private' : 'public') . '"><h3 class="cgroup-title" id="cgroup-who">' . Html::esc(self::COPY['who']) . '</h3>'
+                . '<p class="cgroup-hint"><strong>' . Html::esc(self::COPY[$private ? 'isPrivate' : 'isPublic']) . '</strong></p>'
+                . '<p class="cgroup-hint">' . Html::esc(($private ? 'If you make it public: ' : 'If you make it private: ') . lcfirst(Groups::privacyLine($private ? 'public' : 'private', count($people), $hall))) . '</p>'
+                . ($private
+                    ? '<p class="cgroup-row"><a class="cx-chip" href="' . Html::attr($base . '?ask=public') . '">' . Html::esc(self::COPY['goPublic']) . '</a></p>'
+                    : '<form class="cgroup-row" method="post" action="' . Html::attr($base . 'mode/') . '">' . self::nonceField($viewer) . '<input type="hidden" name="mode" value="private" /><button class="cx-chip" type="submit">' . Html::esc(self::COPY['goPrivate']) . '</button></form>')
+                . '</section>';
         }
         $rows = '';
         foreach ($people as $m) {
@@ -237,22 +279,30 @@ final readonly class GroupPages
     }
 
     /**
-     * The question before a hand-over or a leave (?ask=), with the form that does it and Never mind; '' when
+     * The question before a hand-over, a leave or going public (?ask=), with the form that does it and Never mind; '' when
      * nothing is asked, or what is asked is not the reader's to do.
      *
      * @param list<array{id: int, role: string}> $people
      * @param array<string, mixed> $viewer
      */
-    private function ask(Request $request, int $gid, int $me, bool $admin, bool $officers, array $people, \Closure $nameOf, string $group, bool $hall, array $viewer): string
+    private function ask(Request $request, int $gid, int $me, bool $admin, bool $officers, array $people, \Closure $nameOf, string $group, bool $hall, array $viewer, string $mode): string
     {
         $asked = $request->query('ask');
         $base = self::BASE . $gid . '/';
+        $js = ' data-gm-confirmed=""';
         if ($asked === 'leave') {
             $heir = $admin ? Groups::heirOf($this->minn->db, $gid, $me) : null;
             $text = self::leaveAsk($group, count($people), $heir, $nameOf, $hall);
             $action = $base . 'leave/';
             $hidden = '';
             $yes = self::COPY['leave'];
+        } elseif ($asked === 'public' && $admin && $mode === 'private') {
+            $text = Groups::publicAsk($group);
+            $action = $base . 'mode/';
+            $hidden = '<input type="hidden" name="mode" value="public" />';
+            $yes = Groups::PUBLIC_YES;
+            // Sent as a plain form: group-manage.js takes a data-gm-confirmed form for a hand-over or a leave.
+            $js = '';
         } elseif (is_string($asked) && preg_match('/^admin-([1-9]\d{0,18})$/', $asked, $m) === 1 && $admin && (int) $m[1] !== $me
             && array_filter($people, static fn (array $p): bool => $p['id'] === (int) $m[1]) !== []) {
             $text = Groups::handOverAsk($nameOf((int) $m[1]), $officers);
@@ -263,7 +313,7 @@ final readonly class GroupPages
             return '';
         }
         return '<div class="cpanel cgroup-ask" role="alertdialog" aria-labelledby="cgroup-ask-text" data-gm-asking=""><p id="cgroup-ask-text">' . Html::esc($text) . '</p>'
-            . '<form class="cgroup-row" method="post" action="' . Html::attr($action) . '" data-gm-confirmed="">' . self::nonceField($viewer) . $hidden
+            . '<form class="cgroup-row" method="post" action="' . Html::attr($action) . '"' . $js . '>' . self::nonceField($viewer) . $hidden
             . '<input type="hidden" name="confirm" value="yes" /><button class="cbutton" type="submit">' . Html::esc($yes) . '</button> '
             . '<a class="cbutton cbutton-quiet" href="' . Html::attr($base) . '">' . Html::esc(self::COPY['neverMind']) . '</a></form></div>';
     }
@@ -287,6 +337,8 @@ final readonly class GroupPages
         $said = $request->query('said');
         $text = match (true) {
             $said === 'saved' => self::COPY['saved'],
+            $said === 'public' => self::COPY['nowPublic'],
+            $said === 'private' => self::COPY['nowPrivate'],
             is_string($said) && preg_match('/^(officer|member|admin)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1] === 'admin' ? 'handedOver' : $m[1]], $nameOf((int) $m[2])),
             default => '',
         };

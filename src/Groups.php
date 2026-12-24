@@ -147,6 +147,34 @@ final readonly class Groups
      */
     public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, name the Library's bays, release a member's shop box, and choose who decorates. Only the administrator renames the group and names officers.";
 
+    /**
+     * I461: who can join, changed by the administrator (ours: Glitch asked only when the group was made,
+     * group.js:33). The game says the same words (js/group-privacy.js; tests/group-privacy-site.test.js
+     * keeps them equal).
+     */
+    public const PUBLIC_YES = 'Make it public';
+    public const MODE_BAD = 'A group is public or private.';
+    /** Groups whose name or privacy the realtime server has not heard yet: {"at": last try, "ids": [...]}. */
+    public const UNSENT_OPTION = 'groddle_groups_unsent';
+    /** How long between tries, in seconds, for the whole site. */
+    public const UNSENT_EVERY = 60;
+
+    /** The question before a private group goes public. */
+    public static function publicAsk(string $name): string
+    {
+        return "Make {$name} public? Anyone can join, and new members can read the group chat's recent lines.";
+    }
+
+    /** What happens if the group goes to $mode. */
+    public static function privacyLine(string $mode, int $members, bool $hall): string
+    {
+        if ($mode === 'private') {
+            $stay = $members === 1 ? 'You stay in it.' : "Your {$members} members stay.";
+            return $stay . ($hall ? ' Your hall\'s sign will read "A Private Group" to everyone else, and the group leaves Find Groups.' : ' The group leaves Find Groups, and new members need an invitation.');
+        }
+        return "Anyone can find the group and join it. New members can read the group chat's recent lines." . ($hall ? " Your hall's sign will show the group's name." : '');
+    }
+
     /** The hand-over's question, naming the person (the game's GROUP_TEXT.handOverAsk). */
     public static function handOverAsk(string $name, bool $officers = true): string
     {
@@ -161,6 +189,7 @@ final readonly class Groups
     #[Route(Method::Get, '/groddle/v1/groups', policy: new Policy(Access::SignedIn))]
     public function mine(Request $request): Response
     {
+        $this->tellUnsent();
         return Response::json($this->answer());
     }
 
@@ -222,11 +251,15 @@ final readonly class Groups
      * The group's administrator changes it (group.js:494-499 admin_edit,
      * which the website's group pages called; level 1, Administrator, held
      * every permission, group.js:46-50, 310): its name, with every rule a new
-     * group's name has (create), and its description. Each field the body
-     * may change is checked into $changes. A new name goes to the realtime
-     * server, which tells the members in the group's chat; the name is kept
-     * whether or not the server answers. Anyone else is refused; answers as
-     * show() does.
+     * group's name has (create), its description, and who can join (I461:
+     * mode, public or private; a private group goes public only with
+     * confirm: true, since new members read the chat's recent lines). Each
+     * field the body may change is checked into $changes. A new name or mode
+     * goes to the realtime server, which tells the members in the group's
+     * chat and corrects the hall's sign (group_rename.go, group_mode.go); it
+     * is kept whether or not the server answers, and told again until it
+     * does (tellUnsent). Members and invitations stay as they are. Anyone
+     * else is refused; answers as show() does.
      */
     #[Route(Method::Put, '/groddle/v1/groups/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function edit(Request $request, string $id): Response
@@ -258,8 +291,19 @@ final readonly class Groups
                 $changes['description'] = $description;
             }
         }
+        if (array_key_exists('mode', $body)) {
+            $mode = $body['mode'];
+            if (!in_array($mode, self::MODES, true)) {
+                $fields['mode'] = self::MODE_BAD;
+            } elseif ($mode !== (string) $group['mode']) {
+                $changes['mode'] = $mode;
+            }
+        }
         if ($fields !== []) {
             throw new RestError('groddle_group_invalid', (string) reset($fields), 400, ['fields' => $fields]);
+        }
+        if (($changes['mode'] ?? '') === 'public' && !in_array($body['confirm'] ?? null, [true, 'yes'], true)) {
+            throw new RestError('groddle_group_confirm', self::publicAsk($changes['name'] ?? (string) $group['name']), 409);
         }
         if ($changes === []) {
             throw new RestError('groddle_group_unchanged', 'Nothing to change.', 400);
@@ -276,11 +320,73 @@ final readonly class Groups
         if (isset($changes['name_key']) && $db->value("SELECT name_key FROM {$groups} WHERE id = ?", [$gid]) !== $changes['name_key']) {
             throw self::taken();
         }
-        if (isset($changes['name'])) {
+        if (isset($changes['name']) || isset($changes['mode'])) {
             $by = (new Characters($db))->namesOf([$me])[$me] ?? self::UNNAMED_PLAYER;
-            (new RealtimeCall($this->minn))->post('group_rename', ['group' => $gid, 'name' => $changes['name'], 'by' => $by]);
+            $heard = true;
+            // Privacy first: a name changed with it never reaches a player it is hidden from.
+            if (isset($changes['mode'])) {
+                $heard = $this->tellGroup($gid, $by);
+            }
+            if (isset($changes['name'])) {
+                $answer = (new RealtimeCall($this->minn))->post('group_rename', ['group' => $gid, 'name' => $changes['name'], 'by' => $by]);
+                $heard = $heard && $answer !== null && ($answer['http'] ?? 0) === 200;
+            }
+            if (!$heard) {
+                $this->keepUnsent([$gid], true);
+            }
         }
         return Response::json($this->shown($this->group($gid)));
+    }
+
+    /**
+     * Tells the realtime server a group's name and privacy as stored now (group_mode.go): its hall's sign
+     * and open house for everyone, the members' lists, and one line in the chat, or none when $by is ''
+     * (told again). True when the server took it, or when the group is gone.
+     */
+    private function tellGroup(int $gid, string $by): bool
+    {
+        $row = $this->minn->db->row('SELECT name, mode FROM ' . $this->minn->db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
+        if ($row === null) {
+            return true;
+        }
+        $answer = (new RealtimeCall($this->minn))->post('group_mode', ['group' => $gid, 'name' => (string) $row['name'], 'private' => $row['mode'] === 'private'] + ($by !== '' ? ['by' => $by] : ['quiet' => true]));
+        return $answer !== null && ($answer['http'] ?? 0) === 200;
+    }
+
+    /** @return array{at: int, ids: list<int>} */
+    private function unsent(): array
+    {
+        $kept = json_decode((string) ($this->minn->site->option(self::UNSENT_OPTION) ?? ''), true);
+        $ids = is_array($kept['ids'] ?? null) ? array_values(array_filter($kept['ids'], 'is_int')) : [];
+        return ['at' => is_int($kept['at'] ?? null) ? $kept['at'] : 0, 'ids' => $ids];
+    }
+
+    /** Adds groups to those the realtime server has yet to hear about ($still), or takes them out. @param list<int> $ids */
+    private function keepUnsent(array $ids, bool $still): void
+    {
+        $now = $this->unsent()['ids'];
+        $now = $still ? array_values(array_unique([...$now, ...$ids])) : array_values(array_diff($now, $ids));
+        $this->minn->site->setOption(self::UNSENT_OPTION, $now === [] ? '' : (string) json_encode(['at' => time(), 'ids' => $now]));
+    }
+
+    /**
+     * Tells the realtime server again about a group it did not hear about (it was starting, or an older one),
+     * so a hall never keeps showing the name of a group that went private. Runs as any player's groups list
+     * loads, at most once in UNSENT_EVERY seconds, and stops at the first call that gets no answer.
+     */
+    private function tellUnsent(): void
+    {
+        $kept = $this->unsent();
+        if ($kept['ids'] === [] || $kept['at'] > time() - self::UNSENT_EVERY) {
+            return;
+        }
+        $this->keepUnsent([], true); // the time of this try, before it: one player's request makes it
+        foreach ($kept['ids'] as $gid) {
+            if (!$this->tellGroup($gid, '')) {
+                return;
+            }
+            $this->keepUnsent([$gid], false);
+        }
     }
 
     /** Makes a group with the caller as its administrator (inc_groups.js:38-73 groups_create, group.js:24-88 doCreate). */
@@ -297,7 +403,7 @@ final readonly class Groups
             $fields['name'] = $problem;
         }
         if (!in_array($mode, self::MODES, true)) {
-            $fields['mode'] = 'A group is public or private.';
+            $fields['mode'] = self::MODE_BAD;
         }
         if ($description === null) {
             $fields['description'] = 'Descriptions are up to ' . self::DESCRIPTION_MAX . ' characters.';

@@ -1024,14 +1024,14 @@ final readonly class HallSocial
             $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET open_until = ?' . ($announced ? ', announced_at = ?' : '') . ', updated_at = ? WHERE group_id = ?', $announced ? [gmdate('Y-m-d H:i:s', $until), $stamp, $stamp, $gid] : [gmdate('Y-m-d H:i:s', $until), $stamp, $gid]);
             $row['announced_at'] = $announced ? $stamp : ($row['announced_at'] ?? null);
         }
-        return ['open' => ['until' => $until * 1000], 'announced' => $announced, 'nextAnnounce' => self::nextAnnounce($row, $now), 'job' => $hall['job'], 'name' => $hall['name']];
+        return ['open' => ['until' => $until * 1000], 'announced' => $announced, 'nextAnnounce' => self::nextAnnounce($row, $now), 'job' => $hall['job'], 'name' => $hall['private'] ? self::PRIVATE_NAME : $hall['name']];
     }
 
     public static function close(Db $db, int $gid, int $me, int $now): array
     {
         [$hall] = self::officer($db, $gid, $me, $now);
         $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET open_until = NULL, updated_at = ? WHERE group_id = ?', [gmdate('Y-m-d H:i:s', $now), $gid]);
-        return ['job' => $hall['job'], 'name' => $hall['name']];
+        return ['job' => $hall['job'], 'name' => $hall['private'] ? self::PRIVATE_NAME : $hall['name']];
     }
 
     // —— Upgrades ——
