@@ -105,15 +105,19 @@ export function areaCombo(select) {
       input.select();
     }
   });
-  input.value = now().label;
   select.hidden = true;
   select.after(wrap);
   // Back to this page: the browser may restore the area picked just before leaving, but the list shows the page's own.
+  // It may do that before this runs or after, so both now and at pageshow.
   const own = [...select.options].find((o) => o.defaultSelected)?.value ?? '';
-  window.addEventListener('pageshow', () => { select.value = own; close(); });
-  return input;
+  const back = () => { select.value = own; close(); };
+  back();
+  window.addEventListener('pageshow', back);
+  return () => window.removeEventListener('pageshow', back);
 }
 
-if (typeof document !== 'undefined') {
-  for (const select of document.querySelectorAll('select[data-idea-area]')) areaCombo(select);
+/** Every area picker in `root` that isn't one yet; returns what undoes their listeners (community.js, once a view). */
+export function wireAreaCombos(root) {
+  const stops = [...root.querySelectorAll('select[data-idea-area]:not([hidden])')].map(areaCombo);
+  return () => stops.forEach((stop) => stop());
 }

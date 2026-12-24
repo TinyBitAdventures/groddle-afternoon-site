@@ -107,9 +107,8 @@ final readonly class IdeaListPages
             . $tools . $intro . $signIn
             . ($rows === '' ? '<p class="cempty cx-empty">' . Html::esc($empty) . '</p>' : "<ul class=\"cidea-list\">{$rows}\n    </ul>")
             . CommunityPages::pager($page, $pages, static fn (int $n): string => $link($tab, $n))
-            . '</div></section>'
-            // The area picker as an autocomplete; without the script the select stays as it is.
-            . '<script type="module" src="' . CommunityPages::ASSETS . 'area-combo.js?v=' . CommunityPages::ASSET_KEY . '"></script>';
+            // The area picker becomes an autocomplete in community.js (area-combo.js); without it the select stays as it is.
+            . '</div></section>';
         $title = self::COPY['name'] . ' · Community' . ($tab !== 'all' ? ' · ' . ($tab === 'yours' ? 'Yours' : self::TABS[$tab]) : '') . ($page > 1 ? " · page {$page}" : '');
         return (new CommunityPages($this->minn))->appPage($community, $viewer, self::ACTIVE, $main, $title, self::COPY['lead']);
     }

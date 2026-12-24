@@ -423,6 +423,18 @@ function wirePage() {
     stops.push(() => { gone = true; stopPictures?.(); });
   }
 
+  // —— The Idea List's area picker (src/IdeaListPages.php) as an autocomplete. Wired here and not by a script tag in the
+  // page: a view swapped in by chat-nav.js runs none, so from another part of /chat/ it stayed the browser's own menu ——
+
+  if (document.querySelector('select[data-idea-area]')) {
+    let stopAreas = null;
+    let gone = false;
+    import(`./area-combo.js${v}`)
+      .then((m) => { if (!gone) stopAreas = m.wireAreaCombos(document); })
+      .catch((e) => console.warn('idea areas', e));
+    stops.push(() => { gone = true; stopAreas?.(); });
+  }
+
   // —— Managing a group (src/GroupPages.php): its forms through the groddle/v1/groups routes (group-manage.js) ——
 
   if (document.querySelector('[data-group-manage]')) {
