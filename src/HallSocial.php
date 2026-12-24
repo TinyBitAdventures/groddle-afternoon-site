@@ -145,6 +145,8 @@ final readonly class HallSocial
     public const TEXT_DECOR_BAD = 'Not a hall layout.';
     public const TEXT_HALL_CANT = "That can't go in the hall.";
     public const TEXT_SHORT = "You don't have that.";
+    /** Ours: a style that is not in the game, or not out yet. */
+    public const TEXT_HALL_STYLE = "That style can't be used in a hall.";
     public const TEXT_OPEN_ROLE = "Only the group's administrator and officers can open the hall.";
     public const TEXT_NO_BOX = 'There is no such box.';
     public const TEXT_OTHER = 'That box holds something else.';
@@ -349,6 +351,9 @@ final readonly class HallSocial
             }
         }
         unset($out['job']);
+        if ($out['status'] === 'refused') {
+            $out['message'] = $out['text'] ?? self::TEXT_HALL_CANT; // the words the game shows (it reads message)
+        }
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -453,6 +458,13 @@ final readonly class HallSocial
                 return ['status' => 'refused', 'why' => 'cant', 'text' => self::TEXT_HALL_CANT, 'job' => $hall['job']];
             }
         }
+        // Only furniture the game has, in styles it offers here (Austin 2026-12-24): what the change adds, never what
+        // the hall already holds.
+        $odd = HallFurniture::refusal([$was, $other], [$decor, $otherNow]);
+        if ($odd !== null) {
+            $ledger->log($me, 'refuse', ['hall' => $op, 'why' => $odd], $now);
+            return ['status' => 'refused', 'why' => $odd, 'text' => $odd === 'style' ? self::TEXT_HALL_STYLE : self::TEXT_HALL_CANT, 'job' => $hall['job']];
+        }
         // #1559: the halls' own kit pieces are in no pack (they never leave a hall), so nobody can give one.
         // The two rooms together hold at most what they had, or their kits. More was a game that put the kit back
         // in storage when the room's storage had been saved empty: refused, as it would be a free copy.
@@ -462,9 +474,15 @@ final readonly class HallSocial
         }
         // A class the ledger carries moves through it (the decorator must hold it); one it does not
         // carry (much furniture, trophies: not in data/economy.json) moves in the trade row only, which
-        // the save applies once, as LedgerMath::holdings trusts the save for those.
+        // the save applies once, as LedgerMath::holdings trusts the save for those: so the save must show it.
         $state = $ledger->lock($me, $now);
         $items = $state['items'];
+        $kit = self::HALL_KIT + self::LIBRARY_KIT; // in no pack: kitOver() above is its rule
+        $loose = array_filter($gave, static fn (int $n, int|string $c): bool => !$economy->tradeable((string) $c) && !isset($kit[$c]), ARRAY_FILTER_USE_BOTH);
+        if (HallFurniture::short($db, $ledger, $me, $loose, $now) !== null) {
+            $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'short'], $now);
+            return ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT, 'job' => $hall['job']];
+        }
         foreach ($gave as $c => $n) {
             if (!$economy->tradeable((string) $c)) {
                 continue;
