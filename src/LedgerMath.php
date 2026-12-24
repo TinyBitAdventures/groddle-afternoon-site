@@ -2453,7 +2453,20 @@ final class LedgerMath
         $hold = ($slice->hold ?? null) instanceof \stdClass && ($slice->hold->trade ?? null) === $trade ? $slice->hold : null;
         $held = $hold !== null && ($hold->items ?? null) instanceof \stdClass ? array_map(self::count(...), get_object_vars($hold->items)) : [];
         foreach (array_unique(array_merge(array_keys($held), array_keys($gave['items']))) as $c) {
-            $put((string) $c, ($held[$c] ?? 0) - ($gave['items'][$c] ?? 0));
+            $n = ($held[$c] ?? 0) - ($gave['items'][$c] ?? 0);
+            $short = -$n - self::count($inv->{(string) $c} ?? 0);
+            $put((string) $c, $n);
+            // Furniture is offered from home storage too (js/features/trade-feature.js): a save from before it
+            // went into the hold still shows it there, and it leaves that storage as it would the pack.
+            $stored = $state->systems->features->homes->decor->storage ?? null;
+            if ($short > 0 && $stored instanceof \stdClass && isset($stored->{(string) $c})) {
+                $left = self::count($stored->{(string) $c}) - $short;
+                if ($left > 0) {
+                    $stored->{(string) $c} = $left;
+                } else {
+                    unset($stored->{(string) $c});
+                }
+            }
         }
         foreach ($got['items'] as $c => $n) {
             $put((string) $c, $n);
