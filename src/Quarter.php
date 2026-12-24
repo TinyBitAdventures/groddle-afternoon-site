@@ -453,6 +453,11 @@ final readonly class Quarter
             if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_TREEHOUSE ? (int) $r['room'] : null)) {
                 $front['lampOn'] = true;
             }
+            // I704: the Garden Gnome by an apartment's door, with what it says to this player (DoorGnomes).
+            $gnome = $kind === self::KIND_APARTMENT ? DoorGnomes::row($state, $json, $street, (int) $r['lot']) : null;
+            if ($gnome !== null) {
+                $front['gnome'] = $gnome['phrases'] !== [] && DoorGnomes::quiet($db, $id, $me) ? ['phrases' => []] + $gnome : $gnome;
+            }
             $banner = LotBanners::for($banners, $street, (int) $r['lot']);
             if ($banner !== '') {
                 $front['banner'] = $banner;
@@ -486,6 +491,15 @@ final readonly class Quarter
         $slots = self::slotSummary($holdings, $unlocked['bonus'], $unlocked['tiers']);
         // signKinds (#854): the kinds whose own sign look/look keeps, so a game knows an apartment's plaque may be hidden here.
         return Response::json(['street' => $street, 'lots' => $lots, 'mine' => $held[self::kindOf($json)], 'held' => $held, 'holdings' => $holdings, 'slots' => $slots, 'signKinds' => self::SIGN_KINDS, 'ownerNames' => self::OWNER_NAMES, 'moves' => true]);
+    }
+
+    /** I704: a report of the Garden Gnome by an apartment's door: {"street","lot","why"?} (DoorGnomes::report). */
+    #[Route(Method::Post, '/groddle/v1/quarter/gnome/report', policy: new Policy(Access::SignedIn))]
+    public function gnomeReport(Request $request): Response
+    {
+        $body = $request->json();
+        $street = 'G' . substr(is_string($body['street'] ?? null) ? $body['street'] : '', 1);
+        return DoorGnomes::report($this->minn, $request, $this->blockStreet($street), $street, is_int($body['lot'] ?? null) ? $body['lot'] : 0);
     }
 
     /**
