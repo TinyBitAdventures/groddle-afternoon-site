@@ -89,6 +89,8 @@ use Minn\RestError;
  *         "held":{"lot":…|null,"apartment":…|null,"treehouse":…|null},"signKinds":["lot","apartment"]}
  *        (`mine` is the caller's home of the block's kind; `held` every kind's, as `mine` is)
  *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
+ *        (owner.hidden true: the owner hides their name here from the caller; `name` is null and `id` the lot's
+ *        stand-in number, standIn, which GET homes/{id} takes and finds the owner by, still unnamed)
  *        (signKinds, #854: the kinds whose own sign POST quarter/look keeps; an apartment's name plaque; a treehouse's owner name, 2026-12-06)
  *        (treeStyle, lane treestyle 2026-12-07: on a treehouse block's lots and `held.treehouse`, the style its owner
  *        picked, gf01..gf06; absent for the lot's own)
@@ -129,6 +131,8 @@ use Minn\RestError;
 final readonly class Quarter
 {
     public const TABLE = 'groddle_quarter_lots';
+    /** Where the stand-in numbers of hidden lots begin (standIn). */
+    public const STAND_IN = 100_000_000_000_000;
     /** Every settled claim and release by its op, so asking again answers the same (minn.json). */
     public const OPS = 'groddle_quarter_ops';
     /** Server-authoritative extra abode slot deeds unlocked per player (I502). */
@@ -391,6 +395,11 @@ final readonly class Quarter
             $db->execute("UPDATE {$t} SET home_house = 0 WHERE user_id = ? AND kind = ? AND NOT (street = ? AND lot = ?)", [$me, $kind, $rowStreet, $rowLot]);
         }
         $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ?, tree_style = ? WHERE user_id = ? AND street = ? AND lot = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $next['tree_style'], $me, $rowStreet, $rowLot]);
+        if ($next['show_name'] !== (int) $row['show_name']) {
+            // The realtime server tells the block who holds each lot: it stops (or starts) naming this one now, not at the next claim.
+            $name = $next['show_name'] !== 0 ? ((new Characters($db))->namesOf([$me])[$me] ?? '') : '';
+            (new RealtimeCall($this->minn))->post('quarter_look', ['street' => $rowStreet, 'lot' => $rowLot, 'owner' => $me, 'name' => $name], 0.8);
+        }
         $out = [
             'status' => 'saved',
             'kind' => $kind,
@@ -439,7 +448,7 @@ final readonly class Quarter
             $state = Neighbours::state($db, $id);
             $showName = (int) ($r['show_name'] ?? 1) !== 0;
             $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT, $showName, (string) ($r['lot_name'] ?? ''));
-            $front = self::nameShownTo($db, $id, $me, $kind, $showName) ? $front : self::withoutName($front);
+            $front = self::nameShownTo($db, $id, $me, $kind, $showName, (int) $r['room']) ? $front : self::withoutName($front, $street);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
             $front['owner'] = TesterLab::markPlaque($front['owner'], isset($architects[$id]));
             // Lane treestyle: the style a treehouse's owner picked, told to everyone on the block (its look is public).
@@ -1154,7 +1163,7 @@ final readonly class Quarter
      * (a Quarter lot leads to the house, an apartment to the apartment, a treehouse to the house: its keys are
      * the house's) or one with the owner on their buddy list.
      */
-    public static function nameShownTo(Db $db, int $owner, int $me, string $kind, bool $showName): bool
+    public static function nameShownTo(Db $db, int $owner, int $me, string $kind, bool $showName, int $room = 0): bool
     {
         if ($showName || ($me > 0 && $owner === $me)) {
             return true;
@@ -1162,7 +1171,7 @@ final readonly class Quarter
         if ($me <= 0 || $owner <= 0) {
             return false;
         }
-        $place = $kind === self::KIND_APARTMENT ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_HOUSE;
+        $place = $kind === self::KIND_LOT ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $room);
         if (Neighbours::keyIn($db, $owner, $me, $place)) {
             return true;
         }
@@ -1183,11 +1192,53 @@ final readonly class Quarter
         return $v === null || (int) $v !== 0;
     }
 
-    /** A front for one who may not read its owner's name: no name, and `hidden` says so. @param array<string, mixed> $front @return array<string, mixed> */
-    public static function withoutName(array $front): array
+    /**
+     * A front for one who may not read its owner's name: no name, `hidden` says so, and in place of the
+     * player's number the lot's stand-in (Austin 2026-12-24), which says nothing the lot itself does not.
+     *
+     * @param array<string, mixed> $front
+     * @return array<string, mixed>
+     */
+    public static function withoutName(array $front, string $street): array
     {
-        $front['owner'] = ['id' => $front['owner']['id'], 'name' => null, 'hidden' => true];
+        $front['owner'] = ['id' => self::standIn($street, (int) $front['lot']), 'name' => null, 'hidden' => true];
         return $front;
+    }
+
+    /**
+     * PURE: the number a hidden lot is told by, made of its street and lot alone, so the game (an older one
+     * too: it drops a row without a number) still has one to ask for the visit with. Far above any player's
+     * number and exact in the game's JS. The realtime server makes the same (quarter_hidden.go quarterStandIn).
+     */
+    public static function standIn(string $street, int $lot): int
+    {
+        return self::STAND_IN + crc32($street) * 10000 + $lot;
+    }
+
+    /** PURE: whether a number asked about is a hidden lot's stand-in, never a player's. */
+    public static function isStandIn(int $id): bool
+    {
+        return $id > self::STAND_IN;
+    }
+
+    /** The player a number means: themself, or for a lot's stand-in whoever holds that lot now (0: nobody). */
+    public static function ownerOf(Db $db, int $id): int
+    {
+        return self::isStandIn($id) ? (int) (self::standInRow($db, $id)['user_id'] ?? 0) : $id;
+    }
+
+    /** Whether `me`, asking by a lot's stand-in, may not be told who holds it (nameShownTo, by that lot's own setting). */
+    public static function standInHides(Db $db, int $id, int $me): bool
+    {
+        $row = self::isStandIn($id) ? self::standInRow($db, $id) : null;
+        return $row !== null && !self::nameShownTo($db, (int) $row['user_id'], $me, (string) $row['kind'], (int) $row['show_name'] !== 0, (int) $row['room']);
+    }
+
+    /** The claimed lot a stand-in means, or null. @return array<string, mixed>|null */
+    private static function standInRow(Db $db, int $id): ?array
+    {
+        $rest = $id - self::STAND_IN;
+        return $db->row('SELECT user_id, kind, show_name, room FROM ' . $db->table(self::TABLE) . ' WHERE lot = ? AND CRC32(street) = ? LIMIT 1', [$rest % 10000, intdiv($rest, 10000)]);
     }
 
     /** #807: a lot's sign as the game reads it. @return array{showName: bool, name: string} */
@@ -1510,11 +1561,9 @@ final readonly class Quarter
         // Only that exact holding: never touch another lot, even of the same kind (I502).
         $db->execute("DELETE FROM {$t} WHERE user_id = ? AND street = ? AND lot = ?", [$id, $mineStreet, $mineLot]);
         $stillHasKind = $db->value("SELECT 1 FROM {$t} WHERE user_id = ? AND kind = ? LIMIT 1", [$id, $mineKind]) !== null;
-        // Giving up the last apartment takes every key to it back (pols_sellHouse acl_keys_remove_all_keys,
-        // inc_pols.js 161). If the player still owns another apartment, the keys stay: they open every one.
-        if ($mineKind === self::KIND_APARTMENT && !$stillHasKind) {
-            Neighbours::dropApartmentKeys($db, $id);
-        }
+        // Giving a home up takes every key to it back (pols_sellHouse acl_keys_remove_all_keys, inc_pols.js 161);
+        // their other homes keep theirs (I772).
+        Neighbours::dropHomeKeys($db, $id, $mineKind, (int) $mine['room']);
         // Its own door setting goes with it (PlaceAccess, #1746: each home has one), so the next home with that room
         // starts as knock; another home of the kind keeps its own.
         if ($mineKind !== self::KIND_LOT) {

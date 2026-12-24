@@ -130,14 +130,13 @@ final readonly class HomeTending
         $db = $this->minn->db;
         // G777: a key opens the back yard too; without one only the public home street, and not to a blocked player.
         $neighbours = new Neighbours($this->minn);
-        $key = $neighbours->holdsKeyTo($owner, $me);
-        // The balcony's gardens: the apartment's key (keys are per place).
-        $aptKey = $neighbours->holdsKeyTo($owner, $me, Neighbours::PLACE_APARTMENT);
-        if (!$key && !$aptKey && $this->blocked($owner, $me)) {
+        // Each yard by the key of the home it is at (I772: Neighbours::yardPlace). A key and a block never stand together.
+        if ($this->blocked($owner, $me)) {
             throw new RestError('groddle_tend_blocked', Neighbours::TEXT_BLOCKED, 403);
         }
         $seeds = self::seeds();
-        $out = Ledger::atomically($db, function () use ($db, $owner, $me, $key, $aptKey, $acts, $seeds): array {
+        $out = Ledger::atomically($db, function () use ($db, $owner, $me, $neighbours, $acts, $seeds): array {
+            $keyed = [];
             $saves = $db->table(MultiplayerSave::TABLE);
             $db->value("SELECT version FROM {$saves} WHERE user_id = ? FOR UPDATE", [$owner]);
             $homes = self::homesOf(Neighbours::state($db, $owner));
@@ -155,7 +154,9 @@ final readonly class HomeTending
                     $results[] = ['ok' => false, 'text' => self::TEXT_NO_PLOT];
                     continue;
                 }
-                if (!self::mayTend($act['yard'], $key, $aptKey)) {
+                $place = Neighbours::yardPlace($act['yard']);
+                $key = $keyed[$place] ??= $neighbours->holdsKeyTo($owner, $me, $place);
+                if (!self::mayTend($act['yard'], $key, $key)) {
                     $results[] = $act + ['ok' => false, 'text' => self::TEXT_NO_KEY];
                     continue;
                 }

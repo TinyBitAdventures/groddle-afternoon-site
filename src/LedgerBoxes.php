@@ -1055,10 +1055,12 @@ final readonly class LedgerBoxes
         return $room === 0 || Quarter::holdsRoom($db, $owner, $at['apartment'] ? Quarter::KIND_APARTMENT : Quarter::KIND_TREEHOUSE, $room);
     }
 
-    /** The place whose key opens a cabinet: the apartment's for one in it, else the house's (the treehouse's are the house's). */
+    /** The place whose key opens a cabinet: the apartment or treehouse it is in (I772: that very one), else the house. */
     public static function keyPlace(int $uid): string
     {
-        return self::place($uid)['apartment'] ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_HOUSE;
+        $at = self::place($uid);
+        $kind = $at['apartment'] ? Neighbours::PLACE_APARTMENT : (($at['treehouse'] ?? false) ? Neighbours::PLACE_TREEHOUSE : '');
+        return $kind === '' ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $at['room'] ?? 0);
     }
 
     /** The placed row a cabinet's uid names: on the house's ground floor, or in the owner's apartment or treehouse (cabinets stay off the Tower). */

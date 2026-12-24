@@ -57,8 +57,24 @@ use Minn\RestError;
  *   prompt "<b>X</b> sent you a key to their house!") and, on a revoke, walks
  *   them out of that place (pols_kickPlayer). An apartment key opens the
  *   apartment (its furniture and cabinets, homes.apartment), never the house;
- *   a house key the house, never the apartment. Giving the apartment up takes
- *   its keys back (Quarter::release, inc_pols.js 161).
+ *   a house key the house, never the apartment. Giving a home up takes the
+ *   keys to it back (Quarter::release, inc_pols.js 161).
+ *
+ * I772, a key to one home (ours, Austin 2026-12-24): every home has keys of its own. The house's
+ * keys are groddle_house_keys, the first apartment's (room 0) groddle_apartment_keys, and those of each
+ * treehouse and each further apartment groddle_home_keys, a row naming the home ("treehouse",
+ * "apartment:1": placeName). A key from before (a house key opened every treehouse of its owner, an
+ * apartment key every apartment) became one key for each home it opened, once (splitKeys), so it opens
+ * what it opened then, one home can be taken back without the rest, and a home bought later has keys of
+ * its own. Keys to a home go with it when it is given up, so the next home with its room number starts
+ * with none (dropHomeKeys, in the release's own transaction; grantKey locks the home's row, so a key
+ * given at that very moment is refused or goes too).
+ * A request names one home with "one" ({"id", "at": "apartment", "one": true}, ?at=house&one=1), as
+ * the game since does. Without it "house" and "apartment" are an older game's words: a give is one key,
+ * to the house or to the first apartment held, and a take back is every key it shows as one (the
+ * house's with every treehouse's, or every apartment's). The answer's `given` and `received` are that
+ * older game's (one row a player and kind); `homeKeys` lists each key and `homes` the caller's homes with
+ * their addresses. A holder is told a home's address unless its owner hides their name there.
  *
  * G1018 (Austin 2026-11-25: "Only key holders should be able to see
  * inside/backyard. Well and also visitors who knock and are let in."): the
@@ -73,11 +89,11 @@ use Minn\RestError;
  * house machines, HomeStreet's house Note Poles).
  *
  * The treehouse (ours, Austin 2026-12-06: "reuse its door, keys and permissions"): a Doon Way
- * Treehouses lot (Quarter kind treehouse) is a room of the house's, opened by the house's keys: the
- * owner, a house-key holder, or someone the realtime server let in at the treehouse's door (a let-in
+ * Treehouses lot (Quarter kind treehouse) is a room of the house's, opened by its keys (the house's until
+ * I772): the owner, a holder of its key, or someone the realtime server let in at the treehouse's door (a let-in
  * proof with "at":"treehouse", which opens the treehouse only). The visit view carries its furniture
  * (`homes.treehouse`, no cabinet's slots, as the apartment's) and where it is (`treehouse`: {street,
- * lot, style}) to them only (forVisitor). It has no keys of its own (keyPlace knows none).
+ * lot, style}) to them only (forVisitor). Since I772 its keys are its own.
  *
  * Each place's door setting (PlaceAccess, ours 2026-12-13): the house, the apartment and the treehouse
  * each open, knock (the default, everything above) or locked, read here for the visit view, mayEnter and
@@ -86,8 +102,7 @@ use Minn\RestError;
  * Every home its own room (#1746, #1747, Austin 2026-12-23): an apartment or a treehouse past the first of its kind
  * is a room of its own (Quarter's `room`), kept in the save as homes.apartmentRooms / homes.treehouseRooms ({"1":
  * {...}}, shaped as homes.apartment / homes.treehouse, which stay the first's). Its place name is "apartment:1",
- * "treehouse:2" (placeName): its door setting and a let-in proof's "at" name that one place; the keys stay the
- * kind's (an apartment key opens every apartment of that owner, the house's key every treehouse). The visit view
+ * "treehouse:2" (placeName): its door setting, a let-in proof's "at" and (I772) a key name that one place. The visit view
  * adds `rooms` ([{at, kind, room, street, lot, style?}]) and those rooms' furniture for the ones the visitor may
  * enter, and says nothing at all of any other (roomsFor, forVisitor).
  *
@@ -108,7 +123,7 @@ final readonly class Neighbours
     /** The places a let-in proof names (the realtime server's homes.go placeHouse, placeApartment). */
     public const PLACE_HOUSE = 'house';
     public const PLACE_APARTMENT = 'apartment';
-    /** Ours: the treehouse's door (homes.go TREE_<owner>); its keys are the house's. */
+    /** Ours: the treehouse's door (homes.go TREE_<owner>). */
     public const PLACE_TREEHOUSE = 'treehouse';
     /** #1746: the place name of an apartment or a treehouse past the first of its kind: "apartment:1" to "treehouse:99". */
     public const ROOM_PLACE = '/^(apartment|treehouse):([1-9][0-9]?)$/D';
@@ -119,8 +134,14 @@ final readonly class Neighbours
 
     public const KEYS = 'groddle_house_keys';
 
-    /** Apartment keys (a table of its own: keys are per place). */
+    /** Keys to the first apartment (a table of its own: keys are per place). */
     public const APT_KEYS = 'groddle_apartment_keys';
+
+    /** I772: keys to every other home, each row naming it (`place`): the treehouses and the apartments past the first. */
+    public const HOME_KEYS = 'groddle_home_keys';
+
+    /** I772: the row of HOME_KEYS (owner 0, holder 0) that says the keys from before are split (splitKeys). */
+    private const SPLIT = 'split';
 
     public const VISITORS = 'groddle_home_visitors';
 
@@ -207,6 +228,10 @@ final readonly class Neighbours
     /** inc_acl_keys.js 9-35's words, the place named (one keyring, two places). */
     public const TEXT_KEY_NO_APARTMENT = "You can't give out keys because you don't have an apartment!";
     public const TEXT_KEY_APARTMENT_FULL = "You've already given out the maximum number of keys for your apartment.";
+    /** I772: the same words, the treehouse named. */
+    public const TEXT_KEY_NO_TREEHOUSE = "You can't give out keys because you don't have a treehouse!";
+    public const TEXT_KEY_TREEHOUSE_FULL = "You've already given out the maximum number of keys for your treehouse.";
+    public const TEXT_KEY_NOT_YET = 'Keys are not ready yet. Try again in a moment.';
     public const TEXT_KEY_RING_FULL = 'They already have too many keys on their keyring!';
 
     public function __construct(private Seams $minn)
@@ -217,7 +242,8 @@ final readonly class Neighbours
     #[Route(Method::Get, '/groddle/v1/homes/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function home(Request $request, string $id): Response
     {
-        $owner = (int) $id;
+        // A hidden Quarter lot is asked for by its stand-in number: whoever holds it, never named (Quarter::standIn).
+        $owner = Quarter::ownerOf($this->minn->db, (int) $id);
         if ($owner <= 0 || (new Users($this->minn->db))->find($owner) === null) {
             throw new RestError('groddle_home_player', self::TEXT_NOT_FOUND, 404);
         }
@@ -229,7 +255,8 @@ final readonly class Neighbours
         // apartment's and treehouse's by its own door (#1746: via=apartment:1; the bare kind is the first).
         $door = preg_match(self::ROOM_PLACE, $via) === 1 ? self::placeParts($via) : ['kind' => $via, 'room' => 0];
         $hide = in_array($door['kind'], Quarter::SIGN_KINDS, true)
-            && !Quarter::nameShownTo($this->minn->db, $owner, $me, $door['kind'], Quarter::showsName($this->minn->db, $owner, $door['kind'], $door['room']));
+            && !Quarter::nameShownTo($this->minn->db, $owner, $me, $door['kind'], Quarter::showsName($this->minn->db, $owner, $door['kind'], $door['room']), $door['room']);
+        $hide = $hide || Quarter::standInHides($this->minn->db, (int) $id, $me);
         $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner), $hide);
         if (is_string($view)) {
             throw self::refusal($view);
@@ -301,13 +328,13 @@ final readonly class Neighbours
         return Response::json($this->keysAnswer());
     }
 
-    /** Gives a player a key to your house or apartment (acl_keys_grant; "at" names the place, none the house). */
+    /** Gives a player a key to one of your homes (acl_keys_grant; "at" and "one": keyRequest). */
     #[Route(Method::Post, '/groddle/v1/keys', policy: new Policy(Access::SignedIn))]
     public function grant(Request $request): Response
     {
         $me = $this->me();
         $body = $request->json();
-        $place = self::keyPlace($body['at'] ?? null);
+        [$place, $one] = self::keyRequest($body['at'] ?? null, $body['one'] ?? null);
         $to = $this->target($body['id'] ?? null);
         $db = $this->minn->db;
         if ($this->ignoring($to, $me)) {
@@ -316,80 +343,208 @@ final readonly class Neighbours
         if ($this->ignoring($me, $to)) {
             throw new RestError('groddle_key_blocking', self::TEXT_KEY_YOU_BLOCK, 403);
         }
-        $has = $place === self::PLACE_APARTMENT ? self::hasApartment($db, $me) : self::hasHome(self::state($db, $me));
-        $held = self::grantKey($db, $me, $to, $place, $has, gmdate('Y-m-d H:i:s'));
+        // An older game names the kind alone: the least it can mean, a key to the first apartment held.
+        if (!$one && $place === self::PLACE_APARTMENT) {
+            $place = self::firstHome($db, $me, self::PLACE_APARTMENT) ?? $place;
+        }
+        $held = self::grantKey($db, $me, $to, $place, PlaceAccess::holds($db, $me, $place), gmdate('Y-m-d H:i:s'));
         return Response::json($this->keysAnswer() + ['given' => $to, 'at' => $place, 'told' => $this->tell($me, $to, true, $place)], $held ? 200 : 201);
     }
 
-    /** Takes a key back (acl_keys_remove; ?at= names the place, none the house): the holder leaves that place if they are in it. */
+    /** Takes a key back (acl_keys_remove; ?at= and ?one=: keyRequest): the holder leaves that home if they are in it. */
     #[Route(Method::Delete, '/groddle/v1/keys/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function revoke(Request $request, string $id): Response
     {
         $me = $this->me();
-        $place = self::keyPlace($request->query('at'));
-        if (!self::revokeKey($this->minn->db, $me, (int) $id, $place)) {
-            throw new RestError('groddle_key_missing', $place === self::PLACE_APARTMENT ? 'They do not have a key to your apartment.' : 'They do not have a key to your house.', 404);
+        [$place, $one] = self::keyRequest($request->query('at'), $request->query('one'));
+        $db = $this->minn->db;
+        self::splitKeys($db);
+        if (!($one ? self::revokeKey($db, $me, (int) $id, $place) : self::revokeKind($db, $me, (int) $id, $place))) {
+            throw new RestError('groddle_key_missing', 'They do not have a key to your ' . (self::placeParts($place)['kind'] ?? self::PLACE_HOUSE) . '.', 404);
         }
-        return Response::json($this->keysAnswer() + ['revoked' => (int) $id, 'at' => $place, 'told' => $this->tell($me, (int) $id, false, $place)]);
+        return Response::json($this->keysAnswer() + ['revoked' => (int) $id, 'at' => $place, 'told' => $this->tell($me, (int) $id, false, $place, $one)]);
     }
 
-    /** A key's place from a request: "house" (or none) or "apartment"; anything else is refused. */
+    /** A key's place from a request: a home's place name, none the house; anything else is refused. */
     public static function keyPlace(mixed $at): string
     {
-        if ($at === null || $at === '' || $at === self::PLACE_HOUSE) {
+        if ($at === null || $at === '') {
             return self::PLACE_HOUSE;
         }
-        if ($at === self::PLACE_APARTMENT) {
-            return self::PLACE_APARTMENT;
+        if (self::placeParts($at) !== null) {
+            return $at;
         }
-        throw new RestError('groddle_key_place', 'Name the house or the apartment.', 400);
+        throw new RestError('groddle_key_place', 'Name the house, the apartment or the treehouse.', 400);
+    }
+
+    /**
+     * I772: the home a request names, and whether it means that one home only: with `one`, or by a name no older
+     * game sends. "house" or "apartment" without it is an older game's, whose keys were the kind's.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    public static function keyRequest(mixed $at, mixed $one): array
+    {
+        $place = self::keyPlace($at);
+        return [$place, in_array($one, [true, 1, '1'], true) || !in_array($place, [self::PLACE_HOUSE, self::PLACE_APARTMENT], true)];
     }
 
     /** The table that keeps the keys to a place. */
     public static function keysTable(Db $db, string $place): string
     {
-        return $db->table($place === self::PLACE_APARTMENT ? self::APT_KEYS : self::KEYS);
+        return $db->table(match ($place) {
+            self::PLACE_HOUSE => self::KEYS,
+            self::PLACE_APARTMENT => self::APT_KEYS,
+            default => self::HOME_KEYS,
+        });
     }
 
-    /**
-     * acl_keys_grant 7-42 for one place: refused without the place ($has) or past a limit
-     * (config_prod.js:48-49: what one place gave out, per place; what the holder holds, across both
-     * places, receivedKeys); true when they held that key already (nothing changes).
-     */
-    public static function grantKey(Db $db, int $owner, int $to, string $place, bool $has, string $at): bool
+    /** PURE: what picks one place's keys in its table (keysTable), with its values. @return array{0: string, 1: list<string>} */
+    private static function atPlace(string $place): array
     {
-        $apartment = $place === self::PLACE_APARTMENT;
-        if (!$has) {
-            throw $apartment
-                ? new RestError('groddle_key_no_apartment', self::TEXT_KEY_NO_APARTMENT, 400)
-                : new RestError('groddle_key_no_house', self::TEXT_KEY_NO_HOUSE, 400);
+        return in_array($place, [self::PLACE_HOUSE, self::PLACE_APARTMENT], true) ? ['', []] : [' AND place = ?', [$place]];
+    }
+
+    /** I772: whether the keys from before are one a home now (splitKeys); false until its table is there. */
+    public static function keysSplit(Db $db): bool
+    {
+        try {
+            return $db->value('SELECT 1 FROM ' . $db->table(self::HOME_KEYS) . ' WHERE owner_id = 0 AND holder_id = 0 AND place = ?', [self::SPLIT]) !== null;
+        } catch (\mysqli_sql_exception $e) {
+            return self::notYet($e);
         }
-        $keys = self::keysTable($db, $place);
-        if ($db->value("SELECT 1 FROM {$keys} WHERE owner_id = ? AND holder_id = ?", [$owner, $to]) !== null) {
-            return true;
+    }
+
+    /** A table or column minn.json declares that is not there yet (1146, 1054): false, and the next request asks again. */
+    private static function notYet(\mysqli_sql_exception $e): bool
+    {
+        if (!in_array($e->getCode(), [1146, 1054], true)) {
+            throw $e;
         }
-        if ((int) $db->value("SELECT COUNT(*) FROM {$keys} WHERE owner_id = ?", [$owner]) >= self::HOUSE_LIMIT) {
-            throw $apartment
-                ? new RestError('groddle_key_apartment_full', self::TEXT_KEY_APARTMENT_FULL, 400, ['limit' => self::HOUSE_LIMIT])
-                : new RestError('groddle_key_house_full', self::TEXT_KEY_HOUSE_FULL, 400, ['limit' => self::HOUSE_LIMIT]);
-        }
-        if (self::receivedKeys($db, $to) >= self::PLAYER_LIMIT) {
-            throw new RestError('groddle_key_ring_full', self::TEXT_KEY_RING_FULL, 400, ['limit' => self::PLAYER_LIMIT]);
-        }
-        $db->execute("INSERT IGNORE INTO {$keys} (owner_id, holder_id, granted_at) VALUES (?, ?, ?)", [$owner, $to, $at]);
         return false;
     }
 
     /**
+     * I772, once: every key from before becomes one key for each home it opens now. A house key stays the house's,
+     * with one more for each treehouse its owner holds; an apartment key stays the first apartment's, with one more
+     * for each other apartment, and goes where the first is given up. The mark goes in with the rows in one
+     * transaction, so a second run, or one at the same time, changes nothing: a key taken back since stays taken
+     * back. Until it has run every key opens its kind, as before (keyIn). Whether it has.
+     */
+    public static function splitKeys(Db $db): bool
+    {
+        if (self::keysSplit($db)) {
+            return true;
+        }
+        $new = $db->table(self::HOME_KEYS);
+        $house = $db->table(self::KEYS);
+        $apt = $db->table(self::APT_KEYS);
+        $lots = $db->table(Quarter::TABLE);
+        try {
+            return Ledger::atomically($db, static function () use ($db, $new, $house, $apt, $lots): bool {
+                // Two homes of a kind with one number: Quarter::migrateRooms has not numbered them yet.
+                if ($db->value("SELECT 1 FROM {$lots} WHERE kind IN (?) GROUP BY user_id, kind, room HAVING COUNT(*) > 1 LIMIT 1", [[self::PLACE_APARTMENT, self::PLACE_TREEHOUSE]]) !== null) {
+                    return false;
+                }
+                if ($db->execute("INSERT IGNORE INTO {$new} (owner_id, holder_id, place, granted_at) VALUES (0, 0, ?, ?)", [self::SPLIT, gmdate('Y-m-d H:i:s')]) === 0) {
+                    return true; // another request has just done it
+                }
+                $db->execute("INSERT IGNORE INTO {$new} (owner_id, holder_id, place, granted_at)
+                    SELECT k.owner_id, k.holder_id, IF(q.room = 0, 'treehouse', CONCAT('treehouse:', q.room)), k.granted_at
+                    FROM {$house} k JOIN {$lots} q ON q.user_id = k.owner_id AND q.kind = 'treehouse'");
+                $db->execute("INSERT IGNORE INTO {$new} (owner_id, holder_id, place, granted_at)
+                    SELECT k.owner_id, k.holder_id, CONCAT('apartment:', q.room), k.granted_at
+                    FROM {$apt} k JOIN {$lots} q ON q.user_id = k.owner_id AND q.kind = 'apartment' AND q.room > 0");
+                $db->execute("DELETE k FROM {$apt} k LEFT JOIN {$lots} q ON q.user_id = k.owner_id AND q.kind = 'apartment' AND q.room = 0 WHERE q.user_id IS NULL");
+                return true;
+            });
+        } catch (\mysqli_sql_exception $e) {
+            return self::notYet($e);
+        }
+    }
+
+    /** The place whose key opened $place before I772: the house's for a treehouse, the apartment's for any apartment. */
+    private static function oldKeyPlace(string $place): string
+    {
+        return (self::placeParts($place)['kind'] ?? '') === self::PLACE_APARTMENT ? self::PLACE_APARTMENT : self::PLACE_HOUSE;
+    }
+
+    /** The first home of a kind a player holds, by its place name (the lowest room number), or null. */
+    private static function firstHome(Db $db, int $id, string $kind): ?string
+    {
+        $room = $db->value('SELECT MIN(room) FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? AND kind = ?', [$id, $kind]);
+        return $room === null ? null : self::placeName($kind, (int) $room);
+    }
+
+    /** What a player hears who gives a key to a home they do not hold. */
+    private static function noPlace(Db $db, int $owner, string $kind): RestError
+    {
+        if ($kind !== self::PLACE_HOUSE && self::firstHome($db, $owner, $kind) !== null) {
+            return new RestError('groddle_key_place', PlaceAccess::TEXT_NO_PLACE, 404); // another of theirs, not that one
+        }
+        return match ($kind) {
+            self::PLACE_APARTMENT => new RestError('groddle_key_no_apartment', self::TEXT_KEY_NO_APARTMENT, 400),
+            self::PLACE_TREEHOUSE => new RestError('groddle_key_no_treehouse', self::TEXT_KEY_NO_TREEHOUSE, 400),
+            default => new RestError('groddle_key_no_house', self::TEXT_KEY_NO_HOUSE, 400),
+        };
+    }
+
+    /**
+     * acl_keys_grant 7-42 for one place: refused without the place ($has) or past a limit
+     * (config_prod.js:48-49: what one place gave out, per place; what the holder holds, across every
+     * place, receivedKeys); true when they held that key already (nothing changes). An apartment's or a
+     * treehouse's row is locked meanwhile, so a key is never given to a home being given up (dropHomeKeys).
+     */
+    public static function grantKey(Db $db, int $owner, int $to, string $place, bool $has, string $at): bool
+    {
+        $home = self::placeParts($place);
+        if ($home === null || !$has) {
+            throw self::noPlace($db, $owner, $home['kind'] ?? self::PLACE_HOUSE);
+        }
+        $split = self::splitKeys($db);
+        [$and, $named] = self::atPlace($place);
+        if ($named !== [] && !$split) {
+            throw new RestError('groddle_key_not_yet', self::TEXT_KEY_NOT_YET, 503);
+        }
+        return Ledger::atomically($db, static function () use ($db, $owner, $to, $place, $home, $and, $named, $at): bool {
+            if ($home['kind'] !== self::PLACE_HOUSE && $db->value('SELECT 1 FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? AND kind = ? AND room = ? LIMIT 1 FOR UPDATE', [$owner, $home['kind'], $home['room']]) === null) {
+                throw self::noPlace($db, $owner, $home['kind']);
+            }
+            $keys = self::keysTable($db, $place);
+            if ($db->value("SELECT 1 FROM {$keys} WHERE owner_id = ? AND holder_id = ?{$and}", [$owner, $to, ...$named]) !== null) {
+                return true;
+            }
+            if ((int) $db->value("SELECT COUNT(*) FROM {$keys} WHERE owner_id = ?{$and}", [$owner, ...$named]) >= self::HOUSE_LIMIT) {
+                throw match ($home['kind']) {
+                    self::PLACE_APARTMENT => new RestError('groddle_key_apartment_full', self::TEXT_KEY_APARTMENT_FULL, 400, ['limit' => self::HOUSE_LIMIT]),
+                    self::PLACE_TREEHOUSE => new RestError('groddle_key_treehouse_full', self::TEXT_KEY_TREEHOUSE_FULL, 400, ['limit' => self::HOUSE_LIMIT]),
+                    default => new RestError('groddle_key_house_full', self::TEXT_KEY_HOUSE_FULL, 400, ['limit' => self::HOUSE_LIMIT]),
+                };
+            }
+            if (self::receivedKeys($db, $to) >= self::PLAYER_LIMIT) {
+                throw new RestError('groddle_key_ring_full', self::TEXT_KEY_RING_FULL, 400, ['limit' => self::PLAYER_LIMIT]);
+            }
+            $db->execute("INSERT IGNORE INTO {$keys} (owner_id, holder_id, " . ($named === [] ? '' : 'place, ') . 'granted_at) VALUES (?, ?, ' . ($named === [] ? '' : '?, ') . '?)', [$owner, $to, ...$named, $at]);
+            return false;
+        });
+    }
+
+    /** The tables with keys in them: HOME_KEYS once splitKeys has run. @return list<string> */
+    private static function keyTables(Db $db): array
+    {
+        return array_map($db->table(...), self::keysSplit($db) ? [self::KEYS, self::APT_KEYS, self::HOME_KEYS] : [self::KEYS, self::APT_KEYS]);
+    }
+
+    /**
      * How many keys a player holds on their one keyring (players/inc_acl_keys.js acl_keys_count_received
-     * 121-125: every location's key, so the house's and the apartment's together; the per-player limit,
+     * 121-125: every location's key, so every home's together; the per-player limit,
      * config_prod.js:49, is on this count, where the per-place limit is on what one place gave out).
      */
     public static function receivedKeys(Db $db, int $holder): int
     {
         $n = 0;
-        foreach ([self::PLACE_HOUSE, self::PLACE_APARTMENT] as $place) {
-            $n += (int) $db->value('SELECT COUNT(*) FROM ' . self::keysTable($db, $place) . ' WHERE holder_id = ?', [$holder]);
+        foreach (self::keyTables($db) as $keys) {
+            $n += (int) $db->value("SELECT COUNT(*) FROM {$keys} WHERE holder_id = ?", [$holder]);
         }
         return $n;
     }
@@ -397,13 +552,40 @@ final readonly class Neighbours
     /** acl_keys_remove for one place: whether there was a key to take back. */
     public static function revokeKey(Db $db, int $owner, int $holder, string $place): bool
     {
-        return $db->execute('DELETE FROM ' . self::keysTable($db, $place) . ' WHERE owner_id = ? AND holder_id = ?', [$owner, $holder]) > 0;
+        [$and, $named] = self::atPlace($place);
+        if ($named !== [] && !self::keysSplit($db)) {
+            return false;
+        }
+        return $db->execute('DELETE FROM ' . self::keysTable($db, $place) . " WHERE owner_id = ? AND holder_id = ?{$and}", [$owner, $holder, ...$named]) > 0;
     }
 
-    /** Giving the apartment up takes every key to it back (inc_pols.js pols_sellHouse 161): how many went. */
-    public static function dropApartmentKeys(Db $db, int $owner): int
+    /** I772: what an older game shows as one key taken back: the house's with every treehouse's, or every apartment's. */
+    public static function revokeKind(Db $db, int $owner, int $holder, string $place): bool
     {
-        return $db->execute('DELETE FROM ' . $db->table(self::APT_KEYS) . ' WHERE owner_id = ?', [$owner]);
+        $gone = self::revokeKey($db, $owner, $holder, $place);
+        if (self::keysSplit($db)) {
+            $kind = $place === self::PLACE_APARTMENT ? self::PLACE_APARTMENT : self::PLACE_TREEHOUSE;
+            $gone = $db->execute('DELETE FROM ' . $db->table(self::HOME_KEYS) . ' WHERE owner_id = ? AND holder_id = ? AND (place = ? OR place LIKE ?)', [$owner, $holder, $kind, $kind . ':%']) > 0 || $gone;
+        }
+        return $gone;
+    }
+
+    /**
+     * Giving a home up takes every key to it back (inc_pols.js pols_sellHouse 161): how many went. For the release's
+     * transaction, after its row is gone (Quarter::release), so no key is left for the next home with that number.
+     */
+    public static function dropHomeKeys(Db $db, int $owner, string $kind, int $room): int
+    {
+        if (!in_array($kind, [self::PLACE_APARTMENT, self::PLACE_TREEHOUSE], true)) {
+            return 0; // a Quarter lot leads to the house, whose keys stay
+        }
+        if (!self::splitKeys($db)) {
+            // Keys are the kind's still: the apartment's go with the last one.
+            return $kind === self::PLACE_APARTMENT && !self::hasApartment($db, $owner) ? $db->execute('DELETE FROM ' . $db->table(self::APT_KEYS) . ' WHERE owner_id = ?', [$owner]) : 0;
+        }
+        $place = self::placeName($kind, $room);
+        [$and, $named] = self::atPlace($place);
+        return $db->execute('DELETE FROM ' . self::keysTable($db, $place) . " WHERE owner_id = ?{$and}", [$owner, ...$named]);
     }
 
     /** Whether a player holds an apartment (Quarter: a row of kind apartment). */
@@ -446,11 +628,35 @@ final readonly class Neighbours
         return $treehouse === null ? HouseLamps::house($homes) : HouseLamps::room(self::savedRoom($homes, self::PLACE_TREEHOUSE, $treehouse));
     }
 
-    /** Whether holder has a key to owner's place (pure on the tables; a block is the caller's to check). */
+    /** Whether holder has a key to owner's place, that very home (pure on the tables; a block is the caller's to check). */
     public static function keyIn(Db $db, int $owner, int $holder, string $place): bool
     {
-        return $owner > 0 && $holder > 0 && $owner !== $holder
-            && $db->value('SELECT 1 FROM ' . self::keysTable($db, $place) . ' WHERE owner_id = ? AND holder_id = ?', [$owner, $holder]) !== null;
+        if ($owner <= 0 || $holder <= 0 || $owner === $holder || self::placeParts($place) === null) {
+            return false;
+        }
+        $at = self::keysSplit($db) ? $place : self::oldKeyPlace($place);
+        [$and, $named] = self::atPlace($at);
+        return $db->value('SELECT 1 FROM ' . self::keysTable($db, $at) . " WHERE owner_id = ? AND holder_id = ?{$and}", [$owner, $holder, ...$named]) !== null;
+    }
+
+    /**
+     * I772: the homes of owner's that holder has a key to, by place name, of those the owner holds now ($held: their
+     * apartments' and treehouses' place names; the house always).
+     *
+     * @param list<string> $held
+     * @return list<string>
+     */
+    public static function placesKeyed(Db $db, int $owner, int $holder, array $held): array
+    {
+        return array_values(array_filter([self::PLACE_HOUSE, ...$held], static fn (string $p): bool => self::keyIn($db, $owner, $holder, $p)));
+    }
+
+    /** PURE (I772): the home whose key tends a garden's yard (HomeTending): "balcony:1" that apartment's, "tree" the treehouse's, else the house's. */
+    public static function yardPlace(string $yard): string
+    {
+        [$name, $room] = explode(':', $yard, 2) + [1 => ''];
+        $kind = ['balcony' => self::PLACE_APARTMENT, 'tree' => self::PLACE_TREEHOUSE][$name] ?? self::PLACE_HOUSE;
+        return $kind === self::PLACE_HOUSE ? $kind : self::placeName($kind, (int) $room);
     }
 
     private function me(): int
@@ -490,8 +696,17 @@ final readonly class Neighbours
         if ($name === null) {
             return 'player_not_found';
         }
-        $key = $owner === $me || $this->holdsKey($owner, $me);
-        $aptKey = $owner === $me || $this->holdsKey($owner, $me, self::PLACE_APARTMENT);
+        // I772: a key opens one home. The owner has them all.
+        $held = Quarter::roomsOf($this->minn, $owner);
+        $tree = Quarter::treehouseOf($this->minn, $owner);
+        $aptRow = Quarter::heldRow($db, $owner, Quarter::KIND_APARTMENT, 0);
+        $homesHeld = [...($aptRow !== null ? [self::PLACE_APARTMENT] : []), ...($tree !== null ? [self::PLACE_TREEHOUSE] : []), ...array_column($held, 'at')];
+        if ($owner !== $me) {
+            $this->dropBlockedKeys($me);
+        }
+        $keys = $owner === $me ? array_values(array_unique([self::PLACE_HOUSE, self::PLACE_APARTMENT, self::PLACE_TREEHOUSE, ...$homesHeld])) : self::placesKeyed($db, $owner, $me, $homesHeld);
+        $key = in_array(self::PLACE_HOUSE, $keys, true);
+        $aptKey = in_array(self::PLACE_APARTMENT, $keys, true);
         // The places this visitor may see inside: the house (and its back yard) by its key or a let-in at
         // its door; the apartment by its key or a let-in at its door (keys are per place: Glitch kept a
         // location's own keys, inc_acl_keys.js acl_keys_player_has_key). The owner sees both.
@@ -500,10 +715,8 @@ final readonly class Neighbours
         $access = PlaceAccess::of($db, $owner);
         $house = PlaceAccess::opens($access[self::PLACE_HOUSE], $key, $letIn === self::PLACE_HOUSE);
         $apartment = PlaceAccess::opens($access[self::PLACE_APARTMENT], $aptKey, $letIn === self::PLACE_APARTMENT);
-        // The treehouse by the house's key, or a let-in at the treehouse's own door (a house let-in is not one).
-        $treehouse = PlaceAccess::opens($access[self::PLACE_TREEHOUSE], $key, $letIn === self::PLACE_TREEHOUSE);
-        $tree = Quarter::treehouseOf($this->minn, $owner);
-        $aptRow = Quarter::heldRow($db, $owner, Quarter::KIND_APARTMENT, 0);
+        // The treehouse by its key, or a let-in at the treehouse's own door (a house let-in is not one).
+        $treehouse = PlaceAccess::opens($access[self::PLACE_TREEHOUSE], in_array(self::PLACE_TREEHOUSE, $keys, true), $letIn === self::PLACE_TREEHOUSE);
         $aptPlace = $aptRow !== null ? ['street' => $aptRow['street'], 'lot' => (int) $aptRow['lot']] : null;
         if ($tree === null && is_object($homes) && property_exists($homes, 'treehouse')) {
             // Given up (or never held): its furniture is no room anyone can stand in.
@@ -511,7 +724,6 @@ final readonly class Neighbours
             unset($homes->treehouse);
         }
         // #1746: the apartments and treehouses past the first of each, only those this visitor may enter.
-        $held = Quarter::roomsOf($this->minn, $owner);
         $others = array_column($held, 'kind');
         if ($aptRow === null && in_array(self::PLACE_APARTMENT, $others, true)) {
             // The first apartment given up while another is held: no room anyone can stand in, as above.
@@ -524,7 +736,7 @@ final readonly class Neighbours
         if ($tree === null && in_array(self::PLACE_TREEHOUSE, $others, true)) {
             $treehouse = false;
         }
-        $rooms = self::roomsFor($held, $access, $aptKey, $key, $letIn);
+        $rooms = self::roomsFor($held, $access, $keys, $letIn);
         // The game's I417: its windows glow at night, for whoever stands outside. One word, nothing of the rooms.
         if (self::lampOn($theirs)) {
             $homes = clone $homes;
@@ -554,7 +766,10 @@ final readonly class Neighbours
             'icons' => HomeIcons::overlay($db, $owner, self::iconRows($theirs)),
             'stacks' => self::stackRows(self::savedEntry($db, $owner, 'droppedItems'), self::feature($theirs, 'homes')),
             'key' => $key,
-            'aptKey' => $aptKey,
+            // An older game asks this of whichever apartment it is in: only a key to every one of them says yes.
+            'aptKey' => self::keysAll($keys, $homesHeld, self::PLACE_APARTMENT),
+            // I772: the homes here the visitor has a key to, by place name.
+            'keys' => $keys,
             // Where the owner's treehouse is ({street, lot, style}, null for none): forVisitor keeps it for who may enter.
             'treehouse' => $tree,
             // Where the owner's apartment is ({street, lot}, null for none): forVisitor keeps it for who may enter (so Bog Apartments show their Shimla Mirch view).
@@ -562,29 +777,37 @@ final readonly class Neighbours
             // Each place's door setting (PlaceAccess): the door's verb and a locked door's line.
             'access' => $owner === $me ? $access : self::accessShown($access, $held, $rooms),
             // The realtime server holds the door to every setting, so its pass carries them all.
-            'pass' => $this->pass($me, $owner, $name, $key, $aptKey, PlaceAccess::passClaim($access)),
+            'pass' => $this->pass($me, $owner, $name, $keys, $homesHeld, PlaceAccess::passClaim($access)),
         ], $house, $apartment, $treehouse, $rooms);
     }
 
     /**
-     * PURE (#1746): the held rooms (Quarter::roomsOf) a visitor may enter, each by its own door setting: an apartment
-     * with the apartment's key, a treehouse with the house's, or with a let-in at that very door ($letIn: the one place
+     * PURE (#1746): the held rooms (Quarter::roomsOf) a visitor may enter, each by its own door setting, with its
+     * own key (I772, $keys: placesKeyed) or with a let-in at that very door ($letIn: the one place
      * its proof names). Each as the visit says it, without whether its name shows.
      *
      * @param list<array<string, mixed>> $held
      * @param array<string, string> $access PlaceAccess::of
+     * @param list<string> $keys
      * @return list<array{at: string, kind: string, room: int, street: string, lot: int, style?: string}>
      */
-    public static function roomsFor(array $held, array $access, bool $aptKey, bool $key, ?string $letIn): array
+    public static function roomsFor(array $held, array $access, array $keys, ?string $letIn): array
     {
         $out = [];
         foreach ($held as $r) {
-            if (PlaceAccess::opens($access[$r['at']] ?? PlaceAccess::DEFAULT, $r['kind'] === self::PLACE_APARTMENT ? $aptKey : $key, $letIn === $r['at'])) {
+            if (PlaceAccess::opens($access[$r['at']] ?? PlaceAccess::DEFAULT, in_array($r['at'], $keys, true), $letIn === $r['at'])) {
                 unset($r['showName']);
                 $out[] = $r;
             }
         }
         return $out;
+    }
+
+    /** PURE (I772): whether $keys has a key to every home of that kind among $held, and there is one. */
+    public static function keysAll(array $keys, array $held, string $kind): bool
+    {
+        $of = array_filter($held, static fn (string $p): bool => (self::placeParts($p)['kind'] ?? '') === $kind);
+        return $of !== [] && array_diff($of, $keys) === [];
     }
 
     /**
@@ -613,8 +836,8 @@ final readonly class Neighbours
      * Butler, the gnomes and stacks out there) and the house from outside (`home.house`), with no
      * furniture or swatches of any floor (`decor`, the upper floors' `floors`) or of the apartment
      * (`apartment`), no back yard (`backYard`, `yardStyle`), and no gnome, stack or Icon on any floor of the house (R5).
-     * The treehouse (`homes.treehouse` and where it is, `treehouse`) goes only with $treehouse (the owner, a
-     * house key, or a let-in at its door); `insideTreehouse` says which.
+     * The treehouse (`homes.treehouse` and where it is, `treehouse`) goes only with $treehouse (the owner, its
+     * key, or a let-in at its door); `insideTreehouse` says which.
      * #1746: the further apartments' and treehouses' rooms go only for the $rooms given (roomsFor); with none, neither
      * they nor `rooms` are in the answer, the same as for an owner who has no other home.
      *
@@ -699,7 +922,7 @@ final readonly class Neighbours
      * key-holder, or someone the realtime server let in (the proof in ?in=, insideProof); and, by the
      * house's own door setting (PlaceAccess), anyone not blocked while it is open, and no let-in while locked.
      * #1258: $place PLACE_APARTMENT or PLACE_TREEHOUSE asks the same of that place (its own door setting and
-     * let-in; the apartment's key, the house's for the treehouse), for the animals kept there (HomeYard); #1746: or of
+     * let-in; its own key), for the animals kept there (HomeYard); #1746: or of
      * one past the first by its place name ("apartment:1").
      */
     public function mayEnter(Request $request, int $owner, int $me, string $place = self::PLACE_HOUSE): bool
@@ -713,8 +936,7 @@ final readonly class Neighbours
         if ($access === PlaceAccess::OPEN && $this->ignoring($owner, $me)) {
             $access = PlaceAccess::LOCKED;
         }
-        // An apartment opens to the apartment's key; the house's opens the house and every treehouse.
-        $key = $owner !== $me && $this->holdsKeyTo($owner, $me, $at['kind'] === self::PLACE_APARTMENT ? self::PLACE_APARTMENT : self::PLACE_HOUSE);
+        $key = $owner !== $me && $this->holdsKeyTo($owner, $me, $place);
         return self::mayEnterWith($owner, $me, $key, $request->query('in'), (new RealtimeTicket($this->minn))->secret(), time(), $access, $place);
     }
 
@@ -782,31 +1004,47 @@ final readonly class Neighbours
         };
     }
 
-    /** @return array{token: string, expiresIn: int}|null */
-    /** @param array<string, string> $access the places not knock (PlaceAccess::passClaim): the pass's "acc", none when empty */
-    private function pass(int $me, int $owner, string $name, bool $key, bool $aptKey = false, array $access = []): ?array
+    /**
+     * The visit pass. "keys" names each home the visitor has a key to (I772); "key" and "aptKey" are for a realtime
+     * server from before it, where they open the house with every treehouse and every apartment, so they say yes only
+     * to one with a key to all of those.
+     *
+     * @param list<string> $keys the homes the visitor has a key to (placesKeyed)
+     * @param list<string> $held the owner's apartments and treehouses, by place name
+     * @param array<string, string> $access the places not knock (PlaceAccess::passClaim): the pass's "acc", none when empty
+     * @return array{token: string, expiresIn: int}|null
+     */
+    private function pass(int $me, int $owner, string $name, array $keys, array $held, array $access = []): ?array
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         if ($secret === null) {
             return null;
         }
         $now = time();
-        $payload = ['k' => 'home', 'sub' => $me, 'o' => $owner, 'name' => $name, 'key' => $key ? 1 : 0, 'aptKey' => $aptKey ? 1 : 0, 'iat' => $now, 'exp' => $now + self::PASS_TTL];
+        $payload = ['k' => 'home', 'sub' => $me, 'o' => $owner, 'name' => $name, ...self::passKeys($keys, $held), 'iat' => $now, 'exp' => $now + self::PASS_TTL];
         if ($access !== []) {
             $payload['acc'] = $access;
         }
         return ['token' => RealtimeTicket::sign($payload, $secret), 'expiresIn' => self::PASS_TTL];
     }
 
-    /** The proof of a key to a place given (on) or taken back, for the realtime server. */
-    private function tell(int $owner, int $holder, bool $on, string $place = self::PLACE_HOUSE): ?string
+    /** PURE (I772): the pass's key claims (pass()). @return array{key: int, aptKey: int, keys: list<string>} */
+    public static function passKeys(array $keys, array $held): array
+    {
+        $house = in_array(self::PLACE_HOUSE, $keys, true);
+        $trees = array_filter($held, static fn (string $p): bool => (self::placeParts($p)['kind'] ?? '') === self::PLACE_TREEHOUSE);
+        return ['key' => $house && array_diff($trees, $keys) === [] ? 1 : 0, 'aptKey' => self::keysAll($keys, $held, self::PLACE_APARTMENT) ? 1 : 0, 'keys' => $keys];
+    }
+
+    /** The proof of a key given (on) or taken back, for the realtime server: to that one home ("one"), or to every one of an older game's kind (revokeKind). */
+    private function tell(int $owner, int $holder, bool $on, string $place = self::PLACE_HOUSE, bool $one = true): ?string
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         if ($secret === null) {
             return null;
         }
         $now = time();
-        return RealtimeTicket::sign(['k' => 'house_key', 'sub' => $owner, 'to' => $holder, 'on' => $on ? 1 : 0, 'at' => $place, 'iat' => $now, 'exp' => $now + self::TELL_TTL, 'n' => bin2hex(random_bytes(8))], $secret);
+        return RealtimeTicket::sign(['k' => 'house_key', 'sub' => $owner, 'to' => $holder, 'on' => $on ? 1 : 0, 'at' => $place, 'one' => $one ? 1 : 0, 'iat' => $now, 'exp' => $now + self::TELL_TTL, 'n' => bin2hex(random_bytes(8))], $secret);
     }
 
     /** A player id from the body: a number, not the caller, an account that exists. */
@@ -835,8 +1073,8 @@ final readonly class Neighbours
     }
 
     /**
-     * Whether holder has a key to owner's place (PLACE_HOUSE or PLACE_APARTMENT): the one check for "may
-     * this player open this owner's house / apartment by a key" (HomeTending: a key-holder tends the
+     * Whether holder has a key to owner's place (a home's place name): the one check for "may
+     * this player open this owner's home by a key" (HomeTending: a key-holder tends the
      * gardens; LedgerBoxes: opens the cabinets).
      */
     public function holdsKeyTo(int $owner, int $holder, string $place = self::PLACE_HOUSE): bool
@@ -851,13 +1089,12 @@ final readonly class Neighbours
         return self::keyIn($this->minn->db, $owner, $holder, $place);
     }
 
-    /** acl_keys_handle_ignore 93-117: keys between two players where one blocks the other go, for every key of id's, in both places. */
+    /** acl_keys_handle_ignore 93-117: keys between two players where one blocks the other go, for every key of id's, to every home. */
     private function dropBlockedKeys(int $id): void
     {
         $db = $this->minn->db;
         $ignores = $db->table(Buddies::IGNORES);
-        foreach ([self::PLACE_HOUSE, self::PLACE_APARTMENT] as $place) {
-            $keys = self::keysTable($db, $place);
+        foreach (self::keyTables($db) as $keys) {
             $db->execute("DELETE k FROM {$keys} k JOIN {$ignores} i
                 ON (i.user_id = k.owner_id AND i.ignored_id = k.holder_id) OR (i.user_id = k.holder_id AND i.ignored_id = k.owner_id)
                 WHERE k.owner_id = ? OR k.holder_id = ?", [$id, $id]);
@@ -877,41 +1114,98 @@ final readonly class Neighbours
         return ['allow' => $this->optedIn($me), 'can' => self::canOptIn(self::state($this->minn->db, $me))];
     }
 
-    /** acl_keys_build_client_msg: keys_given and keys_received, newest first, with names; each row names its place ("at"). */
+    /**
+     * acl_keys_build_client_msg: keys_given and keys_received, newest first, with names; each row names its place.
+     * `given` and `received` are an older game's rows (oldRows), `homeKeys` each key by its home, `homes` the
+     * caller's homes (I772).
+     */
     private function keysAnswer(): array
     {
         $db = $this->minn->db;
         $me = $this->me();
+        self::splitKeys($db);
         $this->dropBlockedKeys($me);
-        return self::keyRows($db, $me) + [
+        $keys = self::keyRows($db, $me);
+        $hasHouse = self::hasHome(self::state($db, $me));
+        return ['given' => self::oldRows($keys['given'], true), 'received' => self::oldRows($keys['received'], false)] + [
             'houseLimit' => self::HOUSE_LIMIT,
             'playerLimit' => self::PLAYER_LIMIT,
-            'hasHouse' => self::hasHome(self::state($db, $me)),
+            'hasHouse' => $hasHouse,
             'hasApartment' => self::hasApartment($db, $me),
+            'homeKeys' => $keys,
+            'homes' => array_values(array_filter(self::addresses($db, [$me])[$me] ?? [], static fn (array $h): bool => $hasHouse || $h['place'] !== self::PLACE_HOUSE)),
         ];
     }
 
-    /** Keys given and received by me in both places, newest first, with names (a key whose player has no character is left out). @return array{given: list<array>, received: list<array>} */
+    /**
+     * PURE (I772): key rows as a game from before reads them, one a player and kind: "apartment" for any apartment's,
+     * else "house". Received, a treehouse's key alone is left out (that game would offer the house); given, it shows,
+     * so it can be taken back.
+     *
+     * @param list<array<string, mixed>> $rows newest first
+     * @return list<array{id: int, name: string, at: string, place: string}>
+     */
+    public static function oldRows(array $rows, bool $given): array
+    {
+        $out = [];
+        foreach ($rows as $r) {
+            $place = self::oldKeyPlace((string) $r['place']);
+            if ($given || $r['place'] === self::PLACE_HOUSE || $place === self::PLACE_APARTMENT) {
+                $out[$r['id'] . ':' . $place] ??= ['id' => $r['id'], 'name' => $r['name'], 'at' => $r['at'], 'place' => $place];
+            }
+        }
+        return array_values($out);
+    }
+
+    /**
+     * I772: where players' homes are, by player: [{place, street, lot, hidden}], the house first ({place: "house"},
+     * with the Quarter lot whose house it is, if any), each apartment and treehouse by its place name. `hidden`: the
+     * owner hides their name there.
+     *
+     * @param list<int> $ids
+     * @return array<int, list<array{place: string, street?: string, lot?: int, hidden?: bool}>>
+     */
+    private static function addresses(Db $db, array $ids): array
+    {
+        $out = array_fill_keys($ids, [self::PLACE_HOUSE => ['place' => self::PLACE_HOUSE]]);
+        $rows = $ids === [] ? [] : $db->rows('SELECT user_id, street, lot, kind, room, show_name, home_house FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id IN (?) ORDER BY kind, room, claimed_at, street, lot', [$ids]);
+        foreach ($rows as $r) {
+            $lot = $r['kind'] === Quarter::KIND_LOT;
+            $place = $lot ? self::PLACE_HOUSE : self::placeName((string) $r['kind'], (int) $r['room']);
+            $at = &$out[(int) $r['user_id']][$place];
+            // The house's own lot (Quarter::lotHouse): the first with home_house.
+            if (self::placeParts($place) !== null && (!$lot || ((int) $r['home_house'] === 1 && !isset($at['street'])))) {
+                $at = ['place' => $place, 'street' => (string) $r['street'], 'lot' => (int) $r['lot'], 'hidden' => (int) $r['show_name'] === 0];
+            }
+            unset($at);
+        }
+        return array_map(static fn (array $homes): array => array_values(array_filter($homes)), $out);
+    }
+
+    /**
+     * Keys given and received by me to every home, newest first, with names (a key whose player has no character is
+     * left out). A received one says where its home is (street, lot), or `hidden` where its owner hides their name.
+     *
+     * @return array{given: list<array>, received: list<array>}
+     */
     public static function keyRows(Db $db, int $me): array
     {
         $given = [];
         $received = [];
-        foreach ([self::PLACE_HOUSE, self::PLACE_APARTMENT] as $place) {
-            $keys = self::keysTable($db, $place);
-            foreach ($db->rows("SELECT holder_id AS id, granted_at FROM {$keys} WHERE owner_id = ?", [$me]) as $r) {
-                $given[] = $r + ['place' => $place];
-            }
-            foreach ($db->rows("SELECT owner_id AS id, granted_at FROM {$keys} WHERE holder_id = ?", [$me]) as $r) {
-                $received[] = $r + ['place' => $place];
-            }
+        foreach (self::keyTables($db) as $keys) {
+            $place = match ($keys) {
+                $db->table(self::KEYS) => "'" . self::PLACE_HOUSE . "'",
+                $db->table(self::APT_KEYS) => "'" . self::PLACE_APARTMENT . "'",
+                default => 'place',
+            };
+            $given = [...$given, ...$db->rows("SELECT holder_id AS id, granted_at, {$place} AS place FROM {$keys} WHERE owner_id = ?", [$me])];
+            $received = [...$received, ...$db->rows("SELECT owner_id AS id, granted_at, {$place} AS place FROM {$keys} WHERE holder_id = ?", [$me])];
         }
         $order = static fn (array $a, array $b): int => [(string) $b['granted_at'], (int) $b['id'], $a['place']] <=> [(string) $a['granted_at'], (int) $a['id'], $b['place']];
         usort($given, $order);
         usort($received, $order);
-        $names = (new Characters($db))->namesOf(array_merge(
-            array_map(static fn (array $r): int => (int) $r['id'], $given),
-            array_map(static fn (array $r): int => (int) $r['id'], $received),
-        ));
+        $idsOf = static fn (array $list): array => array_values(array_unique(array_map(static fn (array $r): int => (int) $r['id'], $list)));
+        $names = (new Characters($db))->namesOf([...$idsOf($given), ...$idsOf($received)]);
         $rows = static function (array $list) use ($names): array {
             $out = [];
             foreach ($list as $r) {
@@ -922,7 +1216,12 @@ final readonly class Neighbours
             }
             return $out;
         };
-        return ['given' => $rows($given), 'received' => $rows($received)];
+        $homes = array_map(static fn (array $list): array => array_column($list, null, 'place'), self::addresses($db, $idsOf($received)));
+        return ['given' => $rows($given), 'received' => array_map(static function (array $r) use ($homes): array {
+            $at = $homes[$r['id']][$r['place']] ?? [];
+            // Its address only where the owner shows their name (#1026: a hidden lot's street and number are its owner's).
+            return $r + (($at['hidden'] ?? false) ? ['hidden' => true] : array_intersect_key($at, ['street' => 1, 'lot' => 1]));
+        }, $rows($received))];
     }
 
     // —— Reading a save ——

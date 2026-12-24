@@ -641,10 +641,11 @@ final readonly class PlayerAudit
         }
 
         // Keys given & held
+        $homeKeys = $db->table(Neighbours::HOME_KEYS);
         $houseKeys = $db->table(Neighbours::KEYS);
         $aptKeys = $db->table(Neighbours::APT_KEYS);
-        $keysGiven = $db->rows("SELECT holder_id AS other_id, granted_at, 'house' AS place FROM {$houseKeys} WHERE owner_id = ? UNION ALL SELECT holder_id AS other_id, granted_at, 'apartment' AS place FROM {$aptKeys} WHERE owner_id = ? ORDER BY granted_at DESC", [$uid, $uid]);
-        $keysHeld = $db->rows("SELECT owner_id AS other_id, granted_at, 'house' AS place FROM {$houseKeys} WHERE holder_id = ? UNION ALL SELECT owner_id AS other_id, granted_at, 'apartment' AS place FROM {$aptKeys} WHERE holder_id = ? ORDER BY granted_at DESC", [$uid, $uid]);
+        $keysGiven = $db->rows("SELECT holder_id AS other_id, granted_at, 'house' AS place FROM {$houseKeys} WHERE owner_id = ? UNION ALL SELECT holder_id AS other_id, granted_at, 'apartment' AS place FROM {$aptKeys} WHERE owner_id = ? UNION ALL SELECT holder_id AS other_id, granted_at, place FROM {$homeKeys} WHERE owner_id = ? ORDER BY granted_at DESC", [$uid, $uid, $uid]);
+        $keysHeld = $db->rows("SELECT owner_id AS other_id, granted_at, 'house' AS place FROM {$houseKeys} WHERE holder_id = ? UNION ALL SELECT owner_id AS other_id, granted_at, 'apartment' AS place FROM {$aptKeys} WHERE holder_id = ? UNION ALL SELECT owner_id AS other_id, granted_at, place FROM {$homeKeys} WHERE holder_id = ? ORDER BY granted_at DESC", [$uid, $uid, $uid]);
 
         // Blocks received & given
         $ignores = $db->table(Buddies::IGNORES);

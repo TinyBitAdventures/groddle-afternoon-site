@@ -205,6 +205,14 @@
       "PRIMARY KEY  (owner_id,holder_id)",
       "KEY holder_id (holder_id)"
     ],
+    "groddle_home_keys": [
+      "owner_id bigint(20) unsigned NOT NULL",
+      "holder_id bigint(20) unsigned NOT NULL",
+      "place varchar(16) NOT NULL",
+      "granted_at datetime NOT NULL",
+      "PRIMARY KEY  (owner_id,holder_id,place)",
+      "KEY holder_id (holder_id)"
+    ],
     "groddle_place_access": [
       "user_id bigint(20) unsigned NOT NULL",
       "place varchar(16) NOT NULL",
