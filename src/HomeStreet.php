@@ -143,7 +143,7 @@ final readonly class HomeStreet
         if ($askedOwner !== null && (int) $askedOwner !== $me) {
             throw new RestError('groddle_crafty_forbidden', 'You can only read storage in your own house.', 403);
         }
-        return Response::json(CraftyStorage::listStorage($this->minn->db, $me));
+        return Response::json(CraftyStorage::listStorage($this->minn->db, $me, $request->query('place')));
     }
 
     /** I572 (G1338): owner-only atomic take from any floor of the owner's house for Crafty Bot online. */

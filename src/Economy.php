@@ -152,6 +152,12 @@ final class Economy
         return ($this->items[$class]['g'] ?? '') === 'credit';
     }
 
+    /** I699: the quest a player finishes before a vendor sells them this class ('' for none). */
+    public function needsQuest(string $class): string
+    {
+        return (string) ($this->items[$class]['q'] ?? '');
+    }
+
     /** Gains of this class a day, when only drop tables grant it (0: not capped). */
     public function cap(string $class): int
     {

@@ -94,6 +94,7 @@
 "bag_generic_pink":{"cat":"Bags","src":["sold"],"ok":1,"price":975},
 "bag_gift_box":{"cat":"Bags","src":["multiplayer"],"ok":1,"price":400},
 "bag_spicerack":{"cat":"Bags","src":["sold"],"ok":1,"price":500},
+"bag_toolbox_big":{"cat":"Other","src":["other"],"ok":1},
 "bag_toolbox_chrome":{"cat":"Bags","src":["sold"],"ok":1,"price":2500},
 "bag_toolbox_green":{"cat":"Bags","src":["sold"],"ok":1,"price":2500},
 "bag_toolbox_red":{"cat":"Bags","src":["sold"],"ok":1,"price":2500},

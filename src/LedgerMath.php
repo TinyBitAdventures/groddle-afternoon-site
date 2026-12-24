@@ -871,7 +871,7 @@ final class LedgerMath
         $capLeft = [];
         foreach ($gains as [$c, $n, $v]) {
             $most = $n;
-            if ($c !== null && $economy->creditOnly($c)) {
+            if ($c !== null && ($economy->creditOnly($c) || ($capsLeft[$c] ?? 0) < 0)) {
                 $most = 0;
             } elseif ($c !== null && $economy->dayCap($c) > 0) {
                 // A class split in two (what waited, then the rest) shares one day's cap.
@@ -995,7 +995,14 @@ final class LedgerMath
         $state = ['avail' => $loss, 'used' => [], 'budget' => $budget, 'surplusRoom' => $surplusRoom, 'runs' => []];
         foreach ($order as $c) {
             $c = (string) $c;
-            foreach (self::transformsFor($c, $economy) as $t) {
+            // I465: Elements a compound broken for another gain left over.
+            $over = min($need[$c], (int) ($state['left'][$c] ?? 0));
+            if ($over > 0) {
+                $state['left'][$c] -= $over;
+                $out['made'][$c] = ($out['made'][$c] ?? 0) + $over;
+                $need[$c] -= $over;
+            }
+            foreach (self::transformsFor($c, $economy, $state['avail']) as $t) {
                 if (($need[$c] ?? 0) <= 0) {
                     break;
                 }
@@ -1017,6 +1024,9 @@ final class LedgerMath
                         $out['made'][$o] = ($out['made'][$o] ?? 0) + $m;
                         $need[$o] -= $m;
                     }
+                    if (!empty($t['b'])) {
+                        $state['left'][$o] = ($state['left'][$o] ?? 0) + $k * (int) $q - max(0, $m);
+                    }
                 }
             }
         }
@@ -1036,14 +1046,15 @@ final class LedgerMath
      * Runs a transform up to $want times from the state's losses (making a
      * short input from other losses while $depth lasts), taking what it uses.
      * Returns the runs made. The state: avail (losses left), used (losses
-     * taken), budget, surplusRoom, runs.
+     * taken), budget, surplusRoom, runs, made (stand-ins made on the way), left (I465: what a broken compound
+     * gave beyond the need, kept for the rest of the write).
      */
     private static function run(array $t, int $want, array &$state, Economy $economy, int $depth, ?callable $only = null): int
     {
         $k = $want;
         $isRoll = !empty($t['r']);
         $surplus = 0.0;
-        if ($isRoll || $state['surplusRoom'] !== null) {
+        if ($isRoll || ($state['surplusRoom'] !== null && empty($t['b']))) {
             $outVal = 0.0;
             foreach ($t['o'] as $o => $q) {
                 $outVal += (int) $q * $economy->value((string) $o);
@@ -1070,10 +1081,17 @@ final class LedgerMath
             $i = (string) $i;
             $q = max(1, (int) $q);
             $have = (int) ($state['avail'][$i] ?? 0);
-            if ($have < $k * $q && $depth > 0) {
+            $over = min($k * $q - $have, (int) ($state['left'][$i] ?? 0));
+            if ($over > 0) {
+                $state['left'][$i] -= $over;
+                $state['made'][$i] = ($state['made'][$i] ?? 0) + $over;
+                $have += $over;
+            }
+            // I465: only a compound the write really lost is broken down, never one made on the way.
+            if ($have < $k * $q && $depth > 0 && empty($t['b'])) {
                 // Make the shortfall from other losses: what is made stands in for a loss of this input.
                 $short = $k * $q - $have;
-                foreach (self::transformsFor($i, $economy) as $sub) {
+                foreach (self::transformsFor($i, $economy, $state['avail']) as $sub) {
                     if ($short <= 0) {
                         break;
                     }
@@ -1086,6 +1104,11 @@ final class LedgerMath
                     if ($m > 0) {
                         self::run($sub, $m, $state, $economy, $depth - 1, $only);
                         $state['made'][$i] = ($state['made'][$i] ?? 0) + $m * $per;
+                        foreach (empty($sub['b']) ? [] : $sub['o'] as $o => $n) {
+                            if ((string) $o !== $i) {
+                                $state['left'][$o] = ($state['left'][$o] ?? 0) + $m * (int) $n;
+                            }
+                        }
                         $short -= $m * $per;
                     }
                 }
@@ -1136,12 +1159,18 @@ final class LedgerMath
     /**
      * C1: transforms that produce $class — Economy::producing() plus Giant Icon crafting (11 emblems
      * of a Giant -> 1 Icon of that Giant; js/giant-icons.js iconize, emblem_ti -> icon_tii).
+     * I465: and, for an Element, the compounds this write lost, broken down (breakdowns).
      *
-     * @return list<array{s: string, i: array<string,int>, o: array<string,int>, r?: int, w?: int}>
+     * @param array<string,int> $lost
+     *
+     * @return list<array{s: string, i: array<string,int>, o: array<string,int>, r?: int, w?: int, b?: int}>
      */
-    private static function transformsFor(string $class, Economy $economy): array
+    private static function transformsFor(string $class, Economy $economy, array $lost = []): array
     {
         $list = $economy->producing($class);
+        if ($lost !== []) {
+            array_push($list, ...self::breakdowns($class, $lost, $economy));
+        }
         if (str_starts_with($class, 'icon_')) {
             $emblem = $class === 'icon_tii' ? 'emblem_ti' : 'emblem_' . substr($class, 5);
             if ($economy->tradeable($class) && $economy->tradeable($emblem)) {
@@ -1149,6 +1178,74 @@ final class LedgerMath
             }
         }
         return $list;
+    }
+
+    /** I465: of every BREAKDOWN_OF Elements in a compound, BREAKDOWN_KEEP come back (js/compound-breakdown.js). */
+    public const BREAKDOWN_KEEP = 9;
+    public const BREAKDOWN_OF = 10;
+
+    /**
+     * I465: the compounds a write lost, broken down into $element with a Test Tube, the sums of the game's
+     * js/compound-breakdown.js. Lots of ten come out exact and one smaller lot takes the rest, so together
+     * they come to the game's own round down of the whole, always fewer Elements than went in.
+     *
+     * 'b' marks them: the economy table's values are rounded, so a lot can look worth more than it was, and
+     * run() charges no surplus for it.
+     *
+     * @param array<string,int> $lost
+     *
+     * @return list<array{s: string, i: array<string,int>, o: array<string,int>, b: int}>
+     */
+    private static function breakdowns(string $element, array $lost, Economy $economy): array
+    {
+        if (!str_starts_with($element, 'element_')) {
+            return [];
+        }
+        $out = [];
+        foreach ($lost as $class => $n) {
+            $class = (string) $class;
+            $row = $n > 0 ? self::compoundElements($class, $economy) : [];
+            if (!isset($row[$element])) {
+                continue;
+            }
+            for ($lot = self::BREAKDOWN_OF; $lot >= 1; $lot--) {
+                $gives = array_filter(array_map(static fn (int $q): int => intdiv($q * $lot * self::BREAKDOWN_KEEP, self::BREAKDOWN_OF), $row));
+                if (isset($gives[$element])) {
+                    $out[] = ['s' => "breakdown:{$class}:{$lot}", 'i' => [$class => $lot], 'o' => $gives, 'b' => 1];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * I465: what one of $class holds in Elements, [] when no recipe makes it from Elements alone. A compound made
+     * beside it from the same Elements (Abbasidose's Diabolic Acid) keeps its own.
+     *
+     * @return array<string,int>
+     */
+    public static function compoundElements(string $class, Economy $economy): array
+    {
+        $recipe = static function (string $c) use ($economy): ?array {
+            foreach ($economy->producing($c) as $t) {
+                if (($t['s'] ?? '') === 'recipe:' . $c && ($t['i'] ?? []) !== []
+                    && array_filter(array_keys($t['i']), static fn ($i): bool => !str_starts_with((string) $i, 'element_')) === []) {
+                    return $t;
+                }
+            }
+            return null;
+        };
+        $own = $recipe($class);
+        if ($own === null || (int) $own['o'][$class] !== 1) {
+            return [];
+        }
+        $row = array_map('intval', $own['i']);
+        foreach ($own['o'] as $extra => $n) {
+            foreach ((string) $extra === $class ? [] : ($recipe((string) $extra)['i'] ?? []) as $el => $q) {
+                $row[$el] = ($row[$el] ?? 0) - (int) $q * (int) $n;
+            }
+        }
+        return array_filter($row, static fn (int $n): bool => $n > 0);
     }
 
     /**
@@ -1301,6 +1398,14 @@ final class LedgerMath
         $waited = [];
         foreach ((array) ($credited[self::WAITED] ?? []) as $c => $n) {
             $waited[(string) $c] = (int) $n;
+        }
+        // I699: a class a vendor sells only after a quest is not bought before it (-1: none at all).
+        $finished = null;
+        foreach (array_keys($holdings['items']) as $c) {
+            $quest = $economy->needsQuest((string) $c);
+            if ($quest !== '' && !in_array($quest, $finished ??= self::markers($entries)['quests'], true)) {
+                $capsLeft[(string) $c] = -1;
+            }
         }
         $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited, $built['bankedLoss'], $surplusRoom);
         // #1408: machine parts bought from a Hardware Vendor and assembled in the same save write have

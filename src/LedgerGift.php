@@ -93,13 +93,12 @@ final readonly class LedgerGift
     /** Red-team 12-19: a class with points whose new copy holds none (js/tools.js newPoints: firefly_jar and emotional_bear contents, empty 0); any other, its points. */
     public const NEW_EMPTY = ['firefly_jar' => 0, 'emotional_bear' => 0];
 
-    /** #1586: the bags slice (features/bags-feature.js), the pack's slots (js/pack-slots.js PACK_CAPACITY) and a given bag's most slots. */
+    /** #1586: the bags slice (features/bags-feature.js), the pack's slots (js/pack-slots.js PACK_CAPACITY). Each bag's own slots are bagSlots. */
     public const BAGS_SLICE = 'bags';
     public const PACK_SLOTS = 16;
-    public const BAG_SLOTS = 16;
 
-    /** #1586: the bags a pack slot holds (js/pack-slots.js BAG_DEFS, gifts.go giftPackBagRe). */
-    public const PACK_BAG = '/^bag_(generic|bigger)(_(blue|gray|green|pink))?$|^bag_toolbox_(red|green|chrome)$|^bag_(spicerack|alchemistry_kit|cubimal_case|elemental_pouch)$/';
+    /** #1586: a pack bag that is never given (bag_greeter_badge.js: no give verb), so it is no given bag. */
+    public const NEVER_GIVEN = ['bag_greeter_badge'];
 
     /** #1586: never inside a given bag (gifts.go giftNoBagRe), nor a note (its writing goes only on its own). */
     public const NOT_IN_BAG = '/^(bag_|furniture_)|^npc_crafty_bot$|^note$/';
@@ -179,8 +178,8 @@ final readonly class LedgerGift
                 return null;
             }
         } elseif ($bag !== null) {
-            // The bag itself first (one, no wear or words), then one to BAG_SLOTS slots, no bag or note among them.
-            if (count($items) < 2 || count($items) > self::BAG_SLOTS + 1 || preg_match(self::PACK_BAG, $items[0]['c']) !== 1 || $items[0]['n'] !== 1 || isset($items[0]['r']) || isset($items[0]['t'])) {
+            // The bag itself first (one, no wear or words), then one to its bagSlots slots, no bag or note among them.
+            if (count($items) < 2 || count($items) > self::bagSlots($items[0]['c']) + 1 || $items[0]['n'] !== 1 || isset($items[0]['r']) || isset($items[0]['t'])) {
                 return null;
             }
             foreach (array_slice($items, 1) as $it) {
@@ -204,6 +203,21 @@ final readonly class LedgerGift
         $ref = $body['ref'] ?? '';
         $ref = is_string($ref) && preg_match('/^[A-Za-z0-9_-]{1,40}$/', $ref) === 1 ? $ref : '';
         return ['op' => $op, 'from' => $from, 'to' => $to, 'items' => $items, 'box' => $box, 'ref' => $ref, 'note' => $note] + ($bag === null ? [] : ['bag' => $bag]);
+    }
+
+    /**
+     * I699: how many slots a bag class has, 0 for anything a pack slot does not hold as a bag (data/pack-slots.json
+     * `bags`, written from the game's js/pack-slots.js BAG_DEFS; gifts.go giftBagSlots has the same numbers).
+     */
+    public static function bagSlots(string $class): int
+    {
+        static $bags = null;
+        if ($bags === null) {
+            $file = dirname(__DIR__) . '/data/pack-slots.json';
+            $table = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+            $bags = is_array($table['bags'] ?? null) ? $table['bags'] : [];
+        }
+        return in_array($class, self::NEVER_GIVEN, true) ? 0 : max(0, (int) ($bags[$class]['cap'] ?? 0));
     }
 
     /** @return array{status: string, why?: string, text?: string, level?: int} */
