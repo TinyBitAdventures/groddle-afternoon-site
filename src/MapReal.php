@@ -46,7 +46,7 @@ final class MapReal
             'every' => ['any', [['enum', ['day']], ['int', 10, 86400]]], 'times' => ['int', 1, 20], 'gone' => ['bool'], 'hearts' => ['enum', [1]],
             'maybe' => ['list', ['obj', ['id', 'chance'], ['id' => ['id', self::ITEM], 'n' => self::range('n'), 'chance' => ['num', 0.01, 1]]], 0, 4],
             'offers' => $flag, 'goes' => ['id', '/^signpost_[0-9]{1,6}\z/'], 'make' => $flag, 'shop' => $flag, 'teaches' => ['list', $flag, 0, 4],
-            'buffs' => ['list', ['id', '/^-?[a-z][a-z0-9_]{0,23}\z/'], 1, 4], 'pose' => ['enum', ['sit', 'nap']],
+            'buffs' => ['list', ['id', '/^-?[a-z][a-z0-9_]{0,23}\z/'], 1, 4], 'pose' => ['enum', ['sit', 'nap', 'ride']],
         ];
     }
 
@@ -74,6 +74,9 @@ final class MapReal
         $L = self::LIMITS;
         $pic = ['obj', ['sprite', 'w', 'h'], ['sprite' => ['id', '/^[A-Za-z0-9_.-]{1,96}\z/'], 'frame' => ['list', ['num', 0, 100000], 4, 4], 'w' => ['num', ...BuilderOps::ROUTINE_RANGES['pic']], 'h' => ['num', ...BuilderOps::ROUTINE_RANGES['pic']]]];
         $when = ['conds', BuilderOps::MAP_CONDITION];
+        $sprite = ['id', '/^[A-Za-z0-9_.-]{1,96}\z/'];
+        $two = ['list', ['num', -1, 2], 2, 2];
+        $spot = ['list', ['num', -100000, 100000], 2, 3];
         $beat = ['obj', ['says'], ['says' => $w('offerSays'), 'answer' => $w('offerAnswer')]];
         $pays = ['img' => $r('img'), 'currants' => $r('currants'), 'mood' => $r('mood'), 'energy' => $r('energy')];
         return match ($kind) {
@@ -93,6 +96,18 @@ final class MapReal
             'journal' => ['obj', ['name'], ['name' => $w('bookName')]],
             'shrine' => ['obj', ['giant', 'x'], ['giant' => ['enum', self::GIANTS], 'x' => ['num', -20000, 20000], 'y' => ['num', -20000, 20000]]],
             // How a creature is won over; what a heart hands over is checked with its other gifts.
+            // A long body, and the ways its head goes (the game's js/map-long.js LONG_RANGES, LONG_LIMITS); each way is looked at by itself.
+            'long' => ['obj', ['skins', 'ways'], [
+                'skins' => ['list', ['obj', ['name', 'sprite'], ['name' => $flag, 'sprite' => $sprite, 'whisker' => ['id', '/^#[0-9a-fA-F]{6}\z/']]], 1, 2],
+                'length' => ['num', 200, 6000], 'width' => ['num', 16, 400], 'behind' => ['num', -100000, 100000], 'back' => ['bool'], 'neck' => $two,
+                'strip' => ['obj', [], ['w' => ['num', 100, 4096], 'neck' => ['num', 0, 4096], 'tail' => ['num', 0, 4096], 'fin' => ['num', 0, 0.8]]],
+                'girth' => ['list', ['list', ['num', 0, 6000], 2, 2], 1, 16],
+                'limbs' => ['obj', ['sprite', 'w', 'h', 'on'], ['sprite' => $sprite, 'sheet' => ['obj', ['cols', 'rows'], ['cols' => ['int', 1, 16], 'rows' => ['int', 1, 2]]], 'w' => ['num', 8, 600], 'h' => ['num', 8, 600], 'hip' => $two, 'on' => ['list', ['obj', ['at'], ['at' => ['num', 0, 6000], 'frame' => ['int', 0, 15], 'tail' => ['bool']]], 1, 8]]],
+                'whiskers' => ['list', ['obj', ['x', 'y'], ['x' => ['num', 0, 1], 'y' => ['num', 0, 1], 'len' => ['num', 20, 900], 'w' => ['num', 1, 40]]], 0, 4],
+                'seat' => ['obj', ['at'], ['at' => ['num', 0, 6000], 'w' => ['num', 40, 400]]],
+                'ways' => ['obj*'],
+            ]],
+            'way' => ['obj', ['points'], ['points' => ['list', $spot, 2, 60], 'lead' => ['list', $spot, 1, 12], 'speed' => ['num', 20, 900], 'loop' => ['bool'], 'trip' => ['bool'], 'wait' => ['num', 0, 60], 'sway' => ['num', 0, 60], 'sets' => ['conds', BuilderOps::ROUTINE_SETTING]]],
             'hearts' => ['obj', [], ['max' => ['int', 1, 5], 'at' => ['list', ['obj', ['n'], ['n' => ['int', 1, 5], 'says' => ['words', BuilderOps::CREATURE_WORDS['line']], 'sets' => ['conds', BuilderOps::ROUTINE_SETTING], 'gives' => ['free'], 'teaches' => ['list', $flag, 0, 4]]], 0, 5]]],
         };
     }
@@ -131,6 +146,8 @@ final class MapReal
                 return in_array($v, $s[1], true) ? null : "{$what} is " . implode(', ', array_map(strval(...), $s[1])) . '.';
             case 'bool':
                 return is_bool($v) ? null : "{$what} is true or false.";
+            case 'obj*':
+                return $v instanceof \stdClass ? null : "{$what} is an object.";
             case 'free':
                 return null;
             case 'conds':

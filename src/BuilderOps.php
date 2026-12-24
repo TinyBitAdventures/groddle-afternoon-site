@@ -33,7 +33,7 @@ final class BuilderOps
         // Zone ambient effects (the game's js/street-effects.js): steam vents, lava squirts, embers.
         'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden', 'when', 'w', 'sway', 'speed', 'frame']],
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
-        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'click', 'glow', 'hidden', 'friend', 'near', 'shy', 'swoop', 'moods', 'when', 'flicker', 'hearts']],
+        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'click', 'glow', 'hidden', 'friend', 'near', 'shy', 'swoop', 'moods', 'when', 'flicker', 'hearts', 'long']],
         // Lava, steam lifts, rafts and floors that come and go (the game's js/map-gadgets.js).
         'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden', 'when', 'speed', 'runs']],
     ];
@@ -1240,17 +1240,34 @@ final class BuilderOps
                 $flags($s->sets, self::ROUTINE_SETTING, 'swoop\'s sets');
             }
         }
+        if (self::has($c, 'long')) {
+            $why = MapReal::problem('long', $c->long);
+            if ($why === null) {
+                foreach (get_object_vars($c->long->ways) as $name => $way) {
+                    $why ??= preg_match(self::ROUTINE_FLAG, (string) $name) === 1 ? MapReal::problem('way', $way) : 'A way\'s name is a short lowercase word.';
+                }
+                $why ??= in_array(count(get_object_vars($c->long->ways)), range(1, 8), true) ? null : 'A long body has 1 to 8 ways.';
+            }
+            if ($why !== null) {
+                $bad[] = $why;
+            }
+        }
         if (self::has($c, 'moods')) {
             if (!is_array($c->moods) || !array_is_list($c->moods) || count($c->moods) > self::ROUTINE_COUNTS['moods']) {
                 $bad[] = 'A creature has at most ' . self::ROUTINE_COUNTS['moods'] . ' moods.';
             } else {
                 foreach ($c->moods as $m) {
-                    if (!$only($m, ['when', 'idle', 'walk', 'hello', 'refuse', 'says', 'about', 'still'], 'A mood')) {
+                    if (!$only($m, ['when', 'idle', 'walk', 'hello', 'refuse', 'says', 'about', 'still', 'way', 'skin'], 'A mood')) {
                         continue;
                     }
                     $flags($m->when ?? null, self::ROUTINE_CONDITION, 'A mood\'s when');
                     $clips($m, ['idle', 'walk', 'hello', 'refuse']);
                     $bools($m, ['still']);
+                    foreach (['way', 'skin'] as $k) {
+                        if (self::has($m, $k) && (!is_string($m->{$k}) || preg_match(self::ROUTINE_FLAG, $m->{$k}) !== 1)) {
+                            $bad[] = "A mood's {$k} names one of its long body's.";
+                        }
+                    }
                     $lines($m, 'A mood', 8);
                     if (self::has($m, 'about')) {
                         $said[] = [$m->about, 'about'];
@@ -1335,6 +1352,13 @@ final class BuilderOps
             return [];
         }
         $out = property_exists($c, 'sprite') ? [$c->sprite] : [];
+        if (($c->long ?? null) instanceof \stdClass) {
+            foreach ([...(is_array($c->long->skins ?? null) ? $c->long->skins : []), $c->long->limbs ?? null] as $p) {
+                if ($p instanceof \stdClass && property_exists($p, 'sprite')) {
+                    $out[] = $p->sprite;
+                }
+            }
+        }
         foreach (is_array($c->verbs ?? null) ? $c->verbs : [] as $v) {
             $later = $v->after ?? null;
             foreach ([$v, ...(is_array($later) ? $later : [$later])] as $from) {
