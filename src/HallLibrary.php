@@ -318,7 +318,7 @@ final readonly class HallLibrary
     }
 
     /** Is hall `job`'s Library built, as the realtime server keeps its projects (null: it did not answer). */
-    private function libraryBuilt(string $job): ?bool
+    public function libraryBuilt(string $job): ?bool
     {
         try {
             $answer = (new RealtimeCall($this->minn))->post('hall_upgrades', ['job' => $job], self::UPGRADES_TIMEOUT);
@@ -376,6 +376,8 @@ final readonly class HallLibrary
             return self::refused('kept', self::TEXT_KEPT);
         }
         $db->execute("DELETE FROM {$books} WHERE book_key = ?", [$key]);
+        // I588: and how many had read it.
+        BookReaders::forget($db, $key);
         return ['status' => 'ended'];
     }
 

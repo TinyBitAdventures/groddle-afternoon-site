@@ -60,7 +60,7 @@ use Minn\RestError;
  *   POST groddle/v1/groups/{gid}/pool/take     {op:"hpl-<16 hex>", class, n}
  *   POST groddle/v1/groups/{gid}/pool/run      {op:"hpl-<16 hex>", machine, recipe, qty}
  *   PUT  groddle/v1/groups/{gid}/pool          {mode: split|cabinet}
- *   PUT  groddle/v1/groups/{gid}/crest         {shape, symbol, field, charge} (all '' clears it)
+ *   PUT  groddle/v1/groups/{gid}/crest         {shape, symbol, field, charge, cloth?} (all '' clears it; no cloth: it stays as it was)
  *   GET  groddle/v1/groups/crests?ids=1,2      {crests: {id: crest}}
  *   PUT  groddle/v1/halls/{gid}/boxes/{uid}/pays {to: stocker|bank}
  *
@@ -789,22 +789,32 @@ final readonly class HallExtras
         Logins::guard($request, $me);
         $body = $request->json();
         $crest = self::crestOf($body);
+        // I406: a game from before the banner's cloth sends none, and does not turn it white.
+        $cloth = array_key_exists('cloth', $body);
         $clear = ($body['shape'] ?? null) === '' && ($body['symbol'] ?? null) === '' && ($body['field'] ?? null) === '' && ($body['charge'] ?? null) === '';
         if ($crest === null && !$clear) {
             throw new RestError('groddle_crest_invalid', self::TEXT_CREST, 400);
         }
         $db = $this->minn->db;
         $gid = (int) $id;
-        self::settle($db, function () use ($db, $gid, $me, $crest): void {
+        $crest = self::settle($db, function () use ($db, $gid, $me, $crest, $cloth): ?array {
             self::lead($db, $gid, $me, self::TEXT_LEAD_CREST);
-            self::lockExtras($db, $gid, time());
+            $row = self::lockExtras($db, $gid, time());
+            if ($crest !== null && !$cloth) {
+                $crest = self::crestOf($crest + ['cloth' => self::crestFrom($row['crest'] ?? null)['cloth'] ?? '']);
+            }
             $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET crest = ? WHERE group_id = ?', [$crest === null ? '' : implode(':', $crest), $gid]);
+            return $crest;
         });
         $this->tell($gid, 'crest', self::name($db, $me) . ($crest === null ? " took down the group's crest." : " changed the group's crest."));
         return Response::json(['crest' => $crest]);
     }
 
-    /** A crest from a request ({shape, symbol, field, charge}), or null when any key is not ours. */
+    /**
+     * A crest from a request ({shape, symbol, field, charge, cloth?}), or null when any key is not ours. The
+     * cloth (I406, ours) is the Hall Banner's own colour, one of COLOURS; white, every group's until they
+     * choose, is '' and left out, so a crest without one is the four parts it always was.
+     */
     public static function crestOf(mixed $b): ?array
     {
         if (!is_array($b)) {
@@ -814,19 +824,23 @@ final readonly class HallExtras
         if (!in_array($c['shape'], self::SHAPES, true) || !in_array($c['symbol'], self::SYMBOLS, true) || !in_array($c['field'], self::COLOURS, true) || !in_array($c['charge'], self::COLOURS, true) || $c['field'] === $c['charge']) {
             return null;
         }
-        return $c;
+        $cloth = $b['cloth'] ?? '';
+        if ($cloth !== '' && !in_array($cloth, self::COLOURS, true)) {
+            return null;
+        }
+        return $cloth === '' ? $c : $c + ['cloth' => $cloth];
     }
 
-    /** The stored crest ("shape:symbol:field:charge"), or null. */
+    /** The stored crest ("shape:symbol:field:charge", and ":cloth" when it is not white), or null. */
     public static function crestFrom(mixed $s): ?array
     {
         $p = explode(':', is_string($s) ? $s : '');
-        if (count($p) !== 4) {
+        if (count($p) !== 4 && count($p) !== 5) {
             return null;
         }
         $shape = self::LEGACY_SHAPES[$p[0]] ?? $p[0];
         $symbol = in_array($p[1], self::LEGACY_SYMBOLS, true) ? '' : $p[1];
-        return self::crestOf(['shape' => $shape, 'symbol' => $symbol, 'field' => $p[2], 'charge' => $p[3]]);
+        return self::crestOf(['shape' => $shape, 'symbol' => $symbol, 'field' => $p[2], 'charge' => $p[3], 'cloth' => $p[4] ?? '']);
     }
 
     /**

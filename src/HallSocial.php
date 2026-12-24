@@ -33,6 +33,10 @@ use Minn\RestError;
  *   them; what it raises leaves the decorator's ledger, one settled trade the
  *   decorator's save applies once (classes the ledger does not carry, such as
  *   much furniture and the trophies, in the trade row only).
+ *   The Hall Room and the Library share what is put away (I660, ours): one piece stored in the other
+ *   room can be stood in this one (`take`, its class), out of the other room's storage and into this
+ *   layout in one transaction. What the hall holds is counted over both rooms together.
+ *   Every hall is given one plain Ceiling Lamp, once (I703, HALL_LAMP).
  * - The group cabinet (bag_furniture_cabinet's 4 x 8 slots, LedgerBoxes'
  *   slot rules): any member puts in or takes out, through the realtime
  *   server, which checks they stand in the hall's room.
@@ -57,7 +61,7 @@ use Minn\RestError;
  * `note` of a service answer).
  *
  *   GET    groddle/v1/halls/{gid}
- *   PUT    groddle/v1/halls/{gid}/decor             {op:"hd-<16 hex>", rev, decor, room?: "hall" | "library"}
+ *   PUT    groddle/v1/halls/{gid}/decor             {op:"hd-<16 hex>", rev, decor, room?: "hall" | "library", take?: class, otherRev?}
  *   POST   groddle/v1/halls/{gid}/open              DELETE the same: close
  *   POST   groddle/v1/halls/{gid}/upgrade           {key:"garden"|"mining"} (administrator, officers)
  *   PUT    groddle/v1/halls/{gid}/boxes/{uid}       {price}
@@ -151,6 +155,9 @@ final readonly class HallSocial
     public const TEXT_HALLS_OWN = 'That belongs to the hall.';
     /** #1559: a save that would give a room more of its own kit than it has (the kit never comes from a pack). */
     public const TEXT_KIT_HAVE = 'The hall already has that piece. Reopen the hall to see it as it is.';
+    /** I660: the piece asked for from the other room is not put away there now. */
+    public const TEXT_TAKE_GONE = 'That is not put away in the other room any more. Have another look.';
+    public const TEXT_NO_LIBRARY = 'This hall has no Library yet.';
     public const TEXT_UPGRADE_ROLE = "Only the group's administrator and officers can start an upgrade.";
     public const TEXT_UPGRADE_BAD = 'Name the upgrade: garden, mining or library.';
     public const TEXT_UPGRADE_UNKNOWN = "That upgrade isn't on this hall's board yet. Try again after the hall's street has loaded.";
@@ -187,6 +194,17 @@ final readonly class HallSocial
         'hall_furniture_plinth' => 1,
         'hall_furniture_table' => 1,
     ];
+
+    /**
+     * I703 (ours; Glitch had no hall kit, but gave every new house one, players/inc_furniture.js 73-86
+     * furniture_ceilinglamp 1): the one plain Ceiling Lamp every hall is given, put away in the Hall Room's
+     * storage. A hall whose record does not say so yet (LAMP_GIVEN in its stored decor) reads as having one
+     * more put away; the first save of the Hall Room writes the lamp and the mark together, so it comes once
+     * whoever saves. The mark is the site's own: never sent, and dropped from a layout sent. The lamp is the
+     * hall's, so it is not mailed when a hall is released (release()).
+     */
+    public const HALL_LAMP = 'furniture_ceilinglamp';
+    public const LAMP_GIVEN = 'hallLamp';
 
     /**
      * The Library's reading room (lane library408, idea I408; the game's js/group-hall-library.js): a room
@@ -268,6 +286,8 @@ final readonly class HallSocial
             'nextAnnounce' => $member ? self::nextAnnounce($row, $now) : null,
             'decor' => $member || $open !== null ? self::decorOf($row) : null,
             'rev' => (int) ($row['rev'] ?? 0),
+            // I660: this site moves a piece put away in one room into the other (the decor route's `take`).
+            'share' => $decorate,
             // The Library's reading room (members only: an open house does not open it).
             'library' => $member ? ['decor' => self::decorOf($row, 'library'), 'rev' => (int) ($row['library_rev'] ?? 0)] : null,
             'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
@@ -294,26 +314,63 @@ final readonly class HallSocial
         if (!is_string($room) || !in_array($room, self::ROOMS, true)) {
             throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
         }
+        // I660: one piece of this class out of the other room's storage, which the caller saw at otherRev.
+        $take = $body['take'] ?? null;
+        $otherRev = $body['otherRev'] ?? null;
+        if ($take !== null && (!is_string($take) || preg_match('/^[a-z0-9_]{1,64}$/', $take) !== 1 || !is_int($otherRev) || $otherRev < 0)) {
+            throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+        }
         $decor = self::cleanDecor($body['decor'] ?? null);
         $db = $this->minn->db;
         $ledger = Ledger::fromSeams($this->minn);
         $gid = (int) $id;
-        $out = Ledger::atomically($db, fn () => self::decorate($db, $ledger, Economy::shared(), $op, $gid, $me, $rev, $decor, time(), $room));
+        if ($take !== null) {
+            $this->needLibrary($gid);
+        }
+        $out = Ledger::atomically($db, fn () => self::decorate($db, $ledger, Economy::shared(), $op, $gid, $me, $rev, $decor, time(), $room, $take, $otherRev ?? 0));
         if ($out['status'] === 'settled' && empty($out['again'])) {
-            $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'decor', 'rev' => $out['rev']] + ($room === 'library' ? ['room' => 'library'] : []));
+            $told = [$room => $out['rev']];
+            if ($take !== null) {
+                $told[$out['other']['room']] = $out['other']['rev'];
+            }
+            foreach ($told as $which => $at) {
+                $this->tell('hall_note', ['group' => $gid, 'job' => $out['job'], 'kind' => 'decor', 'rev' => $at] + ($which === 'library' ? ['room' => 'library'] : []));
+            }
         }
         unset($out['job']);
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /** I660: pieces move between the Hall Room and the Library only once the Library is built, as the realtime server keeps it. */
+    private function needLibrary(int $gid): void
+    {
+        $hall = self::hallOf($this->minn->db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $built = (new HallLibrary($this->minn))->libraryBuilt($hall['job']);
+        if ($built !== true) {
+            throw $built === null
+                ? new RestError('groddle_hall_offline', HallLibrary::TEXT_LIBRARY_OFFLINE, 503)
+                : new RestError('groddle_hall_library', self::TEXT_NO_LIBRARY, 409);
+        }
     }
 
     /**
      * A decor change in the caller's transaction: the group's hall row locked, the op settled once,
      * the rev the caller saw still the hall's, the hall's holdings not lowered (what is in the hall
      * is the hall's), then what the change adds moved from the caller's ledger into the hall.
+     *
+     * Both rooms are on the one locked row and are counted together (I660). `$take`: one piece of that
+     * class comes out of the other room's storage in the same change (it was at `$otherRev` when the
+     * caller saw it), so it is in one room or the other and never both, and both revs go up: a layout
+     * of either room made before is stale.
      */
-    public static function decorate(Db $db, Ledger $ledger, Economy $economy, string $op, int $gid, int $me, int $rev, array $decor, int $now, string $room = 'hall'): array
+    public static function decorate(Db $db, Ledger $ledger, Economy $economy, string $op, int $gid, int $me, int $rev, array $decor, int $now, string $room = 'hall', ?string $take = null, int $otherRev = 0): array
     {
         $lib = $room === 'library';
+        $otherRoom = $lib ? 'hall' : 'library';
+        $otherCol = $lib ? 'rev' : 'library_rev';
         $revCol = $lib ? 'library_rev' : 'rev';
         $hall = self::hallOf($db, $gid);
         if ($hall === null) {
@@ -321,8 +378,11 @@ final readonly class HallSocial
         }
         $row = self::lock($db, $gid, $hall['job'], $now);
         $again = self::again($db, $op, $me, $lib ? 'libdecor' : 'decor');
+        $other = self::decorOf($row, $otherRoom);
+        $seen = static fn (array $d, int $at): array => ['room' => $otherRoom, 'rev' => $at, 'decor' => $d];
         if ($again !== null) {
-            return $again + ['job' => $hall['job']];
+            // The other room as it is now (the op's answer keeps only what the op settled).
+            return $again + ['job' => $hall['job']] + ($take !== null ? ['other' => $seen($other, (int) ($row[$otherCol] ?? 0))] : []);
         }
         $place = Groups::memberOf($db, $gid, $me);
         if ($place === null) {
@@ -330,12 +390,18 @@ final readonly class HallSocial
         }
         $was = self::decorOf($row, $room);
         // (A stale change is told so first, with the room as it is now, before what it may change is checked.)
-        if ((int) ($row[$revCol] ?? 0) !== $rev) {
-            throw new RestError('groddle_hall_rev', self::TEXT_REV, 409, [], ['rev' => (int) ($row[$revCol] ?? 0), 'decor' => $was]);
+        $stale = (int) ($row[$revCol] ?? 0) !== $rev;
+        if ($stale || $take !== null && (int) ($row[$otherCol] ?? 0) !== $otherRev) {
+            throw new RestError('groddle_hall_rev', self::TEXT_REV, 409, [], ['rev' => (int) ($row[$revCol] ?? 0), 'decor' => $was] + ($take !== null ? ['other' => $seen($other, (int) ($row[$otherCol] ?? 0))] : []));
         }
+        // I703: a game open since before the lamp came sends the room without it: it is put away, not lost.
+        $decor = self::healed($decor, $was, self::grants($row, $room));
         // Nudgery III, Steward (ours, Austin 2026-12-12: the simplified Nudgery plan): a member the group
         // does not let decorate, who has learned it, may arrange: the same pieces with the same everything,
         // only where they stand (and the vault and the cabinet). Anything else needs the decorate right.
+        if (!$place['decorate'] && $take !== null) {
+            throw new RestError('groddle_hall_decorate', self::TEXT_DECORATE, 403);
+        }
         if (!$place['decorate']) {
             // #1442: any group member may toggle or dim existing hall/library lamps once the room is set out.
             $lightOnly = self::lightOnly($was, $decor);
@@ -346,8 +412,16 @@ final readonly class HallSocial
                 throw new RestError('groddle_hall_arrange', self::TEXT_ARRANGE, 403);
             }
         }
-        $before = self::holdings($was);
-        $after = self::holdings($decor);
+        $otherNow = $other;
+        if ($take !== null) {
+            $otherNow = self::taken($other, $take);
+            if ($otherNow === null) {
+                throw new RestError('groddle_hall_gone', self::TEXT_TAKE_GONE, 409, [], ['rev' => $rev, 'decor' => $was, 'other' => $seen($other, $otherRev)]);
+            }
+        }
+        // I660: both rooms counted together, so a piece moved between them neither comes from a pack nor leaves the hall.
+        $before = self::both($was, $other);
+        $after = self::both($decor, $otherNow);
         $gave = [];
         $got = [];
         foreach (array_unique(array_merge(array_keys($before), array_keys($after))) as $c) {
@@ -369,10 +443,9 @@ final readonly class HallSocial
             }
         }
         // #1559: the halls' own kit pieces are in no pack (they never leave a hall), so nobody can give one.
-        // A room holds at most what it had, or its kit (a room saved before the kit, js/group-hall-social.js
-        // hallSavedStorage, gets the pieces it lacks once). More was a game that put the kit back in storage
-        // when the room's storage had been saved empty: refused, as it would be a free copy.
-        if (self::kitOver($before, $after, $room) !== []) {
+        // The two rooms together hold at most what they had, or their kits. More was a game that put the kit back
+        // in storage when the room's storage had been saved empty: refused, as it would be a free copy.
+        if (self::kitOver($before, $after) !== []) {
             $ledger->log($me, 'refuse', ['hall' => $op, 'why' => 'kit'], $now);
             return ['status' => 'refused', 'why' => 'kit', 'text' => self::TEXT_KIT_HAVE, 'job' => $hall['job']];
         }
@@ -403,24 +476,124 @@ final readonly class HallSocial
             $ledger->log($me, 'hall', ['hall' => $op, 'group' => $gid, 'gave' => (object) $gave, 'got' => (object) $got], $now);
         }
         $next = (int) ($row[$revCol] ?? 0) + 1;
-        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET ' . ($lib ? 'library_decor' : 'decor') . " = ?, {$revCol} = ?, updated_at = ? WHERE group_id = ?", [self::encode($decor), $next, $stamp, $gid]);
+        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET ' . ($lib ? 'library_decor' : 'decor') . " = ?, {$revCol} = ?, updated_at = ? WHERE group_id = ?", [self::kept($decor, $room), $next, $stamp, $gid]);
         $out = ['status' => 'settled', 'op' => $op, 'rev' => $next, 'decor' => $decor, 'gave' => (object) $gave, 'got' => (object) $got];
-        self::record($db, $op, $gid, $me, $lib ? 'libdecor' : 'decor', '', 0, 0, $out, $now);
+        self::record($db, $op, $gid, $me, $lib ? 'libdecor' : 'decor', $take ?? '', $take !== null ? 1 : 0, 0, $out, $now);
+        if ($take !== null) {
+            $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET ' . ($lib ? 'decor' : 'library_decor') . " = ?, {$otherCol} = ? WHERE group_id = ?", [self::kept($otherNow, $otherRoom), $otherRev + 1, $gid]);
+            $out['other'] = $seen($otherNow, $otherRev + 1);
+        }
         return $out + ['job' => $hall['job']];
+    }
+
+    /** A room's layout as it is stored: the Hall Room's with the mark that its lamp was given (HALL_LAMP). */
+    private static function kept(array $decor, string $room): string
+    {
+        return self::encode($room === 'library' ? $decor : $decor + [self::LAMP_GIVEN => true]);
+    }
+
+    /** What two rooms hold together, by class. @return array<string, int> */
+    private static function both(array $a, array $b): array
+    {
+        $out = self::holdings($a);
+        foreach (self::holdings($b) as $c => $n) {
+            $out[$c] = ($out[$c] ?? 0) + $n;
+        }
+        return $out;
+    }
+
+    /**
+     * I660: a room's layout with one `$class` taken out of its storage, or null when none is put away. A
+     * plain one goes first, then the first upgraded one, as the game places them (js/home-decor.js
+     * placeFurniture). A room nobody has decorated yet has its kit standing out (hallux), not put away.
+     */
+    public static function taken(array $decor, string $class): ?array
+    {
+        $n = (int) ($decor['storage'][$class] ?? 0);
+        $out = !empty($decor['fresh']) ? (int) ((self::HALL_KIT + self::LIBRARY_KIT)[$class] ?? 0) : 0;
+        if ($n - $out < 1) {
+            return null;
+        }
+        $styles = $decor['styles'][$class] ?? null;
+        if (is_array($styles) && array_is_list($styles) && count($styles) >= $n) {
+            array_shift($styles);
+            $decor['styles'][$class] = $styles;
+            if ($styles === []) {
+                unset($decor['styles'][$class]);
+            }
+            if ($decor['styles'] === []) {
+                unset($decor['styles']);
+            }
+        }
+        $decor['storage'][$class] = $n - 1;
+        if ($n === 1) {
+            unset($decor['storage'][$class]);
+        }
+        return $decor;
+    }
+
+    /**
+     * What a room's stored layout is owed: the hall's one lamp (HALL_LAMP), and, for a room saved before rooms
+     * kept a storage (no storage key), the kit pieces it does not have standing (the game's
+     * js/group-hall-library.js hallSavedStorage works out the same). Both once: a save writes the storage and the mark.
+     *
+     * @return array<string, int>
+     */
+    private static function grants(?array $row, string $room): array
+    {
+        $lib = $room === 'library';
+        $d = self::json($row[$lib ? 'library_decor' : 'decor'] ?? null);
+        $saved = is_array($d) && !array_is_list($d);
+        $out = [];
+        if ($saved && !isset($d['storage'])) {
+            $has = self::holdings(['placed' => $d['placed'] ?? []]);
+            foreach ($lib ? self::LIBRARY_KIT : self::HALL_KIT as $c => $n) {
+                if ($n > ($has[$c] ?? 0)) {
+                    $out[$c] = $n - ($has[$c] ?? 0);
+                }
+            }
+        }
+        if (!$lib && !($saved && ($d[self::LAMP_GIVEN] ?? null) === true)) {
+            $out[self::HALL_LAMP] = 1;
+        }
+        return $out;
+    }
+
+    /**
+     * A layout sent, its storage always there (so it is never read as one from before rooms kept a storage),
+     * with whatever it is short of `$was` put back in it as far as `$grants` goes: what the room was only just
+     * given, which the game that made the layout had not seen.
+     */
+    private static function healed(array $decor, array $was, array $grants): array
+    {
+        $decor['storage'] ??= [];
+        if ($grants === []) {
+            return $decor;
+        }
+        $had = self::holdings($was);
+        $has = self::holdings($decor);
+        foreach ($grants as $c => $n) {
+            $short = min($n, ($had[$c] ?? 0) - ($has[$c] ?? 0));
+            if ($short > 0) {
+                $decor['storage'][$c] = ($decor['storage'][$c] ?? 0) + $short;
+            }
+        }
+        ksort($decor['storage']);
+        return $decor;
     }
 
     /**
      * #1559: the halls' kit classes (HALL_KIT, LIBRARY_KIT) of which `$after` holds more than
-     * max(`$before`, the room's own kit): {class: how many over}. Holdings as holdings() counts them.
+     * max(`$before`, the kits): {class: how many over}. Both are what the two rooms hold together (I660),
+     * as holdings() counts it.
      *
      * @return array<string, int>
      */
-    public static function kitOver(array $before, array $after, string $room = 'hall'): array
+    public static function kitOver(array $before, array $after): array
     {
-        $kit = $room === 'library' ? self::LIBRARY_KIT : self::HALL_KIT;
         $over = [];
-        foreach (array_keys(self::HALL_KIT + self::LIBRARY_KIT) as $c) {
-            $most = max($before[$c] ?? 0, $kit[$c] ?? 0);
+        foreach (self::HALL_KIT + self::LIBRARY_KIT as $c => $kit) {
+            $most = max($before[$c] ?? 0, $kit);
             if (($after[$c] ?? 0) > $most) {
                 $over[$c] = ($after[$c] ?? 0) - $most;
             }
@@ -697,6 +870,7 @@ final readonly class HallSocial
                 $cleanCabinetHistory[] = ['from' => $from, 'to' => $to, 'when' => $when];
             }
         }
+        unset($raw['fresh'], $raw[self::LAMP_GIVEN]); // the site's own words for a room, never the game's
         unset($raw['storage'], $raw['styles'], $raw['stored'], $raw['fixtures'], $raw['cabinetStyle'], $raw['cabinetHistory'], $raw['vaultStyle']);
         if ($fixtures !== []) {
             $raw['fixtures'] = $fixtures;
@@ -1201,7 +1375,8 @@ final readonly class HallSocial
      * A hall with no members, released (lane hallrules, Austin 2026-12-08: "Anything inside the hall is
      * mailed to the last member"): everything in it goes to $to by mail, letters from nobody delivered at
      * once (LedgerHall::mail): the room's placed furniture and what it holds and the hall's storage
-     * (holdings()), less every hall kit class (HALL_KIT, LIBRARY_KIT: never anyone's, #1559), the group cabinet, the
+     * (holdings()), less every hall kit class (HALL_KIT, LIBRARY_KIT: never anyone's, #1559) and the hall's one
+     * given lamp (HALL_LAMP), the group cabinet, the
      * shop boxes' stock and takings, the hopper (its fuel as Fuel Cells, a part cell rounded up) and the
      * group bank (the bookcase's books are HallLibrary::release's). The
      * rows are emptied. Returns {items, currants, letters}. Runs inside Ledger::atomically, under
@@ -1225,10 +1400,9 @@ final readonly class HallSocial
         $row = $db->row("SELECT decor, library_decor, cabinet FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]);
         if ($row !== null) {
             // Both rooms' furniture and storage (the Library's too, lane library408), less the kit ($add skips it).
-            foreach (['hall', 'library'] as $room) {
-                foreach (self::holdings(self::decorOf($row, $room)) as $c => $n) {
-                    $add((string) $c, $n);
-                }
+            // The lamp every hall was given (or, not marked yet, decorOf counts) stays the hall's: any others were members' own.
+            foreach (self::both(self::decorOf($row), self::decorOf($row, 'library')) as $c => $n) {
+                $add((string) $c, $c === self::HALL_LAMP ? $n - 1 : $n);
             }
             foreach (LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) as $slot) {
                 if ($slot !== null) {
@@ -1655,16 +1829,25 @@ final readonly class HallSocial
         return ['job' => $job, 'name' => (string) $group['name'], 'private' => $group['mode'] === 'private'];
     }
 
-    /** The group's hall row, made with its boxes the first time, locked. */
+    /**
+     * The group's hall row, made with its boxes the first time, locked. The row is locked before anything is
+     * written: an INSERT IGNORE of a row already there shares its lock, and two members at once then each wait
+     * for the other to let go (a deadlock).
+     */
     private static function lock(Db $db, int $gid, string $job, int $now): array
     {
         $t = $db->table(self::TABLE);
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        $db->execute("INSERT IGNORE INTO {$t} (group_id, job_id, rev, updated_at) VALUES (?, ?, 0, ?)", [$gid, $job, $stamp]);
+        $read = static fn (): ?array => $db->row("SELECT decor, rev, library_decor, library_rev, cabinet, open_until, announced_at FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]);
+        $row = $read();
+        if ($row === null) {
+            $db->execute("INSERT IGNORE INTO {$t} (group_id, job_id, rev, updated_at) VALUES (?, ?, 0, ?)", [$gid, $job, $stamp]);
+            $row = $read();
+        }
         for ($uid = 1; $uid <= self::BOXES; $uid++) {
             $db->execute('INSERT IGNORE INTO ' . $db->table(self::BOXES_TABLE) . " (group_id, uid, class_tsid, stock, price, income, updated_at) VALUES (?, ?, '', 0, 0, 0, ?)", [$gid, $uid, $stamp]);
         }
-        return $db->row("SELECT decor, rev, library_decor, library_rev, cabinet, open_until, announced_at FROM {$t} WHERE group_id = ? FOR UPDATE", [$gid]) ?? ['decor' => null, 'rev' => 0, 'library_decor' => null, 'library_rev' => 0, 'cabinet' => null, 'open_until' => null, 'announced_at' => null];
+        return $row ?? ['decor' => null, 'rev' => 0, 'library_decor' => null, 'library_rev' => 0, 'cabinet' => null, 'open_until' => null, 'announced_at' => null];
     }
 
     /**
@@ -1733,13 +1916,19 @@ final readonly class HallSocial
 
     /**
      * The decor stored, or a room nobody has decorated yet ({placed: [], fresh: true}: hallux, the game
-     * stands the kit out on its floor for a fresh room, js/group-hall-social.js hallRoomDecor).
+     * stands the kit out on its floor for a fresh room, js/group-hall-social.js hallRoomDecor), with what it is
+     * owed put away in it (grants()).
      */
     private static function decorOf(?array $row, string $room = 'hall'): array
     {
         $lib = $room === 'library';
         $d = self::json($row[$lib ? 'library_decor' : 'decor'] ?? null);
-        return is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => $lib ? self::LIBRARY_KIT : self::HALL_KIT, 'fresh' => true];
+        $d = is_array($d) && !array_is_list($d) ? $d : ['placed' => [], 'storage' => $lib ? self::LIBRARY_KIT : self::HALL_KIT, 'fresh' => true];
+        foreach (self::grants($row, $room) as $c => $n) {
+            $d['storage'][$c] = ($d['storage'][$c] ?? 0) + $n;
+        }
+        unset($d[self::LAMP_GIVEN]);
+        return $d;
     }
 
     /** Unix seconds the hall is open until, or null when it is shut. */
