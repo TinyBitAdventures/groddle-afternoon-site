@@ -126,6 +126,13 @@ final readonly class HallSocial
     /** quest.js 1849-1854: a private group's hall shows this name to anyone outside it. */
     public const PRIVATE_NAME = 'A Private Group';
 
+    /** I447 (ours): a shop box that gives its things away: takes per player per box per UTC day, and the most its stocker may allow. */
+    public const FREE_TABLE = 'groddle_hall_free';
+    public const FREE_MAX = 5;
+    private const FREE_KEEP_DAYS = 7;
+    public const TEXT_FREE_LIMIT = 'Choose how many each player may take a day, from 1 to 5.';
+    public const TEXT_FREE_GONE = "That box isn't giving anything away right now.";
+    public const TEXT_FREE_DONE = 'You have had yours from this box today. Come back tomorrow.';
     public const TEXT_NONE = 'That group has no hall yet.';
     public const TEXT_DECORATE = 'Only members the group lets decorate can change the hall.';
     /** Nudgery III, Steward (ours, the game's js/nudgery.js): a member who has learned it may arrange the hall. */
@@ -292,6 +299,10 @@ final readonly class HallSocial
             'library' => $member ? ['decor' => self::decorOf($row, 'library'), 'rev' => (int) ($row['library_rev'] ?? 0)] : null,
             'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
             'boxes' => self::boxes($db, $gid, $me),
+            // I447: this site takes a box's `free`: the most a day its stocker may allow each player.
+            'gives' => self::FREE_MAX,
+            // I414: the guestbook on its stand; a private group's is read by whoever may see the room.
+            'guestbook' => HallGuestbook::card($db, $gid, $me, $member, $member || $open !== null || !$hall['private']),
         ];
         return $out;
     }
@@ -1106,25 +1117,39 @@ final readonly class HallSocial
         if (!is_int($price) || $price < 0 || $price > self::PRICE_MAX) {
             throw new RestError('groddle_box_invalid', 'Name a price of 0 to 9999999 currants.', 400);
         }
+        // I447: how many each player may take a day from a box given away (its price is then 0). An older game sends none, so its price ends the giving.
+        $free = $request->json()['free'] ?? 0;
+        if (!is_int($free) || $free < 0 || $free > self::FREE_MAX || ($free > 0 && $price > 0)) {
+            throw new RestError('groddle_box_invalid', self::TEXT_FREE_LIMIT, 400);
+        }
         $db = $this->minn->db;
         $gid = (int) $id;
-        $box = Ledger::atomically($db, fn () => self::price($db, $gid, $me, (int) $uid, $price, time()));
+        $box = Ledger::atomically($db, fn () => self::price($db, $gid, $me, (int) $uid, $price, time(), $free));
         if ($box['class'] !== '') {
             $who = $this->nameOf($me);
             $name = Economy::shared()->name($box['class'], 2);
             $this->tell('hall_note', ['group' => $gid, 'job' => $box['job'], 'kind' => 'shop', 'uid' => (int) $uid,
-                'text' => $price > 0 ? "{$who} priced the hall's {$name} at " . number_format($price) . ' currants each.' : "{$who} stopped selling the hall's {$name}."]);
+                'text' => match (true) {
+                    $price > 0 => "{$who} priced the hall's {$name} at " . number_format($price) . ' currants each.',
+                    $free > 0 => "{$who} is giving away the hall's {$name}, {$free} a day for each player.",
+                    $box['free'] > 0 => "{$who} stopped giving away the hall's {$name}.",
+                    default => "{$who} stopped selling the hall's {$name}.",
+                }]);
         }
         return Response::json(['boxes' => self::boxes($db, $gid, $me)]);
     }
 
-    /** The box's stocker reprices it (a free box: a member who may decorate). */
-    public static function price(Db $db, int $gid, int $me, int $uid, int $price, int $now): array
+    /**
+     * The box's stocker reprices it (a free box: a member who may decorate), or gives its things away
+     * (I447: `free` a day to each player, the price 0). A price always ends the giving. `free` in the
+     * answer is what the box gave before.
+     */
+    public static function price(Db $db, int $gid, int $me, int $uid, int $price, int $now, int $free = 0): array
     {
         [$hall, $box] = self::boxFor($db, $gid, $me, $uid, $now, true);
         $t = $db->table(self::BOXES_TABLE);
-        $db->execute("UPDATE {$t} SET price = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$price, gmdate('Y-m-d H:i:s', $now), $gid, $uid]);
-        return ['class' => (string) ($box['class_tsid'] ?? ''), 'job' => $hall['job']];
+        $db->execute("UPDATE {$t} SET price = ?, free_limit = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$price, $price > 0 ? 0 : max(0, min(self::FREE_MAX, $free)), gmdate('Y-m-d H:i:s', $now), $gid, $uid]);
+        return ['class' => (string) ($box['class_tsid'] ?? ''), 'job' => $hall['job'], 'free' => (int) ($box['free_limit'] ?? 0)];
     }
 
     #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/boxes/{uid:\d+}/stock', policy: new Policy(Access::SignedIn))]
@@ -1364,7 +1389,7 @@ final readonly class HallSocial
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
         $letters = self::mailBack($db, $user, $back, $currants, LedgerMail::hallLeftText($groupName), $stamp);
-        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
+        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, free_limit = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
         $op = 'hbl-' . bin2hex(random_bytes(8));
         $out = ['op' => $op, 'items' => $back, 'currants' => $currants, 'boxes' => $uids, 'letters' => $letters, 'job' => $hall['job']];
         self::record($db, $op, $gid, $user, 'left', '', array_sum($back), $currants, $out, $now);
@@ -1437,6 +1462,8 @@ final readonly class HallSocial
         $db->execute("DELETE FROM {$boxes} WHERE group_id = ?", [$gid]);
         $db->execute("DELETE FROM {$pool} WHERE group_id = ?", [$gid]);
         $db->execute('DELETE FROM ' . $db->table(self::NOTES_TABLE) . ' WHERE group_id = ?', [$gid]);
+        $db->execute('DELETE FROM ' . $db->table(self::FREE_TABLE) . ' WHERE group_id = ?', [$gid]);
+        HallGuestbook::release($db, $gid);
         $motionsTable = $db->table(self::MOTIONS_TABLE);
         $votesTable = $db->table(self::MOTION_VOTES_TABLE);
         $db->execute("DELETE FROM {$votesTable} WHERE motion_id IN (SELECT id FROM {$motionsTable} WHERE group_id = ?)", [$gid]);
@@ -1515,7 +1542,7 @@ final readonly class HallSocial
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
         $letters = self::mailBack($db, $owner, $items, $currants, LedgerMail::hallBoxReleasedText($groupName), $stamp);
-        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET class_tsid = '', stock = 0, price = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET class_tsid = '', stock = 0, price = 0, free_limit = 0, income = 0, stocked_by = 0, pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
         $out = ['status' => 'released', 'op' => $op, 'uid' => $uid, 'stocker' => $owner, 'items' => $items, 'currants' => $currants, 'letters' => $letters];
         self::record($db, $op, $gid, $me, 'release', $class, $n, $currants, $out, $now);
         return $out + ['job' => $hall['job']];
@@ -1556,11 +1583,11 @@ final readonly class HallSocial
         return $hall;
     }
 
-    /** A box's row, locked: {class_tsid, stock, price, income, stocked_by}. */
+    /** A box's row, locked: {class_tsid, stock, price, free_limit, income, stocked_by}. */
     private static function boxRow(Db $db, int $gid, int $uid): array
     {
-        $row = $db->row('SELECT class_tsid, stock, price, income, stocked_by FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? AND uid = ? FOR UPDATE', [$gid, $uid]);
-        return $row ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'income' => 0, 'stocked_by' => 0];
+        $row = $db->row('SELECT class_tsid, stock, price, free_limit, income, stocked_by FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? AND uid = ? FOR UPDATE', [$gid, $uid]);
+        return $row ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'free_limit' => 0, 'income' => 0, 'stocked_by' => 0];
     }
 
     /** Whose box this is: its stocker while it holds stock or takings, else 0 (free). */
@@ -1572,7 +1599,7 @@ final readonly class HallSocial
     /** A box with neither stock nor takings left is free again: no stocker, no price. */
     private static function freeIfDone(Db $db, int $gid, int $uid, string $stamp): void
     {
-        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, class_tsid = '', pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, free_limit = 0, class_tsid = '', pays_to = 'stocker', updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
     }
 
     /**
@@ -1716,7 +1743,14 @@ final readonly class HallSocial
         }
         $db = $this->minn->db;
         $ledger = Ledger::fromSeams($this->minn);
-        $out = Ledger::atomically($db, fn () => self::buy($db, $ledger, Economy::shared(), $op, $ints['buyer'], $ints['group'], $ints['uid'], $ints['count'], $ints['price'], time()));
+        // I447: taking from a box that gives its things away says so; a purchase never becomes a take, nor a take a purchase.
+        $free = $body['free'] ?? false;
+        if (!is_bool($free) || ($free && $ints['price'] !== 0)) {
+            throw new RestError('groddle_ledger_invalid', 'Not a purchase.', 400);
+        }
+        $out = $free
+            ? Ledger::atomically($db, fn () => self::give($db, $ledger, Economy::shared(), $op, $ints['buyer'], $ints['group'], $ints['uid'], $ints['count'], time()))
+            : Ledger::atomically($db, fn () => self::buy($db, $ledger, Economy::shared(), $op, $ints['buyer'], $ints['group'], $ints['uid'], $ints['count'], $ints['price'], time()));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
 
@@ -1779,6 +1813,82 @@ final readonly class HallSocial
             'note' => "{$who} bought " . $economy->label($class, $n) . " from the hall's shop for " . number_format($total) . ' currants' . ($banked === null ? '.' : ", into the group's bank.")];
         self::record($db, $op, $gid, $buyer, 'buy', $class, $n, $total, $out, $now);
         return $out + ['stock' => $left];
+    }
+
+    /**
+     * I447 (ours): a player takes from a box its stocker gives away, once per op, as buy moves a sale
+     * but for nothing: at most what is left of the box's daily number for that player (counted here per
+     * box and UTC day, so on every device; the count outlives the box's things, so restocking gives no
+     * second share). The hall's row and the box's row are locked first, so two takers of the last one
+     * are served in turn. The last one taken frees the box and pays its stocker any takings still in
+     * it from before (soldOut). `today` is what the player may still take from the box today.
+     */
+    public static function give(Db $db, Ledger $ledger, Economy $economy, string $op, int $taker, int $gid, int $uid, int $count, int $now): array
+    {
+        $refuse = static function (string $why, string $text) use ($ledger, $taker, $op, $now): array {
+            $ledger->log($taker, 'refuse', ['hall_free' => $op, 'why' => $why], $now);
+            return ['status' => 'refused', 'why' => $why, 'text' => $text];
+        };
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null || $uid < 1 || $uid > self::BOXES) {
+            return $refuse('gone', self::TEXT_FREE_GONE);
+        }
+        self::lock($db, $gid, $hall['job'], $now);
+        $t = $db->table(self::BOXES_TABLE);
+        $again = self::again($db, $op, $taker, 'free');
+        if ($again !== null) {
+            if ($again['status'] !== 'settled') {
+                return $refuse('gone', self::TEXT_FREE_GONE);
+            }
+            $again['stock'] = (int) ($db->value("SELECT stock FROM {$t} WHERE group_id = ? AND uid = ?", [$gid, $uid]) ?? 0);
+            return $again;
+        }
+        if ($count <= 0) {
+            return $refuse('zero', LedgerBoxes::TEXT_ZERO);
+        }
+        $box = self::boxRow($db, $gid, $uid);
+        $stock = (int) $box['stock'];
+        $class = (string) $box['class_tsid'];
+        $limit = min(self::FREE_MAX, (int) $box['free_limit']);
+        if ($limit <= 0 || $stock <= 0 || $class === '' || (int) $box['price'] > 0 || !$economy->tradeable($class)) {
+            return $refuse('gone', self::TEXT_FREE_GONE);
+        }
+        $f = $db->table(self::FREE_TABLE);
+        $day = gmdate('Y-m-d', $now);
+        $had = (int) ($db->value("SELECT n FROM {$f} WHERE group_id = ? AND uid = ? AND user_id = ? AND day = ? FOR UPDATE", [$gid, $uid, $taker, $day]) ?? 0);
+        $n = min($count, $stock, $limit - $had);
+        if ($n <= 0) {
+            return $refuse('today', self::TEXT_FREE_DONE);
+        }
+        $state = $ledger->lock($taker, $now);
+        $items = $state['items'];
+        $items[$class] = ($items[$class] ?? 0) + $n;
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        LedgerBoxes::move($db, $taker, $state['currants'], $items, $state['items'], $now);
+        LedgerBoxes::trade($db, $op, $taker, LedgerBoxes::goods([], 0), LedgerBoxes::goods([$class => $n], 0), $stamp);
+        $db->execute("INSERT INTO {$f} (group_id, uid, user_id, day, n) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = n + ?", [$gid, $uid, $taker, $day, $n, $n]);
+        $db->execute("DELETE FROM {$f} WHERE group_id = ? AND day < ?", [$gid, gmdate('Y-m-d', $now - self::FREE_KEEP_DAYS * 86400)]);
+        $left = $stock - $n;
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $stamp, $gid, $uid]);
+        if ($left === 0) {
+            self::soldOut($db, $ledger, $op, $gid, $uid, (int) $box['stocked_by'], $now);
+        }
+        $ledger->log($taker, 'hall', ['hall_free' => $op, 'group' => $gid, 'from' => (int) $box['stocked_by'], 'got' => [$class => $n]], $now);
+        $who = (new Characters($db))->namesOf([$taker])[$taker] ?? Groups::UNNAMED_PLAYER;
+        $out = ['status' => 'settled', 'free' => true, 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => 0, 'total' => 0, 'today' => $limit - $had - $n,
+            'note' => "{$who} took " . $economy->label($class, $n) . " from the hall's shop, given away free."];
+        self::record($db, $op, $gid, $taker, 'free', $class, $n, 0, $out, $now);
+        return $out + ['stock' => $left];
+    }
+
+    /** I447: what `me` took today from each of the hall's boxes that give things away ({uid: n}). */
+    private static function takenToday(Db $db, int $gid, int $me): array
+    {
+        $out = [];
+        foreach ($db->rows('SELECT uid, n FROM ' . $db->table(self::FREE_TABLE) . ' WHERE group_id = ? AND user_id = ? AND day = ?', [$gid, $me, gmdate('Y-m-d')]) as $r) {
+            $out[(int) $r['uid']] = (int) $r['n'];
+        }
+        return $out;
     }
 
     /**
@@ -1882,11 +1992,12 @@ final readonly class HallSocial
 
     /**
      * The shop's boxes as `me` sees them: [{uid, class, stock, price, selling, stocker: {id, name} or
-     * null, mine, income (their own box only)}].
+     * null, mine, income (their own box only), free, today (a box given away only)}]. I447: `free` is how
+     * many a day the box gives each player and `today` what `me` may still take today.
      */
     public static function boxes(Db $db, int $gid, int $me): array
     {
-        $rows = $db->rows('SELECT uid, class_tsid, stock, price, income, stocked_by, pays_to FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
+        $rows = $db->rows('SELECT uid, class_tsid, stock, price, free_limit, income, stocked_by, pays_to FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
         $by = [];
         $ids = [];
         foreach ($rows as $r) {
@@ -1897,11 +2008,17 @@ final readonly class HallSocial
         }
         $names = $ids === [] ? [] : (new Characters($db))->namesOf(array_values(array_unique($ids)));
         $out = [];
+        $giving = array_filter($rows, static fn (array $r): bool => (int) $r['free_limit'] > 0) !== [];
+        $took = $giving ? self::takenToday($db, $gid, $me) : [];
         for ($uid = 1; $uid <= self::BOXES; $uid++) {
-            $r = $by[$uid] ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'income' => 0, 'stocked_by' => 0];
+            $r = $by[$uid] ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'free_limit' => 0, 'income' => 0, 'stocked_by' => 0];
+            $free = (int) $r['price'] > 0 || (int) $r['stock'] <= 0 ? 0 : min(self::FREE_MAX, (int) $r['free_limit']);
             $owner = self::boxOwner($r);
             $box = ['uid' => $uid, 'class' => (string) $r['class_tsid'], 'stock' => (int) $r['stock'], 'price' => (int) $r['price'], 'selling' => (int) $r['price'] > 0 && (int) $r['stock'] > 0,
                 'stocker' => $owner > 0 ? ['id' => $owner, 'name' => $names[$owner] ?? Groups::UNNAMED_PLAYER] : null, 'mine' => $owner > 0 && $owner === $me];
+            if ($free > 0) {
+                $box += ['free' => $free, 'today' => max(0, $free - ($took[$uid] ?? 0))];
+            }
             if ($box['mine']) {
                 $box['income'] = (int) $r['income'];
             }
@@ -1936,6 +2053,12 @@ final readonly class HallSocial
     {
         $u = self::unix($row['open_until'] ?? null);
         return $u !== null && $u > $now ? $u : null;
+    }
+
+    /** Whether the hall's doors are open to anyone now. */
+    public static function isOpen(Db $db, int $gid, int $now): bool
+    {
+        return self::openUntil($db->row('SELECT open_until FROM ' . $db->table(self::TABLE) . ' WHERE group_id = ?', [$gid]), $now) !== null;
     }
 
     private static function nextAnnounce(?array $row, int $now): ?int

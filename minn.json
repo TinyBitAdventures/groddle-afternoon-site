@@ -353,6 +353,7 @@
       "stocked_by bigint(20) unsigned NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
       "pays_to varchar(8) NOT NULL DEFAULT 'stocker'",
+      "free_limit tinyint(3) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (group_id,uid)"
     ],
     "groddle_hall_ops": [
@@ -368,6 +369,43 @@
       "PRIMARY KEY  (op)",
       "KEY group_id (group_id)",
       "KEY actor_id (actor_id)"
+    ],
+    "groddle_hall_free": [
+      "group_id bigint(20) unsigned NOT NULL",
+      "uid tinyint(3) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "day date NOT NULL",
+      "n smallint(5) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (group_id,uid,user_id,day)",
+      "KEY day (day)"
+    ],
+    "groddle_hall_guestbook": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "group_id bigint(20) unsigned NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL",
+      "day date NOT NULL",
+      "body varchar(255) NOT NULL",
+      "created_at datetime NOT NULL",
+      "removed_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "removed_at datetime NULL DEFAULT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY one_a_day (group_id,login_id,day)",
+      "KEY author_id (author_id)"
+    ],
+    "groddle_hall_guestbook_seen": [
+      "group_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "page_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (group_id,user_id)"
+    ],
+    "groddle_hall_guestbook_reports": [
+      "page_id bigint(20) unsigned NOT NULL",
+      "reporter_id bigint(20) unsigned NOT NULL",
+      "ticket_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (page_id,reporter_id)",
+      "KEY reporter_id (reporter_id)"
     ],
     "groddle_hall_notes": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
