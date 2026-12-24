@@ -26,7 +26,9 @@ use Minn\RestError;
  *   POST groddle/v1/books         {"op":"bk-<16 hex>","book":{"key"?,"from"?,"title","pages":[{"title","body","author","copier"?}],"cover"?}}
  *        200 {"status":"published","book":Book}   (HallLibrary's Book: key, title, pages with author {id, name} | null)
  *        409 {"status":"refused","why":"empty","text"}
- *   GET  groddle/v1/books/{key}   200 Book | 404
+ *   GET  groddle/v1/books/{key}   200 Book | 404; to a player who wrote in it, "readers" too (I588, BookReaders)
+ *   POST groddle/v1/books/{key}/read          you turned to its first page: counted once (I588)
+ *        200 {"status":"read"} | 404
  *   POST groddle/v1/books/{key}/lock          {"locked":bool}   its binder only (#1545)
  *        200 {"status":"locked|unlocked","book":Book} | 409 {"status":"refused","why":"not-binder","text"} | 404
  *   POST groddle/v1/books/{key}/pages/{n}     {"title","body"}  page n (1..10) changed in place (#1545)
@@ -69,6 +71,9 @@ final readonly class Books
     public const CHANGE_LIMIT = 30;
     public const CHANGE_WINDOW = 60;
 
+    /** I588: Books a player may say they read in CHANGE_WINDOW seconds. */
+    public const READ_LIMIT = 40;
+
     public const TEXT_LOCKED = 'This book is locked. Only the one who bound it can change it or unbind it.';
     public const TEXT_NOT_BINDER = 'Only the one who bound this book can lock it.';
     public const TEXT_NOT_YOURS = 'That page is not yours to change.';
@@ -110,7 +115,28 @@ final readonly class Books
             throw new RestError('groddle_book_missing', 'That book is no more.', 404);
         }
         self::guardAccess($this->minn->db, $row, $this->minn->reader->userId);
-        return Response::json($this->bookOut($row));
+        // I588: how many have read it, for a player who wrote in it and nobody else (BookReaders).
+        return Response::json($this->bookOut($row) + BookReaders::forWriter($this->minn->db, $row, $this->minn->reader->userId));
+    }
+
+    /**
+     * I588: you turned to a Book's first page. It counts you once (BookReaders). The answer is the same for a
+     * first reading, another one and a writer's, so it tells nothing.
+     */
+    #[Route(Method::Post, '/groddle/v1/books/{key:[0-9a-f]{16}}/read', policy: new Policy(Access::SignedIn))]
+    public function readRoute(Request $request, string $key): Response
+    {
+        $db = $this->minn->db;
+        $me = $this->slowDown('read', self::READ_LIMIT);
+        $row = $db->row('SELECT * FROM ' . $db->table(HallLibrary::BOOKS) . ' WHERE book_key = ?', [$key]);
+        if ($row === null) {
+            throw new RestError('groddle_book_missing', 'That book is no more.', 404);
+        }
+        self::guardAccess($db, $row, $me);
+        if ($db->value('SELECT 1 FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$me]) !== null) {
+            BookReaders::add($db, $row, $me);
+        }
+        return Response::json(['status' => 'read']);
     }
 
     /** #1545: its binder locks or unlocks a Book (lock). */
@@ -135,10 +161,10 @@ final readonly class Books
     }
 
     /** The caller, once the change throttle lets them through. */
-    private function slowDown(): int
+    private function slowDown(string $what = 'change', int $limit = self::CHANGE_LIMIT): int
     {
         $me = $this->minn->reader->userId;
-        $throttle = new Throttle($this->minn->db, 'groddle-afternoon.book-change', self::CHANGE_LIMIT, self::CHANGE_WINDOW);
+        $throttle = new Throttle($this->minn->db, "groddle-afternoon.book-{$what}", $limit, self::CHANGE_WINDOW);
         if ($throttle->retryAfter('u' . $me) !== null) {
             throw new RestError('groddle_book_busy', self::TEXT_SLOW, 429);
         }

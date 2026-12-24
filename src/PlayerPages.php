@@ -295,6 +295,8 @@ final readonly class PlayerPages
             . "  </div>\n</header>\n"
             . "<main class=\"band players\">\n  <div class=\"wrap\" data-players-list=\"\">\n"
             . '    <div class="players-bar"><p class="players-count">' . ($filtered === '' ? $count($all) : number_format($total) . ' of ' . $count($all)) . "</p>{$visit}</div>\n"
+            // I471: the Snaps page's way in (it takes a signed-in player).
+            . ($player ? '    <p class="players-snaps-link"><a href="' . SnapsPage::PATH . "\">See everyone's snaps</a></p>\n" : '')
             . '    <nav class="players-sort" aria-label="Sort players">' . implode(' · ', $tabs) . "</nav>\n"
             . self::boardsNav(null)
             . '    <div class="players-tools"><form class="players-filters" method="get" action="/players/" data-players-filters="">' . $form . '<button type="submit" class="players-apply">Show</button></form>'
@@ -427,6 +429,54 @@ final readonly class PlayerPages
             }
         }
         return PlayerList::onlineIds($snap, $now);
+    }
+
+    #[Route(Method::Get, '/snaps', policy: new Policy(Access::Public))]
+    public function bareSnaps(Request $request): Response
+    {
+        return Response::redirect(SnapsPage::PATH . self::query($request), 301);
+    }
+
+    /**
+     * I471: the Snaps page (SnapsPage): the snaps players put there, newest first, by day; ?show=buddies the
+     * reader's buddies', ?before= older. Signed-in players only: anyone else reads how to sign in. It has no
+     * place in a search engine, and no copy of it is kept between readers (page()).
+     */
+    #[Route(Method::Get, '/snaps/', policy: new Policy(Access::Public))]
+    public function snapsPage(Request $request): Response
+    {
+        $reader = $this->minn->reader->userId;
+        $player = $reader > 0 && $this->isPlayer($reader);
+        $tab = SnapsPage::tabOf($request->query('show'));
+        $before = SnapsPage::before($request->query('before'));
+        $script = '';
+        if (!$player) {
+            $main = SnapsPage::signedOut();
+        } else {
+            $db = $this->minn->db;
+            $page = SnapsPage::read($db, $reader, $tab, $before);
+            $slugs = Profiles::slugs($db);
+            $streets = $this->streetIndex();
+            $who = static function (array $row) use ($slugs, $streets): array {
+                $id = (int) $row['user_id'];
+                return ['id' => $id, 'name' => (string) $row['name'], 'base' => '/players/' . ($slugs[$id] ?? '') . '/', 'streets' => $streets];
+            };
+            $main = SnapsPage::tabs($tab)
+                . ($page['days'] === [] ? SnapsPage::none($tab, $before !== null) : SnapsPage::days($page, $slugs, time(), static fn (array $row): string => self::snapCard($who($row), $row, true)))
+                . SnapsPage::pager($tab, $before, $page['next']);
+            $cards = array_values(array_filter(array_merge(...array_column($page['days'], 'cards')), static fn (array $row): bool => isset($slugs[(int) $row['user_id']])));
+            if ($cards !== []) {
+                $main .= self::snapsDialog($who($cards[0]), $cards);
+                $script = '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
+            }
+        }
+        $body = '<header class="masthead note-head">' . "\n  <div class=\"wrap\">\n"
+            . "    <p class=\"kicker\"><a href=\"/players/\">Players</a></p>\n"
+            . "    <h1>Snaps</h1>\n"
+            . "    <p class=\"lead\">Pictures players took around Ur and made public, newest first.</p>\n"
+            . "  </div>\n</header>\n"
+            . "<main class=\"band players snaps-all\">\n  <div class=\"wrap\">\n" . $main . "  </div>\n</main>";
+        return $this->page('Snaps', 'Snaps players shared in Groddle Afternoon multiplayer.', $body, $script, "<meta name=\"robots\" content=\"noindex\" />\n");
     }
 
     #[Route(Method::Get, '/players/{slug:[a-z0-9][a-z0-9.-]*}', policy: new Policy(Access::Public))]
@@ -987,7 +1037,7 @@ final readonly class PlayerPages
         $shown = $limit === null ? $all : array_slice($all, 0, $limit);
         $out = "    <section class=\"profile-section\" aria-labelledby=\"profile-snaps\">\n"
             . self::sectionHead('profile-snaps', 'Snaps', count($all), $limit, $who['base'] . 'snaps/', 'snap', 'snaps');
-        $note = $who['own'] ? '      <p class="profile-snaps-note">Only snaps you make public show here. Open Snaps in the game\'s Menu and choose Make public on one.</p>' . "\n" : '';
+        $note = $who['own'] ? '      <p class="profile-snaps-note">Only snaps you make public show here. Open Snaps in the game\'s Menu and choose Make public on one: it goes here, on the <a href="' . SnapsPage::PATH . '">Snaps page</a> and on other players\' Cameras.</p>' . "\n" : '';
         if ($all === []) {
             if ($limit !== null && !$who['own']) {
                 return '';
@@ -1006,8 +1056,9 @@ final readonly class PlayerPages
      * linking its page. A plain click opens it in the site's picture pop-up instead
      * (community/picture-dialog.js, snapsDialog): the card carries its full picture, its download
      * route, its caption and its line for it. A modifier click, or no script, opens its page.
+     * With $named (the Snaps page, I471) the line says who took it instead of the date.
      */
-    private static function snapCard(array $who, array $row): string
+    private static function snapCard(array $who, array $row, bool $named = false): string
     {
         $id = (int) $row['id'];
         $w = (int) $row['width'];
@@ -1024,7 +1075,9 @@ final readonly class PlayerPages
         return '<a class="profile-snap" href="' . Html::attr($who['base'] . "snaps/{$id}/") . '"' . $hooks . '>'
             . '<img src="' . Html::attr($small) . '"' . $size . $srcset . ' alt="' . Html::attr($caption !== '' ? $caption : 'A snap') . '" loading="lazy" decoding="async" />'
             . ($caption !== '' ? '<span class="profile-snap-caption">' . Html::esc($caption) . '</span>' : '')
-            . '<span class="profile-snap-meta">' . Html::esc(implode(' · ', array_filter([$where, $at ? gmdate('M j, Y', $at) : '']))) . '</span>'
+            . '<span class="profile-snap-meta">' . ($named
+                ? '<b class="snaps-by">' . Html::esc($who['name']) . '</b>' . ($where !== '' ? ' · ' . Html::esc($where) : '')
+                : Html::esc(implode(' · ', array_filter([$where, $at ? gmdate('M j, Y', $at) : ''])))) . '</span>'
             . '</a>';
     }
 
@@ -1043,7 +1096,7 @@ final readonly class PlayerPages
      * line, an "Open snap page" link, Previous and Next when the page shows more than one, Download
      * (the download route, which names the file) and Close. community/picture-dialog.js fills in the one
      * clicked from its card (snapCard). Only the snaps the grid already shows, so only what this viewer
-     * may open (Snaps::publicOf, the owner's own view too).
+     * may open (Snaps::publicOf, the owner's own view too; the Snaps page's, SnapsPage). $who is the owner of the first.
      *
      * @param list<array<string, mixed>> $rows
      */

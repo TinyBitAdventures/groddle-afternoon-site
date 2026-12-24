@@ -38,6 +38,9 @@ use Minn\RestError;
  * and a short URL: GlitchrSavedDialog.as 160-225) and may come up on
  * another player's Camera. Private means private: the Camera never shows it.
  *
+ * The Snaps page (idea I471, Austin 2026-12-24): a Snap its owner made public under the words that name
+ * the page also shows at /snaps/ (SnapsPage), to signed-in players. `page_at` keeps when.
+ *
  * The picture is untrusted: SnapImage reads its type from the bytes, walks
  * its structure, keeps it within size limits and has GD write a new JPEG
  * (and a SMALL_W copy for the cards); only those are kept, as files under
@@ -266,6 +269,10 @@ final readonly class Snaps
      * Makes one of your Snaps public ({"public": true}: on your profile, a
      * page of its own, other players' Cameras) or private again (false: off
      * all of them at once; its pictures answer only you).
+     *
+     * I471: {"public": true, "page": true} also puts it on the website's Snaps page (SnapsPage). The game
+     * sends `page` only from a button whose words say so, and that press is what `page_at` keeps: a Snap
+     * made public before, or by an older game, has none and stays off the page. Private takes it off.
      */
     #[Route(Method::Post, '/groddle/v1/snaps/{id:\d+}/public', policy: new Policy(Access::SignedIn))]
     public function share(Request $request, string $id): Response
@@ -280,7 +287,18 @@ final readonly class Snaps
         if ($db->value("SELECT 1 FROM {$table} WHERE id = ? AND user_id = ?", [(int) $id, $me]) === null) {
             throw new RestError('groddle_snap_missing', 'That is not one of your snaps.', 404);
         }
-        $db->execute("UPDATE {$table} SET public = ? WHERE id = ? AND user_id = ?", [$on ? 1 : 0, (int) $id, $me]);
+        $set = 'public = ?';
+        $values = [$on ? 1 : 0];
+        if (self::keepsPage($db)) {
+            if (!$on) {
+                $set .= ', page_at = NULL';
+            } elseif (($request->json()['page'] ?? null) === true) {
+                // Asked again, it keeps the time it went on, so asking twice does not move it to the top.
+                $set .= ', page_at = COALESCE(page_at, ?)';
+                $values[] = gmdate('Y-m-d H:i:s');
+            }
+        }
+        $db->execute("UPDATE {$table} SET {$set} WHERE id = ? AND user_id = ?", [...$values, (int) $id, $me]);
         return Response::json($this->withSnap($me, (int) $id));
     }
 
@@ -537,7 +555,8 @@ final readonly class Snaps
     private function album(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, original, recipe, edited_at, hide_location FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
+        $page = self::keepsPage($db) ? ', page_at' : '';
+        $rows = $db->rows("SELECT id, user_id, file, street, x, y, caption, width, height, created_at, public, meteor, place, hidden, original, recipe, edited_at, hide_location{$page} FROM " . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id DESC', [$me]);
         $slug = Profiles::slugs($db)[$me] ?? null;
         return [
             // I342: the owner's album also says where the Darkroom starts (darkroom()).
@@ -582,7 +601,23 @@ final readonly class Snaps
             'hideLocation' => $hideLocation,
             // Hidden by moderators (SnapModeration): only its owner reads this album.
             'hidden' => self::isHidden($row),
+            // I471: whether it is on the website's Snaps page; left out while the site keeps no such mark.
+            ...(array_key_exists('page_at', $row) ? ['snapsPage' => $public && $row['page_at'] !== null] : []),
         ];
+    }
+
+    /**
+     * I471: whether the table has `page_at` yet. The engine adds it when it settles the tables, before a
+     * route runs; until then sharing works as it did and nothing goes on the Snaps page.
+     */
+    public static function keepsPage(\Minn\Db $db): bool
+    {
+        try {
+            $db->rows('SELECT page_at FROM ' . $db->table(self::TABLE) . ' LIMIT 0');
+            return true;
+        } catch (\mysqli_sql_exception) {
+            return false;
+        }
     }
 
     /**

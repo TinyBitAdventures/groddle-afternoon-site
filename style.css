@@ -386,6 +386,18 @@ svg.profile-mini-art { width: 82px; height: 118px; }
 .profile-snap-caption { padding: 0 4px; font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
 .profile-snap-meta { padding: 0 4px; color: var(--muted); font-size: 14px; }
 .profile-snaps-note { margin: 0 0 14px; color: var(--muted); max-width: 44em; }
+/* I471: everyone's snaps (/snaps/, src/SnapsPage.php): the tabs, a day's heading and its cards (the profile's), who took each. */
+.snaps-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 22px; }
+.snaps-tabs a { display: inline-flex; align-items: center; min-height: 38px; padding: 0 18px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 15px; font-weight: 700; text-decoration: none; }
+.snaps-tabs a:hover { border-color: var(--fg); }
+.snaps-tabs a[aria-current] { border-color: var(--fg); background: var(--fg); color: var(--bg); }
+.snaps-tabs a:focus-visible, .snaps-more:focus-visible, .players-snaps-link a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.snaps-day + .snaps-day { margin-top: 34px; }
+.snaps-day h2 { margin: 0; }
+.snaps-by { color: var(--fg); }
+.snaps-more { display: inline-block; margin: 8px 4px 0; color: var(--fg); font-size: 14px; font-weight: 700; }
+.players-snaps-link { margin: 0 0 10px; font-size: 15px; font-weight: 700; }
+.players-snaps-link a { color: var(--fg); }
 .snap-page { margin: 0; }
 /* The picture at its own size at most (a cropped Snap is smaller than the column; stretched it blurs), the frame hugging it. */
 .snap-page-picture { display: block; width: fit-content; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--chip-bg); }

@@ -1036,7 +1036,14 @@
       "hide_location tinyint(1) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (id)",
       "KEY user_id (user_id,created_at)",
-      "KEY street (street)"
+      "page_at datetime DEFAULT NULL",
+      "KEY street (street)",
+      "KEY page_at (page_at)"
+    ],
+    "groddle_book_readers": [
+      "book_key char(16) NOT NULL",
+      "reader char(32) NOT NULL",
+      "PRIMARY KEY  (book_key,reader)"
     ],
     "groddle_snap_reports": [
       "snap_id bigint(20) unsigned NOT NULL",
