@@ -73,6 +73,10 @@ use Minn\RestError;
 final readonly class MultiplayerSave
 {
     public const TABLE = 'groddle_mp_saves';
+    /** #1792: rolling per-user save snapshots (periodic + pre-change) so no character can be lost. */
+    public const BACKUP_TABLE = 'groddle_mp_save_backups';
+    public const BACKUP_KEEP = 5;
+    public const BACKUP_INTERVAL_S = 21600;
 
     /** Minimum Testers' Lab tier required for each untradeable Lab keepsake (js/tester-lab.js TESTER_LAB_KEEPSAKE_META). */
     public const LAB_KEEPSAKE_TIERS = [
@@ -164,7 +168,11 @@ final readonly class MultiplayerSave
                 return null;
             }
             $save = SaveShape::decode((string) $row['data']);
-            $entries = $save === null ? [] : array_filter((array) $save->entries, 'is_string');
+            if ($save === null) {
+                // #1792: never claim writer or return HTTP 200 with data:null when a stored save fails to decode.
+                throw new RestError('groddle_save_corrupt', 'The stored save could not be read.', 500);
+            }
+            $entries = array_filter((array) $save->entries, 'is_string');
             $ledger = Ledger::fromSeams($this->minn);
             $caught = $ledger->catchUp($user, $entries, $nowTs);
             // G1224: on the first load, the save's old house and Tower floor drops go to the shared floor (HouseFloors).
@@ -208,6 +216,11 @@ final readonly class MultiplayerSave
         if ($held === null) {
             return $version === 0 || ($takeover && $writer !== '') ? 'write' : 'conflict';
         }
+        // #1792: a fresh/uninitialized client (version 0) may NEVER overwrite an existing save,
+        // even if its GET /save?writer= already claimed writer or it sends takeover.
+        if ($held > 0 && $version === 0) {
+            return 'conflict';
+        }
         if ($writer !== '' && $writer === $storedWriter) {
             return $seq > $storedSeq ? 'write' : 'superseded';
         }
@@ -245,7 +258,7 @@ final readonly class MultiplayerSave
         $now = gmdate('Y-m-d H:i:s', $nowTs);
         $out = Ledger::atomically($db, function () use ($db, $table, $user, $version, $writer, $seq, $takeover, $save, $now, $nowTs): array {
             // The save row first (its lock orders this write after any other), then the ledger.
-            $row = $db->row("SELECT version, writer, seq, updated_at, data FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
+            $row = $db->row("SELECT version, writer, seq, updated_at, data, level FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
             $held = $row === null ? null : (int) $row['version'];
             // G737: a page of an older build never writes over a save a newer build stored (it would drop the newer fields).
             if ($row !== null && SaveShape::olderBuild(SaveShape::buildOf((string) $row['data']), $save['build'] ?? null)) {
@@ -275,6 +288,10 @@ final readonly class MultiplayerSave
             $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
             $decoded = $rawState !== null ? json_decode($rawState, true) : null;
             $stateArr = is_array($decoded) ? $decoded : null;
+            // #1792: refuse wipe/reset saves BEFORE Ledger::write() so neither save nor ledger can be zeroed.
+            if ($row !== null && self::regressionReason((string) $row['data'], $entries, $stateArr) !== null) {
+                throw self::refusal('regression', $row);
+            }
             $checked = $ledger->write($user, $entries, $nowTs, $stateArr);
             $checkedRaw = is_string($checked['entries']['playerState'] ?? null) && $checked['entries']['playerState'] !== '' ? $checked['entries']['playerState'] : null;
             if ($checkedRaw !== $rawState) {
@@ -294,6 +311,9 @@ final readonly class MultiplayerSave
             $finalEntries = ApartmentFixtures::cleanSave($finalEntries);
             $json = SaveShape::encode(['entries' => $finalEntries] + $save);
             $level = self::levelOf($finalEntries, $stateArr);
+            if ($row !== null) {
+                self::maybeSnapshot($db, (int) $user, $row, $level, strlen($json), $nowTs);
+            }
             $written = $held === null
                 ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, level, version, updated_at, writer, seq) VALUES (?, ?, ?, 1, ?, ?, ?)", [$user, $json, $level, $now, $writer, $seq])
                 : $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $level, $now, $writer, $seq, $user, $held]);
@@ -341,8 +361,112 @@ final readonly class MultiplayerSave
         return match ($why) {
             'elsewhere' => new RestError('groddle_save_elsewhere', 'This character was opened in another window or device after this copy was loaded.', 409, $data),
             'outdated' => new RestError('groddle_save_outdated', 'A newer version of the game saved this character. Reload to carry on.', 409, $data),
+            'regression' => new RestError('groddle_save_regression', 'Refused to overwrite your character with an earlier or reset save. Reload to restore your character.', 409, $data),
             default => new RestError('groddle_save_conflict', 'This character was saved somewhere else after this copy was loaded.', 409, $data),
         };
+    }
+
+    /**
+     * #1792: PURE regression/wipe detector comparing an existing stored save against an incoming
+     * multiplayer write. Returns a short reason string when the write looks like an accidental
+     * fresh-tutorial reset or level/XP wipe, or null when safe to write.
+     *
+     * @param array<string, string> $incomingEntries
+     */
+    public static function regressionReason(?string $storedRaw, array $incomingEntries, ?array $incomingState = null): ?string
+    {
+        if ($storedRaw === null || $storedRaw === '') {
+            return null;
+        }
+        $storedSave = SaveShape::decode($storedRaw);
+        $storedPsRaw = is_string($storedSave?->entries?->playerState ?? null) ? (string) $storedSave->entries->playerState : '';
+        if ($storedPsRaw === '') {
+            return null;
+        }
+        $storedState = json_decode($storedPsRaw, true);
+        if (!is_array($storedState)) {
+            return null;
+        }
+        $incomingPsRaw = is_string($incomingEntries['playerState'] ?? null) ? trim($incomingEntries['playerState']) : '';
+        if ($incomingPsRaw === '') {
+            return 'missing_player_state';
+        }
+        if ($incomingState === null) {
+            $d = json_decode($incomingPsRaw, true);
+            $incomingState = is_array($d) ? $d : null;
+        }
+        if (!is_array($incomingState)) {
+            return 'invalid_player_state';
+        }
+        $storedLevel = Profiles::levelIn($storedState) ?? 0;
+        $incomingLevel = Profiles::levelIn($incomingState) ?? 0;
+        if ($storedLevel >= 2 && $incomingLevel < $storedLevel) {
+            return 'level_drop';
+        }
+        $storedXp = is_numeric($storedState['player']['xp'] ?? null) ? (float) $storedState['player']['xp'] : 0.0;
+        $incomingXp = is_numeric($incomingState['player']['xp'] ?? null) ? (float) $incomingState['player']['xp'] : 0.0;
+        if ($storedXp >= 100 && $incomingXp <= 0) {
+            return 'xp_wiped';
+        }
+        $storedNewxp = (string) ($storedState['systems']['features']['newxp']['status'] ?? '');
+        if (($storedNewxp === 'done' || $storedNewxp === 'skipped') && $incomingLevel <= 1) {
+            $locRaw = is_string($incomingEntries['location'] ?? null) ? $incomingEntries['location'] : '';
+            $loc = $locRaw !== '' ? json_decode($locRaw, true) : null;
+            if (is_array($loc) && ($loc['tsid'] ?? '') === 'NEWXP_CLOUDS') {
+                return 'tutorial_reset';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * #1792: stores a rolling pre-write snapshot of the previous stored save in groddle_mp_save_backups
+     * every BACKUP_INTERVAL_S seconds, or whenever level changes or save size shrinks sharply (>40%).
+     * Keeps at most BACKUP_KEEP snapshots per user_id; best-effort so a missing table never blocks saves.
+     */
+    private static function maybeSnapshot(Db $db, int $user, array $prevRow, int $newLevel, int $newBytes, int $nowTs): void
+    {
+        $prevData = (string) ($prevRow['data'] ?? '');
+        if ($prevData === '') {
+            return;
+        }
+        $prevBytes = strlen($prevData);
+        $prevVer = (int) ($prevRow['version'] ?? 0);
+        if ($prevVer <= 0) {
+            return;
+        }
+        $prevLevel = is_numeric($prevRow['level'] ?? null) ? (int) $prevRow['level'] : 0;
+        $reason = null;
+        if ($prevLevel > 0 && $newLevel !== $prevLevel) {
+            $reason = 'level';
+        } elseif ($prevBytes > 20480 && $newBytes < (int) ($prevBytes * 0.6)) {
+            $reason = 'shrink';
+        }
+        try {
+            $bt = $db->table(self::BACKUP_TABLE);
+            if ($reason === null) {
+                $last = $db->value("SELECT saved_at FROM {$bt} WHERE user_id = ? ORDER BY id DESC LIMIT 1", [$user]);
+                $lastTs = is_string($last) ? strtotime($last . ' UTC') : false;
+                if ($lastTs === false || ($nowTs - $lastTs) >= self::BACKUP_INTERVAL_S) {
+                    $reason = 'periodic';
+                }
+            }
+            if ($reason === null) {
+                return;
+            }
+            $db->execute(
+                "INSERT INTO {$bt} (user_id, version, level, reason, data, saved_at) VALUES (?, ?, ?, ?, ?, ?)",
+                [$user, $prevVer, $prevLevel, $reason, $prevData, gmdate('Y-m-d H:i:s', $nowTs)]
+            );
+            $ids = $db->rows("SELECT id FROM {$bt} WHERE user_id = ? ORDER BY id DESC", [$user]);
+            if (count($ids) > self::BACKUP_KEEP) {
+                $drop = array_map(static fn (array $r): int => (int) $r['id'], array_slice($ids, self::BACKUP_KEEP));
+                $placeholders = implode(', ', array_fill(0, count($drop), '?'));
+                $db->execute("DELETE FROM {$bt} WHERE user_id = ? AND id IN ({$placeholders})", [$user, ...$drop]);
+            }
+        } catch (\Throwable) {
+            // Best-effort: never block a live save if the backup table has not been migrated yet.
+        }
     }
 
     /**

@@ -856,6 +856,17 @@
       "PRIMARY KEY  (user_id)",
       "KEY level (level)"
     ],
+    "groddle_mp_save_backups": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "user_id bigint(20) unsigned NOT NULL",
+      "version bigint(20) unsigned NOT NULL DEFAULT 0",
+      "level smallint(5) unsigned NOT NULL DEFAULT 0",
+      "reason varchar(16) NOT NULL DEFAULT 'periodic'",
+      "data longtext NOT NULL",
+      "saved_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY user_saved (user_id,saved_at)"
+    ],
     "groddle_players": [
       "user_id bigint(20) unsigned NOT NULL",
       "name varchar(32) NOT NULL",
