@@ -223,10 +223,16 @@ final readonly class LedgerHall
         return self::mailBack($db, 'expire', $id, $job, $back, $now, $row !== null ? (int) $row['group_id'] : 0);
     }
 
-    /** @return array{status: string, orphan: int} */
+    /**
+     * The hall's group as it is now goes with the answer, so a hall that still shows the group's old name is put
+     * right when the realtime server starts (groddle-afternoon-server group_rename.go hallNameChecked).
+     *
+     * @return array{status: string, orphan: int, group?: array}
+     */
     private function check(string $id): array
     {
-        return ['status' => 'settled', 'orphan' => self::unix($this->minn->db->value('SELECT orphan_at FROM ' . $this->minn->db->table(self::TABLE) . ' WHERE claim_id = ?', [$id]))];
+        $row = $this->minn->db->row('SELECT group_id, orphan_at FROM ' . $this->minn->db->table(self::TABLE) . ' WHERE claim_id = ?', [$id]);
+        return ['status' => 'settled', 'orphan' => self::unix($row['orphan_at'] ?? null)] + ($row !== null ? ['group' => $this->group((int) $row['group_id'])] : []);
     }
 
     /**
