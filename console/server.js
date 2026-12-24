@@ -155,7 +155,36 @@ function boot() {
   details.addEventListener('toggle', () => { if (details.open) drawTable(); });
   const tableSection = el('section', { class: 'console-panel' }, details);
 
-  panel.append(nowSection, overTime, scatterSection, tableSection);
+  // —— Save health & errors (#1792 follow-up: src/SaveErrors.php) ——
+  const saveState = { days: 7, severity: 'errors', data: null, loading: false };
+  const saveStatus = el('p', { class: 'console-sub hz-status', role: 'status', 'aria-live': 'polite', 'data-hz-save-status': '' });
+  const saveTiles = el('div', { class: 'hz-tiles', 'data-hz-save-tiles': '' });
+  const saveDayBtns = [[1, '24 hours'], [7, '7 days'], [30, '30 days']].map(([d, label]) =>
+    el('button', { type: 'button', class: 'console-small', 'data-hz-save-days': String(d), 'aria-pressed': String(d === saveState.days), onclick: () => { saveState.days = d; loadSaveErrors(); } }, label));
+  const saveSevBtns = [['errors', 'Critical & errors'], ['all', 'All'], ['warn', 'Warnings']].map(([s, label]) =>
+    el('button', { type: 'button', class: 'console-small', 'data-hz-save-sev': s, 'aria-pressed': String(s === saveState.severity), onclick: () => { saveState.severity = s; loadSaveErrors(); } }, label));
+  const saveControls = el('div', { class: 'hz-save-controls' },
+    el('div', { class: 'hz-ranges', role: 'group', 'aria-label': 'Save error range' }, ...saveDayBtns),
+    el('div', { class: 'hz-ranges', role: 'group', 'aria-label': 'Save error severity' }, ...saveSevBtns));
+  const saveEmpty = el('p', { class: 'console-empty', hidden: true, 'data-hz-save-empty': '' });
+  const saveBody = el('tbody');
+  const saveTable = el('table', { class: 'console-table hz-table hz-save-table', hidden: true, 'data-hz-save-table': '' },
+    el('thead', {}, el('tr', {}, ...['When', 'Player', 'Severity', 'Source', 'Kind', 'Code', 'Message & debug', 'Size / Build'].map((h) => el('th', { scope: 'col', text: h })))),
+    saveBody);
+  const saveWrap = el('div', { class: 'hz-table-wrap' }, saveTable);
+  const bigBody = el('tbody');
+  const bigTable = el('table', { class: 'console-table hz-table', 'data-hz-save-largest': '' },
+    el('thead', {}, el('tr', {}, ...['Player', 'Level', 'Size', 'Version', 'Updated'].map((h) => el('th', { scope: 'col', text: h })))),
+    bigBody);
+  const bigDetails = el('details', { class: 'hz-details' }, el('summary', {}, 'Largest saves (top 10)'), el('div', { class: 'hz-table-wrap' }, bigTable));
+  const saveSection = el('section', { class: 'console-panel hz-save-panel', 'aria-labelledby': 'console-hz-saves-title' },
+    el('div', { class: 'console-panel-head' },
+      el('h2', { id: 'console-hz-saves-title' }, 'Save health & errors'),
+      el('p', { class: 'console-hint' }, 'Server-side save blocks (regressions, corrupt reads, conflicts) and client-side load/write failures.'),
+      saveStatus),
+    saveTiles, saveControls, saveEmpty, saveWrap, bigDetails);
+
+  panel.append(nowSection, saveSection, overTime, scatterSection, tableSection);
 
   const when = (t, withDate = true) => new Date(t * 1000).toLocaleString([], withDate ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 
@@ -339,10 +368,114 @@ function boot() {
     drawScatter();
     if (details.open) drawTable();
   }
+  // —— Save health & errors ——
+  const whenIso = (iso) => {
+    if (!iso) return '–';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+  function updateServerTabBadge(d) {
+    const tabBtn = document.querySelector('[data-console-tab="server"]');
+    if (!tabBtn) return;
+    const n = (d?.last24h?.critical || 0) + (d?.last24h?.error || 0);
+    let badge = tabBtn.querySelector('[data-hz-save-badge]');
+    if (n <= 0) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = el('span', { class: 'hz-tab-badge', 'data-hz-save-badge': '' });
+      tabBtn.append(badge);
+    }
+    badge.textContent = String(n);
+    badge.title = `${n} save error${n === 1 ? '' : 's'} in the last 24 hours`;
+  }
+  function drawSaveErrors() {
+    for (const btn of saveDayBtns) btn.setAttribute('aria-pressed', String(Number(btn.dataset.hzSaveDays) === saveState.days));
+    for (const btn of saveSevBtns) btn.setAttribute('aria-pressed', String(btn.dataset.hzSaveSev === saveState.severity));
+    const d = saveState.data;
+    saveTiles.replaceChildren();
+    saveBody.replaceChildren();
+    bigBody.replaceChildren();
+    if (!d) return;
+    updateServerTabBadge(d);
+    const l24 = d.last24h || {};
+    const topSave = d.largestSaves?.[0] || null;
+    const critTile = tile('Critical (24h)', fmt(l24.critical || 0), 'regressions, corrupt reads, v0 wipes');
+    if ((l24.critical || 0) > 0) critTile.classList.add('hz-tile-crit');
+    const errTile = tile('Errors (24h)', fmt(l24.error || 0), 'load/write failures & timeouts');
+    if ((l24.error || 0) > 0) errTile.classList.add('hz-tile-warn');
+    saveTiles.append(
+      critTile,
+      errTile,
+      tile('Warnings (24h)', fmt(l24.warn || 0), 'conflicts, elsewhere, outdated'),
+      tile('Players affected (24h)', fmt(l24.players || 0), `${fmt(d.summary?.total || 0)} total in last ${saveState.days}d`),
+      tile('Largest save', topSave ? bytes(topSave.bytes) : '–', topSave ? `${topSave.player?.name || '?'} (Lv ${topSave.level ?? '?'})` : 'no saves'),
+    );
+    const events = d.events || [];
+    saveStatus.textContent = (l24.critical || 0) + (l24.error || 0) > 0
+      ? `${(l24.critical || 0) + (l24.error || 0)} save error${(l24.critical || 0) + (l24.error || 0) === 1 ? '' : 's'} in the last 24 hours`
+      : 'No save errors in the last 24 hours';
+    if (!events.length) {
+      saveTable.hidden = true;
+      saveEmpty.hidden = false;
+      saveEmpty.textContent = `No matching save events in the last ${saveState.days} day${saveState.days === 1 ? '' : 's'}.`;
+    } else {
+      saveEmpty.hidden = true;
+      saveTable.hidden = false;
+      for (const ev of events) {
+        const metaBits = [];
+        if (ev.detail && typeof ev.detail === 'object') {
+          for (const [k, v] of Object.entries(ev.detail)) metaBits.push(`${k}=${v}`);
+        }
+        if (ev.browser) metaBits.push(ev.browser);
+        const msgCell = el('td', { class: 'hz-save-msg' },
+          el('div', { text: ev.message || '–' }),
+          metaBits.length ? el('div', { class: 'hz-save-detail', text: metaBits.join(' · ') }) : null);
+        const sizeBits = [];
+        if (ev.saveBytes) sizeBits.push(bytes(ev.saveBytes));
+        if (ev.version) sizeBits.push(`v${ev.version}`);
+        if (ev.build) sizeBits.push(ev.build);
+        saveBody.append(el('tr', {},
+          el('td', { text: whenIso(ev.at) }),
+          el('td', { text: ev.player?.name || '–' }),
+          el('td', {}, el('span', { class: `hz-sev hz-sev-${ev.severity || 'error'}`, text: ev.severity || 'error' })),
+          el('td', { text: ev.source || '–' }),
+          el('td', { text: ev.kind || '–' }),
+          el('td', { text: [ev.httpStatus ? String(ev.httpStatus) : '', ev.code || ''].filter(Boolean).join(' ') || '–' }),
+          msgCell,
+          el('td', { text: sizeBits.join(' · ') || '–' }),
+        ));
+      }
+    }
+    for (const s of d.largestSaves || []) {
+      bigBody.append(el('tr', {},
+        el('td', { text: s.player?.name || '–' }),
+        el('td', { text: s.level == null ? '–' : String(s.level) }),
+        el('td', { text: bytes(s.bytes) }),
+        el('td', { text: `v${s.version}` }),
+        el('td', { text: whenIso(s.updatedAt) }),
+      ));
+    }
+  }
+  async function loadSaveErrors() {
+    if (saveState.loading) return;
+    saveState.loading = true;
+    try {
+      saveState.data = await api.call(`admin/save-errors?days=${saveState.days}&severity=${encodeURIComponent(saveState.severity)}&limit=100`);
+      drawSaveErrors();
+    } catch (err) {
+      saveStatus.textContent = err?.message || 'Could not load save errors.';
+    } finally {
+      saveState.loading = false;
+    }
+  }
+
   async function load() {
     if (state.loading) return;
     state.loading = true;
     panel.classList.add('hz-loading');
+    loadSaveErrors();
     try {
       const d = await api.call(`admin/health?range=${encodeURIComponent(state.range)}`);
       state.data = d;
@@ -384,6 +517,10 @@ function boot() {
   tab?.addEventListener('click', () => setTimeout(maybe, 0));
   new MutationObserver(maybe).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
   maybe();
+  // Quietly badge the Server tab if any critical/error save events happened in the last 24 hours.
+  if (panel.hidden) {
+    api.call('admin/save-errors?days=1&severity=errors&limit=1').then(updateServerTabBadge).catch(() => {});
+  }
 }
 
 if (typeof document !== 'undefined') {

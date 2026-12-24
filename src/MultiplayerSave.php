@@ -158,46 +158,66 @@ final readonly class MultiplayerSave
                 : Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'serverNow' => self::serverNowMs(), 'data' => SaveShape::decode((string) $row['data'])]);
         }
         $writer = self::writerOf($request->query('writer'));
-        $row = Ledger::atomically($db, function () use ($db, $table, $user, $writer): ?array {
-            $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
-            $nowTs = time();
-            if ($row === null) {
-                if ($writer !== '') {
-                    self::recordWriter($db, (int) $user, $writer, $nowTs);
+        $ua = (string) ($request->header('user-agent') ?? ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        $readDiag = null;
+        try {
+            $row = Ledger::atomically($db, function () use ($db, $table, $user, $writer, &$readDiag): ?array {
+                $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
+                $nowTs = time();
+                if ($row === null) {
+                    if ($writer !== '') {
+                        self::recordWriter($db, (int) $user, $writer, $nowTs);
+                    }
+                    return null;
                 }
-                return null;
-            }
-            $save = SaveShape::decode((string) $row['data']);
-            if ($save === null) {
-                // #1792: never claim writer or return HTTP 200 with data:null when a stored save fails to decode.
-                throw new RestError('groddle_save_corrupt', 'The stored save could not be read.', 500);
-            }
-            $entries = array_filter((array) $save->entries, 'is_string');
-            $ledger = Ledger::fromSeams($this->minn);
-            $caught = $ledger->catchUp($user, $entries, $nowTs);
-            // G1224: on the first load, the save's old house and Tower floor drops go to the shared floor (HouseFloors).
-            $floors = $save === null ? ['changed' => false] : HouseFloors::onLoad($db, $ledger, (int) $user, $caught['entries'], $nowTs);
-            if ($floors['changed']) {
-                $caught = ['entries' => $floors['entries'], 'changed' => true];
-            }
-            if ($caught['changed'] && $save !== null) {
-                $now = gmdate('Y-m-d H:i:s', $nowTs);
-                $json = SaveShape::encode(SaveShape::with($save, $caught['entries']));
-                // The caught-up copy is nobody's page: only the reader that claims it may write over it unasked.
-                $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = 0 WHERE user_id = ?", [$json, self::levelOf($caught['entries']), $now, $writer, $user]);
-                if ($writer !== '') {
-                    self::recordWriter($db, (int) $user, $writer, $nowTs);
+                $save = SaveShape::decode((string) $row['data']);
+                if ($save === null) {
+                    // #1792: never claim writer or return HTTP 200 with data:null when a stored save fails to decode.
+                    $readDiag = [
+                        'kind' => 'corrupt_read',
+                        'http_status' => 500,
+                        'code' => 'groddle_save_corrupt',
+                        'message' => 'Stored save row failed SaveShape::decode()',
+                        'save_bytes' => strlen((string) $row['data']),
+                        'version' => (int) ($row['version'] ?? 0),
+                    ];
+                    throw new RestError('groddle_save_corrupt', 'The stored save could not be read.', 500);
                 }
-                return ['data' => $json, 'version' => (int) $row['version'] + 1, 'updated_at' => $now];
-            }
-            if ($writer !== '') {
-                // The newest window plays: the page that loads the save now is the one that writes it.
-                $db->execute("UPDATE {$table} SET writer = ?, seq = 0 WHERE user_id = ?", [$writer, $user]);
-                $rowTs = strtotime((string) $row['updated_at'] . ' UTC');
-                self::recordWriter($db, (int) $user, $writer, is_int($rowTs) && $rowTs > 0 ? $rowTs : $nowTs);
-            }
-            return $row;
-        });
+                $entries = array_filter((array) $save->entries, 'is_string');
+                $ledger = Ledger::fromSeams($this->minn);
+                $caught = $ledger->catchUp($user, $entries, $nowTs);
+                // G1224: on the first load, the save's old house and Tower floor drops go to the shared floor (HouseFloors).
+                $floors = $save === null ? ['changed' => false] : HouseFloors::onLoad($db, $ledger, (int) $user, $caught['entries'], $nowTs);
+                if ($floors['changed']) {
+                    $caught = ['entries' => $floors['entries'], 'changed' => true];
+                }
+                if ($caught['changed'] && $save !== null) {
+                    $now = gmdate('Y-m-d H:i:s', $nowTs);
+                    $json = SaveShape::encode(SaveShape::with($save, $caught['entries']));
+                    // The caught-up copy is nobody's page: only the reader that claims it may write over it unasked.
+                    $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = 0 WHERE user_id = ?", [$json, self::levelOf($caught['entries']), $now, $writer, $user]);
+                    if ($writer !== '') {
+                        self::recordWriter($db, (int) $user, $writer, $nowTs);
+                    }
+                    return ['data' => $json, 'version' => (int) $row['version'] + 1, 'updated_at' => $now];
+                }
+                if ($writer !== '') {
+                    // The newest window plays: the page that loads the save now is the one that writes it.
+                    $db->execute("UPDATE {$table} SET writer = ?, seq = 0 WHERE user_id = ?", [$writer, $user]);
+                    $rowTs = strtotime((string) $row['updated_at'] . ' UTC');
+                    self::recordWriter($db, (int) $user, $writer, is_int($rowTs) && $rowTs > 0 ? $rowTs : $nowTs);
+                }
+                return $row;
+            });
+        } catch (\Throwable $err) {
+            SaveErrors::record($db, ($readDiag ?? [
+                'kind' => 'read_error',
+                'http_status' => $err instanceof RestError ? $err->status : 500,
+                'code' => $err instanceof RestError ? $err->errorCode : get_class($err),
+                'message' => $err->getMessage(),
+            ]) + ['user_id' => (int) $user, 'source' => 'server', 'browser' => $ua]);
+            throw $err;
+        }
         if ($row === null) {
             return Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'data' => null]);
         }
@@ -256,75 +276,143 @@ final readonly class MultiplayerSave
         $user = $this->minn->reader->userId;
         $nowTs = time();
         $now = gmdate('Y-m-d H:i:s', $nowTs);
-        $out = Ledger::atomically($db, function () use ($db, $table, $user, $version, $writer, $seq, $takeover, $save, $now, $nowTs): array {
-            // The save row first (its lock orders this write after any other), then the ledger.
-            $row = $db->row("SELECT version, writer, seq, updated_at, data, level FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
-            $held = $row === null ? null : (int) $row['version'];
-            // G737: a page of an older build never writes over a save a newer build stored (it would drop the newer fields).
-            if ($row !== null && SaveShape::olderBuild(SaveShape::buildOf((string) $row['data']), $save['build'] ?? null)) {
-                throw self::refusal('outdated', $row);
-            }
-            $did = self::decide($held, (string) ($row['writer'] ?? ''), (int) ($row['seq'] ?? 0), $version, $writer, $seq, $takeover);
-            if ($did === 'superseded') {
-                return ['superseded' => true, 'version' => (int) $held, 'updated_at' => (string) $row['updated_at']];
-            }
-            if ($did === 'elsewhere' || $did === 'conflict') {
-                throw self::refusal($did, $row);
-            }
-            $ledger = Ledger::fromSeams($this->minn);
-            // #1746: the rooms a tab from before them does not send (HomeRooms), before anything counts the save.
-            $save['entries'] = HomeRooms::carry($save['entries'], (string) ($row['data'] ?? ''));
-            $entries = $save['entries'];
-            if ($did === 'takeover') {
-                // H10: server-tracked writer timestamp only (never trust client-supplied `since`).
-                $serverSince = self::writerSince($db, (int) $user, $writer);
-                if ($serverSince === null) {
-                    throw self::refusal('elsewhere', $row);
+        $ua = (string) ($request->header('user-agent') ?? ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+        $incomingBuild = is_string($save['build'] ?? null) ? $save['build'] : '';
+        $incomingBytes = strlen(SaveShape::encode($save));
+        $writeDiag = null;
+        try {
+            $out = Ledger::atomically($db, function () use ($db, $table, $user, $version, $writer, $seq, $takeover, $save, $now, $nowTs, $incomingBytes, &$writeDiag): array {
+                // The save row first (its lock orders this write after any other), then the ledger.
+                $row = $db->row("SELECT version, writer, seq, updated_at, data, level FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
+                $held = $row === null ? null : (int) $row['version'];
+                // G737: a page of an older build never writes over a save a newer build stored (it would drop the newer fields).
+                if ($row !== null && SaveShape::olderBuild(SaveShape::buildOf((string) $row['data']), $save['build'] ?? null)) {
+                    $writeDiag = [
+                        'kind' => 'write_outdated',
+                        'http_status' => 409,
+                        'code' => 'groddle_save_outdated',
+                        'message' => 'Refused write from older game build',
+                        'version' => (int) $held,
+                        'detail' => ['storedBuild' => (string) (SaveShape::buildOf((string) $row['data']) ?? ''), 'incomingVersion' => $version],
+                    ];
+                    throw self::refusal('outdated', $row);
                 }
-                $entries = $ledger->reapply($user, $entries, Ledger::takeoverSince($serverSince, $row === null ? null : (string) $row['updated_at']), $nowTs);
-            }
-            // G1329: what reapply added is in the stored copy only; the page must load it before it writes again.
-            $reload = $did === 'takeover' && $entries !== $save['entries'];
-            $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
-            $decoded = $rawState !== null ? json_decode($rawState, true) : null;
-            $stateArr = is_array($decoded) ? $decoded : null;
-            // #1792: refuse wipe/reset saves BEFORE Ledger::write() so neither save nor ledger can be zeroed.
-            if ($row !== null && self::regressionReason((string) $row['data'], $entries, $stateArr) !== null) {
-                throw self::refusal('regression', $row);
-            }
-            $checked = $ledger->write($user, $entries, $nowTs, $stateArr);
-            $checkedRaw = is_string($checked['entries']['playerState'] ?? null) && $checked['entries']['playerState'] !== '' ? $checked['entries']['playerState'] : null;
-            if ($checkedRaw !== $rawState) {
-                $decoded = $checkedRaw !== null ? json_decode($checkedRaw, true) : null;
+                $did = self::decide($held, (string) ($row['writer'] ?? ''), (int) ($row['seq'] ?? 0), $version, $writer, $seq, $takeover);
+                if ($did === 'superseded') {
+                    return ['superseded' => true, 'version' => (int) $held, 'updated_at' => (string) $row['updated_at']];
+                }
+                if ($did === 'elsewhere' || $did === 'conflict') {
+                    $isV0Block = $held !== null && $held > 0 && $version === 0;
+                    $writeDiag = [
+                        'kind' => $isV0Block ? 'version0_blocked' : ($did === 'elsewhere' ? 'write_elsewhere' : 'write_conflict'),
+                        'http_status' => 409,
+                        'code' => $did === 'elsewhere' ? 'groddle_save_elsewhere' : 'groddle_save_conflict',
+                        'message' => $isV0Block ? 'Blocked version=0 write over existing save' : "Write refused ({$did})",
+                        'version' => (int) ($held ?? 0),
+                        'detail' => ['incomingVersion' => $version, 'storedLevel' => (int) ($row['level'] ?? 0), 'takeover' => $takeover, 'seq' => $seq],
+                    ];
+                    throw self::refusal($did, $row);
+                }
+                $ledger = Ledger::fromSeams($this->minn);
+                // #1746: the rooms a tab from before them does not send (HomeRooms), before anything counts the save.
+                $save['entries'] = HomeRooms::carry($save['entries'], (string) ($row['data'] ?? ''));
+                $entries = $save['entries'];
+                if ($did === 'takeover') {
+                    // H10: server-tracked writer timestamp only (never trust client-supplied `since`).
+                    $serverSince = self::writerSince($db, (int) $user, $writer);
+                    if ($serverSince === null) {
+                        $writeDiag = [
+                            'kind' => 'write_elsewhere',
+                            'http_status' => 409,
+                            'code' => 'groddle_save_elsewhere',
+                            'message' => 'Takeover refused (unknown writer timestamp)',
+                            'version' => (int) ($held ?? 0),
+                            'detail' => ['incomingVersion' => $version, 'takeover' => true],
+                        ];
+                        throw self::refusal('elsewhere', $row);
+                    }
+                    $entries = $ledger->reapply($user, $entries, Ledger::takeoverSince($serverSince, $row === null ? null : (string) $row['updated_at']), $nowTs);
+                }
+                // G1329: what reapply added is in the stored copy only; the page must load it before it writes again.
+                $reload = $did === 'takeover' && $entries !== $save['entries'];
+                $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
+                $decoded = $rawState !== null ? json_decode($rawState, true) : null;
                 $stateArr = is_array($decoded) ? $decoded : null;
-            }
-            $storedEntries = $row !== null ? self::storedGameDayEntries((string) $row['data']) : null;
-            $finalEntries = self::hasTesterLabState($checked['entries'], $stateArr)
-                ? self::sanitizeTesterLab($checked['entries'], TesterLab::tierOf($db, (int) $user))
-                : $checked['entries'];
-            $finalRaw = is_string($finalEntries['playerState'] ?? null) && $finalEntries['playerState'] !== '' ? $finalEntries['playerState'] : null;
-            if ($finalRaw !== $checkedRaw) {
-                $decoded = $finalRaw !== null ? json_decode($finalRaw, true) : null;
-                $stateArr = is_array($decoded) ? $decoded : null;
-            }
-            $finalEntries = self::enforceMonotonicGameDay($finalEntries, $storedEntries, $nowTs, $stateArr);
-            $finalEntries = ApartmentFixtures::cleanSave($finalEntries);
-            $json = SaveShape::encode(['entries' => $finalEntries] + $save);
-            $level = self::levelOf($finalEntries, $stateArr);
-            if ($row !== null) {
-                self::maybeSnapshot($db, (int) $user, $row, $level, strlen($json), $nowTs);
-            }
-            $written = $held === null
-                ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, level, version, updated_at, writer, seq) VALUES (?, ?, ?, 1, ?, ?, ?)", [$user, $json, $level, $now, $writer, $seq])
-                : $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $level, $now, $writer, $seq, $user, $held]);
-            if ($written === 0) {
-                throw self::refusal('conflict', $db->row("SELECT version, writer, seq, updated_at, data FROM {$table} WHERE user_id = ?", [$user]));
-            }
-            if ($writer !== '') {
-                self::recordWriter($db, (int) $user, $writer, $nowTs);
-            }
-            return ['json' => $json, 'checked' => $checked, 'version' => ($held ?? 0) + 1, 'took' => $did === 'takeover', 'reload' => $reload];
-        });
+                // #1792: refuse wipe/reset saves BEFORE Ledger::write() so neither save nor ledger can be zeroed.
+                $regReason = $row !== null ? self::regressionReason((string) $row['data'], $entries, $stateArr) : null;
+                if ($regReason !== null) {
+                    $writeDiag = [
+                        'kind' => 'regression_blocked',
+                        'http_status' => 409,
+                        'code' => 'groddle_save_regression',
+                        'message' => "Blocked regressive save ({$regReason})",
+                        'version' => (int) ($held ?? 0),
+                        'detail' => [
+                            'reason' => $regReason,
+                            'storedLevel' => (int) ($row['level'] ?? 0),
+                            'incomingLevel' => self::levelOf($entries, $stateArr),
+                            'storedBytes' => strlen((string) ($row['data'] ?? '')),
+                            'incomingBytes' => $incomingBytes,
+                        ],
+                    ];
+                    throw self::refusal('regression', $row);
+                }
+                $checked = $ledger->write($user, $entries, $nowTs, $stateArr);
+                $checkedRaw = is_string($checked['entries']['playerState'] ?? null) && $checked['entries']['playerState'] !== '' ? $checked['entries']['playerState'] : null;
+                if ($checkedRaw !== $rawState) {
+                    $decoded = $checkedRaw !== null ? json_decode($checkedRaw, true) : null;
+                    $stateArr = is_array($decoded) ? $decoded : null;
+                }
+                $storedEntries = $row !== null ? self::storedGameDayEntries((string) $row['data']) : null;
+                $finalEntries = self::hasTesterLabState($checked['entries'], $stateArr)
+                    ? self::sanitizeTesterLab($checked['entries'], TesterLab::tierOf($db, (int) $user))
+                    : $checked['entries'];
+                $finalRaw = is_string($finalEntries['playerState'] ?? null) && $finalEntries['playerState'] !== '' ? $finalEntries['playerState'] : null;
+                if ($finalRaw !== $checkedRaw) {
+                    $decoded = $finalRaw !== null ? json_decode($finalRaw, true) : null;
+                    $stateArr = is_array($decoded) ? $decoded : null;
+                }
+                $finalEntries = self::enforceMonotonicGameDay($finalEntries, $storedEntries, $nowTs, $stateArr);
+                $finalEntries = ApartmentFixtures::cleanSave($finalEntries);
+                $json = SaveShape::encode(['entries' => $finalEntries] + $save);
+                $level = self::levelOf($finalEntries, $stateArr);
+                if ($row !== null) {
+                    self::maybeSnapshot($db, (int) $user, $row, $level, strlen($json), $nowTs);
+                }
+                $written = $held === null
+                    ? $db->execute("INSERT IGNORE INTO {$table} (user_id, data, level, version, updated_at, writer, seq) VALUES (?, ?, ?, 1, ?, ?, ?)", [$user, $json, $level, $now, $writer, $seq])
+                    : $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ?, writer = ?, seq = ? WHERE user_id = ? AND version = ?", [$json, $level, $now, $writer, $seq, $user, $held]);
+                if ($written === 0) {
+                    $writeDiag = [
+                        'kind' => 'write_conflict',
+                        'http_status' => 409,
+                        'code' => 'groddle_save_conflict',
+                        'message' => 'Concurrent version race on UPDATE',
+                        'version' => (int) ($held ?? 0),
+                    ];
+                    throw self::refusal('conflict', $db->row("SELECT version, writer, seq, updated_at, data FROM {$table} WHERE user_id = ?", [$user]));
+                }
+                if ($writer !== '') {
+                    self::recordWriter($db, (int) $user, $writer, $nowTs);
+                }
+                return ['json' => $json, 'checked' => $checked, 'version' => ($held ?? 0) + 1, 'took' => $did === 'takeover', 'reload' => $reload];
+            });
+        } catch (\Throwable $err) {
+            SaveErrors::record($db, ($writeDiag ?? [
+                'kind' => 'write_error',
+                'http_status' => $err instanceof RestError ? $err->status : 500,
+                'code' => $err instanceof RestError ? $err->errorCode : get_class($err),
+                'message' => $err->getMessage(),
+                'version' => $version,
+            ]) + [
+                'user_id' => (int) $user,
+                'source' => 'server',
+                'save_bytes' => $incomingBytes,
+                'build' => $incomingBuild,
+                'browser' => $ua,
+            ]);
+            throw $err;
+        }
         if (isset($out['superseded'])) {
             return Response::json(['version' => $out['version'], 'updatedAt' => SaveShape::time($out['updated_at']), 'serverNow' => self::serverNowMs(), 'superseded' => true]);
         }

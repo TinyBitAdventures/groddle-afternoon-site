@@ -92,3 +92,17 @@
 /* Bars (console/charts.js lineChart: a series with bars, stacked or not; the Analytics tab's counts a day). */
 .hz-bar { fill: var(--hz-c); opacity: 0.85; stroke: none; }
 .hz-swatch-bar { width: 10px; height: 10px; border-radius: 2px; }
+
+/* Save health & errors panel (src/SaveErrors.php). */
+.hz-save-controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 4px 0 8px; }
+.hz-tile-crit { border-color: #c83535; background: rgba(200, 53, 53, 0.08); }
+.hz-tile-crit .hz-tile-value { color: #c83535; }
+.hz-tile-warn { border-color: #c47a16; background: rgba(196, 122, 22, 0.08); }
+.hz-tile-warn .hz-tile-value { color: #b56c0d; }
+.hz-save-table td.hz-save-msg { white-space: normal; min-width: 220px; max-width: 440px; }
+.hz-save-detail { color: var(--muted); font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
+.hz-sev { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; }
+.hz-sev-critical { background: #c83535; color: #fff; }
+.hz-sev-error { background: #c47a16; color: #fff; }
+.hz-sev-warn { background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+.hz-tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: #c83535; color: #fff; font-size: 11px; font-weight: 800; line-height: 1; }

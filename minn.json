@@ -867,6 +867,26 @@
       "PRIMARY KEY  (id)",
       "KEY user_saved (user_id,saved_at)"
     ],
+    "groddle_save_errors": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "at datetime NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "source varchar(12) NOT NULL",
+      "kind varchar(32) NOT NULL",
+      "severity varchar(8) NOT NULL DEFAULT 'error'",
+      "http_status smallint(5) unsigned NOT NULL DEFAULT 0",
+      "code varchar(48) NOT NULL DEFAULT ''",
+      "message varchar(300) NOT NULL DEFAULT ''",
+      "save_bytes int(10) unsigned NOT NULL DEFAULT 0",
+      "version int(10) unsigned NOT NULL DEFAULT 0",
+      "build varchar(32) NOT NULL DEFAULT ''",
+      "browser varchar(160) NOT NULL DEFAULT ''",
+      "detail text NULL",
+      "PRIMARY KEY  (id)",
+      "KEY at (at)",
+      "KEY user_at (user_id,at)",
+      "KEY kind_at (kind,at)"
+    ],
     "groddle_players": [
       "user_id bigint(20) unsigned NOT NULL",
       "name varchar(32) NOT NULL",
