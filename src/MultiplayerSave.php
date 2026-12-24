@@ -488,11 +488,11 @@ final readonly class MultiplayerSave
         }
         $storedLevel = Profiles::levelIn($storedState) ?? 0;
         $incomingLevel = Profiles::levelIn($incomingState) ?? 0;
-        if ($storedLevel >= 2 && $incomingLevel < $storedLevel) {
-            return 'level_drop';
-        }
         $storedXp = is_numeric($storedState['player']['xp'] ?? null) ? (float) $storedState['player']['xp'] : 0.0;
         $incomingXp = is_numeric($incomingState['player']['xp'] ?? null) ? (float) $incomingState['player']['xp'] : 0.0;
+        if ($storedLevel >= 2 && $incomingLevel < $storedLevel && ($incomingXp < $storedXp || ($storedLevel - $incomingLevel) >= 2)) {
+            return 'level_drop';
+        }
         if ($storedXp >= 100 && $incomingXp <= 0) {
             return 'xp_wiped';
         }
