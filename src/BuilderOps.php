@@ -33,7 +33,7 @@ final class BuilderOps
         // Zone ambient effects (the game's js/street-effects.js): steam vents, lava squirts, embers.
         'emitter' => ['list' => 'emitters', 'prefix' => 'fx_', 'fields' => ['kind', 'layer', 'x', 'y', 'sprite', 'rate', 'size', 'height', 'spread', 'period', 'burst', 'hidden', 'when', 'w', 'sway', 'speed', 'frame']],
         // A map maker's own animals and moving things (the game's js/map-creatures.js).
-        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'click', 'glow', 'hidden', 'friend', 'near', 'shy', 'moods', 'when', 'flicker', 'hearts']],
+        'creature' => ['list' => 'creatures', 'prefix' => 'creature_', 'fields' => ['sprite', 'layer', 'x', 'y', 'w', 'h', 'z', 'flip', 'alpha', 'sheet', 'clips', 'move', 'rest', 'habits', 'name', 'about', 'says', 'verbs', 'guide', 'click', 'glow', 'hidden', 'friend', 'near', 'shy', 'swoop', 'moods', 'when', 'flicker', 'hearts']],
         // Lava, steam lifts, rafts and floors that come and go (the game's js/map-gadgets.js).
         'gadget' => ['list' => 'gadgets', 'prefix' => 'gadget_', 'fields' => ['kind', 'look', 'x', 'y', 'w', 'x2', 'y2', 'rise', 'secs', 'wait', 'on', 'off', 'z', 'sprite', 'pic', 'sheet', 'fps', 'hidden', 'when', 'speed', 'runs']],
     ];
@@ -77,11 +77,13 @@ final class BuilderOps
      * many of each, and the game's own sounds a verb may make (CREATURE_SOUNDS there; a test holds them equal).
      */
     public const ROUTINE_FLAG = '/^[a-z][a-z0-9_]{0,23}\z/';
-    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|buff:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
+    public const ROUTINE_CONDITION = '/^!?(?:[a-z][a-z0-9_]{0,23}|hearts:[1-5]|map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|buff:[a-z][a-z0-9_]{0,23}|wearing:[a-z][a-z0-9-]{0,31}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
     /** One that is the whole map's, for a gadget, an effect, a road or a quest (MAP_CONDITION there). */
-    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|buff:[a-z][a-z0-9_]{0,23}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
+    public const MAP_CONDITION = '/^!?(?:map:[a-z][a-z0-9_]{0,23}|has:[a-z][a-z0-9_]{0,39}(?::[1-9][0-9]?)?|quest:[a-z][a-z0-9_]{0,23}(?::(?:done|now))?|badge:[a-z][a-z0-9_]{0,39}|skill:[a-z][a-z0-9_]{0,39}|level:[1-9][0-9]?|knows:[a-z][a-z0-9_]{0,23}|buff:[a-z][a-z0-9_]{0,23}|wearing:[a-z][a-z0-9-]{0,31}|time:(?:day|night)|holiday:[a-z][a-z0-9_]{0,39}|round:[1-9][0-9]{0,3}:[0-9]{1,4}-[0-9]{1,4}(?:\+[0-9]{1,4}-[0-9]{1,4}){0,3})\z/';
     public const MAP_SETTING = '/^-?map:[a-z][a-z0-9_]{0,23}\z/';
     public const ROUTINE_SETTING = '/^-?(?:map:)?[a-z][a-z0-9_]{0,23}\z/';
+    /** A swoop's numbers (js/map-swoop.js SWOOP_RANGES). */
+    public const SWOOP = ['range' => [60, 1500], 'every' => [1, 120], 'speed' => [100, 700], 'energy' => [-20, 0], 'mood' => [-20, 0]];
     public const ROUTINE_RANGES = ['secs' => [1, 600], 'dist' => [20, 800], 'rest' => [1, 600], 'run' => [40, 1000], 'back' => [1, 60], 'pic' => [4, 400], 'count' => [1, 99]];
     public const ROUTINE_COUNTS = ['flags' => 10, 'moods' => 6, 'nearSays' => 4, 'gives' => 4, 'afters' => 4];
     /** What a verb may open (OPENS there). */
@@ -1204,6 +1206,39 @@ final class BuilderOps
             $range($c->shy, 'run', 'run', 'shy\'s run');
             $range($c->shy, 'back', 'back', 'shy\'s back');
             $clips($c->shy, ['hide']);
+        }
+        if (self::has($c, 'swoop') && $only($c->swoop, ['range', 'every', 'speed', 'clip', 'at', 'hit', 'when', 'energy', 'mood', 'says', 'sets', 'sound', 'sitting', 'foiled'], 'swoop')) {
+            $s = $c->swoop;
+            foreach (self::SWOOP as $k => [$lo, $hi]) {
+                foreach (self::has($s, $k) ? ($k === 'every' && is_array($s->every) ? $s->every : [$s->{$k}]) : [] as $v) {
+                    if ((!is_int($v) && !is_float($v)) || $v < $lo || $v > $hi || (in_array($k, ['energy', 'mood'], true) && !is_int($v))) {
+                        $bad[] = "swoop's {$k} goes from {$lo} to {$hi}.";
+                    }
+                }
+            }
+            if (self::has($s, 'every') && (!is_array($s->every) || !array_is_list($s->every) || count($s->every) !== 2)) {
+                $bad[] = 'swoop comes every [least, most] seconds.';
+            }
+            if (self::has($s, 'at') && (!is_string($s->at) || preg_match('/^creature_[0-9]{1,6}\z/', $s->at) !== 1)) {
+                $bad[] = 'swoop goes at one of the street\'s creatures.';
+            }
+            if (self::has($s, 'hit') && (!is_string($s->hit) || $s->hit === '' || strlen($s->hit) > 24)) {
+                $bad[] = 'swoop\'s hit is a clip\'s name.';
+            }
+            $clips($s, ['clip']);
+            $bools($s, ['sitting']);
+            foreach ([[$s, 'swoop'], ...(self::has($s, 'foiled') && $only($s->foiled, ['when', 'says', 'sound'], 'foiled') ? [[$s->foiled, 'foiled']] : [])] as [$o, $name]) {
+                $lines($o, $name, 4);
+                if (self::has($o, 'when') || $name === 'foiled') {
+                    $flags($o->when ?? null, self::ROUTINE_CONDITION, "{$name}'s when");
+                }
+                if (self::has($o, 'sound') && !in_array($o->sound, self::CREATURE_SOUNDS, true)) {
+                    $bad[] = "{$name}'s sound is one of the game's own.";
+                }
+            }
+            if (self::has($s, 'sets')) {
+                $flags($s->sets, self::ROUTINE_SETTING, 'swoop\'s sets');
+            }
         }
         if (self::has($c, 'moods')) {
             if (!is_array($c->moods) || !array_is_list($c->moods) || count($c->moods) > self::ROUTINE_COUNTS['moods']) {
