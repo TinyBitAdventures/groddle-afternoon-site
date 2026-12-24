@@ -157,11 +157,12 @@ final readonly class DoorGnomes
         $login = $logins->loginOf($user->id);
         $day = gmdate('Y-m-d H:i:s', $now - 86400);
         $ref = "gnome:{$street}:{$lot}";
-        if ($db->value("SELECT 1 FROM {$t} WHERE reporter_login = ? AND reported_id = ? AND context_ref = ? AND created_at >= ? LIMIT 1", [$login, $owner, $ref, $day]) !== null) {
+        // Counted apart from player reports, and by the door and its words, never by whose gnome it is.
+        ['today' => $today, 'already' => $already] = PlayerReports::gnomeReports($db, $login, $ref, $gnome['phrases'], $day);
+        if ($already) {
             return Response::json(['status' => 'already']);
         }
         $store = new TicketStore($db);
-        $today = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND created_at >= ?", [$login, $day]);
         if ($today >= PlayerReports::PER_DAY || $store->openedSince($user->id, BugReports::WINDOW, $now) >= BugReports::PER_WINDOW || $store->openedSince($user->id, 86400, $now) >= BugReports::PER_DAY) {
             throw new RestError('groddle_feedback_slow', self::TEXT['slow'], 429);
         }

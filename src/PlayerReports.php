@@ -41,7 +41,7 @@ use Minn\RestError;
  * their words. Names only: no email, IP or login reaches what is shown.
  *
  * Limits are per login (Logins: a player's characters count together): PER_DAY reports a day and one
- * report of the same player each PER_TARGET_SECONDS, on top of the bug reports' own (a report is a ticket).
+ * report of the same player each PER_TARGET_SECONDS (Garden Gnome reports apart: gnomeReports), on top of the bug reports' own (a report is a ticket).
  */
 final readonly class PlayerReports
 {
@@ -76,6 +76,8 @@ final readonly class PlayerReports
     public const CHANNELS = ['global', 'help', 'newbie', 'trade'];
     /** The window the realtime server reads, in seconds (reports.go reportWindow). */
     public const WINDOW = 1800;
+    /** How a Garden Gnome report's context_ref starts (DoorGnomes: gnome:<street>:<lot>). */
+    public const GNOME = 'gnome:';
 
     public function __construct(private Seams $minn)
     {
@@ -108,8 +110,11 @@ final readonly class PlayerReports
         $groupId = is_int($body['groupId'] ?? null) ? $body['groupId'] : (is_string($body['groupId'] ?? null) && ctype_digit($body['groupId']) ? (int) $body['groupId'] : 0);
         $alsoBlock = ($body['alsoBlock'] ?? false) === true;
 
-        $today = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND created_at >= ?", [$login, gmdate('Y-m-d H:i:s', $now - 86400)]);
-        $again = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND reported_id = ? AND created_at >= ?", [$login, $reported, gmdate('Y-m-d H:i:s', $now - self::PER_TARGET_SECONDS)]);
+        // A report on a Garden Gnome's words keeps its owner too (DoorGnomes::report): it is counted apart, or a
+        // player report refused as a second one would tell the reporter whose gnome that was.
+        $players = self::hasMetaColumns($db) ? " AND context_ref NOT LIKE '" . self::GNOME . "%'" : '';
+        $today = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND created_at >= ?{$players}", [$login, gmdate('Y-m-d H:i:s', $now - 86400)]);
+        $again = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE reporter_login = ? AND reported_id = ? AND created_at >= ?{$players}", [$login, $reported, gmdate('Y-m-d H:i:s', $now - self::PER_TARGET_SECONDS)]);
         $store = new TicketStore($db);
         $tickets = $store->openedSince($user->id, BugReports::WINDOW, $now) >= BugReports::PER_WINDOW || $store->openedSince($user->id, 86400, $now) >= BugReports::PER_DAY;
         $refused = self::refusal($today, $again, $tickets, $urgent);
@@ -232,6 +237,25 @@ final readonly class PlayerReports
             'SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1',
             [$db->table(self::TABLE), 'category']
         ) !== null;
+    }
+
+    /**
+     * What a login has already sent about Garden Gnomes since `$since`: how many reports, and whether one
+     * was this door with these same words. Only the door and the words count, never whose gnome it is:
+     * the answer can't tell a reporter that a door changed hands, and new words can be reported at once.
+     *
+     * @param list<string> $phrases
+     * @return array{today: int, already: bool}
+     */
+    public static function gnomeReports(Db $db, int $login, string $ref, array $phrases, string $since): array
+    {
+        $rows = $db->rows('SELECT context_ref, chat_lines FROM ' . $db->table(self::TABLE) . " WHERE reporter_login = ? AND context_ref LIKE '" . self::GNOME . "%' AND created_at >= ?", [$login, $since]);
+        $already = false;
+        foreach ($rows as $row) {
+            $lines = json_decode((string) $row['chat_lines'], true);
+            $already = $already || ((string) $row['context_ref'] === $ref && is_array($lines) && array_column($lines, 'text') === $phrases);
+        }
+        return ['today' => count($rows), 'already' => $already];
     }
 
     /** PURE: why a report is refused (a RestError code), or null: the day's count, the same player within the hour, the tickets' limits. */
