@@ -77,6 +77,9 @@ final readonly class MultiplayerSave
     public const BACKUP_TABLE = 'groddle_mp_save_backups';
     public const BACKUP_KEEP = 5;
     public const BACKUP_INTERVAL_S = 21600;
+    /** Max compressed gzip PUT body (bytes) and max decompressed JSON size (zip-bomb cap). */
+    public const GZIP_MAX_COMPRESSED = 5_000_000;
+    public const GZIP_MAX_EXPANDED = 20_000_000;
 
     /** Minimum Testers' Lab tier required for each untradeable Lab keepsake (js/tester-lab.js TESTER_LAB_KEEPSAKE_META). */
     public const LAB_KEEPSAKE_TIERS = [
@@ -256,13 +259,40 @@ final readonly class MultiplayerSave
         return $held === $version ? 'write' : 'conflict';
     }
 
+    /**
+     * Decode PUT /groddle/v1/save body, transparently inflating gzipped uploads
+     * (X-Groddle-Encoding: gzip or Content-Encoding: gzip) with a strict decompressed cap.
+     *
+     * @return array<string, mixed>
+     */
+    public static function decodeBody(Request $request): array
+    {
+        $enc = strtolower(trim((string) ($request->header('x-groddle-encoding') ?? $request->header('content-encoding') ?? '')));
+        if ($enc !== 'gzip') {
+            return $request->json();
+        }
+        $raw = $request->body;
+        if ($raw === '' || strlen($raw) > self::GZIP_MAX_COMPRESSED) {
+            throw new RestError('groddle_save_gzip', 'Compressed save payload is empty or too large.', 400);
+        }
+        $inflated = @gzdecode($raw, self::GZIP_MAX_EXPANDED);
+        if (!is_string($inflated) || $inflated === '') {
+            throw new RestError('groddle_save_gzip', 'Could not read compressed save.', 400);
+        }
+        $decoded = Json::decode($inflated, or: null);
+        if (!is_array($decoded)) {
+            throw new RestError('groddle_save_gzip', 'Compressed save was not valid JSON.', 400);
+        }
+        return $decoded;
+    }
+
     /** Writes the whole save over the version it was made from; 409 when the server holds another (see decide). */
     #[Route(Method::Put, '/groddle/v1/save', policy: new Policy(Access::SignedIn))]
     public function write(Request $request): Response
     {
         Logins::guard($request, (int) $this->minn->reader->userId); // 409 character_changed from a page of another character
         self::refuseSuspended($this->minn->db, (int) $this->minn->reader->userId, $request);
-        $body = $request->json();
+        $body = self::decodeBody($request);
         $version = $body['version'] ?? null;
         if (!is_int($version) || $version < 0) {
             throw new RestError('groddle_save_version', 'A save names the version it was made from.', 400);

@@ -127,10 +127,22 @@ final readonly class SaveErrors
         $saveBytes = is_numeric($body['saveBytes'] ?? null) ? max(0, min(50_000_000, (int) $body['saveBytes'])) : 0;
         $version = is_numeric($body['version'] ?? null) ? max(0, min(2_000_000_000, (int) $body['version'])) : 0;
         $browser = self::cleanText($body['browser'] ?? $ua, 160);
+        $severity = self::severityFor($kind);
+        // Single transient write retries (e.g., one-off Cloudflare 520 or mobile blip that heals on retry)
+        // are logged as warn; persistent failures (failures >= 2) or 4xx rejections remain error.
+        if (
+            in_array($kind, ['write_failed', 'write_timeout'], true)
+            && is_array($body['detail'] ?? null)
+            && is_numeric($body['detail']['failures'] ?? null)
+            && (int) $body['detail']['failures'] === 1
+            && ($status === 0 || $status >= 500)
+        ) {
+            $severity = 'warn';
+        }
         return [
             'source' => 'client',
             'kind' => $kind,
-            'severity' => self::severityFor($kind),
+            'severity' => $severity,
             'http_status' => $status,
             'code' => self::cleanText($body['code'] ?? '', 48),
             'message' => self::cleanText($body['message'] ?? '', 300),
