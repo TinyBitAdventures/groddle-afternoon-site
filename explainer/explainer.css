@@ -368,7 +368,11 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-rel-shot { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .exp-rel-shot figcaption { display: flex; flex-direction: column; font-size: 12.5px; color: var(--muted); }
 .exp-rel-shot figcaption strong { font-size: 15px; font-weight: 900; color: var(--fg); }
-.exp-rel-frame { width: 100%; height: 560px; border: 1px solid var(--border); border-radius: 14px; background: #cfe0b4; }
+.exp-rel-shot.is-desktop { grid-column: 1 / -1; }
+.exp-rel-desktop { aspect-ratio: 1280 / 760; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; }
+.exp-rel-desktop .exp-rel-frame { width: 1280px; height: 760px; border: 0; border-radius: 0; transform-origin: 0 0; }
+.exp-rel-frame.is-phone { max-width: 400px; margin: 0 auto; }
+.exp-rel-frame { width: 100%; height: 720px; border: 1px solid var(--border); border-radius: 14px; background: #cfe0b4; }
 .exp-rel-draft-status {
   padding: 10px 14px; border-radius: 12px; font-size: 13.5px; color: var(--fg);
   border: 1px solid color-mix(in srgb, var(--moss) 45%, var(--border)); background: var(--moss-soft);
@@ -431,7 +435,6 @@ a.exp-chip:hover { text-decoration: underline; }
 @media (max-width: 900px) {
   .exp-rel-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .exp-rel-shots { grid-template-columns: minmax(0, 1fr); }
-  .exp-rel-frame.is-window { height: 640px; }
 }
 
 /* Ideas: rail facets */

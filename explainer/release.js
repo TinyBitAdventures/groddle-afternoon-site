@@ -244,10 +244,20 @@ function init(shell) {
   /** On the game modules this page imports: a new address each load, so the preview runs the code as it is now. */
   const fresh = `?at=${Date.now()}`;
 
-  /** A frame running the game's own code on the draft. `kind` is 'window' or 'card'. */
+  /** The loading card as the play page has it now, without the shipped release's lines: { look, card }, or null. */
+  async function loadingCard() {
+    const res = await fetch(`/play/index.html${fresh}`, { cache: 'no-store' });
+    const page = new DOMParser().parseFromString(res.ok ? await res.text() : '', 'text/html');
+    const loader = page.getElementById('boot-loader');
+    if (!loader) return null;
+    loader.querySelectorAll('.boot-loader-news, #boot-news').forEach((n) => n.remove());
+    return { look: page.getElementById('boot-look')?.outerHTML || '', card: loader.outerHTML };
+  }
+
+  /** A frame running the game's own code on the draft. `kind` is 'window', or 'phone' or 'desktop' for the loading card. */
   function gameFrame(kind, d) {
     const frame = el('iframe', `exp-rel-frame is-${kind}`);
-    frame.title = kind === 'window' ? "The What's new window, as in the game" : 'The loading card, as in the game';
+    frame.title = kind === 'window' ? "The What's new window, as in the game" : `The loading card, as in the game on a ${kind === 'phone' ? 'phone' : 'computer'}`;
     const json = JSON.stringify({ data: gameData(d), seen: d.version.latest }).replace(/</g, '\\u003c');
     const setup = `
       const { data, seen } = JSON.parse(document.getElementById('draft').textContent);
@@ -266,18 +276,24 @@ function init(shell) {
          // Got it and the X close it as in the game; here it comes back so the preview never goes empty.
          document.addEventListener('click', () => setTimeout(() => { if (!notes.isOpen()) notes.open(); }, 500));`
       : `import { startWhatsNew } from '/js/whats-new.js${fresh}';
+         import { mountBootScene, showGrownTree } from '/js/boot-scene.js${fresh}';
+         mountBootScene(document);
+         showGrownTree(document);
          ${setup}
          const store = { getItem: () => JSON.stringify({ version: seen, at: Date.now() }), setItem() {} };
          await startWhatsNew(document, { fetch: fakeFetch, storage: store });`;
-    const card = `<div id="boot-loader" class="boot-loader"><div class="boot-loader-card">
-      <img src="/assets/sprites/trants/frames/trant_bubble_m3.webp" alt="">
-      <div><strong>Loading Groddle Afternoon</strong><span>Gathering a little scrap of Ur…</span></div></div></div>`;
-    frame.srcdoc = `<!doctype html><html lang="en" data-ui="modern"><head><meta charset="utf-8"><base href="${location.origin}/">
+    const { look = '', card = '' } = (kind !== 'window' && state.card) || {};
+    frame.srcdoc = `<!doctype html><html lang="en" data-ui="modern"><head><meta charset="utf-8"><base href="${location.origin}/">${look}
       <link rel="stylesheet" href="/style.css">
       <style>html,body{margin:0;height:100%;overflow:hidden;background:#cfe0b4}</style></head>
-      <body class="${kind === 'card' ? 'is-booting' : ''}">${kind === 'card' ? card : ''}
+      <body class="${kind === 'window' ? '' : 'is-booting'}">${card}
       <script type="application/json" id="draft">${json}</script><script type="module">${run}</script></body></html>`;
-    return frame;
+    if (kind !== 'desktop') return frame;
+    // A computer's window, drawn at its real size and shrunk to fit.
+    const box = el('div', 'exp-rel-desktop');
+    box.append(frame);
+    new ResizeObserver(() => { frame.style.transform = `scale(${box.clientWidth / 1280})`; }).observe(box);
+    return box;
   }
 
   /** Ready items the draft says nothing about yet: neither in a line nor left out on purpose. */
@@ -307,9 +323,12 @@ function init(shell) {
     const shots = el('div', 'exp-rel-shots');
     for (const [kind, title, sub] of [
       ['window', "What's New window", "Opened from the Menu, or from See all notes."],
-      ['card', 'Loading card', 'The first three lines, while the game loads.'],
+      ...(state.card ? [
+        ['phone', 'Loading screen, phone', 'The first three lines, while the game loads.'],
+        ['desktop', 'Loading screen, computer', 'The same, in a wide window. Day or night follows your Light or Dark choice.'],
+      ] : []),
     ]) {
-      const fig = el('figure', 'exp-rel-shot');
+      const fig = el('figure', `exp-rel-shot is-${kind}`);
       const cap = el('figcaption');
       cap.append(el('strong', '', title), el('span', '', sub));
       fig.append(cap, gameFrame(kind, d));
@@ -566,7 +585,7 @@ function init(shell) {
     setPill('saving', 'Refreshing...');
     try {
       state.rules ??= await import(`/js/whats-new.js${fresh}`).then((m) => m.validateWhatsNew, () => null);
-      state.data = await fetchSnapshot();
+      [state.data, state.card] = await Promise.all([fetchSnapshot(), loadingCard().catch(() => null)]);
       els.preview = null;
       renderAll();
       const c = state.data?.counts || {};
