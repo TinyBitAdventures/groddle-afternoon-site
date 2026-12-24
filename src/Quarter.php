@@ -449,6 +449,10 @@ final readonly class Quarter
             }
             // Which of its owner's homes of the kind is behind this door (#1746); none said for the first.
             $front += self::roomOut((int) $r['room']);
+            // The game's I417: a lamp is on inside, so its windows glow at night. One word, nothing of the rooms.
+            if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_TREEHOUSE ? (int) $r['room'] : null)) {
+                $front['lampOn'] = true;
+            }
             $banner = LotBanners::for($banners, $street, (int) $r['lot']);
             if ($banner !== '') {
                 $front['banner'] = $banner;

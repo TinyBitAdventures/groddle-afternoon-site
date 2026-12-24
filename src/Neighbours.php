@@ -439,6 +439,13 @@ final readonly class Neighbours
         return is_object($row) ? $row : null;
     }
 
+    /** PURE: whether a lamp is on inside a player's house, or in the treehouse of theirs kept as room `$treehouse` (HouseLamps). */
+    public static function lampOn(?object $state, ?int $treehouse = null): bool
+    {
+        $homes = self::feature($state, 'homes');
+        return $treehouse === null ? HouseLamps::house($homes) : HouseLamps::room(self::savedRoom($homes, self::PLACE_TREEHOUSE, $treehouse));
+    }
+
     /** Whether holder has a key to owner's place (pure on the tables; a block is the caller's to check). */
     public static function keyIn(Db $db, int $owner, int $holder, string $place): bool
     {
@@ -518,6 +525,11 @@ final readonly class Neighbours
             $treehouse = false;
         }
         $rooms = self::roomsFor($held, $access, $aptKey, $key, $letIn);
+        // The game's I417: its windows glow at night, for whoever stands outside. One word, nothing of the rooms.
+        if (self::lampOn($theirs)) {
+            $homes = clone $homes;
+            $homes->lampOn = true;
+        }
         // A hidden name (home() `via`): none in the answer, nor in the pass the realtime server reads.
         if ($hideName) {
             $name = '';
