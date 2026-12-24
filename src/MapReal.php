@@ -21,7 +21,7 @@ final class MapReal
     /** The zone keys (REAL_KEYS). */
     public const KEYS = ['items', 'badges', 'stations', 'recipes', 'quests', 'shops', 'buffs', 'journal'];
     /** REAL_LIMITS, REAL_WORDS and REAL_RANGES. */
-    public const LIMITS = ['items' => 48, 'badges' => 16, 'stations' => 6, 'recipes' => 32, 'quests' => 16, 'shops' => 6, 'buffs' => 8, 'sells' => 16, 'offer' => 6, 'closing' => 4, 'steps' => 8, 'takes' => 4, 'rewardItems' => 4, 'rewardRecipes' => 4, 'conditions' => 10];
+    public const LIMITS = ['items' => 48, 'badges' => 16, 'stations' => 6, 'recipes' => 32, 'quests' => 16, 'shops' => 6, 'buffs' => 8, 'sells' => 16, 'offer' => 6, 'closing' => 4, 'steps' => 8, 'takes' => 7, 'rewardItems' => 4, 'rewardRecipes' => 4, 'conditions' => 10];
     public const WORDS = [
         'itemName' => 40, 'itemAbout' => 160, 'eatSays' => 160, 'badgeName' => 48, 'badgeAbout' => 120, 'badgeSays' => 240, 'stationName' => 40, 'shopName' => 40, 'recipeName' => 40, 'buffName' => 32, 'buffAbout' => 120,
         'questTitle' => 48, 'questAbout' => 240, 'questFrom' => 40, 'offerSays' => 300, 'offerAnswer' => 60, 'stepText' => 100, 'bookName' => 24, 'why' => 80,
