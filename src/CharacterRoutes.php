@@ -22,6 +22,9 @@ use Minn\RestError;
  *   GET  characters               {"login","current","limit","canCreate","nextCreateAt","refusal","characters":[Character]}
  *                                 refusal: why canCreate is false (character_limit, character_daily,
  *                                 groddle_suspended) or null, so the card says the true reason
+ *                                 ?looks=1 adds what each wears, for choosing one by sight (I840, the game's
+ *                                 js/character-select.js): "look" (the save's appearance, JSON text, "" for none),
+ *                                 "hood" (the Patch Hoodie) and "made" (a piece made for them, MadeForYou, worn now)
  *   POST characters {"name"}      201 {"character":Character}; 409 character_limit (3, a retired character
  *                                 counting until its 30 day name hold ends), 429 character_daily
  *                                 (with nextCreateAt), 422 groddle_invalid / name_taken (fields.name)
@@ -77,7 +80,7 @@ final readonly class CharacterRoutes
             'canCreate' => $refusal === null && !$banned,
             'nextCreateAt' => $logins->nextCreateAt($login, $now),
             'refusal' => $banned ? 'groddle_suspended' : ($refusal['code'] ?? null),
-            'characters' => $this->described($logins->charactersOf($login)),
+            'characters' => $request->query('looks') === '1' ? $this->dressed($this->described($logins->charactersOf($login))) : $this->described($logins->charactersOf($login)),
         ])->withHeader('Cache-Control', 'private, no-store');
     }
 
@@ -256,6 +259,33 @@ final readonly class CharacterRoutes
             ];
         }
         return $out;
+    }
+
+    /**
+     * The characters still played, with what they wear. The save is read once each (three at most, and only for the
+     * screen where one is chosen); one that can't be read shows in the starting clothes.
+     *
+     * @param list<array<string, mixed>> $characters
+     * @return list<array<string, mixed>>
+     */
+    private function dressed(array $characters): array
+    {
+        $db = $this->minn->db;
+        $ids = array_column(array_filter($characters, static fn (array $c): bool => !$c['retired']), 'id');
+        $hoods = $ids === [] ? [] : PatchHoodie::of($db, $ids);
+        foreach ($characters as &$c) {
+            if ($c['retired']) {
+                continue;
+            }
+            $data = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$c['id']]);
+            $save = is_string($data) ? SaveShape::decode($data) : null;
+            $look = $save?->entries->appearance ?? null;
+            $c['look'] = is_string($look) && strlen($look) <= PlayerMaps::LOOK_MAX ? $look : '';
+            $c['hood'] = isset($hoods[$c['id']]);
+            $state = is_string($save?->entries->playerState ?? null) ? json_decode($save->entries->playerState, true) : null;
+            $c['made'] = MadeForYou::worn($db, $c['id'], is_array($state) ? ($state['systems']['features']['made-for-you'] ?? null) : null);
+        }
+        return $characters;
     }
 
     /** One of the caller's login's characters, or null (never another login's). @return array{id: int, first: bool, createdAt: ?int, retiredAt: ?int}|null */

@@ -235,6 +235,23 @@ final readonly class MadeForYou
         return trim(mb_substr(trim($name), 0, self::NAME_MAX)) ?: 'Your piece';
     }
 
+    /**
+     * The piece a character's save says it wears (the game's js/made-for-you.js: {on, worn}), if it is one of theirs
+     * to wear and the window that puts it on is theirs too: a set's, or the kept one with the Lab's switch on. Else 0.
+     */
+    public static function worn(Db $db, int $user, mixed $slice): int
+    {
+        $id = is_array($slice) && is_int($slice['worn'] ?? null) ? $slice['worn'] : 0;
+        if ($id <= 0) {
+            return 0;
+        }
+        $row = $db->row('SELECT r.gift, r.kept_piece FROM ' . $db->table(self::LINES) . ' l JOIN ' . $db->table(self::TABLE) . " r ON r.id = l.request_id WHERE l.id = ? AND l.kind = 'piece' AND r.user_id = ? AND r.state <> 'cancelled'", [$id, $user]);
+        if ($row === null) {
+            return 0;
+        }
+        return (int) $row['gift'] === 1 || ((int) $row['kept_piece'] === $id && (($slice['on'] ?? null) === true || self::given($db, $user))) ? $id : 0;
+    }
+
     /** Whether this character has been given a set (groddle/v1/me `madeForYou`). */
     public static function given(Db $db, int $user): bool
     {
