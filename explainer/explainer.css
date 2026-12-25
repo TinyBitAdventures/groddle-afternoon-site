@@ -96,13 +96,12 @@ body.explainer-page {
 .exp-inner { max-width: 960px; margin: 0 auto; }
 .exp-loading, .exp-empty-state { padding: 48px 20px; text-align: center; color: var(--muted); font-size: 15px; }
 
-/* Sticky Round Header */
+/* Round header: scrolls away with the page (Austin 2026-12-24: held at the top, a long summary hid the calls). */
 .exp-round-head {
-  position: sticky; top: 0; z-index: 10;
+  position: relative; z-index: 10;
   margin: 0 -28px 20px; padding: 18px 28px 14px;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
-  box-shadow: 0 6px 14px -12px rgba(0, 0, 0, 0.35);
 }
 .exp-round-head-inner { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
 .exp-round-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
@@ -492,8 +491,7 @@ a.exp-chip:hover { text-decoration: underline; }
   .exp-btn.exp-rail-close { display: inline-flex; }
   .exp-content { overflow: visible; padding: 0 14px 56px; }
   .exp-round-head {
-    position: static; margin: 0 -14px 16px; padding: 14px 14px 12px;
-    backdrop-filter: none;
+    margin: 0 -14px 16px; padding: 14px 14px 12px;
   }
   .exp-round-title { font-size: 20px; }
   .exp-card { padding: 14px; }
