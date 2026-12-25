@@ -265,10 +265,10 @@ svg.profile-avatar-art { width: 140px; height: 202px; }
 .home-diorama .hd-filters { position: absolute; width: 0; height: 0; }
 .home-diorama .hd-sign { display: flex; align-items: center; justify-content: center; white-space: nowrap; line-height: 1; font-family: var(--font-body); font-weight: 700; color: #f7ecd6; }
 .home-diorama .hd-spot { cursor: pointer; color: inherit; text-decoration: none; border-radius: 10px; outline: none; }
-.home-diorama .hd-spot > img, .home-diorama .hd-spot > .hd-crop { transition: filter 0.15s; }
+/* #1825: keep hover highlight to brightness (no live drop-shadow filter or filter transition, which triggers GPU strip slicing on Intel Mesa Linux Chrome). */
 .home-diorama .hd-spot:hover > img, .home-diorama .hd-spot:focus-visible > img,
 .home-diorama .hd-spot:hover > .hd-crop, .home-diorama .hd-spot:focus-visible > .hd-crop {
-  filter: var(--hd-tint,) brightness(1.08) drop-shadow(0 0 4px #fff7b0) drop-shadow(0 0 1px #ffffff);
+  filter: var(--hd-tint,) brightness(1.12);
 }
 /* The focus ring and the name sit over every picture on the stage. */
 .home-diorama .hd-spot::before { content: ''; position: absolute; inset: -3px; border-radius: 10px; z-index: 1999; pointer-events: none; }
