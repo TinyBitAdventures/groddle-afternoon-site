@@ -1740,12 +1740,17 @@ final readonly class Neighbours
         return $room;
     }
 
-    /** Lane treeyard: a treehouse's yard's Patches as they stand now (HomeYard::treeYardPlots), so a visitor sees what grows there. */
+    /**
+     * Lane treeyard: a treehouse's yard's Patches as they stand now (HomeYard::treeYardPlots), so a visitor sees what grows there.
+     * #1820: `yardLive` says they take a visitor's verbs (HomeYard::placeAnimalsView `trees`), so the game draws those instead.
+     */
     private static function livePlots(object $room, int $n, ?object $state): void
     {
+        unset($room->yardLive);
         $plots = is_object($room->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000), $n) : [];
         if ($plots !== []) {
             $room->plots = (object) $plots;
+            $room->yardLive = true;
         } else {
             unset($room->plots);
         }
