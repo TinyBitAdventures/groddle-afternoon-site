@@ -730,6 +730,17 @@ final readonly class Quarter
         return $id > 0 && $db->value('SELECT 1 FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? AND room = ? LIMIT 1', [$id, $kind, $room]) !== null;
     }
 
+    /** W148: whether the apartment a player holds (room 0 the first) is in a Bottletree building (shapeOf), whose garden is a root cellar, not a balcony. */
+    public static function isBogApartment(Seams $minn, int $owner, int $room = 0): bool
+    {
+        $row = self::heldRow($minn->db, $owner, self::KIND_APARTMENT, $room);
+        if ($row === null || preg_match('/^G[A-Z0-9]{12,14}$/', $row['street']) !== 1) {
+            return false;
+        }
+        $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $row['street'] . '.json';
+        return is_file($file) && self::shapeOf(json_decode((string) file_get_contents($file), true), $row['lot']) === 'apartment-bog';
+    }
+
     /** PURE: `room` as an answer about one home says it: nothing for the first (0), as before there were others. @return array{room?: int} */
     public static function roomOut(int $room): array
     {

@@ -135,6 +135,10 @@ use Minn\RestError;
  * a visitor's pet, water and harvest, and a Seedling there its pet, judged, limited, paid and applied as the
  * street's are: "t:patch:0" ("t1:patch:0"). Digging, tending and planting a Patch there stay the owner's, and so
  * does everything else in that yard (its garden by key: HomeTending). The view lists those Patches as "trees".
+ *
+ * W148 (Austin 2026-12-25: apartments the same): so do the trees in an apartment's Patches, on a tower's balcony
+ * (homes.apartment.balcony) or in a Bottletree apartment's root cellar (homes.apartment.bogCellar; which of the two
+ * is the building's: Quarter::isBogApartment), kept in the patches slot of RH_HOME_APT: "p:patch:0" ("p1:patch:0").
  */
 final readonly class HomeYard
 {
@@ -162,7 +166,7 @@ final readonly class HomeYard
     /** #1746: the prefix of a thing in a treehouse or an apartment past the first ("t1:", "p2:"), and such a place's name. */
     public const ROOM_PREFIX = '/^([tp])([1-9][0-9]?):/';
     public const ROOM_NAME = '/^(treehouse|apartment):([1-9][0-9]?)$/D';
-    /** The most of a treehouse yard's Patches a visitor is shown (the game's homes-feature visitorPlots). */
+    /** The most of a treehouse's or an apartment's Patches a visitor is shown (the game's homes-feature visitorPlots). */
     public const TREE_YARD_PATCHES = 24;
     /** The table's target column (minn.json varchar(24)). */
     public const TARGET_MAX = 24;
@@ -184,7 +188,7 @@ final readonly class HomeYard
     public const KINDS = ['animal', 'plot', 'tree', 'rock', 'node'];
     public const ANIMAL_VERBS = ['npc_piggy' => ['pet', 'nibble'], 'npc_butterfly' => ['massage', 'milk', 'sing_to'], 'npc_chicken' => ['squeeze']];
     public const PLOT_VERBS = ['dig', 'tend', 'pet', 'plant'];
-    /** #1820: a visitor's verbs on a Patch in a treehouse's yard: a Seedling's pet only. */
+    /** #1820, W148: a visitor's verbs on a Patch in a treehouse's yard or an apartment: a Seedling's pet only. */
     public const TREEHOUSE_PLOT_VERBS = ['pet'];
     public const TREE_VERBS = ['pet', 'water', 'harvest'];
     public const WOOD_VERBS = ['pet', 'water', 'harvest'];
@@ -195,6 +199,17 @@ final readonly class HomeYard
     /** wood_tree.js maturityMap 889-896: the pets and waters each maturity takes to grow (checked at 1005-1007). */
     public const WOOD_MATURITY_MAP = [2, 3, 4, 5, 6, 0];
     public const LABELS = ['npc_piggy' => 'Piggy', 'npc_butterfly' => 'Butterfly', 'npc_chicken' => 'Chicken'];
+
+    /**
+     * W147 (as Glitch): a Chicken's 2,000 life points and a Butterfly's 400 (instanceProps.life_points), and what a
+     * squeeze (npc_chicken.js 1436) and a milking (npc_butterfly.js 1212) take, a visitor's as the owner's: on a
+     * home's own ground every one counts (removeLifePoints 1649-1653, pols_is_pol). The use that ends the life is the
+     * visitor's act, marked "ascend" in the row's `what`: their game pays them the 50 iMG once, the owner's takes the
+     * animal out of its herd, and from then on it is gone here. The game's js/animal-husbandry.js animalLife.
+     */
+    public const LIFE = ['npc_chicken' => 2000, 'npc_butterfly' => 400];
+    public const LIFE_COST = ['squeeze' => 1, 'milk' => 2];
+    public const ASCEND = 'ascend';
 
     /** Animal Kinship VI lets you nibble without petting and milk without a massage first (js/animal-kinship.js). */
     public const AK_NO_WARMUP = 6;
@@ -308,7 +323,7 @@ final readonly class HomeYard
             $nowMs = (int) floor(microtime(true) * 1000);
             // G1018: the back yard's things are judged on its own cultivations and slots, as the street's are.
             $place = self::placeOf($id);
-            $at = self::placeState($state, $place);
+            $at = self::placeState($state, $place, self::bogAt($this->minn, $owner, $place));
             $here = self::placeRows($waiting, $place);
             $usesHere = self::placeKeyed($uses, $place);
             $bare = self::bare($id);
@@ -331,6 +346,9 @@ final readonly class HomeYard
                 $receipt = ['op' => $op, 'gave' => ['items' => [['c' => $bean, 'n' => 1]], 'currants' => 0]];
                 $card = self::growCard($rules, self::upgrades($visitorState));
                 $planted = $bean . ($card !== null ? ':' . $card : '');
+            }
+            if (($judged['ascend'] ?? false) === true) {
+                $planted = self::ASCEND; // W147: the row's `what`, which the owner's game and the visitor's read
             }
             $pool = (int) ($rules['pool'][$judged['pool'] ?? ''] ?? 0);
             $n = ($uses[$verb . ':' . $id] ?? 0) + 1;
@@ -401,7 +419,7 @@ final readonly class HomeYard
         }
         $all = self::unapplied($saved, $db->rows('SELECT id, kind, target, verb, took, what, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id', [$owner]));
         if ($home) {
-            return Response::json(self::placeAnimalsView($saved, $place, self::mineOf($db, $owner, $me, HomePool::today()), $all)
+            return Response::json(self::placeAnimalsView($saved, $place, self::mineOf($db, $owner, $me, HomePool::today()), $all, null, self::bogAt($this->minn, $owner, $place))
                 + ['owner' => $owner, 'name' => (new Characters($db))->namesOf([$owner])[$owner] ?? '', 'day' => HomePool::today()]);
         }
         if ($place === 'yard') {
@@ -437,7 +455,7 @@ final readonly class HomeYard
                 $patches[] = ['key' => $key, 'rx' => $rx, 'plot' => $plot];
             }
         }
-        $animals = self::animalView(self::animalRows($state), '');
+        $animals = self::animalView(self::livingRows($state, $waiting), '');
         $mine = [];
         foreach (self::placeKeyed(self::mineOf($db, $owner, $me, HomePool::today()), 'street') as $what => $n) {
             $mine[$what] = $n;
@@ -533,7 +551,7 @@ final readonly class HomeYard
             'cult' => is_object($cult) ? $cult : (object) [],
             'patches' => $patches,
             // #1258: the house's ground floor herd, which keeps to the back yard (G1225), named "b:…".
-            'animals' => self::animalView(self::animalRows($state), self::BACK),
+            'animals' => self::animalView(self::livingRows($state, $here), self::BACK),
             // Austin 2026-11-28 (as Glitch): Magic Sticks and Remote Herdkeeping's machines work in the house and
             // its back yard too, so a guest there sees them as on the home street (RH_HOME_INT's ground floor).
             'sticks' => self::stickRows($saved, self::INTERIOR),
@@ -550,19 +568,19 @@ final readonly class HomeYard
      * of them today (`mine`).
      * #1820: and a treehouse yard's Patches as `trees` ("t:patch:0"), as they stand now with the acts still
      * waiting for the owner's game, for their trees' verbs. A page from before that reads no `trees` and draws
-     * them to look at (Neighbours::livePlots), so they are not in `patches`. Nothing else of those places is a
-     * visitor's to use here: no rocks or nodes, and no sticks or machines (they work only in a home location,
+     * them to look at (Neighbours::livePlots), so they are not in `patches`. W148: an apartment's Patches the same
+     * ($bog: a Bottletree apartment, whose are in its root cellar). Nothing else of those places is a visitor's to use here: no rocks or nodes, and no sticks or machines (they work only in a home location,
      * js/animal-husbandry.js herdHomeKey).
      *
      * @param array<string, int> $uses every use of mine at this home today (usesOf)
      * @param list<array<string, mixed>> $waiting every waiting act at this home
      * @return array<string, mixed>
      */
-    public static function placeAnimalsView(?object $saved, string $place, array $uses, array $waiting = [], ?int $nowMs = null): array
+    public static function placeAnimalsView(?object $saved, string $place, array $uses, array $waiting = [], ?int $nowMs = null, bool $bog = false): array
     {
         $prefix = (string) self::prefixOf($place);
         $nowMs ??= (int) floor(microtime(true) * 1000);
-        $state = self::placeState($saved, $place);
+        $state = self::placeState($saved, $place, $bog);
         $here = self::placeRows($waiting, $place);
         $trees = [];
         foreach (array_slice(self::patchItems($state), 0, self::TREE_YARD_PATCHES, true) as $key => $rx) {
@@ -582,13 +600,47 @@ final readonly class HomeYard
             'cult' => $state?->systems?->features?->homes?->cult ?? (object) [],
             'patches' => [],
             'trees' => $trees,
-            'animals' => self::animalView(self::animalRows($state), $prefix),
+            'animals' => self::animalView(self::livingRows($state, $here), $prefix),
             'sticks' => self::stickRows($saved, $tsid),
             'machines' => self::machineRows($saved, $tsid),
             'rocks' => [],
             'nodes' => [],
             'mine' => (object) $mine,
         ];
+    }
+
+    /**
+     * W147: the life a Chicken or Butterfly has left, the acts still waiting for the owner's game counted (null for any
+     * other animal). `lifeSince` is the game's mark that it counts this one's life: without it (every animal from
+     * before) the life is whole. The act that ended it is 0; short of that one, what waits never brings it under 1.
+     *
+     * @param list<array<string, mixed>> $waiting that place's waiting acts, named bare
+     */
+    public static function lifeOf(object $row, array $waiting): ?int
+    {
+        $whole = self::LIFE[$row->classId ?? ''] ?? null;
+        if ($whole === null) {
+            return null;
+        }
+        $s = is_object($row->state ?? null) ? $row->state : (object) [];
+        $life = ($s->lifeSince ?? null) === 1 && is_numeric($s->lifePoints ?? null) ? max(1, min($whole, (int) $s->lifePoints)) : $whole;
+        foreach ($waiting as $w) {
+            if ((string) $w['kind'] !== 'animal' || (string) $w['target'] !== $row->id) {
+                continue;
+            }
+            if (($w['what'] ?? null) === self::ASCEND) {
+                return 0;
+            }
+            $verb = (string) $w['verb'];
+            $life = $verb === 'sing_to' ? min($whole, $life + 1) : max(1, $life - (self::LIFE_COST[$verb] ?? 0));
+        }
+        return $life;
+    }
+
+    /** The owner's animals but those a visitor's act has seen off already (W147). */
+    public static function livingRows(?object $state, array $waiting): array
+    {
+        return array_values(array_filter(self::animalRows($state), static fn (object $r): bool => self::lifeOf($r, $waiting) !== 0));
     }
 
     /**
@@ -652,9 +704,10 @@ final readonly class HomeYard
      * (RH_HOME_INT: rocks, resource nodes, Patches) where the street's are (RH_HOME_EXT), the home
      * and the applied acts as they are; no animals (backYardView reads the house's sticks and
      * Remote Herdkeeping machines from the whole save). A treehouse (#1820): its yard's cultivations
-     * and its Patches' slot, for its trees (its rocks and nodes are no visitor's: validId).
+     * and its Patches' slot, for its trees (its rocks and nodes are no visitor's: validId); an apartment
+     * (W148) the same, its balcony's or, with $bog, its root cellar's.
      */
-    public static function placeState(?object $state, string $place): ?object
+    public static function placeState(?object $state, string $place, bool $bog = false): ?object
     {
         $tsid = self::tsidOf($place);
         if ($tsid === null || $state === null) {
@@ -666,7 +719,7 @@ final readonly class HomeYard
         $herd = array_values(array_filter(is_array($herd) ? $herd : [], static fn (mixed $r): bool => is_object($r) && self::groundFloor($r)));
         if ($place !== 'yard') {
             $slots = (object) ['features' => (object) ['animal-husbandry' => (object) ['animals' => $herd]]];
-            $yard = self::treeYard($state, $place);
+            $yard = self::roomYard($state, $place, $bog);
             if ($yard !== null) {
                 $slots->features->patches = $state->world->streets->{$tsid}->features->patches ?? null;
             }
@@ -719,14 +772,27 @@ final readonly class HomeYard
         ];
     }
 
-    /** #1820: the yard a treehouse's save keeps (homes.treehouse.yard, "treehouse:1" homes.treehouseRooms.1.yard), or null for any other place or none kept. */
-    private static function treeYard(?object $state, string $place): ?object
+    /**
+     * #1820: the yard a treehouse's save keeps (homes.treehouse.yard, "treehouse:1" homes.treehouseRooms.1.yard); W148: an
+     * apartment's, its balcony or ($bog) its root cellar (homes.apartment, homes.apartmentRooms.1). Null for any other place or none kept.
+     */
+    private static function roomYard(?object $state, string $place, bool $bog): ?object
     {
         $homes = $state?->systems?->features?->homes ?? null;
-        $room = $place === 'treehouse' ? ($homes?->treehouse ?? null)
-            : (preg_match(self::ROOM_NAME, $place, $m) === 1 && $m[1] === 'treehouse' ? ($homes?->treehouseRooms?->{$m[2]} ?? null) : null);
-        $yard = is_object($room) ? ($room->yard ?? null) : null;
+        [$kind, $n] = explode(':', $place) + [1 => ''];
+        if (!is_object($homes) || !in_array($kind, ['treehouse', 'apartment'], true)) {
+            return null;
+        }
+        $room = $n === '' ? ($homes->{$kind} ?? null) : ($homes->{$kind . 'Rooms'}->{$n} ?? null);
+        $yard = is_object($room) ? ($room->{$kind === 'treehouse' ? 'yard' : ($bog ? 'bogCellar' : 'balcony')} ?? null) : null;
         return is_object($yard) ? $yard : null;
+    }
+
+    /** W148: whether a place is a Bottletree apartment (its Patches are in its root cellar, not on a balcony). */
+    private static function bogAt(Seams $minn, int $owner, string $place): bool
+    {
+        [$kind, $n] = explode(':', $place) + [1 => '0'];
+        return $kind === 'apartment' && Quarter::isBogApartment($minn, $owner, (int) $n);
     }
 
     /** G1018: the waiting acts on one yard's things, named as that yard's rules know them (bare). */
@@ -762,12 +828,11 @@ final readonly class HomeYard
             return false;
         }
         // G1018: the back yard's rocks, nodes and Patches; #1258: its animals, and the treehouse's and
-        // the apartment's; #1820: the treehouse's Patches and their trees. One prefix, never two.
+        // the apartment's; #1820, W148: the Patches of either and their trees. One prefix, never two.
         $place = self::placeOf($id);
         if ($place !== 'street') {
             $rest = self::bare($id);
-            $treehouse = explode(':', $place)[0] === 'treehouse';
-            return ($place === 'yard' || $kind === 'animal' || ($treehouse && ($kind === 'tree' || $kind === 'plot'))) && self::placeOf($rest) === 'street' && self::validId($kind, $rest);
+            return ($place === 'yard' || $kind === 'animal' || $kind === 'tree' || $kind === 'plot') && self::placeOf($rest) === 'street' && self::validId($kind, $rest);
         }
         return match ($kind) {
             'animal' => preg_match('/^a\d{1,6}$/', $id) === 1,
@@ -799,6 +864,10 @@ final readonly class HomeYard
             if ($row === null || !in_array($verb, self::ANIMAL_VERBS[$row->classId] ?? [], true)) {
                 return ['why' => 'gone', 'text' => self::TEXT_GONE];
             }
+            $life = self::lifeOf($row, $waiting);
+            if ($life !== null && $life <= 0) {
+                return ['why' => 'gone', 'text' => self::TEXT_GONE];
+            }
             if ($row->classId === 'npc_butterfly' && $verb === 'sing_to') {
                 $used = $uses[$verb . ':' . $id] ?? 0;
                 if ($used >= 1) {
@@ -821,15 +890,16 @@ final readonly class HomeYard
             }
             $item = $rules['akItems'][$row->classId . ':' . $verb] ?? null;
             $got = is_string($item) && (int) $pkg['b'] > 0 ? [$item => (int) $pkg['b']] : [];
-            return ['pool' => $row->classId . ':' . $verb, 'got' => $got];
+            $ends = $life !== null && isset(self::LIFE_COST[$verb]) && $life - self::LIFE_COST[$verb] <= 0;
+            return ['pool' => $row->classId . ':' . $verb, 'got' => $got] + ($ends ? ['ascend' => true] : []);
         }
         $plot = self::plotNow(self::storedPlot($state, $id), $id, $waiting, $nowMs, $rules);
         if ($plot === null || !array_key_exists($id, self::patchItems($state))) {
             return ['why' => 'gone', 'text' => self::TEXT_GONE];
         }
         $stage = (string) ($plot->stage ?? 'dirty');
-        // #1820: a treehouse's Patches are its owner's to dig, tend and plant (placeState's `place`; the street's has none).
-        if ($kind === 'plot' && explode(':', (string) ($state?->place ?? ''))[0] === 'treehouse' && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
+        // #1820, W148: a treehouse's and an apartment's Patches are their owner's to dig, tend and plant (placeState's `place`; the street's has none).
+        if ($kind === 'plot' && in_array(explode(':', (string) ($state?->place ?? ''))[0], ['treehouse', 'apartment'], true) && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
             return ['why' => 'owner', 'text' => self::TEXT_BLOCKED];
         }
         if ($kind === 'plot') {
@@ -1610,19 +1680,19 @@ final readonly class HomeYard
      * and a Seedling's growing), from the owner's save (the patches slot of RH_HOME_TREE). To look at
      * only, for a page from before #1820: the ones a visitor tends are placeAnimalsView's `trees`.
      * $room: which treehouse (#1746: homes.treehouseRooms.<room>.yard and RH_HOME_TREE_<room> past the first).
+     * W148: an apartment's ($kind 'apartment', $bog its root cellar's) the same.
      *
      * @return array<string, object> plot key => plot
      */
-    public static function treeYardPlots(?object $state, int $nowMs, int $room = 0): array
+    public static function treeYardPlots(?object $state, int $nowMs, int $room = 0, string $kind = 'treehouse', bool $bog = false): array
     {
-        $homes = $state?->systems?->features?->homes ?? null;
-        $tree = $room > 0 ? ($homes?->treehouseRooms?->{(string) $room} ?? null) : ($homes?->treehouse ?? null);
-        $yard = is_object($tree) ? ($tree->yard ?? null) : null;
-        if (!is_object($yard)) {
+        $place = $kind . ($room > 0 ? ':' . $room : '');
+        $yard = self::roomYard($state, $place, $bog);
+        if ($yard === null) {
             return [];
         }
         $keys = self::patchItems((object) ['systems' => (object) ['features' => (object) ['homes' => (object) ['cult' => $yard]]]]);
-        $stored = $state?->world?->streets?->{self::TREEHOUSE . ($room > 0 ? '_' . $room : '')}?->features?->patches?->plots ?? null;
+        $stored = $state?->world?->streets?->{(string) self::tsidOf($place)}?->features?->patches?->plots ?? null;
         $rules = self::rules();
         $out = [];
         foreach (array_slice(array_keys($keys), 0, self::TREE_YARD_PATCHES) as $key) {

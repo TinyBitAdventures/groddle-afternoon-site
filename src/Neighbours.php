@@ -737,6 +737,16 @@ final readonly class Neighbours
             $treehouse = false;
         }
         $rooms = self::roomsFor($held, $access, $keys, $letIn);
+        // W148: the Patches of each apartment held, as the treehouse's: a tower's on its balcony, a Bottletree's in its root cellar.
+        if (is_object($homes) && ($aptRow !== null || in_array(self::PLACE_APARTMENT, $others, true))) {
+            $bog = $aptRow !== null ? [0 => Quarter::isBogApartment($this->minn, $owner, 0)] : [];
+            foreach ($held as $r) {
+                if ($r['kind'] === self::PLACE_APARTMENT) {
+                    $bog[(int) $r['room']] = Quarter::isBogApartment($this->minn, $owner, (int) $r['room']);
+                }
+            }
+            $homes = self::liveApartments($homes, $theirs, $bog);
+        }
         // The game's I417: its windows glow at night, for whoever stands outside. One word, nothing of the rooms.
         if (self::lampOn($theirs)) {
             $homes = clone $homes;
@@ -1741,13 +1751,38 @@ final readonly class Neighbours
     }
 
     /**
+     * PURE (W148): a visit's homes with each apartment's Patches as they stand now (livePlots), for the apartments given.
+     *
+     * @param array<int, bool> $bog room number => whether it is a Bottletree apartment
+     */
+    public static function liveApartments(object $homes, ?object $state, array $bog): object
+    {
+        $homes = clone $homes;
+        foreach ($bog as $n => $isBog) {
+            $room = $n === 0 ? ($homes->apartment ?? null) : ($homes->apartmentRooms->{(string) $n} ?? null);
+            if (!is_object($room)) {
+                continue;
+            }
+            $room = clone $room;
+            self::livePlots($room, $n, $state, self::PLACE_APARTMENT, $isBog);
+            if ($n === 0) {
+                $homes->apartment = $room;
+            } else {
+                $homes->apartmentRooms = clone $homes->apartmentRooms;
+                $homes->apartmentRooms->{(string) $n} = $room;
+            }
+        }
+        return $homes;
+    }
+
+    /**
      * Lane treeyard: a treehouse's yard's Patches as they stand now (HomeYard::treeYardPlots), so a visitor sees what grows there.
      * #1820: `yardLive` says they take a visitor's verbs (HomeYard::placeAnimalsView `trees`), so the game draws those instead.
      */
-    private static function livePlots(object $room, int $n, ?object $state): void
+    private static function livePlots(object $room, int $n, ?object $state, string $kind = self::PLACE_TREEHOUSE, bool $bog = false): void
     {
         unset($room->yardLive);
-        $plots = is_object($room->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000), $n) : [];
+        $plots = $kind === self::PLACE_APARTMENT || is_object($room->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000), $n, $kind, $bog) : [];
         if ($plots !== []) {
             $room->plots = (object) $plots;
             $room->yardLive = true;
