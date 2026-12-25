@@ -230,6 +230,8 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .cchan-line:hover, .cchan-line:focus-within { background: color-mix(in srgb, var(--cx-parchment) 55%, transparent); }
 .cchan-line > time { display: none; }
 .cchan-line:hover > time { display: inline; position: absolute; right: 64px; top: 7px; width: 64px; text-align: right; font-size: 11px; line-height: 1; white-space: nowrap; color: var(--muted); }
+/* Your own line has a third button, Edit. */
+.cchan-line.is-mine:hover > time { right: 96px; }
 .cchan-name { font-weight: 800; color: var(--fg); }
 .cchan-line.is-mine .cchan-name { color: var(--accent); }
 .cchan-name a { color: inherit; text-decoration: none; }
