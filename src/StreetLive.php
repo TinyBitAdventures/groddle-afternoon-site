@@ -32,6 +32,23 @@ use Minn\Http\Route;
  * while the server does not answer (groddle_street_counts_tried). The site has no scheduled job of
  * its own (Minn gives an extension no cron seam), so the request that finds the count stale asks.
  * Public, cached by browsers for MAX_AGE.
+ *
+ * THE DAY'S COUNT, for Find on the Map (report #1834, #1857). Find sent players to Wood Trees felled
+ * long ago. Austin 2026-12-25: "I think that's okay to not have realtime as that makes hunting for
+ * them a bit more tricky. However it needs a threshold. Maybe updated once per 'happy new day'?"
+ *
+ *   GET groddle/v1/streets/today?day=38813
+ *       {"day":38813,"taken":1798236000,"streets":{"GLI23Q4NDHD11EK":{"trant_bean":1,"wood_tree":0}}}
+ *       Every street's trees by class: the street's own still standing, plus those grown in its shared
+ *       Patches. 0: it had some and none stand. "day" is the game day counted (4 real hours,
+ *       js/game-day.js), which is the day before while today has no count yet; null: neither has one.
+ *       The request's day only keys the browser's cache.
+ *
+ * One count a game day, kept in groddle_street_days: the first row of a day stays and every later
+ * request that day gets it, so everybody sees the same count and it never gets fresher. With no
+ * scheduled job, the day's first request takes it, not the stroke of the new day itself: every
+ * online game asks within seconds of its Happy New Day and of signing in (js/finder-day.js), so the
+ * count is from the first half minute of the day, or from when the day's first player came along.
  */
 final readonly class StreetLive
 {
@@ -52,6 +69,19 @@ final readonly class StreetLive
 
     /** The most of the server's answer the site reads (about 40 KB for every street). */
     public const MAX_BYTES = 1048576;
+
+    /** The day's counts: one row a game day (minn.json tables). */
+    public const DAYS_TABLE = 'groddle_street_days';
+
+    /** The last failed or running ask for a day's count. */
+    public const DAY_TRIED_OPTION = 'groddle_street_days_tried';
+
+    /** js/game-day.js GAME_EPOCH_MS and GAME_DAY_MS, in seconds. */
+    public const GAME_EPOCH_S = 1238562000;
+    public const GAME_DAY_S = 14400;
+
+    /** How many days' counts the table keeps. */
+    public const DAYS_KEPT = 12;
 
     public const STREET = '/^[A-Z][A-Z0-9]{1,31}$/';
 
@@ -82,6 +112,86 @@ final readonly class StreetLive
         }
         $out = self::answer($snap, $street, $now);
         return Response::json($out)->withHeader('Cache-Control', 'public, max-age=' . ($out['checked'] === null ? 60 : self::MAX_AGE));
+    }
+
+    #[Route(Method::Get, '/groddle/v1/streets/today', policy: new Policy(Access::Public))]
+    public function today(Request $request): Response
+    {
+        $now = time();
+        $day = self::gameDay($now);
+        try {
+            $row = $this->day($day) ?? $this->takeDay($day, $now) ?? $this->day($day - 1);
+        } catch (\Throwable) {
+            $row = null; // no table yet: the game keeps its built counts
+        }
+        // Today's count holds until the next new day; an older one or none is asked for again soon.
+        $age = $row !== null && $row['day'] === $day ? max(1, min(3600, self::dayStart($day + 1) - $now)) : 30;
+        return Response::json($row === null ? ['day' => null] : ['day' => $row['day'], 'taken' => $row['taken'], 'streets' => (object) $row['streets']])
+            ->withHeader('Cache-Control', 'public, max-age=' . $age);
+    }
+
+    /** The game day a moment is in, counted from the game's epoch. */
+    public static function gameDay(int $now): int
+    {
+        return intdiv($now - self::GAME_EPOCH_S, self::GAME_DAY_S);
+    }
+
+    /** When a game day starts. */
+    public static function dayStart(int $day): int
+    {
+        return self::GAME_EPOCH_S + $day * self::GAME_DAY_S;
+    }
+
+    /**
+     * A snapshot as Find reads it: every street's trees by class, the street's own standing plus those
+     * grown in its Patches. A class the street had and lost stays, at 0.
+     *
+     * @return array<string, array<string, int>>
+     */
+    public static function trees(array $snap): array
+    {
+        $out = [];
+        foreach ($snap['streets'] as $tsid => $row) {
+            $n = [];
+            foreach ($row['trees'] ?? [] as $class => $t) {
+                $n[$class] = $t[0];
+            }
+            foreach ($row['patches']['grown'] ?? [] as $class => $grown) {
+                $n[$class] = ($n[$class] ?? 0) + $grown;
+            }
+            if ($n !== []) {
+                ksort($n);
+                $out[$tsid] = $n;
+            }
+        }
+        return $out;
+    }
+
+    /** @return array{day: int, taken: int, streets: array<string, array<string, int>>}|null */
+    private function day(int $day): ?array
+    {
+        $db = $this->minn->db;
+        $row = json_decode((string) $db->value('SELECT counts FROM ' . $db->table(self::DAYS_TABLE) . ' WHERE day = ?', [$day]), true);
+        return is_array($row) && is_int($row['taken'] ?? null) && is_array($row['streets'] ?? null) ? ['day' => $day] + $row : null;
+    }
+
+    /** Takes the day's count once: of two requests at a time the first row in stays, and both answer it. */
+    private function takeDay(int $day, int $now): ?array
+    {
+        $site = $this->minn->site;
+        if ((int) ($site->option(self::DAY_TRIED_OPTION) ?? 0) > $now - 60) {
+            return null;
+        }
+        $site->setOption(self::DAY_TRIED_OPTION, (string) $now, 'off');
+        $snap = self::snapshot((new RealtimeCall($this->minn))->post('street_counts', [], RealtimeCall::TIMEOUT, self::MAX_BYTES), $now);
+        if ($snap === null || $snap['streets'] === []) {
+            return null;
+        }
+        $db = $this->minn->db;
+        $table = $db->table(self::DAYS_TABLE);
+        $db->execute("INSERT IGNORE INTO {$table} (day, counts) VALUES (?, ?)", [$day, (string) json_encode(['taken' => $now, 'streets' => (object) self::trees($snap)], JSON_UNESCAPED_SLASHES)]);
+        $db->execute("DELETE FROM {$table} WHERE day < ? LIMIT 100", [$day - self::DAYS_KEPT]);
+        return $this->day($day);
     }
 
     /** Whether to ask the server: no count or one older than REFRESH, and no ask in the last RETRY. */
