@@ -88,8 +88,8 @@ final readonly class HomeTending
 
     public const ACTS = ['water', 'plant', 'clear', 'harvest', 'guano'];
 
-    /** #1746: a garden's yard in an apartment or a treehouse past the first: the yard and the room. */
-    public const ROOM_YARD = '/^(balcony|tree):([1-9][0-9]?)$/D';
+    /** #1746 / #1851: a garden's yard in an apartment (balcony or Bog cellar) or treehouse past the first: the yard and the room. */
+    public const ROOM_YARD = '/^(balcony|bog_cellar|tree):([1-9][0-9]?)$/D';
 
     public const TEXT_NO_KEY = 'Only a key-holder can tend these gardens.';
     /** GardenView.as 484: someone else's crop in its planter's first minute. */
@@ -215,16 +215,38 @@ final readonly class HomeTending
         return self::named($db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id LIMIT ' . self::WAITING_MAX, [$owner]));
     }
 
-    /** PURE (#1746): a yard as the table keeps it: "balcony:2" is "p2", "tree:1" is "t1", any other itself. */
+    /** PURE (#1746, #1851): a yard as the table keeps it (fits varchar(8)): "bog_cellar" is "cellar", "balcony:2" is "p2", "bog_cellar:2" is "c2", "tree:1" is "t1", any other itself. */
     public static function yardKept(string $yard): string
     {
-        return preg_match(self::ROOM_YARD, $yard, $m) === 1 ? ($m[1] === 'balcony' ? 'p' : 't') . $m[2] : $yard;
+        if ($yard === 'bog_cellar') {
+            return 'cellar';
+        }
+        if (preg_match(self::ROOM_YARD, $yard, $m) === 1) {
+            $prefix = match ($m[1]) {
+                'balcony' => 'p',
+                'bog_cellar' => 'c',
+                default => 't',
+            };
+            return $prefix . $m[2];
+        }
+        return $yard;
     }
 
-    /** PURE (#1746): the yard a kept one names (yardKept, the other way). */
+    /** PURE (#1746, #1851): the yard a kept one names (yardKept, the other way). */
     public static function yardNamed(string $kept): string
     {
-        return preg_match('/^([pt])([1-9][0-9]?)$/D', $kept, $m) === 1 ? ($m[1] === 'p' ? 'balcony' : 'tree') . ':' . $m[2] : $kept;
+        if ($kept === 'cellar') {
+            return 'bog_cellar';
+        }
+        if (preg_match('/^([pct])([1-9][0-9]?)$/D', $kept, $m) === 1) {
+            $name = match ($m[1]) {
+                'p' => 'balcony',
+                'c' => 'bog_cellar',
+                default => 'tree',
+            };
+            return $name . ':' . $m[2];
+        }
+        return $kept;
     }
 
     /** The table's rows with each yard by its name. */
@@ -233,11 +255,11 @@ final readonly class HomeTending
         return array_map(static fn (array $r): array => ['yard' => self::yardNamed((string) $r['yard'])] + $r, $rows);
     }
 
-    /** #1746: whether a yard is one to tend: an apartment's or a treehouse's past the first only while the owner holds that home. */
+    /** #1746 / #1851: whether a yard is one to tend: an apartment's or a treehouse's past the first only while the owner holds that home. */
     private static function yardHeld(Db $db, int $owner, string $yard): bool
     {
         return preg_match(self::ROOM_YARD, $yard, $m) !== 1
-            || Quarter::holdsRoom($db, $owner, $m[1] === 'balcony' ? Quarter::KIND_APARTMENT : Quarter::KIND_TREEHOUSE, (int) $m[2]);
+            || Quarter::holdsRoom($db, $owner, $m[1] === 'tree' ? Quarter::KIND_TREEHOUSE : Quarter::KIND_APARTMENT, (int) $m[2]);
     }
 
     /** A visit's homes slice with the waiting acts on its gardens (display: a copy, the save is untouched). */
@@ -372,7 +394,7 @@ final readonly class HomeTending
     {
         return match (explode(':', $yard)[0]) {
             'street' => true,
-            'balcony' => $aptKey,
+            'balcony', 'bog_cellar' => $aptKey,
             default => $key,
         };
     }
@@ -506,7 +528,7 @@ final readonly class HomeTending
             return null;
         }
         $yard = $raw['yard'] ?? 'street';
-        if (!in_array($yard, ['back', 'balcony', 'tree'], true) && !(is_string($yard) && preg_match(self::ROOM_YARD, $yard) === 1)) {
+        if (!in_array($yard, ['back', 'balcony', 'bog_cellar', 'tree'], true) && !(is_string($yard) && preg_match(self::ROOM_YARD, $yard) === 1)) {
             if (is_string($yard) && str_contains($yard, ':')) {
                 return null; // no such room
             }
@@ -529,15 +551,17 @@ final readonly class HomeTending
         return is_object($homes) ? $homes : null;
     }
 
-    /** The garden's plots: the home street's cultivations (cult), the back yard's, the apartment balcony's, or the treehouse yard's. */
+    /** The garden's plots: the home street's cultivations (cult), the back yard's, the apartment balcony's/Bog cellar's, or the treehouse yard's. */
     private static function garden(?object $homes, string $yard, string $id): ?object
     {
         $room = preg_match(self::ROOM_YARD, $yard, $m) === 1 ? $m : null;
         $where = match (true) {
             $room !== null && $room[1] === 'balcony' => $homes?->apartmentRooms?->{$room[2]}?->balcony ?? null,
+            $room !== null && $room[1] === 'bog_cellar' => $homes?->apartmentRooms?->{$room[2]}?->bogCellar ?? null,
             $room !== null => $homes?->treehouseRooms?->{$room[2]}?->yard ?? null,
             $yard === 'back' => $homes?->backYard ?? null,
             $yard === 'balcony' => $homes?->apartment?->balcony ?? null,
+            $yard === 'bog_cellar' => $homes?->apartment?->bogCellar ?? null,
             $yard === 'tree' => $homes?->treehouse?->yard ?? null,
             default => $homes?->cult ?? null,
         };

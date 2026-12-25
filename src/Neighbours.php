@@ -651,11 +651,11 @@ final readonly class Neighbours
         return array_values(array_filter([self::PLACE_HOUSE, ...$held], static fn (string $p): bool => self::keyIn($db, $owner, $holder, $p)));
     }
 
-    /** PURE (I772): the home whose key tends a garden's yard (HomeTending): "balcony:1" that apartment's, "tree" the treehouse's, else the house's. */
+    /** PURE (I772, #1851): the home whose key tends a garden's yard (HomeTending): "balcony:1" / "bog_cellar:1" that apartment's, "tree" the treehouse's, else the house's. */
     public static function yardPlace(string $yard): string
     {
         [$name, $room] = explode(':', $yard, 2) + [1 => ''];
-        $kind = ['balcony' => self::PLACE_APARTMENT, 'tree' => self::PLACE_TREEHOUSE][$name] ?? self::PLACE_HOUSE;
+        $kind = ['balcony' => self::PLACE_APARTMENT, 'bog_cellar' => self::PLACE_APARTMENT, 'tree' => self::PLACE_TREEHOUSE][$name] ?? self::PLACE_HOUSE;
         return $kind === self::PLACE_HOUSE ? $kind : self::placeName($kind, (int) $room);
     }
 
