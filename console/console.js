@@ -1120,11 +1120,12 @@ export function chatFiltered(line) {
   return { text: 'Filtered', title: `Players saw: ${line.shown || ''}` };
 }
 
-/** The chip on a line an administrator deleted for everyone: its title says who and when; null when it was not. */
+/** The chip on a line deleted for everyone, by an administrator or (own) by its author: its title says who and when; null when it was not. */
 export function chatDeleted(line) {
   const d = line?.deleted;
   if (!d) return null;
   const when = chatWhen(d.at);
+  if (d.own) return { text: 'Deleted by its author', title: `${d.by?.name || 'The player'} deleted their own line for everyone${when ? `, ${when}` : ''}` };
   return { text: 'Deleted', title: `Deleted for everyone by ${d.by?.name || 'an administrator'}${when ? `, ${when}` : ''}` };
 }
 

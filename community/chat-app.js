@@ -24,7 +24,8 @@
  *   #t<id> opens a line's thread (Copy link to this line, the bell's thread replies).
  * - The bell (notifications.js): told when the socket brings something that may be a notification,
  *   asked what is being looked at (read at once), and opens a conversation or thread in place.
- * - Deleted lines (Austin 2026-11-07): an administrator's Delete line (chat-menus.js, main[data-chat-admin])
+ * - Deleted lines (Austin 2026-11-07): an administrator's Delete line (chat-menus.js, main[data-chat-admin]),
+ *   and a player's own for ten minutes after they said it (Austin 2026-12-24, ownLineAt)
  *   asks groddle/v1/chat/channels/<key>/lines/<lid> (DELETE); the line, or the thread reply, goes at once
  *   for everyone reading (the socket's chat_deleted; a page polling gets the lids in "gone"), and a thread
  *   open on a deleted line closes.
@@ -40,7 +41,7 @@
  * QA: main[data-cx-live] ("on" | "off"), [data-cx-conv] on the open conversation, window.groddleChat.
  */
 // The page's key on this one too: a bare path sits in a browser's cache for a year and goes out of step with the rest.
-const { MUTED_KEY, chatsWithMute, convPath, groupOf, isQuiet, lineHash, readMuted, webChannel } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
+const { MUTED_KEY, chatsWithMute, convPath, editableKey, groupOf, isQuiet, lineHash, ownDeleteOpen, readMuted, webChannel } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
 
 // community.js hands over its helpers (start()): one copy of them and of its state.
 let main; let call; let say; let SAID; let openPicker; let live; let lineReact; let topicNow; let notif; let nav;
@@ -146,6 +147,8 @@ let buddies = { list: [], loaded: false };
 const held = new Set();
 let ims = [];
 let open = '';
+/** The server's clock less this computer's, ms (each answer's "now"). */
+let clockOff = 0;
 let thread = null; // { key, parent, lines: [] }
 let off = false;
 let pane;
@@ -426,6 +429,7 @@ async function load(c) {
   }
   keep(c, r.data.lines);
   c.since = Number(r.data.now) || Date.now();
+  clockOff = c.since - Date.now();
   c.loaded = true;
   if (open === c.key) redraw(c, { toEnd: !was || gap });
   if (wanted && wanted.key === c.key) {
@@ -524,11 +528,26 @@ function menuApi() {
       dropLine(conv, Number(id), Number(r.data?.parent) || Number(parent) || 0);
       return { ok: true };
     },
+    mayDeleteOwn: (conv, id, parent = 0) => editableKey(conv) !== '' && ownDeleteOpen(ownLineAt(conv, Number(id), Number(parent)), Date.now() + clockOff),
+    deleteOwnLine: async (conv, id, parent = 0) => {
+      const key = editableKey(conv);
+      if (!key) return { ok: false, message: '' };
+      const r = await call(`chat/channels/${key}/lines/${Number(id)}/own`, { method: 'DELETE' });
+      if (!r.ok) return { ok: false, message: r.data?.message || '' };
+      dropLine(conv, Number(id), Number(r.data?.parent) || Number(parent) || 0);
+      return { ok: true };
+    },
   };
 }
 
+/** When the reader said a line of a conversation (or, with a parent, a reply in the open thread), the server's ms; 0 when it is not theirs. */
+function ownLineAt(key, lid, parent = 0) {
+  const l = parent > 0 ? (thread?.key === key ? thread.lines : []).find((x) => x.id === lid) : convs.get(key)?.lines.get(lid);
+  return l && l.from === ME ? l.at : 0;
+}
+
 /**
- * A line an administrator deleted: out of its conversation, or (a reply) out of its thread with the
+ * A deleted line: out of its conversation, or (a reply) out of its thread with the
  * parent's count down (sum: the thread as the server counts it now, null for none, undefined to count
  * one fewer). A thread open on a deleted line closes.
  */
@@ -1281,6 +1300,7 @@ async function poll() {
     for (const g of r.data.gone || []) dropLine(c.key, Number(g.lid), Number(g.parent) || 0);
     keep(c, [...(r.data.changed || []), ...(r.data.lines || [])]);
     c.since = Number(r.data.now) || c.since;
+    if (Number(r.data.now) > 0) clockOff = Number(r.data.now) - Date.now();
     redraw(c);
   } else {
     const r = await call(`chat/ims/${c.id}?limit=50`);

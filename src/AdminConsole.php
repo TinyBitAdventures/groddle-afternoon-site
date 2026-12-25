@@ -460,10 +460,11 @@ final readonly class AdminConsole
 
     /**
      * A chat log line's deletion as the console shows it (groddle-afternoon-server chatdelete.go: an
-     * administrator deleted it for everyone): when, and who as the game names them now. Null when not deleted.
+     * administrator deleted it for everyone; own: its author did, chatdelete_own.go): when, and who as the
+     * game names them now. Null when not deleted.
      *
      * @param array<int, string> $names
-     * @return array{at: string, by: array{id: int, name: string}}|null
+     * @return array{at: string, by: array{id: int, name: string}, purge?: true, own?: true}|null
      */
     private function chatDeleted(mixed $d, array $names): ?array
     {
@@ -471,7 +472,7 @@ final readonly class AdminConsole
             return null;
         }
         $by = (int) ($d['by'] ?? 0);
-        return ['at' => (string) ($d['at'] ?? ''), 'by' => ['id' => $by, 'name' => (string) ($names[$by] ?? ($d['by_name'] ?? "#{$by}"))]] + (($d['purge'] ?? false) === true ? ['purge' => true] : []);
+        return ['at' => (string) ($d['at'] ?? ''), 'by' => ['id' => $by, 'name' => (string) ($names[$by] ?? ($d['by_name'] ?? "#{$by}"))]] + (($d['purge'] ?? false) === true ? ['purge' => true] : []) + (($d['own'] ?? false) === true ? ['own' => true] : []);
     }
 
     /**

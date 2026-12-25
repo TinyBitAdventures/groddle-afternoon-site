@@ -9,7 +9,8 @@
  * - a line: Reply in thread, React, Copy text, Copy link to this line (/chat/?c=global#l123 opens
  *   the chat at it), Report (a ticket for the team, as Report on a post); for an administrator, on a
  *   channel's line or thread reply, Delete line, then a second menu to confirm it (Delete for
- *   everyone, Cancel: the page has no window.confirm), through api.deleteLine;
+ *   everyone, Cancel: the page has no window.confirm), through api.deleteLine; a player has the same
+ *   on their own line for ten minutes (api.mayDeleteOwn, api.deleteOwnLine);
  * - a board post: its own actions (Quote, React, Edit, Delete, Report) and Copy text, Copy link;
  * - a channel, a chat or a board in the rail: Open, Mark as read, and for channels and chats Mute
  *   (no count for new lines, kept on this browser: chat-pure.js MUTED_KEY).
@@ -78,7 +79,8 @@ export function surfaceOf(target) {
  * api (chat-app.js): main, call, me, flash(text, bad), person(id), lookUp(id), isBuddy(id),
  * isBlocked(id), canIm, openIm(id), lineOf(li), openThread(conv, id), react(li), reloadBuddies(),
  * railUnread(key), markRailRead(key), isMuted(key), setMuted(key, on), notif, admin (the reader is an
- * administrator), deleteLine(conv, id, parent) -> { ok, message }.
+ * administrator), deleteLine(conv, id, parent) -> { ok, message }; mayDeleteOwn(conv, id, parent) (the reader said that
+ * line in the last ten minutes) and deleteOwnLine(conv, id, parent) -> { ok, message }.
  */
 export function startMenus(api) {
   const { main, call } = api;
@@ -156,11 +158,12 @@ export function startMenus(api) {
   function openLine(li, at, keys) {
     const f = lineFacts(li);
     const del = Boolean(api.admin) && deletableKey(f.conv) !== '';
+    const own = f.from === api.me && Boolean(api.mayDeleteOwn?.(f.conv, f.id, api.lineOf(li).parent || 0));
     const edit = f.from === api.me && (editableKey(f.conv) !== '' || editableIm(f.conv) > 0);
     const edited = Boolean(li.querySelector('[data-cx-revisions]'));
     menu.open({
       title: f.from === api.me ? 'Your line' : `${f.name}'s line`,
-      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del }),
+      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own }),
       at,
       anchor: li,
       keys,
@@ -174,17 +177,17 @@ export function startMenus(api) {
         else if (row === 'copy') copy(f.text, WORDS.copied);
         else if (row === 'link') copy(f.link, WORDS.linkCopied);
         else if (row === 'report') report({ title: WORDS.reportLine, about: `${f.name} (player ${f.from})`, line: f });
-        else if (row === 'delete' && del) confirmDelete(li, f, at, keys);
+        else if (row === 'delete' && (own || del)) confirmDelete(li, f, at, keys, own);
       },
     });
   }
 
   /** Delete line's confirm step: a second menu in the same place, Cancel focused. */
-  function confirmDelete(li, f, at, keys) {
+  function confirmDelete(li, f, at, keys, own = false) {
     const parent = api.lineOf(li).parent || 0;
     menu.open({
       title: DELETE_CONFIRM.title,
-      rows: deleteConfirmRows(),
+      rows: deleteConfirmRows(own),
       at,
       anchor: li,
       keys,
@@ -193,7 +196,7 @@ export function startMenus(api) {
       focusIndex: DELETE_CONFIRM.focus,
       onPick: async (row) => {
         if (row !== 'confirm') return;
-        const r = await api.deleteLine(f.conv, f.id, parent);
+        const r = await (own ? api.deleteOwnLine : api.deleteLine)(f.conv, f.id, parent);
         api.flash(r.ok ? WORDS.deleted : r.message || WORDS.failed, !r.ok);
       },
     });

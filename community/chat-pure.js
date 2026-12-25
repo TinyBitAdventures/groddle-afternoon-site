@@ -21,25 +21,29 @@ export function playerRows({ me = 0, id = 0, profile = null, buddy = false, bloc
   ];
 }
 
-/** del: the reader is an administrator and the line is a channel's (src/ChatHistory.php deleteLine checks it again). */
-export function lineRows({ thread = true, react = true, mine = false, copy = true, edit = false, edited = false, del = false } = {}) {
+/**
+ * del: the reader is an administrator and the line is a channel's (src/ChatHistory.php deleteLine checks it again).
+ * own: the reader said it a moment ago (ownDeleteOpen below; deleteOwnLine checks it again): its Delete line sits by Edit.
+ */
+export function lineRows({ thread = true, react = true, mine = false, copy = true, edit = false, edited = false, del = false, own = false } = {}) {
   return [
     ...(thread ? [{ id: 'thread', label: 'Reply in thread', tip: 'Answer under this line.' }] : []),
     ...(react ? [{ id: 'react', label: 'React', tip: 'Add a reaction.' }] : []),
     ...(edit ? [{ id: 'edit', label: 'Edit line', tip: 'Change your words. Edit history stays visible.' }] : []),
+    ...(own ? [{ id: 'delete', label: 'Delete line', tip: 'Take it away for everyone, for 10 minutes after you say it.', focusBack: false }] : []),
     ...(edited ? [{ id: 'revisions', label: 'View edit history', tip: 'See earlier versions of this line.' }] : []),
     ...(copy ? [{ id: 'copy', label: 'Copy text', tip: 'The words of this line.' }] : []),
     { id: 'link', label: 'Copy link to this line', tip: 'A link that opens the chat at this line.' },
     ...(mine ? [] : [{ id: 'report', label: 'Report', tip: 'Tell the team about this line.' }]),
-    ...(del ? [{ id: 'delete', label: 'Delete line', tip: 'Take it away for everyone. The team\'s chat log keeps it.', focusBack: false }] : []),
+    ...(del && !own ? [{ id: 'delete', label: 'Delete line', tip: 'Take it away for everyone. The team\'s chat log keeps it.', focusBack: false }] : []),
   ];
 }
 
 /** The confirm step after Delete line (the page has no window.confirm): Cancel is the one focused. */
 export const DELETE_CONFIRM = Object.freeze({ title: 'Delete this line for everyone?', focus: 1 });
-export function deleteConfirmRows() {
+export function deleteConfirmRows(own = false) {
   return [
-    { id: 'confirm', label: 'Delete for everyone', tip: 'It disappears from the game and this page, and does not come back.' },
+    { id: 'confirm', label: 'Delete for everyone', tip: `It disappears from the game and this page, and does not come back.${own ? ' The team\'s chat log keeps it.' : ''}` },
     { id: 'cancel', label: 'Cancel', tip: 'Keep the line.' },
   ];
 }
@@ -54,6 +58,14 @@ export function deletableKey(conv) {
 export function editableKey(conv) {
   const m = /^chan:(global|help|trade|group-[1-9]\d{0,18})$/.exec(String(conv || ''));
   return m ? m[1] : '';
+}
+
+/** How long after saying a line its author may delete it (src/ChatHistory.php DELETE_OWN_MS), ms. */
+export const DELETE_OWN_MS = 10 * 60 * 1000;
+
+/** Whether a line said at `at` (never the edit's time) is still its author's to delete at `now`, both the server's ms. */
+export function ownDeleteOpen(at, now) {
+  return at > 0 && now - at < DELETE_OWN_MS;
 }
 
 /** The peer player id of an editable IM conversation ('im:<id>'), or 0. */

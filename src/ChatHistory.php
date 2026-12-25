@@ -35,6 +35,7 @@ use Minn\RestError;
  *   GET  chat/ims/{with}/threads/{line}                     {"lines":[…] oldest first,"blocked"}  an IM line's thread, the two players only
  *   DELETE chat/channels/{key}/lines/{lid}                  administrators only: the line (or thread reply) deleted for everyone,
  *                                            {"status":"deleted","lid","parent","live":bool} | 404 groddle_chat_no_line
+ *   DELETE chat/channels/{key}/lines/{lid}/own              the line's author, for ten minutes: the same, for everyone (key: greeters too)
  *
  *   key: global, help (Live Help: the newbie room under level 11, as the
  *   game), trade (with the Trade Channelling upgrade), group-<id> (a group's
@@ -80,6 +81,12 @@ use Minn\RestError;
  * ago may not be kept here yet: the server holds it and marks the row when its
  * line arrives (ingest "delete").
  *
+ * A player deletes their own line for ten minutes after saying it (Austin 2026-12-24: "It leaves everyone's
+ * screen. You still see it in the console."): deleteOwnLine, in every channel, group and thread they may edit
+ * in. It goes the same way (the server's chat_delete_own, groddle-afternoon-server chatdelete_own.go), its
+ * earlier versions out of reach with it, and nothing is wiped: the row stays with deleted_by its own author,
+ * its revisions stay, the chat log marks every version deleted by its author, and a report keeps its copy.
+ *
  * A deleted line's words go after 30 days (register G568, Austin 2026-11-07),
  * as the realtime server's chat log keeps a day's file 30 days (chatlog.go,
  * deleted.jsonl pruned the same): clearDeletedText empties the row's text,
@@ -112,6 +119,10 @@ final readonly class ChatHistory
     public const EDIT_WINDOW = 60;
     /** Maximum stored revisions per line (matches chatedit.go / imedit.go). */
     public const EDIT_REVISIONS_MAX = 50;
+    /** How long after saying a line its author may delete it, ms (chatdelete_own.go chatDeleteOwnFor; the pages' DELETE_OWN_MS). */
+    public const DELETE_OWN_MS = 600_000;
+    /** deleteOwnLine's rate, per player per minute: the edits' own. */
+    public const DELETE_OWN_LIMIT = 12;
 
     /** The channels by the website's key: [the game's label, the server's channel word]. */
     public const CHANNELS = ['global' => 'Global Chat', 'help' => 'Live Help', 'trade' => 'Trade Channel'];
@@ -343,7 +354,7 @@ final readonly class ChatHistory
                 }
                 return $n;
             case 'delete':
-                // An administrator deleted it (chatdelete.go; deleteLine marks it first when it can).
+                // An administrator or its author deleted it (chatdelete.go, chatdelete_own.go; the routes here mark it first when they can).
                 $lid = $int($e['lid'] ?? null);
                 if ($lid === 0) {
                     return 0;
@@ -421,7 +432,7 @@ final readonly class ChatHistory
         return 0;
     }
 
-    /** Marks a kept line deleted (once: the first deletion's time and administrator stay); 1 when it did. */
+    /** Marks a kept line deleted (once: the first deletion's time and whose it was stay; $by its own author: they did it); 1 when it did. */
     public static function markDeleted(\Minn\Db $db, int $lid, int $by, int $atMs): int
     {
         $t = $db->table(self::LINES);
@@ -560,7 +571,7 @@ final readonly class ChatHistory
             $changed = $since > 0 ? $db->rows("SELECT l.* {$from} AND l.changed_ms > ? AND l.lid <= ? ORDER BY l.lid DESC LIMIT 200", [$room, $since, max(0, (int) $after)]) : [];
             $names = $this->names([...$rows, ...$changed]);
             $th = $this->threadSums($room, array_map(static fn (array $r): int => (int) $r['lid'], [...$rows, ...$changed]), $blocks);
-            // Lines (and thread replies) an administrator deleted since the page last asked: it takes them away.
+            // Lines (and thread replies) deleted since the page last asked: it takes them away.
             $gone = $since > 0 ? array_map(static fn (array $r): array => ['lid' => (int) $r['lid'], 'parent' => (int) $r['parent_lid']], $db->rows("SELECT lid, parent_lid FROM {$t} WHERE room = ? AND changed_ms > ? AND deleted_ms > 0 ORDER BY lid DESC LIMIT 200", [$room, $since])) : [];
             return self::private(Response::json([
                 'lines' => array_map(static fn (array $r): array => $draw(self::lineOut($r, $names, $blocks, $th)), $rows),
@@ -1244,6 +1255,66 @@ final readonly class ChatHistory
             'where' => self::CHANNELS[$key], 'lid' => $done['lid'], 'reply' => $done['parent'] > 0, 'text' => mb_substr($done['text'], 0, 200),
         ], $done['live'] ? 'live' : 'down');
         return self::private(Response::json(['status' => 'deleted', 'lid' => $done['lid'], 'parent' => $done['parent'], 'live' => $done['live']]));
+    }
+
+    /**
+     * A player deletes a line they said in the last DELETE_OWN_MS, or a reply in a line's thread, for
+     * everyone (Austin 2026-12-24). Whose it is goes by who is signed in, and when by when it was said,
+     * checked here on the kept row and by the realtime server on its own copy (chat_delete_own), which
+     * alone knows a line said a moment ago. The server goes first: when it does not answer, nothing is
+     * deleted (a line gone here only would still be on everyone's screen). A silenced player may take
+     * their words back; a banned one is refused, as everywhere.
+     */
+    #[Route(Method::Delete, '/groddle/v1/chat/channels/{key:global|help|trade|greeters|group-[1-9][0-9]{0,18}}/lines/{lid:[1-9][0-9]{0,18}}/own', policy: new Policy(Access::SignedIn))]
+    public function deleteOwnLine(Request $request, string $key, string $lid): Response
+    {
+        $me = $this->player();
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $throttle = new Throttle($db, 'groddle-afternoon.chat-delete', self::DELETE_OWN_LIMIT, self::EDIT_WINDOW);
+        if ($throttle->retryAfter('u' . $me) !== null) {
+            throw new RestError('groddle_chat_slow', 'Slow down a little.', 429);
+        }
+        $throttle->hit('u' . $me);
+        $room = $this->readableRoom($me, $key, (new Groups($this->minn))->channels($me)) ?? throw new RestError('groddle_chat_closed', 'That chat is not open to you.', 403);
+        // Live Help is the newbie room under level 11 and the regular one above: a player who has just passed it said the line in the other.
+        $rooms = $key === 'help' ? ['help', 'newbie'] : [$room];
+        $id = (int) $lid;
+        $gone = new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
+        $notYours = new RestError('groddle_chat_not_yours', 'You can only delete your own messages.', 403);
+        $late = new RestError('groddle_chat_delete_late', 'It\'s too late to delete that line. You can delete a line for ' . intdiv(self::DELETE_OWN_MS, 60_000) . ' minutes after you say it.', 403);
+        $row = $db->row('SELECT room, author_id, text, at_ms, parent_lid, deleted_ms, deleted_by FROM ' . $db->table(self::LINES) . ' WHERE lid = ? AND room IN (?)', [$id, $rooms]);
+        $call = ['lid' => $id, 'rooms' => implode(',', $rooms), 'by' => $me, 'by_name' => (new Characters($db))->namesOf([$me])[$me] ?? ''];
+        if ($row !== null) {
+            if ((int) $row['author_id'] !== $me) {
+                throw $notYours;
+            }
+            if ((int) $row['deleted_ms'] > 0) {
+                // Asked twice (a lost answer): done already when it was theirs.
+                return (int) $row['deleted_by'] === $me
+                    ? self::private(Response::json(['status' => 'deleted', 'lid' => $id, 'parent' => (int) $row['parent_lid'], 'live' => false]))
+                    : throw $gone;
+            }
+            if (Community::ms() - (int) $row['at_ms'] > self::DELETE_OWN_MS) {
+                throw $late;
+            }
+            $call += ['room' => (string) $row['room'], 'parent' => (int) $row['parent_lid'], 'author' => $me, 'at' => (int) $row['at_ms'], 'text' => (string) $row['text']];
+        }
+        $answer = (new RealtimeCall($this->minn))->post('chat_delete_own', $call);
+        match ($answer['status'] ?? null) {
+            'deleted' => null,
+            'not_yours' => throw $notYours,
+            'too_late' => throw $late,
+            'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
+            'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
+            'unknown' => throw $gone,
+            default => throw new RestError('groddle_chat_down', 'The game\'s chat is not answering. Try again in a moment.', 503),
+        };
+        // A line not kept here yet is marked by the server's batch, right behind the line itself (store "delete").
+        self::markDeleted($db, $id, $me, Community::ms());
+        return self::private(Response::json(['status' => 'deleted', 'lid' => $id, 'parent' => $row !== null ? (int) $row['parent_lid'] : max(0, (int) ($answer['parent'] ?? 0)), 'live' => true]));
     }
 
     /**
