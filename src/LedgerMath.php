@@ -331,6 +331,23 @@ final class LedgerMath
     public const POOL = 'pool';
     public const POOL_HOURS = 48;
 
+    /**
+     * I779 (ours): buying back what was just sold to a vendor (the game's js/vendor-buyback.js). The game
+     * sells and saves as before, and its save lists the sales it still offers to take back (features slice
+     * BUYBACK_SLICE, open: [{ i id, c class, n, p currants paid }]) and the ids it took back (back). The
+     * price is never the game's to name afterwards: a sale is banked here (credited kind BUYBACK, ref
+     * "<id>|<class>|<p>", n) only in the write whose save no longer holds the n, by moving them out of the
+     * ledger for p, and taking it back is that same move the other way, once (buybackReturn, buybackBank).
+     * So a sale and its return leave the ledger exactly as it was: outside the budget and a class's daily
+     * cap, and a sold thing pays for nothing else meanwhile (not the write's other gains, a transform or
+     * the timed pool). An id with no row here is an ordinary gain and an ordinary loss. A sale the save
+     * stops listing (the shop was closed) is let go.
+     */
+    public const BUYBACK = 'buyback';
+    public const BUYBACK_SLICE = 'vendor-buyback';
+    /** js/vendor-buyback.js BUYBACK_KEEP: sales one character may have waiting. */
+    public const BUYBACK_KEEP = 5;
+
     /** How deep explain looks for an input made from other losses in the same write (grain to flour to a bun). */
     public const EXPLAIN_DEPTH = 2;
 
@@ -1286,6 +1303,9 @@ final class LedgerMath
         $owed = self::add($ledger, $credits['goods']);
         $holdings = self::holdings($entries, $economy);
         $view = self::givenOnce(self::view($owed, $pending), $holdings, $pending);
+        // I779: a sale taken back goes back first, as if it had never been sold.
+        $shop = self::buybackSlice($entries);
+        $buyback = self::buybackReturn($shop['back'], $credited, $owed, $view);
         $allowed = self::covered($view, $holdings, $receipts ?? ['items' => [], 'currants' => 0]);
         $owed = self::add($owed, $allowed);
         foreach ($allowed['items'] as $c => $n) {
@@ -1407,7 +1427,12 @@ final class LedgerMath
                 $capsLeft[(string) $c] = -1;
             }
         }
-        $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited, $built['bankedLoss'], $surplusRoom);
+        // I779: the sales the game may still take back leave for their own price, apart from the write's other losses.
+        $bankedLoss = self::buybackBank($shop['open'], $buyback, $owed, $view, $holdings, $built['bankedLoss'], $economy);
+        if ($buyback['detail'] !== []) {
+            $credits['detail']['buyback'] = $buyback['detail'];
+        }
+        $r = self::reconcile($view, $holdings, $budget, $capacity, $economy, $capsLeft, $waited, $bankedLoss, $surplusRoom);
         // #1408: machine parts bought from a Hardware Vendor and assembled in the same save write have
         // 0 net item loss ($loss[$c] = 0). Credit them into BUILT if this write's unspent currant/item
         // spend or remaining earning budget covers their vendor cost (Economy::value).
@@ -1422,7 +1447,7 @@ final class LedgerMath
                 $credits['detail']['built']['paid'] = $paid['banked'];
             }
         }
-        $rows = array_merge($credits['rows'], self::waitRows((array) ($credited[self::WAIT_DAY] ?? []), $held));
+        $rows = array_merge($credits['rows'], $buyback['rows'], self::waitRows((array) ($credited[self::WAIT_DAY] ?? []), $held));
         if ($startSurplus - $surplusRoom > 0.0) {
             $rows[] = [self::TRANSFORM_DAY, 'surplus', $surplusUsed + (int) ceil($startSurplus - $surplusRoom)];
         }
@@ -1446,6 +1471,111 @@ final class LedgerMath
             $rows[] = ['cap', (string) $c, (int) ($credited['cap'][$c] ?? 0) + $n];
         }
         return ['after' => self::add($owed, $r['delta']), 'credits' => $credits, 'reconciled' => $r, 'rows' => $rows, 'allowed' => $allowed, 'held' => $held, 'inputs' => ['items' => $fromReceipts['used'], 'currants' => 0]];
+    }
+
+    // —— Buying back a vendor sale (I779) ——
+
+    /**
+     * What the save says of its vendor sales: open, those it still offers to take back, and back, the ids
+     * it took back. Anything misshapen is left out; one id counts once, and never as both.
+     *
+     * @return array{open: array<string, array{c: string, n: int, p: int}>, back: list<string>}
+     */
+    public static function buybackSlice(array $entries): array
+    {
+        $state = self::decode($entries['playerState'] ?? null);
+        $slice = is_array($state) ? ($state['systems']['features'][self::BUYBACK_SLICE] ?? null) : null;
+        $out = ['open' => [], 'back' => []];
+        if (!is_array($slice)) {
+            return $out;
+        }
+        $id = static fn (mixed $v): bool => is_string($v) && preg_match('/^[a-z0-9]{8,16}$/D', $v) === 1;
+        foreach (array_slice(is_array($slice['back'] ?? null) ? array_values($slice['back']) : [], -32) as $i) {
+            if ($id($i) && !in_array($i, $out['back'], true)) {
+                $out['back'][] = $i;
+            }
+        }
+        foreach (array_slice(is_array($slice['open'] ?? null) ? array_values($slice['open']) : [], 0, self::BUYBACK_KEEP) as $s) {
+            if (!is_array($s) || !$id($s['i'] ?? null) || in_array($s['i'], $out['back'], true)) {
+                continue;
+            }
+            [$c, $n, $p] = [$s['c'] ?? null, self::count($s['n'] ?? 0), self::count($s['p'] ?? 0)];
+            // A ref is at most 96 characters (groddle_ledger_credited).
+            if (is_string($c) && preg_match('/^[a-z0-9_]{1,64}$/D', $c) === 1 && $n > 0 && $p > 0 && strlen("{$s['i']}|{$c}|{$p}") <= 96) {
+                $out['open'][$s['i']] = ['c' => $c, 'n' => $n, 'p' => $p];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The sales taken back: each id banked earlier moves its things into the ledger ($owed) and the
+     * write's view, and the price it was banked at out of them, once. A ledger without the price (the
+     * currants spent, whatever the save says) gives nothing back that way: the write's gain is then an
+     * ordinary one. Returns the rows to store and the sales still banked ($rights, id -> [ref, class, n]).
+     *
+     * @param list<string> $back
+     * @return array{rows: list<array{0: string, 1: string, 2: int}>, rights: array<string, array{0: string, 1: string, 2: int}>, detail: array<string, list<string>>}
+     */
+    private static function buybackReturn(array $back, array $credited, array &$owed, array &$view): array
+    {
+        $out = ['rows' => [], 'rights' => [], 'detail' => []];
+        foreach ((array) ($credited[self::BUYBACK] ?? []) as $ref => $n) {
+            $ref = (string) $ref;
+            if ((int) $n > 0 && preg_match('/^([a-z0-9]{8,16})\|([a-z0-9_]{1,64})\|(\d{1,10})$/D', $ref, $m) === 1) {
+                $out['rights'][$m[1]] = [$ref, $m[2], (int) $n];
+            }
+        }
+        foreach ($back as $id) {
+            if (!isset($out['rights'][$id])) {
+                continue;
+            }
+            [$ref, $c, $n] = $out['rights'][$id];
+            unset($out['rights'][$id]);
+            $out['rows'][] = [self::BUYBACK, $ref, 0];
+            $p = (int) substr($ref, strrpos($ref, '|') + 1);
+            if ($owed['currants'] < $p || $view['currants'] < $p) {
+                continue;
+            }
+            $owed['items'][$c] = ($owed['items'][$c] ?? 0) + $n;
+            $view['items'][$c] = ($view['items'][$c] ?? 0) + $n;
+            $owed['currants'] -= $p;
+            $view['currants'] -= $p;
+            $out['detail']['back'][] = "{$n} {$c} for {$p}";
+        }
+        return $out;
+    }
+
+    /**
+     * The sales this write is the first to list, banked: only when the ledger held the n and the save has
+     * n fewer than the view (beyond what an earlier rule or sale took), at no more than a vendor pays
+     * (sellValue, each rounded to a whole currant) nor than a gain of them costs, so no round makes currants.
+     * They then leave for their price alone (the losses reconcile is told to pass over, returned), so
+     * nothing else in the write is paid for by them. A banked sale the save no longer lists is let go.
+     *
+     * @param array<string, array{c: string, n: int, p: int}> $open
+     * @param array<string,int> $bankedLoss
+     * @return array<string,int>
+     */
+    private static function buybackBank(array $open, array &$buyback, array &$owed, array &$view, array $holdings, array $bankedLoss, Economy $economy): array
+    {
+        foreach (array_diff_key($buyback['rights'], $open) as [$ref]) {
+            $buyback['rows'][] = [self::BUYBACK, $ref, 0];
+        }
+        foreach (array_diff_key($open, $buyback['rights']) as $id => $s) {
+            ['c' => $c, 'n' => $n, 'p' => $p] = $s;
+            $gone = (int) ($bankedLoss[$c] ?? 0);
+            $short = ($view['items'][$c] ?? 0) - ($holdings['items'][$c] ?? 0) - $gone;
+            if (!$economy->tradeable($c) || $economy->sellValue($c) <= 0 || $short < $n || ($owed['items'][$c] ?? 0) - $gone < $n || $p > min($n * $economy->value($c), $n * ($economy->sellValue($c) + 0.5))) {
+                continue;
+            }
+            $bankedLoss[$c] = $gone + $n;
+            $owed['currants'] += $p;
+            $view['currants'] += $p;
+            $buyback['rows'][] = [self::BUYBACK, "{$id}|{$c}|{$p}", $n];
+            $buyback['detail']['sold'][] = "{$n} {$c} for {$p}";
+        }
+        return $bankedLoss;
     }
 
     /**

@@ -526,8 +526,8 @@ final readonly class Ledger
             // Slice 4: the open jar's or bottle's charges follow what the save shows (LedgerUse).
             LedgerUse::observe($this->db, $user, $entries, $credited[LedgerUse::KIND] ?? [], $now, $stateArr);
             $this->credit($user, $c['rows'], $day, $now);
-            // G905: spent inputs the pool used up, or that waited past POOL_HOURS, go.
-            $this->db->execute('DELETE FROM ' . $this->db->table(self::CREDITED) . ' WHERE user_id = ? AND kind = ? AND n = 0', [$user, LedgerMath::POOL]);
+            // G905: spent inputs the pool used up, or that waited past POOL_HOURS, go; I779: so do vendor sales bought back or let go.
+            $this->db->execute('DELETE FROM ' . $this->db->table(self::CREDITED) . ' WHERE user_id = ? AND kind IN (?, ?) AND n = 0', [$user, LedgerMath::POOL, LedgerMath::BUYBACK]);
             // G905: receipts a transform in the write used up count as used too.
             LedgerCredits::used($this->db, $user, $receipts, LedgerMath::add($c['allowed'], $c['inputs']), LedgerCredits::charged($r), $now);
             $credits = $c['credits'];
