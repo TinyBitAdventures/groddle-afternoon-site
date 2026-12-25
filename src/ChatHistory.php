@@ -1285,6 +1285,7 @@ final readonly class ChatHistory
         $gone = new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
         $notYours = new RestError('groddle_chat_not_yours', 'You can only delete your own messages.', 403);
         $late = new RestError('groddle_chat_delete_late', 'It\'s too late to delete that line. You can delete a line for ' . intdiv(self::DELETE_OWN_MS, 60_000) . ' minutes after you say it.', 403);
+        $answered = new RestError('groddle_chat_answered', 'Someone has replied to that line, so it stays. You can still edit it.', 409);
         $row = $db->row('SELECT room, author_id, text, at_ms, parent_lid, deleted_ms, deleted_by FROM ' . $db->table(self::LINES) . ' WHERE lid = ? AND room IN (?)', [$id, $rooms]);
         $call = ['lid' => $id, 'rooms' => implode(',', $rooms), 'by' => $me, 'by_name' => (new Characters($db))->namesOf([$me])[$me] ?? ''];
         if ($row !== null) {
@@ -1300,6 +1301,10 @@ final readonly class ChatHistory
             if (Community::ms() - (int) $row['at_ms'] > self::DELETE_OWN_MS) {
                 throw $late;
             }
+            // Somebody else's replies would go with it (Austin 2026-12-25). The server asks the same of those not kept here yet.
+            if ($db->value('SELECT 1 FROM ' . $db->table(self::LINES) . ' WHERE parent_lid = ? AND author_id <> ? AND deleted_ms = 0 LIMIT 1', [$id, $me]) !== null) {
+                throw $answered;
+            }
             $call += ['room' => (string) $row['room'], 'parent' => (int) $row['parent_lid'], 'author' => $me, 'at' => (int) $row['at_ms'], 'text' => (string) $row['text']];
         }
         $answer = (new RealtimeCall($this->minn))->post('chat_delete_own', $call);
@@ -1307,6 +1312,7 @@ final readonly class ChatHistory
             'deleted' => null,
             'not_yours' => throw $notYours,
             'too_late' => throw $late,
+            'answered' => throw $answered,
             'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
             'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
             'unknown' => throw $gone,

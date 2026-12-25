@@ -540,10 +540,12 @@ function menuApi() {
   };
 }
 
-/** When the reader said a line of a conversation (or, with a parent, a reply in the open thread), the server's ms; 0 when it is not theirs. */
+/** When the reader said a line of a conversation (or, with a parent, a reply in the open thread), the server's ms; 0 when it is not theirs to take back. */
 function ownLineAt(key, lid, parent = 0) {
   const l = parent > 0 ? (thread?.key === key ? thread.lines : []).find((x) => x.id === lid) : convs.get(key)?.lines.get(lid);
-  return l && l.from === ME ? l.at : 0;
+  // One somebody else has replied to stays (Austin 2026-12-25): the last reply's author is known here, the site looks at them all.
+  if (!l || l.from !== ME || (l.th?.n > 0 && Number(l.th.last?.id) !== ME)) return 0;
+  return l.at;
 }
 
 /**
