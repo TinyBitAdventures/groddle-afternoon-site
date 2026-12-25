@@ -1590,6 +1590,35 @@
       "KEY code (code_hash,id)",
       "KEY created_at (created_at)"
     ],
+    "groddle_made_requests": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "user_id bigint(20) unsigned NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL",
+      "slot_login bigint(20) unsigned DEFAULT NULL",
+      "gift tinyint(1) NOT NULL DEFAULT 0",
+      "title varchar(64) NOT NULL DEFAULT ''",
+      "state varchar(12) NOT NULL DEFAULT 'waiting'",
+      "kept_piece bigint(20) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY slot_login (slot_login)",
+      "KEY login_id (login_id,id)",
+      "KEY user_id (user_id)",
+      "KEY state_at (state,updated_at)"
+    ],
+    "groddle_made_lines": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "request_id bigint(20) unsigned NOT NULL",
+      "kind varchar(8) NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "body text NOT NULL",
+      "name varchar(64) NOT NULL DEFAULT ''",
+      "svg mediumtext NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY request (request_id,id)"
+    ],
     "groddle_stuck_presses": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
       "player_user_id bigint(20) unsigned NOT NULL",
