@@ -1545,7 +1545,7 @@ final readonly class PlayerPages
         // An unlisted character's pictures are its owner's alone, so a new account can't host images here.
         // Read the stored level integer directly (with JSON fallback only for unmigrated rows) rather than
         // decoding the full save JSON on every tile request.
-        $level = (int) ($db->value('SELECT ' . Profiles::levelOfSql('s') . ' FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id = ?', [(int) $id]) ?? 0);
+        $level = (int) ($db->value('SELECT ' . Profiles::storedLevelSql('s') . ' FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id = ?', [(int) $id]) ?? 0);
         $listed = $level >= Profiles::LISTED_LEVEL;
         if (!$listed && $this->minn->reader->userId !== (int) $id) {
             throw new RouteMiss();
