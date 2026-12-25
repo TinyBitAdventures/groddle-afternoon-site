@@ -152,6 +152,16 @@ use Minn\RestError;
  * A Note keeps its words on the ground (#891, GroundNotes): a drop's "t" is the note's title, body and
  * the writer the game names, kept as the row's tag once the writer is found; a take, the ground list
  * and a missed op send them out with the writer's name, and a load applies them to the carried notes.
+ * A wrapped Gift Box (Austin 2026-12-25: "build the presents so anyone can find them"; from #1828) lies on a
+ * public street for whoever finds it, still wrapped (takeable.js 157-213 moved the bag_gift_box_wrapped
+ * itemstack with its hiddenItems; bag_gift_box_wrapped.js verbs.drop 174-193, verbs.pickup 78-98):
+ *   POST groddle/v1/ledger/drop {…,"item":{"c":"bag_gift_box_wrapped","n":1},"box":[{c,n,r?,t?}],"ref":"w2"}
+ *   POST groddle/v1/ledger/drop/take → {…,"item":{"c":"bag_gift_box_wrapped","n":1},"box":[…]}
+ * The box and the one to three stacks in it leave the dropper's ledger together and wait in the row's own
+ * `box` column, which no list of the ground carries: only the take's answer says what is inside. The taker
+ * gets the same box; a load that missed either side moves it as LedgerGift::apply does a give's box. Never at
+ * a home (a present set down there stays its owner's, in their save).
+ *
  * Ours: only a class the ledger carries (Economy) is shared; the game drops
  * anything else as its own, as in solo. Words: inc_trading.js:456 for a
  * dropper whose ledger lacks the stack.
@@ -193,6 +203,9 @@ final readonly class LedgerDrop
 
     /** #891: the Note, whose words its stack keeps (GroundNotes). */
     private const NOTE = 'note';
+
+    /** A wrapped Gift Box on the ground (settleBox, boxOf). */
+    public const WRAPPED = 'bag_gift_box_wrapped';
 
     public function __construct(private Seams $minn)
     {
@@ -482,6 +495,12 @@ final readonly class LedgerDrop
         if (!is_string($c) || preg_match('/^[a-z0-9_]{1,64}$/', $c) !== 1 || !is_int($n) || $n < 1 || $n > 9999) {
             return null;
         }
+        if ($c === self::WRAPPED) {
+            $box = $n === 1 && self::placeOwner($street) === 0 ? self::boxCall($body['box'] ?? null) : null;
+            $ref = $body['ref'] ?? '';
+            return $box === null ? null : ['op' => $op, 'id' => $id, 'street' => $street, 'x' => $x, 'y' => $y, 'c' => $c, 'n' => 1, 'r' => null,
+                'box' => $box, 'ref' => is_string($ref) && preg_match('/^[A-Za-z0-9_-]{1,40}$/', $ref) === 1 ? $ref : ''];
+        }
         $r = is_int($item['r'] ?? null) && $item['r'] >= 0 && $item['r'] <= 1000000 ? $item['r'] : null;
         // The dropper's own copy's words, checked again (the realtime server checked them first).
         $t = isset($item['t']) ? CopyTags::json(Economy::shared(), $c, $n, $item['t']) : null;
@@ -503,6 +522,111 @@ final readonly class LedgerDrop
             $out += ['float' => true];
         }
         return $out;
+    }
+
+    /**
+     * What is inside a wrapped box, checked (ButlerParcels::boxOf): one to three stacks of different classes, never
+     * a box, a bag, furniture, an element (gifts.go giftNoBoxRe) or a note (its writing goes only on its own).
+     *
+     * @return list<array{c: string, n: int, r?: int, t?: mixed}>|null
+     */
+    public static function boxCall(mixed $box): ?array
+    {
+        if (!is_array($box) || !array_is_list($box) || $box === []) {
+            return null;
+        }
+        $gave = [LedgerGift::BOX => 1];
+        foreach ($box as $it) {
+            $c = is_array($it) ? ($it['c'] ?? null) : null;
+            $n = is_array($it) ? ($it['n'] ?? null) : null;
+            if (!is_string($c) || !is_int($n) || $c === self::NOTE || preg_match('/^(bag_|furniture_|element_)|^npc_crafty_bot$/', $c) === 1) {
+                return null;
+            }
+            $gave[$c] = $n;
+        }
+        ksort($gave);
+        $out = ButlerParcels::boxOf($box, ['items' => $gave, 'currants' => 0]);
+        return $out === [] ? null : $out;
+    }
+
+    /**
+     * A row's wrapped box: { items, ref }, or null for any other stack.
+     *
+     * @return array{items: list<array{c: string, n: int, r?: int, t?: mixed}>, ref: string}|null
+     */
+    public static function boxOf(mixed $raw): ?array
+    {
+        $box = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        $items = is_array($box) && is_array($box['items'] ?? null) ? array_values($box['items']) : [];
+        return $items === [] ? null : ['items' => $items, 'ref' => (string) ($box['ref'] ?? '')];
+    }
+
+    /**
+     * A wrapped Gift Box set down on a public street, settled once per op (settle): the box and everything in it
+     * leave the dropper's ledger at once, or nothing does.
+     *
+     * @return array{status: string, why?: string, text?: string}
+     */
+    private static function settleBox(Db $db, Ledger $ledger, array $drop, int $now): array
+    {
+        $t = $db->table(Ledger::TRADES);
+        $counts = ButlerParcels::countsOf(['box' => $drop['box']]);
+        $goods = ['items' => $counts, 'currants' => 0];
+        $held = $db->row("SELECT status FROM {$t} WHERE trade_id = ? FOR UPDATE", [$drop['op']]);
+        if ($held !== null) {
+            return $held['status'] === 'settled' ? ['status' => 'settled'] : ($ledger->waitingFor($drop['id'], $goods, 'drop', $now) ?? ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT]);
+        }
+        foreach (array_keys($counts) as $c) {
+            // A rare item is its owner's alone on the ground (give, R64), so it can't go down hidden in a box either.
+            if (!Economy::shared()->tradeable((string) $c) || Economy::shared()->rare((string) $c)) {
+                $ledger->log($drop['id'], 'refuse', ['drop' => $drop['op'], 'why' => 'type', 'c' => $c], $now);
+                return ['status' => 'refused', 'why' => 'type', 'text' => self::TEXT_TYPE];
+            }
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $gave = self::goodsOf($counts);
+        // Red-team 12-19, as a give's box: never more wear left on a tool than the giver's stored save says.
+        $worn = LedgerGift::heldWear(Neighbours::storedState($db, $drop['id']), [['c' => LedgerGift::BOX, 'n' => 1], ...$drop['box']], true, $drop['ref']);
+        $state = $ledger->lock($drop['id'], $now);
+        foreach ($counts as $c => $n) {
+            if (($state['items'][$c] ?? 0) < $n) {
+                $db->execute("INSERT INTO {$t} (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'void', ?, 0, ?, ?, NULL, ?)", [$drop['op'], $drop['id'], $gave, self::NONE, $stamp]);
+                $waiting = $ledger->waitingFor($drop['id'], $goods, 'drop', $now);
+                $ledger->log($drop['id'], 'refuse', ['drop' => $drop['op'], 'why' => $waiting === null ? 'short' : 'waiting', 'c' => $c, 'n' => $n], $now);
+                return $waiting ?? ['status' => 'refused', 'why' => 'short', 'text' => self::TEXT_SHORT];
+            }
+        }
+        foreach ($counts as $c => $n) {
+            self::move($db, $drop['id'], $state, (string) $c, -$n, $now);
+        }
+        $db->execute("INSERT INTO {$t} (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'settled', ?, 0, ?, ?, ?, ?)", [$drop['op'], $drop['id'], $gave, self::NONE, $stamp, $stamp]);
+        $box = json_encode(['ref' => $drop['ref'], 'items' => array_slice($worn, 1)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $db->execute('INSERT INTO ' . $db->table(self::TABLE) . " (id, dropper_id, street, x, y, class_tsid, count, box, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'ground', ?)", [
+            $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], self::WRAPPED, $box, $stamp,
+        ]);
+        $ledger->log($drop['id'], 'drop', ['drop' => $drop['op'], 'street' => $drop['street'], 'gave' => $counts, 'box' => true], $now);
+        return ['status' => 'settled'];
+    }
+
+    /** Whether a trade is a wrapped box's drop (its dropper's side), for Ledger::applyOne. */
+    public static function isBoxDrop(Db $db, string $trade): bool
+    {
+        return self::opId($trade) && self::boxOf($db->value('SELECT box FROM ' . $db->table(self::TABLE) . ' WHERE id = ? AND class_tsid = ?', [$trade, self::WRAPPED])) !== null;
+    }
+
+    /** One side of a wrapped box's drop or take on a stored save: the box out of (or into) the gifts slice (LedgerGift::apply). */
+    public static function applyBox(array $entries, string $side, string $trade, array $box, int $user, int $at): array
+    {
+        // Who left it on the street is never told: the taker's box names nobody.
+        return LedgerGift::apply($entries, $side, ['op' => $trade, 'from' => 0, 'to' => $user, 'items' => [['c' => LedgerGift::BOX, 'n' => 1], ...$box['items']], 'box' => true,
+            'ref' => $side === 'gave' ? $box['ref'] : '', 'note' => null, 'at' => $at]);
+    }
+
+    /** Ledger::catchUp for a wrapped box's drop that the dropper's save missed. */
+    public static function catchUpBoxDrop(Db $db, array $entries, int $user, array $p): array
+    {
+        $box = self::boxOf($db->value('SELECT box FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$p['trade']]));
+        return $box === null ? $entries : self::applyBox($entries, 'gave', $p['trade'], $box, $user, 0);
     }
 
     /** I357: whether the player's stored multiplayer save has learned Nudgery III (nudgery_3). */
@@ -604,6 +728,9 @@ final readonly class LedgerDrop
      */
     public static function settle(Db $db, Ledger $ledger, array $drop, int $now): array
     {
+        if (isset($drop['box'])) {
+            return self::settleBox($db, $ledger, $drop, $now);
+        }
         $t = $db->table(Ledger::TRADES);
         $drops = $db->table(self::TABLE);
         $held = $db->row("SELECT status FROM {$t} WHERE trade_id = ? FOR UPDATE", [$drop['op']]);
@@ -1008,7 +1135,7 @@ final readonly class LedgerDrop
     public static function give(Db $db, Ledger $ledger, string $op, int $id, string $why, int $now, ?int $n = null, ?int $from = null): array
     {
         $drops = $db->table(self::TABLE);
-        $row = $db->row("SELECT dropper_id, class_tsid, count, points, tag, status, taker_id, gen FROM {$drops} WHERE id = ? FOR UPDATE", [$op]);
+        $row = $db->row("SELECT dropper_id, class_tsid, count, points, tag, box, status, taker_id, gen FROM {$drops} WHERE id = ? FOR UPDATE", [$op]);
         if ($row === null) {
             return ['status' => 'refused', 'why' => 'gone'];
         }
@@ -1025,23 +1152,32 @@ final readonly class LedgerDrop
         if ($row['status'] === 'ground' && (int) $row['dropper_id'] !== $id && Economy::shared()->rare($item['c'])) {
             return ['status' => 'refused', 'why' => 'rare', 'text' => self::TEXT_RARE];
         }
+        $box = self::boxOf($row['box'] ?? null);
+        if ($box !== null && $n !== null) {
+            return ['status' => 'refused', 'why' => 'stale', 'n' => $item['n']]; // a present is one
+        }
+        // What the ledger moves: a wrapped box is the box and everything in it.
+        $counts = $box === null ? [$item['c'] => $item['n']] : ButlerParcels::countsOf(['box' => $box['items']]);
+        $inside = $box === null ? [] : ['box' => $box['items']];
         if ($n !== null && $from !== null) {
             return self::takePart($db, $ledger, $op, $row, $item, $id, $n, $from, $now);
         }
         $credit = $op . '-t';
         if ($row['status'] !== 'ground') {
-            return (int) $row['taker_id'] === $id ? ['status' => 'settled', 'op' => $credit, 'item' => $item] : ['status' => 'refused', 'why' => 'gone', 'by' => (int) $row['taker_id']];
+            return (int) $row['taker_id'] === $id ? ['status' => 'settled', 'op' => $credit, 'item' => $item] + $inside : ['status' => 'refused', 'why' => 'gone', 'by' => (int) $row['taker_id']];
         }
         if ($why === 'return' && (int) $row['dropper_id'] !== $id) {
             return ['status' => 'refused', 'why' => 'gone', 'by' => 0];
         }
         $state = $ledger->lock($id, $now);
         $stamp = gmdate('Y-m-d H:i:s', $now);
-        self::move($db, $id, $state, $item['c'], $item['n'], $now);
-        $db->execute('INSERT IGNORE INTO ' . $db->table(Ledger::TRADES) . " (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'settled', ?, 0, ?, ?, ?, ?)", [$credit, $id, self::NONE, self::goodsJson($item['c'], $item['n']), $stamp, $stamp]);
+        foreach ($counts as $c => $k) {
+            self::move($db, $id, $state, (string) $c, $k, $now);
+        }
+        $db->execute('INSERT IGNORE INTO ' . $db->table(Ledger::TRADES) . " (trade_id, status, a_id, b_id, a_gave, b_gave, b_applied_at, created_at) VALUES (?, 'settled', ?, 0, ?, ?, ?, ?)", [$credit, $id, self::NONE, self::goodsOf($counts), $stamp, $stamp]);
         $db->execute("UPDATE {$drops} SET status = 'taken', taker_id = ?, why = ?, taken_at = ? WHERE id = ?", [$id, $why, $stamp, $op]);
-        $ledger->log($id, $why, ['drop' => $op, 'from' => (int) $row['dropper_id'], 'took' => [$item['c'] => $item['n']]], $now);
-        return ['status' => 'settled', 'op' => $credit, 'item' => $item];
+        $ledger->log($id, $why, ['drop' => $op, 'from' => (int) $row['dropper_id'], 'took' => $counts] + ($box === null ? [] : ['box' => true]), $now);
+        return ['status' => 'settled', 'op' => $credit, 'item' => $item] + $inside;
     }
 
     /**
@@ -1141,7 +1277,7 @@ final readonly class LedgerDrop
     public static function unapplied(Db $db, int $me, int $now): array
     {
         $since = gmdate('Y-m-d H:i:s', $now - Ledger::PENDING_FOR);
-        $rows = $db->rows('SELECT t.trade_id, t.a_gave, t.b_gave, d.id, d.class_tsid, d.count, d.points, d.tag, d.why FROM ' . $db->table(Ledger::TRADES) . ' t JOIN ' . $db->table(self::TABLE) . " d ON d.id = LEFT(t.trade_id, 21)
+        $rows = $db->rows('SELECT t.trade_id, t.a_gave, t.b_gave, d.id, d.class_tsid, d.count, d.points, d.tag, d.box, d.why FROM ' . $db->table(Ledger::TRADES) . ' t JOIN ' . $db->table(self::TABLE) . " d ON d.id = LEFT(t.trade_id, 21)
             WHERE t.status = 'settled' AND t.a_id = ? AND t.a_applied_at IS NULL AND t.created_at >= ? AND t.trade_id LIKE 'drop-%'
             ORDER BY t.created_at, t.trade_id LIMIT 40", [$me, $since]);
         $out = [];
@@ -1159,6 +1295,10 @@ final readonly class LedgerDrop
             }
             if (!$part && isset($r['tag']) && ($t = CopyTags::decode($r['tag'])) !== null && $item['n'] === 1) {
                 $item['t'] = $item['c'] === self::NOTE ? GroundNotes::outOne($db, $t) : $t;
+            }
+            $box = self::boxOf($r['box'] ?? null);
+            if ($box !== null) {
+                $item = ['c' => $item['c'], 'n' => 1, 'box' => $box['items']] + ($took ? [] : ['ref' => $box['ref']]);
             }
             $entry = ['op' => $trade, 'side' => $took ? 'took' : 'dropped', 'id' => (string) $r['id'], 'item' => $item];
             if ($took) {
@@ -1206,7 +1346,11 @@ final readonly class LedgerDrop
      */
     public static function catchUp(Db $db, array $entries, int $user, array $p): array
     {
-        $row = $db->row('SELECT class_tsid, count, points, tag FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [substr($p['trade'], 0, 21)]);
+        $row = $db->row('SELECT class_tsid, count, points, tag, box, taken_at FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [substr($p['trade'], 0, 21)]);
+        $box = $row === null ? null : self::boxOf($row['box'] ?? null);
+        if ($box !== null) {
+            return self::applyBox($entries, 'got', $p['trade'], $box, $user, 1000 * (int) strtotime((string) $row['taken_at'] . ' UTC'));
+        }
         $class = $row === null ? '' : (string) $row['class_tsid'];
         $had = self::packCount($entries, $class);
         $entries = LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
@@ -1324,6 +1468,16 @@ final readonly class LedgerDrop
         } else {
             $db->execute("INSERT INTO {$items} (user_id, class_tsid, count) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE count = VALUES(count)", [$user, $class, $count]);
         }
+    }
+
+    /** @param array<string, int> $counts */
+    private static function goodsOf(array $counts): string
+    {
+        $items = [];
+        foreach ($counts as $c => $n) {
+            $items[] = ['c' => (string) $c, 'n' => (int) $n];
+        }
+        return (string) json_encode(['items' => $items, 'currants' => 0], JSON_UNESCAPED_SLASHES);
     }
 
     private static function goodsJson(string $c, int $n): string

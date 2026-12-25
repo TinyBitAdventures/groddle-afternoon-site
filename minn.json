@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.111",
+  "version": "0.5.112",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -620,6 +620,7 @@
       "gen int(10) unsigned NOT NULL DEFAULT 0",
       "merged_into varchar(40) NULL DEFAULT NULL",
       "moved_op varchar(40) NULL DEFAULT NULL",
+      "box text NULL",
       "PRIMARY KEY  (id)",
       "KEY status (status)",
       "KEY dropper_id (dropper_id)",

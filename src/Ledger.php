@@ -752,6 +752,8 @@ final readonly class Ledger
             GroundNotes::isNoteOp($this->db, $p['trade']) => GroundNotes::catchUp($this->db, $entries, $user, $p),
             // A tool picked up keeps its wear (the stack's points), as a live pickup does.
             LedgerDrop::isTake($p['trade']) => LedgerDrop::catchUp($this->db, $entries, $user, $p),
+            // Austin 2026-12-25: a wrapped Gift Box set down on a street leaves the gifts slice whole.
+            LedgerDrop::isBoxDrop($this->db, $p['trade']) => LedgerDrop::catchUpBoxDrop($this->db, $entries, $user, $p),
             // G1224: an old floor stack moved to the shared floor comes off a kept copy's floor, never its pack.
             ($move = HouseFloors::moveOf($this->db, $user, $p['trade'])) !== null => HouseFloors::catchUp($entries, $move),
             // #670: a moved stack put back (a revert, or a Still returned) goes back on a kept copy's floor with its words.
