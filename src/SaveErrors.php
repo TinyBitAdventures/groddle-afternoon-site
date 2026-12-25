@@ -148,10 +148,19 @@ final readonly class SaveErrors
             'message' => self::cleanText($body['message'] ?? '', 300),
             'save_bytes' => $saveBytes,
             'version' => $version,
-            'build' => self::cleanText($body['build'] ?? '', 32),
+            'build' => self::cleanBuild($body['build'] ?? ''),
             'browser' => $browser,
             'detail' => self::cleanDetail($body['detail'] ?? null),
         ];
+    }
+
+    /** Extract a build id string from either a plain string or a SaveShape `{id, at}` object. */
+    public static function cleanBuild(mixed $v): string
+    {
+        if (is_array($v)) {
+            $v = $v['id'] ?? '';
+        }
+        return self::cleanText($v, 32);
     }
 
     /**
@@ -185,7 +194,7 @@ final readonly class SaveErrors
                     self::cleanText($event['message'] ?? '', 300),
                     max(0, (int) ($event['save_bytes'] ?? 0)),
                     max(0, (int) ($event['version'] ?? 0)),
-                    self::cleanText($event['build'] ?? '', 32),
+                    self::cleanBuild($event['build'] ?? ''),
                     self::cleanText($event['browser'] ?? '', 160),
                     $detail,
                 ],

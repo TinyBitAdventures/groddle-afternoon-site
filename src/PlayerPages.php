@@ -1543,7 +1543,10 @@ final readonly class PlayerPages
         // Only a type HomePicture keeps is ever sent (nosniff below holds the browser to it).
         $contentType = in_array($row['type'] ?? null, HomePicture::TYPES, true) ? $row['type'] : 'image/png';
         // An unlisted character's pictures are its owner's alone, so a new account can't host images here.
-        $listed = Profiles::fromSave($db, (int) $id)['level'] >= Profiles::LISTED_LEVEL;
+        // Read the stored level integer directly (with JSON fallback only for unmigrated rows) rather than
+        // decoding the full save JSON on every tile request.
+        $level = (int) ($db->value('SELECT ' . Profiles::levelOfSql('s') . ' FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id = ?', [(int) $id]) ?? 0);
+        $listed = $level >= Profiles::LISTED_LEVEL;
         if (!$listed && $this->minn->reader->userId !== (int) $id) {
             throw new RouteMiss();
         }
@@ -1556,7 +1559,7 @@ final readonly class PlayerPages
             'Content-Type' => $contentType,
             'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "default-src 'none'; sandbox",
-            'Cache-Control' => !$listed ? 'private, no-store' : ($request->query('v') === $stamp ? 'public, max-age=' . self::IMAGE_KEEP : 'public, max-age=60'),
+            'Cache-Control' => !$listed ? 'private, no-store' : ($request->query('v') === $stamp ? 'public, max-age=' . self::IMAGE_KEEP : 'public, max-age=900, stale-while-revalidate=3600'),
             'ETag' => $etag,
         ];
         if (trim((string) $request->header('if-none-match')) === $etag) {

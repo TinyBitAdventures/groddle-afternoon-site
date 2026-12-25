@@ -307,7 +307,7 @@ final readonly class MultiplayerSave
         $nowTs = time();
         $now = gmdate('Y-m-d H:i:s', $nowTs);
         $ua = (string) ($request->header('user-agent') ?? ($_SERVER['HTTP_USER_AGENT'] ?? ''));
-        $incomingBuild = is_string($save['build'] ?? null) ? $save['build'] : '';
+        $incomingBuild = SaveErrors::cleanBuild($save['build'] ?? '');
         $incomingBytes = strlen(SaveShape::encode($save));
         $writeDiag = null;
         try {
@@ -316,14 +316,15 @@ final readonly class MultiplayerSave
                 $row = $db->row("SELECT version, writer, seq, updated_at, data, level FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
                 $held = $row === null ? null : (int) $row['version'];
                 // G737: a page of an older build never writes over a save a newer build stored (it would drop the newer fields).
-                if ($row !== null && SaveShape::olderBuild(SaveShape::buildOf((string) $row['data']), $save['build'] ?? null)) {
+                $storedBuild = $row !== null ? SaveShape::buildOf((string) $row['data']) : null;
+                if ($row !== null && SaveShape::olderBuild($storedBuild, $save['build'] ?? null)) {
                     $writeDiag = [
                         'kind' => 'write_outdated',
                         'http_status' => 409,
                         'code' => 'groddle_save_outdated',
                         'message' => 'Refused write from older game build',
                         'version' => (int) $held,
-                        'detail' => ['storedBuild' => (string) (SaveShape::buildOf((string) $row['data']) ?? ''), 'incomingVersion' => $version],
+                        'detail' => ['storedBuild' => SaveErrors::cleanBuild($storedBuild), 'incomingVersion' => $version],
                     ];
                     throw self::refusal('outdated', $row);
                 }
