@@ -1379,7 +1379,10 @@ final readonly class Quarter
             $bonus += max(0, (int) $r['slots']);
             $byTier[$rt] = $r;
         }
-        $summary = fn () => self::slotSummary($myLots, $bonus, $tiers);
+        // By reference: the settled answer is asked for after the new deed is added below (an arrow function copies them here).
+        $summary = static function () use ($myLots, &$bonus, &$tiers): array {
+            return self::slotSummary($myLots, $bonus, $tiers);
+        };
 
         // Idempotent replay by exact op for this user + tier.
         if (isset($byTier[$tier]) && (string) $byTier[$tier]['op'] === $op) {
