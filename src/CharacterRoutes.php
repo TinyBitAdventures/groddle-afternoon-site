@@ -47,15 +47,15 @@ final readonly class CharacterRoutes
     private const NAME_WORDS = 'Names are 2 to 19 letters, numbers, spaces, - or _, starting and ending with a letter or number.';
 
     private const WORDS = [
-        'character_limit' => 'You have as many characters as a login can have. A retired character keeps its place for 30 days.',
+        'character_limit' => 'You have as many characters as a login can have. A deleted character keeps its place for 30 days.',
         'character_daily' => 'You can make one new character a day. Try again tomorrow.',
         'name_taken' => 'Someone already has that name. Try another.',
         'name_needed' => 'Someone else has this character\'s name now. Choose a new name to bring them back.',
         'groddle_character_missing' => 'That character isn\'t one of yours.',
-        'groddle_character_retired' => 'That character is retired. Bring them back first.',
-        'groddle_character_first' => 'Your first character can\'t be retired.',
-        'groddle_character_current' => 'Switch to another character before retiring this one.',
-        'groddle_character_active' => 'That character isn\'t retired.',
+        'groddle_character_retired' => 'That character is deleted. Bring them back first.',
+        'groddle_character_first' => 'Your first character can\'t be deleted.',
+        'groddle_character_current' => 'Switch to another character before deleting this one.',
+        'groddle_character_active' => 'That character isn\'t deleted.',
         'groddle_suspended' => AdminConsole::SUSPENDED,
         'registration_closed' => 'New characters can\'t be made right now.',
     ];
