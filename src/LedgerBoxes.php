@@ -1144,6 +1144,10 @@ final readonly class LedgerBoxes
     /** Whether a placed row holds anything (a box's display, a cabinet's slots): canSell. */
     public static function holdsSomething(object $row): bool
     {
+        // #1881 (ours): a Giant's Wall Crest with its Icon in it (the game's js/giant-crests.js).
+        if (($row->imbued ?? false) === true) {
+            return true;
+        }
         if (is_object($row->display ?? null) && (int) ($row->display->count ?? 0) > 0) {
             return true;
         }

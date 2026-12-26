@@ -1556,7 +1556,9 @@ final readonly class Neighbours
      * first use that came through the site (HomeIcons::overlay). forVisitor leaves out the house's
      * for anyone who may not enter (G1018).
      *
-     * @return list<array{id: string, giant: string, place: string, x: int, y: int, actions: int, tither: ?int}>
+     * `in` (#1881, ours): the Giant's Wall Crest the owner put it in, its furniture id; that crest answers for it.
+     *
+     * @return list<array{id: string, giant: string, place: string, x: int, y: int, actions: int, tither: ?int, in?: int}>
      */
     public static function iconRows(?object $state, int $max = self::ICONS_MAX): array
     {
@@ -1581,7 +1583,7 @@ final readonly class Neighbours
                     'y' => (int) round(max(-1000000.0, min(1000000.0, (float) $r->y))),
                     'actions' => is_numeric($r->actions ?? null) ? max(0, min(10000, (int) $r->actions)) : 0,
                     'tither' => is_int($r->tither ?? null) && $r->tither > 0 ? $r->tither : null,
-                ] + (($r->float ?? false) === true ? ['float' => true] : []) + (($r->flip ?? false) === true ? ['flip' => true] : []);
+                ] + (is_int($r->in ?? null) && $r->in > 0 ? ['in' => $r->in] : []) + (($r->float ?? false) === true ? ['float' => true] : []) + (($r->flip ?? false) === true ? ['flip' => true] : []);
             }
         }
         return $out;
