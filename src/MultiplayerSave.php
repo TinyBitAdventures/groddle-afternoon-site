@@ -292,6 +292,7 @@ final readonly class MultiplayerSave
     {
         Logins::guard($request, (int) $this->minn->reader->userId); // 409 character_changed from a page of another character
         self::refuseSuspended($this->minn->db, (int) $this->minn->reader->userId, $request);
+        (new Logins($this->minn->db))->refuseRetired((int) $this->minn->reader->userId);
         $body = self::decodeBody($request);
         $version = $body['version'] ?? null;
         if (!is_int($version) || $version < 0) {

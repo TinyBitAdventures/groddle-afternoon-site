@@ -155,6 +155,7 @@ final readonly class HallSocial
     public const TEXT_BOX_EMPTY = 'That box is empty.';
     public const TEXT_BOX_FULL = 'That box is full.';
     public const TEXT_MEMBER = "Only the group's members can use its cabinet.";
+    public const TEXT_CAB_USES = "Things with uses can't go in the group cabinet."; // ours
     public const TEXT_CAB_TOOL = 'Tools stay out of the group cabinet.';
     public const TEXT_WRONG = 'That did not work. Try again in a moment.';
     public const TEXT_THEIRS = "That box is another member's.";
@@ -1693,6 +1694,10 @@ final readonly class HallSocial
         $flags = (string) ($pack['classes'][$class][1] ?? '');
         if (str_contains($flags, 't')) {
             return $refuse('tool', self::TEXT_CAB_TOOL);
+        }
+        // A used bottle put in (the cabinet keeps a count alone) would come out full; one already there may come out.
+        if ($kind === 'put' && $economy->points($class) > 0) {
+            return $refuse('uses', self::TEXT_CAB_USES);
         }
         if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false || !CopyTags::countable($economy, $class)) {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);

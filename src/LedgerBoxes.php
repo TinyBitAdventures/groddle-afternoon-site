@@ -219,6 +219,9 @@ final readonly class LedgerBoxes
     public const TEXT_CANT = "That can't go in there.";                                  // ours: canContain's drop just fails
     public const TEXT_FOOD_ONLY = 'Only food and drinks can go in a refrigerator.';      // ours (#1329 / I489)
     public const TEXT_TOOLS = 'Only the owner can move tools in and out of a cabinet.';  // ours
+    public const TEXT_USES = 'Only the owner can move something with uses in and out of a cabinet.'; // ours
+    public const TEXT_LOOK = 'This Note Pole has its own look. Only the owner can move it in or out of a cabinet.'; // ours (#1861)
+    public const TEXT_WORDS = 'This has its own name or words. Only the owner can take it out of a cabinet.'; // ours (#1861)
     public const TEXT_BAGS = 'Only the owner can move a bag with things in it in or out of a cabinet.'; // ours (#108)
     public const TEXT_SHORT = "You don't have that many.";                               // ours
     public const TEXT_CHANGED = 'Oops, the tools in that box have changed. Please try your purchase again.'; // ours (#922), as TEXT_PRICE
@@ -539,6 +542,11 @@ final readonly class LedgerBoxes
         if (str_contains($flags, 't')) {
             return $refuse('tool', self::TEXT_TOOLS);
         }
+        // Only counts move here, so a used bottle or powder would come back full: whatever the economy table gives
+        // points (its uses, charges, wear or contents) is the owner's to move, as tools are. The game never asks.
+        if ($economy->points($class) > 0) {
+            return $refuse('uses', self::TEXT_USES);
+        }
         if ($kind === 'put' && isset(self::FOOD_ONLY_CABINETS[$cabinet]) && !str_contains($flags, 'f')) {
             return $refuse('food_only', self::TEXT_FOOD_ONLY);
         }
@@ -548,6 +556,7 @@ final readonly class LedgerBoxes
             return $refuse('bag', self::TEXT_BAGS);
         }
         $contents = self::cabinetNow($db, $owner, $row, $uid);
+        $own = self::wordsIn($row);
         $n = min($n, self::MOVE_MAX);
         if ($kind === 'take') {
             $have = 0;
@@ -559,6 +568,17 @@ final readonly class LedgerBoxes
             $n = min($n, $have);
             if ($n <= 0) {
                 return $refuse('gone', self::TEXT_SHORT);
+            }
+            // #1861: only counts move, so a copy with words of its own (a Note Pole's look, a Cubimal's name, a
+            // Book) would come out without them: it stays for the owner's hand, and the plain ones go.
+            $plain = 0;
+            foreach ($contents as $i => $s) {
+                if (is_array($s) && $s['classTsid'] === $class && ($slot === null || $slot === $i)) {
+                    $plain += max(0, $s['count'] - ($own[$i] ?? 0));
+                }
+            }
+            if ($n > $plain) {
+                return $refuse('words', $economy->tagKind($class) === 'pole' ? self::TEXT_LOOK : self::TEXT_WORDS);
             }
         } else {
             $n = min($n, self::room($contents, $class, $max, $slot));
@@ -1116,11 +1136,61 @@ final readonly class LedgerBoxes
         $class = (string) ($row->classTsid ?? '');
         $slots = self::slots($class, json_decode((string) json_encode($row->contents ?? []), true));
         $pack = LedgerStarter::table();
+        $own = self::wordsIn($row);
         foreach (self::pending($db, $owner, $uid) as $o) {
             $max = (int) ($pack['classes'][$o['class']][0] ?? 0);
-            self::applyOne($slots, $o['kind'], $o['class'], $o['n'], $o['slot'], $max);
+            self::applyOne($slots, $o['kind'], $o['class'], $o['n'], $o['slot'], $max, $own);
         }
         return $slots;
+    }
+
+    /**
+     * #1861: how many copies in each slot of a stored cabinet keep words of their own (js/home-storage.js
+     * `tags`: a Note Pole's look, a Cubimal's name): slot => count, slots with none left out.
+     *
+     * @return array<int, int>
+     */
+    public static function wordsIn(object $row): array
+    {
+        $out = [];
+        foreach (is_array($row->contents ?? null) ? array_values($row->contents) : [] as $i => $s) {
+            $tags = is_object($s) && is_array($s->tags ?? null) ? array_slice($s->tags, 0, LedgerMath::count($s->count ?? 0)) : [];
+            $n = count(array_filter($tags, static fn (mixed $t): bool => $t !== null));
+            if ($n > 0) {
+                $out[$i] = $n;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * #1861: a slot with $left copies after a key-holder's take: the plain ones went (cabinetMove), the last
+     * first, so what stays keeps its own points and words. Never more off than the slot has plain ones.
+     *
+     * @param array<string, mixed> $slot
+     * @return array<string, mixed>
+     */
+    public static function withoutPlain(array $slot, int $left): array
+    {
+        if (!is_array($slot['tags'] ?? null)) {
+            return $slot;
+        }
+        $had = LedgerMath::count($slot['count'] ?? 0);
+        $tags = array_pad(array_slice(array_values($slot['tags']), 0, $had), $had, null);
+        $points = is_array($slot['points'] ?? null) ? array_pad(array_slice(array_values($slot['points']), 0, $had), $had, null) : null;
+        for ($i = $had - 1; $i >= 0 && count($tags) > $left; $i--) {
+            if ($tags[$i] === null) {
+                array_splice($tags, $i, 1);
+                if ($points !== null) {
+                    array_splice($points, $i, 1);
+                }
+            }
+        }
+        $slot['tags'] = $tags;
+        if ($points !== null) {
+            $slot['points'] = $points;
+        }
+        return $slot;
     }
 
     /**
@@ -1216,8 +1286,8 @@ final readonly class LedgerBoxes
         return $room;
     }
 
-    /** One op on the slots: take from the slot named, then the last stacks; put in the slot named, then top up, then empty slots. Returns what it could not carry. */
-    public static function applyOne(array &$slots, string $kind, string $class, int $n, ?int $slot, int $max): int
+    /** One op on the slots: take from the slot named, then the last stacks; put in the slot named, then top up, then empty slots. $own (wordsIn): how many copies in a slot keep words, taken only when nothing plain is left (#1861). Returns what it could not carry. */
+    public static function applyOne(array &$slots, string $kind, string $class, int $n, ?int $slot, int $max, array $own = []): int
     {
         $cap = $max > 0 ? $max : PHP_INT_MAX;
         $left = $n;
@@ -1226,14 +1296,16 @@ final readonly class LedgerBoxes
             for ($i = count($slots) - 1; $i >= 0; $i--) {
                 $order[] = $i;
             }
-            foreach ($order as $i) {
-                $s = $slots[$i] ?? null;
-                if ($left <= 0 || !is_array($s) || $s['classTsid'] !== $class) {
-                    continue;
+            foreach ([$own, []] as $keep) {
+                foreach ($order as $i) {
+                    $s = $slots[$i] ?? null;
+                    if ($left <= 0 || !is_array($s) || $s['classTsid'] !== $class) {
+                        continue;
+                    }
+                    $k = min(max(0, $s['count'] - ($keep[$i] ?? 0)), $left);
+                    $left -= $k;
+                    $slots[$i] = $s['count'] - $k > 0 ? ['classTsid' => $class, 'count' => $s['count'] - $k] : null;
                 }
-                $k = min($s['count'], $left);
-                $left -= $k;
-                $slots[$i] = $s['count'] - $k > 0 ? ['classTsid' => $class, 'count' => $s['count'] - $k] : null;
             }
             return $left;
         }
@@ -1345,12 +1417,15 @@ final readonly class LedgerBoxes
             $before = json_decode((string) json_encode($row->contents ?? []), true);
             $max = (int) (LedgerStarter::table()['classes'][$class][0] ?? 0);
             $slot = (int) $o['slot'] >= 0 ? (int) $o['slot'] : null;
-            $left = self::applyOne($slots, $kind, $class, $n, $slot, $max);
-            $row->contents = array_map(static function (?array $s, int $i) use ($before): mixed {
+            $left = self::applyOne($slots, $kind, $class, $n, $slot, $max, self::wordsIn($row));
+            $row->contents = array_map(static function (?array $s, int $i) use ($before, $kind): mixed {
                 if ($s === null) {
                     return null;
                 }
                 $was = is_array($before[$i] ?? null) ? $before[$i] : null;
+                if ($was !== null && $kind === 'take') {
+                    $was = self::withoutPlain($was, $s['count']);
+                }
                 $out = (object) ['classTsid' => $s['classTsid'], 'count' => $s['count']];
                 if ($was !== null && ($was['classTsid'] ?? null) === $s['classTsid'] && is_array($was['points'] ?? null)) {
                     $out->points = array_slice($was['points'], 0, $s['count']);

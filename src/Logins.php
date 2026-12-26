@@ -135,6 +135,18 @@ final readonly class Logins
         return self::unix($this->db->value('SELECT retired_at FROM ' . $this->db->table(self::TABLE) . ' WHERE user_id = ?', [$user]));
     }
 
+    /**
+     * A character deleted (retired) in one window may still be played in another, signed in as them: their save and
+     * their ticket are refused from then on, in the way a switch is (409 character_changed, guard), which every game
+     * page knows: it stops and goes back to choosing.
+     */
+    public function refuseRetired(int $user): void
+    {
+        if ($this->retiredAt($user) !== null) {
+            throw new RestError('character_changed', 'This character was deleted in another window. This window has stopped saving.', 409);
+        }
+    }
+
     /** Whether a retired character's name has been held long enough for someone else to take it. */
     public function nameReleased(int $user, int $now): bool
     {

@@ -50,7 +50,8 @@ use Minn\RestError;
  * Only the receiver's box carries them: the sender's Sent copy shows no read mark (Glitch had no read
  * receipts), and a letter that comes back from the Post starts unread and undeleted for its sender.
  *   Receipt: {"op":"mail-<id>-s|c","gave":{"items":[{c,n}],"currants"},"got":{…}}, a settled trade with
- *   nobody (groddle_trades, b_id 0, as LedgerAuction records its moves): the save applies it once
+ *   nobody (groddle_trades, b_id 0, as LedgerAuction records its moves), and for what comes out of a letter the
+ *   item's wear and words with it ("r", "t": withCopy), whichever way it was taken: the save applies it once
  *   (the trade slice's applied list); until then a write is compared as if it had not happened, and a
  *   load applies it to the stored save (Ledger::catchUp).
  *
@@ -805,7 +806,7 @@ final readonly class LedgerMail
     private function receipt(string $op): ?array
     {
         $r = $this->minn->db->row('SELECT trade_id, a_gave, b_gave FROM ' . $this->minn->db->table(Ledger::TRADES) . " WHERE trade_id = ? AND status = 'settled'", [$op]);
-        return $r === null ? null : self::receiptOf($r);
+        return $r === null ? null : self::withCopy($this->minn->db, self::receiptOf($r));
     }
 
     /**
@@ -825,7 +826,7 @@ final readonly class LedgerMail
             static fn (array $r): bool => self::isCollect((string) $r['trade_id']) || self::waitsForSave((string) $r['trade_id'], LedgerMath::goods(json_decode((string) $r['a_gave'], true)), LedgerMath::goods(json_decode((string) $r['b_gave'], true)), $economy),
         ));
         $rows = $db->rows("SELECT trade_id, a_gave, b_gave FROM {$t} {$where} AND created_at >= ? ORDER BY created_at, trade_id LIMIT 60", [$me, $cut]);
-        return array_map(self::receiptOf(...), array_slice([...$old, ...$rows], 0, 60));
+        return array_map(static fn (array $r): array => self::withCopy($db, self::receiptOf($r)), array_slice([...$old, ...$rows], 0, 60));
     }
 
     /**
@@ -859,6 +860,69 @@ final readonly class LedgerMail
     public static function isCollect(string $trade): bool
     {
         return preg_match('/^(?:mail-[0-9a-f]{16}-c|auc-[0-9a-f]{16}-d)$/', $trade) === 1;
+    }
+
+    /**
+     * The wear and words of what a letter or an auction delivery held (isCollect), read from its own row, which
+     * keeps them as they were sent (a letter back from the Post and a listing back from the Auction House too):
+     * r its points, t one copy's words as they go out, cleaned again (CopyTags). Null when it had neither.
+     *
+     * @return array{c: string, r: ?int, t: mixed}|null
+     */
+    public static function copyOf(Db $db, string $op): ?array
+    {
+        if (!self::isCollect($op)) {
+            return null;
+        }
+        $t = $db->table(str_starts_with($op, 'auc-') ? LedgerAuction::TABLE : self::TABLE);
+        $row = $db->row("SELECT class_tsid, count, r, tag FROM {$t} WHERE id = ?", [explode('-', $op)[1]]);
+        if ($row === null || (string) $row['class_tsid'] === '') {
+            return null;
+        }
+        $c = (string) $row['class_tsid'];
+        $raw = CopyTags::decode($row['tag']);
+        $tag = $raw === null ? null : CopyTags::decode(CopyTags::json(Economy::shared(), $c, (int) $row['count'], $raw));
+        if ($tag !== null && $c === CopyTags::NOTE) {
+            // Its cleaned words with the writer the site found and their name, as the letter shows them.
+            $tag = ['title' => $tag['title'], 'body' => $tag['body']] + (array) GroundNotes::outOne($db, $row['tag']);
+        }
+        $r = $row['r'] === null ? null : max(0, min(1000000, (int) $row['r']));
+        return $r === null && $tag === null ? null : ['c' => $c, 'r' => $r, 't' => $tag];
+    }
+
+    /** A receipt with the wear ("r") and words ("t") of the copy it brings, beside its class and count. */
+    public static function withCopy(Db $db, array $receipt): array
+    {
+        $copy = self::copyOf($db, $receipt['op']);
+        foreach ($copy === null ? [] : $receipt['got']['items'] as $i => $it) {
+            if ($it['c'] === $copy['c']) {
+                $receipt['got']['items'][$i] = $it + ($copy['r'] === null ? [] : ['r' => $copy['r']]) + ($copy['t'] === null ? [] : ['t' => $copy['t']]);
+            }
+        }
+        return $receipt;
+    }
+
+    /**
+     * What was taken out of a letter or an auction delivery, applied to a stored save (Ledger::catchUp and
+     * reapply): the counts and currants, and the copies that came keep their wear and words (js/tools.js copies,
+     * LedgerDrop::withToolPoints), as the game's own apply does (features/player-mail-feature.js applyReceipt).
+     *
+     * @param array{trade: string, gave: array, got: array} $p
+     */
+    public static function catchUp(Db $db, array $entries, array $p): array
+    {
+        if (in_array($p['trade'], LedgerMath::applied($entries), true)) {
+            return $entries;
+        }
+        $state = is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState'], true) : null;
+        $out = LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']);
+        $copy = self::copyOf($db, $p['trade']);
+        $n = $copy === null ? 0 : (int) ($p['got']['items'][$copy['c']] ?? 0);
+        // Unchanged: a save that can't be read took nothing in.
+        if ($n < 1 || $out === $entries) {
+            return $out;
+        }
+        return LedgerDrop::withToolPoints($out, $copy['c'], array_fill(0, $n, $copy['r']), LedgerMath::count($state['inventory'][$copy['c']] ?? 0), $n, null, $copy['t'] === null ? null : [$copy['t']]);
     }
 
     private static function receiptOf(array $r): array

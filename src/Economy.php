@@ -311,7 +311,7 @@ final class Economy
         return $this->tags;
     }
 
-    /** A tool's points capacity, 0 for anything else. */
+    /** The points a copy holds when new or full (a tool's wear, a potion's uses, a powder's charges, what a jar holds), 0 for a class whose copies keep none. */
     public function points(string $class): int
     {
         return (int) ($this->items[$class]['pts'] ?? 0);
