@@ -40,7 +40,7 @@ final class MapFork
     ];
     private const TSID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-    /** The shipped street's index row ({label, file, hubId, hubName, ...}), or null. @return array<string, mixed>|null */
+    /** The shipped street's index row ({label, file, hubId, hubName, ...}), or null; an `unlisted` street (the Testers' Lab's own) is not copied. @return array<string, mixed>|null */
     public static function indexRow(string $root, string $tsid): ?array
     {
         if (preg_match('/^[A-Z][A-Z0-9]{8,15}$/', $tsid) !== 1) {
@@ -48,7 +48,7 @@ final class MapFork
         }
         $index = self::json($root . '/assets/streets/index.json', true);
         $row = is_array($index) ? ($index['streets'][$tsid] ?? null) : null;
-        return is_array($row) && is_string($row['file'] ?? null) && preg_match('#^assets/streets/[A-Za-z0-9_-]+\.json$#', $row['file']) === 1 ? $row : null;
+        return is_array($row) && ($row['unlisted'] ?? false) !== true && is_string($row['file'] ?? null) && preg_match('#^assets/streets/[A-Za-z0-9_-]+\.json$#', $row['file']) === 1 ? $row : null;
     }
 
     /** A new builder street tsid: GZ and 13 capitals or digits (zone.js newTsid). */

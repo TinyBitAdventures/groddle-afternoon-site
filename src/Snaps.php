@@ -143,10 +143,12 @@ final readonly class Snaps
 
     /**
      * Private/retired streets that Snaps may never store or offer to Snap Travel:
-     * The Testers' Lab, Host an Event rooms, and the #1501 Old Groddle Vault (15 Hub 28 streets + Old Main Street).
+     * The Testers' Lab and its two arcade cottages (I441), Host an Event rooms, and the #1501 Old Groddle Vault (15 Hub 28 streets + Old Main Street).
      */
     private const BLOCKED_STREETS = [
         'GIFTESTERSLAB01',
+        'GLI10NU4CT71617',
+        'GLI11DPLDT71MD4',
         'GIEVENTHALL0001',
         'GIEVENTSTAFF001',
         'GLI12K8HL87171B',
