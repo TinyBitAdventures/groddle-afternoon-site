@@ -209,7 +209,8 @@ final readonly class HomeStreet
                 'id' => max(1, (int) $p->id),
                 'room' => ($p->room ?? 'street') === 'house' ? 'house' : 'street',
                 'rx' => (int) round((float) $p->rx),
-                'cfg' => ['size' => $size, 'pole' => (string) $pole, 'sign' => (string) $sign],
+                // #1861: a flipped pole is flipped for its visitors too (js/home-street-mp.js poleConfig).
+                'cfg' => ['size' => $size, 'pole' => (string) $pole, 'sign' => (string) $sign] + (($cfg->flip ?? null) === true ? ['flip' => true] : []),
                 'note' => null,
             ];
             $note = is_object($p->note ?? null) ? $p->note : null;
