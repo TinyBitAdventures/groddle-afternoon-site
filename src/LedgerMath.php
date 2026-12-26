@@ -441,7 +441,7 @@ final class LedgerMath
             foreach ((array) ($features['giant-icons']['placed'] ?? []) as $rows) {
                 foreach (is_array($rows) ? $rows : [] as $row) {
                     if (is_array($row) && is_string($row['giant'] ?? null) && preg_match('/^[a-z]+$/', $row['giant']) === 1) {
-                        $add('icon_' . $row['giant'], 1);
+                        $add(self::iconClass($row['giant']), 1);
                     }
                 }
             }
@@ -1171,6 +1171,12 @@ final class LedgerMath
         }
         $state['runs'][$t['s']] = ($state['runs'][$t['s']] ?? 0) + $k;
         return $k;
+    }
+
+    /** The Icon class of a Giant as the game's giant-icons rows name them: Ti's is icon_tii (js/giant-icons-data.js). */
+    private static function iconClass(string $giant): string
+    {
+        return $giant === 'ti' ? 'icon_tii' : 'icon_' . $giant;
     }
 
     /**
@@ -2292,7 +2298,7 @@ final class LedgerMath
                             $keep = [];
                             foreach ($rows as $row) {
                                 if ($row instanceof \stdClass && is_string($row->giant ?? null) && preg_match('/^[a-z]+$/', $row->giant) === 1) {
-                                    $ic = 'icon_' . $row->giant;
+                                    $ic = self::iconClass($row->giant);
                                     if (($want[$ic] ?? 0) > 0) {
                                         $want[$ic] -= 1;
                                         continue;
@@ -2305,7 +2311,7 @@ final class LedgerMath
                         if ($rows instanceof \stdClass) {
                             foreach (get_object_vars($rows) as $rk => $row) {
                                 if ($row instanceof \stdClass && is_string($row->giant ?? null) && preg_match('/^[a-z]+$/', $row->giant) === 1) {
-                                    $ic = 'icon_' . $row->giant;
+                                    $ic = self::iconClass($row->giant);
                                     if (($want[$ic] ?? 0) > 0) {
                                         $want[$ic] -= 1;
                                         unset($rows->{$rk});
