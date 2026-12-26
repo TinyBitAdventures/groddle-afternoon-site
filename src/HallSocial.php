@@ -1234,7 +1234,7 @@ final readonly class HallSocial
         if (str_contains($flags, 't')) {
             return $refuse('tool', self::TEXT_BOX_TOOL);
         }
-        if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false) {
+        if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false || $economy->tagKind($class) !== '') {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
         }
         // hallux: a shop box sells, and GSJS sells no no_vendor class (inc_stores.js:497: the Giants'
@@ -1694,7 +1694,7 @@ final readonly class HallSocial
         if (str_contains($flags, 't')) {
             return $refuse('tool', self::TEXT_CAB_TOOL);
         }
-        if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false) {
+        if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false || $economy->tagKind($class) !== '') {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
         }
         $max = (int) ($pack['classes'][$class][0] ?? 0);
