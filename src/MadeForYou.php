@@ -34,6 +34,9 @@ use Minn\RestError;
  * tester or not. It takes no slot, every version of it may be worn, changed at will, and the player can write back
  * the same way. groddle/v1/me says `madeForYou` when a character has one, so the game shows the tab without the Lab.
  *
+ * The Testers' Lab's lab coats (Austin 2026-12-26) are worn the same way but are no request: they come with the game
+ * (its js/lab-coats.js) under numbers from LAB_COATS_FROM, for any tester. worn() is the only place that needs them.
+ *
  * States: waiting (for us), ready (a piece to look at), kept, declined, cancelled.
  *
  *   GET  clothing/mine                {"allowed","request","gifts": [Request]}: gifts are this character's own
@@ -59,6 +62,9 @@ final readonly class MadeForYou
     public const NAME_MAX = 48;
     /** The most versions one gift starts with. */
     public const GIFT_PIECES = 8;
+    /** The Lab's coats: LAB_COATS of them, numbered from the next one up (the game's js/lab-coats.js). */
+    public const LAB_COATS_FROM = 1_000_000_000_000;
+    public const LAB_COATS = 4;
     public const NOT_ALLOWED = 'Made for you is open to testers with over 25 report points.';
     private const BASE = '/groddle/v1/clothing';
 
@@ -237,13 +243,17 @@ final readonly class MadeForYou
 
     /**
      * The piece a character's save says it wears (the game's js/made-for-you.js: {on, worn}), if it is one of theirs
-     * to wear and the window that puts it on is theirs too: a set's, or the kept one with the Lab's switch on. Else 0.
+     * to wear and the window that puts it on is theirs too: a set's, the kept one with the Lab's switch on, or for a
+     * tester one of the Lab's coats. Else 0.
      */
     public static function worn(Db $db, int $user, mixed $slice): int
     {
         $id = is_array($slice) && is_int($slice['worn'] ?? null) ? $slice['worn'] : 0;
         if ($id <= 0) {
             return 0;
+        }
+        if ($id > self::LAB_COATS_FROM) {
+            return $id <= self::LAB_COATS_FROM + self::LAB_COATS && TesterLab::access($db, $user)['eligible'] ? $id : 0;
         }
         $row = $db->row('SELECT r.gift, r.kept_piece FROM ' . $db->table(self::LINES) . ' l JOIN ' . $db->table(self::TABLE) . " r ON r.id = l.request_id WHERE l.id = ? AND l.kind = 'piece' AND r.user_id = ? AND r.state <> 'cancelled'", [$id, $user]);
         if ($row === null) {
