@@ -753,7 +753,10 @@ final readonly class LedgerGift
         return 0;
     }
 
-    /** gifts.go cleanNoteText: no tags or control characters, a body keeps its lines, at most $max characters. */
+    /**
+     * gifts.go cleanNoteText: no control characters, a body keeps its lines, at most $max characters. < and > stay
+     * as written ("I <3 visitors"): every reader draws the words as text, and a page escapes them.
+     */
     public static function text(mixed $s, int $max, bool $lines): string
     {
         if (!is_string($s)) {
@@ -764,7 +767,7 @@ final readonly class LedgerGift
         if (!$lines) {
             $s = str_replace("\n", ' ', $s);
         }
-        $s = (string) preg_replace('/[<>\x{0}-\x{8}\x{b}-\x{1f}\x{7f}]/u', '', $s);
+        $s = (string) preg_replace('/[\x{0}-\x{8}\x{b}-\x{1f}\x{7f}]/u', '', $s);
         return WordFilter::text(trim(mb_substr(trim($s), 0, $max))); // the remake's own word filter (a gift note, a letter)
     }
 

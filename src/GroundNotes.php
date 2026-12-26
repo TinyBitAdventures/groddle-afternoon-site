@@ -34,7 +34,7 @@ use Minn\RestError;
  * the open (NoteTrail::published: a note on the ground, a board's), and its copier is the dropper,
  * or the copier the game names when that copier's own copy is on record; else the dropper wrote it.
  *
- * The words: LedgerGift::text (no tags or control characters, 150 / 1000 characters, note.js 246-247,
+ * The words: LedgerGift::text (as typed, no control characters, 150 / 1000 characters, note.js 246-247,
  * the word filter) after the realtime server's own filter. A filtered word shows as chat shows one.
  *
  * The writer (note.js last_editor): nobody on a blank note (onCreate) or the remake's own words; else

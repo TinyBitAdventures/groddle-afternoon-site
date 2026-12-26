@@ -1577,11 +1577,11 @@ final readonly class ChatHistory
         return self::private(Response::json(['lines' => array_map(static fn (array $r): array => self::imOut($r, $names), $rows), 'blocked' => false]));
     }
 
-    /** Strips HTML-like tags up to 4 passes the same way im.go stripMarkup does. */
+    /** Strips tags up to 4 passes the same way im.go stripMarkup does; "<3" and ">:)" stay. */
     private static function stripImMarkup(string $s): string
     {
         for ($i = 0; $i < 4; $i++) {
-            $next = (string) preg_replace('/<[^<>]*>/', '', $s);
+            $next = (string) preg_replace('~</?[a-z!][^<>]*>~i', '', $s);
             if ($next === $s) {
                 break;
             }

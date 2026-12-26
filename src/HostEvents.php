@@ -554,7 +554,7 @@ final readonly class HostEvents
 
     private static function cleanText(string $s, int $max): string
     {
-        $s = strip_tags($s);
+        $s = WordFilter::untag($s);
         $s = preg_replace('/[\x00-\x1F\x7F]+/', ' ', $s) ?? '';
         $s = trim(preg_replace('/\s+/', ' ', $s) ?? '');
         return mb_substr($s, 0, $max);

@@ -32,7 +32,7 @@ use Minn\RestError;
  *   the house, with the note posted on each (post 117-171: title and
  *   contents, last_editor and last_edited; onInputBoxResponse 323-347 keeps
  *   150 and 1000 characters). Kept in the owner's save, the game's
- *   features/home-street-mp-feature.js slice; tags stripped here.
+ *   features/home-street-mp-feature.js slice; cleaned here (text).
  * - sales: furniture the owner has put up for sale, at the site's price
  *   (LedgerFurniture).
  * - boxes: what the owner's Storage Display Boxes sell, at the site's
@@ -228,13 +228,16 @@ final readonly class HomeStreet
         return $out;
     }
 
-    /** Plain text: no tags or control characters (new lines kept in a body), at most max characters, bad words a grawlix (WordFilter, the remake's own). */
+    /**
+     * Plain text as it was written, < and > too ("I <3 visitors": strip_tags cut a note there; the game draws it as
+     * text, never HTML): no control characters (new lines kept in a body), at most max characters, bad words a
+     * grawlix (WordFilter, the remake's own).
+     */
     public static function text(mixed $s, int $max, bool $lines = false): string
     {
         if (!is_string($s)) {
             return '';
         }
-        $s = strip_tags($s);
         $s = (string) preg_replace($lines ? '/[^\P{C}\n]/u' : '/\p{C}/u', '', $s);
         if (!$lines) {
             $s = trim((string) preg_replace('/\s+/u', ' ', $s));

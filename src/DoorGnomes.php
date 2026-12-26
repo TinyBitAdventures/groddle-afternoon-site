@@ -91,7 +91,7 @@ final readonly class DoorGnomes
             if (count($out) >= Neighbours::GNOME_PHRASES) {
                 break;
             }
-            $text = is_string($p) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', strip_tags($p))), 0, Neighbours::GNOME_PHRASE_MAX)) : '';
+            $text = is_string($p) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', WordFilter::untag($p))), 0, Neighbours::GNOME_PHRASE_MAX)) : '';
             if ($text !== '') {
                 $out[] = $text;
             }

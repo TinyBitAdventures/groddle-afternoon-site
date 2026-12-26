@@ -58,6 +58,10 @@ namespace Groddle\Minn;
  *     is not ready to travel: none. No poem is none.
  *   - line (R63, 2026-12-13): a Glitchmas Cracker joke's or fun fact's place
  *     in its fixed list {i}, a whole number below max.
+ *   - pole (#1861): a Note Pole's look {size, pole, sign, flip} (note_pole.js
+ *     instancePropsChoices 33-38, flip 90-122): each one of its own list
+ *     (sizes, poles, signs), anything else its first; flip only when true. The
+ *     look of a new pole is none.
  *
  * Words a class does not keep, words on a stack of more than one, or words
  * that come out empty are none (null): the copy goes without them. Only the
@@ -77,6 +81,15 @@ final class CopyTags
 
     /** The class whose copies carry a Book's key (its words are Books'). */
     public const BOOK = 'book';
+
+    /**
+     * Whether a store that keeps a count alone (a group's cabinet, a hall's shop box) may hold the class:
+     * its copies keep no words, or only how they look (#1861: a Note Pole, whose plain ones go in).
+     */
+    public static function countable(Economy $economy, string $class): bool
+    {
+        return in_array($economy->tagKind($class), ['', 'pole'], true);
+    }
 
     /**
      * The checked words of one stack as stored JSON, or null for none.
@@ -214,6 +227,24 @@ final class CopyTags
                 }
                 $i = self::below($value['i'] ?? null, (int) ($rules['line']['max'] ?? 0));
                 return $i < 0 ? null : ['i' => $i];
+            case 'pole':
+                if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+                    return null;
+                }
+                $out = [];
+                $plain = true;
+                foreach (['size' => 'sizes', 'pole' => 'poles', 'sign' => 'signs'] as $k => $list) {
+                    $choices = array_values((array) ($rules['pole'][$list] ?? []));
+                    if ($choices === []) {
+                        return null;
+                    }
+                    $out[$k] = in_array($value[$k] ?? null, $choices, true) ? $value[$k] : $choices[0];
+                    $plain = $plain && $out[$k] === $choices[0];
+                }
+                if (($value['flip'] ?? null) === true) {
+                    return $out + ['flip' => true];
+                }
+                return $plain ? null : $out;
             case 'note':
                 if (!is_array($value) || ($value !== [] && array_is_list($value))) {
                     return null;

@@ -60,6 +60,24 @@ final class WordFilter
         return $out . substr($s, $at);
     }
 
+    /**
+     * A player's own line with any markup out, and nothing else: "<b>hi</b>" is "hi", while "I <3 you" and
+     * ">:)" stay as typed. PHP's strip_tags takes any < for a tag and cuts the line from there to its end.
+     * What comes back holds nothing a browser reads as a tag, though a page still escapes it. The game's
+     * js/html-text.js untag and the realtime server's im.go untag follow the same rule.
+     */
+    public static function untag(string $s): string
+    {
+        for ($i = 0; $i < 4; $i++) {
+            $next = (string) preg_replace('~</?[a-z!][^<>]*>~i', '', $s);
+            if ($next === $s) {
+                break;
+            }
+            $s = $next;
+        }
+        return (string) preg_replace('~<+(?=[a-z!/?])~i', '', $s);
+    }
+
     /** Whether the text has a bad word. */
     public static function has(string $s): bool
     {

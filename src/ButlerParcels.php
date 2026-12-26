@@ -524,7 +524,7 @@ final readonly class ButlerParcels
         if (!is_string($text)) {
             return null;
         }
-        $text = trim((string) preg_replace('/\s+/u', ' ', strip_tags($text)));
+        $text = trim((string) preg_replace('/\s+/u', ' ', WordFilter::untag($text)));
         return WordFilter::text(mb_substr($text, 0, self::MESSAGE_MAX)); // the remake's own word filter (the server's homes_help.go filters it too)
     }
 

@@ -506,7 +506,7 @@ final class HomeLayout
      */
     public static function render(array $layout, array $ctx): string
     {
-        $layout = self::framed($layout);
+        $layout = self::framed(self::skyBodies($layout));
         // Lane homecard: a card's narrower view of the street, centred on one thing (the Tower).
         if (isset($ctx['focus'])) {
             $layout = self::focused($layout, (int) $ctx['focus'], (int) ($ctx['focusW'] ?? self::FOCUS_W)) ?? $layout;
@@ -598,6 +598,54 @@ final class HomeLayout
         return $layout;
     }
 
+    /** The pictures the game draws its moving sun and moon with (its js/sky-orb.js SKY_ORB_ART and the moon's glow). */
+    private const SKY_BODY_ART = '#^assets/decos/groddle/(?:sun_01a_newxp|sun_asset_plain|moon|moon_asset_plain)\.(?:webp|png)$#';
+
+    /** Wider than the game's moon at its largest (56 px at size m, its js/sky-orb.js SKY_ORB_ART and SKY_ORB_SIZES). */
+    private const MOON_MAX_W = 120;
+
+    /**
+     * #1880: the sun and moon on the sky's own layer (f 0), standing where the game's camera saw them.
+     * A layout sent before the game said so (its js/home-layout-scene.js homeLayoutF) has them in a layer
+     * at the street's own speed straight after the sky, so they slid past the hills with the front of the
+     * street. Only that layer's leading sun and moon pictures move: anything a player put on the street is
+     * drawn after the hills. A half or crescent moon's lit side came three times its size and beside itself
+     * (MOON_MAX_W): its dark side, faint in the right place, is drawn whole instead. The stored layout stays
+     * as it came.
+     *
+     * @param array<string, mixed> $layout as accept() returned it
+     * @return array<string, mixed>
+     */
+    public static function skyBodies(array $layout): array
+    {
+        $layers = $layout['layers'] ?? null;
+        if (($layout['v'] ?? null) !== self::STREET_VERSION || !is_array($layers)
+            || (float) ($layers[0]['f'] ?? 1) !== 0.0 || (float) ($layers[1]['f'] ?? 0) !== 1.0) {
+            return $layout;
+        }
+        $face = null;
+        $misplaced = false;
+        while (($d = $layers[1]['draw'][0] ?? null) !== null && isset($d['a']) && !isset($d['s'])
+            && preg_match(self::SKY_BODY_ART, (string) ($layout['art'][$d['a']]['p'] ?? '')) === 1) {
+            array_shift($layers[1]['draw']);
+            $d['x'] -= (int) $layout['cx'];
+            $moon = str_contains($layout['art'][$d['a']]['p'], '/moon');
+            if ($moon && $d['w'] > self::MOON_MAX_W) {
+                $misplaced = true;
+                continue;
+            }
+            $layers[0]['draw'][] = $d;
+            if ($moon) {
+                $face = array_key_last($layers[0]['draw']);
+            }
+        }
+        if ($misplaced && $face !== null) {
+            unset($layers[0]['draw'][$face]['o']);
+        }
+        $layout['layers'] = $layers;
+        return $layout;
+    }
+
     /** Lane homecard: how wide a card's view of one thing on the street is at the least (view px). */
     public const FOCUS_W = 760;
 
@@ -630,8 +678,20 @@ final class HomeLayout
             return null;
         }
         $SW = (int) $layout['sw'];
-        $view = min($SW, (int) $layout['w'], max($w, (int) round($box[2] * 1.6)));
+        $W = (int) $layout['w'];
+        $view = min($SW, $W, max($w, (int) round($box[2] * 1.6)));
         $layout['w'] = $view;
+        // #1880: the sun and moon stand on the sky, not the street: as far across the narrower view as they were.
+        foreach ($layout['layers'] as $li => $layer) {
+            if ((float) $layer['f'] !== 0.0) {
+                continue;
+            }
+            foreach ($layer['draw'] as $di => $d) {
+                if (isset($d['a'])) {
+                    $layout['layers'][$li]['draw'][$di]['x'] = (int) round(($d['x'] + $d['w'] / 2) * $view / $W - $d['w'] / 2);
+                }
+            }
+        }
         $layout['cx'] = max(0, min($SW - $view, (int) round($box[0] + $box[2] / 2 - $view / 2)));
         return $layout;
     }

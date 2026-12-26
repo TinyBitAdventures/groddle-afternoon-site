@@ -64,7 +64,7 @@ use Minn\RestError;
  * A note's writer (note.js last_editor, which a board keeps): the poster,
  * unless the realtime server says the game names another player and that
  * player's very words reached the poster unchanged, from a take off a board or
- * a gift (authorOf). Words: LedgerGift::text (no tags or control characters,
+ * a gift (authorOf). Words: LedgerGift::text (as typed, no control characters,
  * 150 / 1000 characters, the word filter), after the server's own filter.
  *
  * Each save applies a pin or a take through the trade slice's applied list

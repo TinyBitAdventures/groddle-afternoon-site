@@ -1471,7 +1471,7 @@ final readonly class Neighbours
         if ($b === null || ($b->owned ?? false) !== true) {
             return ['owned' => false];
         }
-        $name = is_string($b->name ?? null) ? WordFilter::text(mb_substr(trim(strip_tags($b->name)), 0, 19)) : ''; // the remake's own word filter
+        $name = is_string($b->name ?? null) ? WordFilter::text(mb_substr(trim(WordFilter::untag($b->name)), 0, 19)) : ''; // the remake's own word filter
         $parts = (object) [];
         foreach (is_object($b->parts ?? null) ? get_object_vars($b->parts) : [] as $k => $v) {
             if (is_string($k) && preg_match('/^[a-zA-Z]{1,16}$/', $k) === 1 && is_string($v) && preg_match('/^[a-z0-9_]{1,32}$/', $v) === 1) {
@@ -1480,7 +1480,7 @@ final readonly class Neighbours
         }
         $post = is_numeric($b->post ?? null) ? (int) round((float) $b->post) : null;
         // leave info (bag_butler.js verbs.record_info; 141 characters, 3419): what a visitor reads under "tell me about...".
-        $info = is_string($b->info ?? null) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', strip_tags($b->info))), 0, 141)) : '';
+        $info = is_string($b->info ?? null) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', WordFilter::untag($b->info))), 0, 141)) : '';
         return [
             'owned' => true,
             'name' => $name,
@@ -1527,7 +1527,7 @@ final readonly class Neighbours
                 if (count($phrases) >= self::GNOME_PHRASES) {
                     break;
                 }
-                $text = is_string($p) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', strip_tags($p))), 0, self::GNOME_PHRASE_MAX)) : '';
+                $text = is_string($p) ? WordFilter::text(mb_substr(trim((string) preg_replace('/\s+/', ' ', WordFilter::untag($p))), 0, self::GNOME_PHRASE_MAX)) : '';
                 if ($text !== '') {
                     $phrases[] = $text;
                 }
