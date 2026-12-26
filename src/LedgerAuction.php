@@ -592,11 +592,11 @@ final readonly class LedgerAuction
         return $r === null ? null : self::receiptOf($r);
     }
 
-    /** The auction moves this character's save has not applied yet. */
+    /** The auction moves this character's save has not applied yet; a delivery taken waits however long (LedgerMail::isCollect). */
     private function receipts(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT trade_id, a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . " WHERE a_id = ? AND b_id = 0 AND status = 'settled' AND a_applied_at IS NULL AND trade_id LIKE 'auc-%' AND created_at >= ? ORDER BY created_at, trade_id LIMIT 60", [$me, gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR)]);
+        $rows = $db->rows('SELECT trade_id, a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . " WHERE a_id = ? AND b_id = 0 AND status = 'settled' AND a_applied_at IS NULL AND trade_id LIKE 'auc-%' AND (created_at >= ? OR trade_id LIKE 'auc-%-d') ORDER BY created_at, trade_id LIMIT 60", [$me, gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR)]);
         return array_map(self::receiptOf(...), $rows);
     }
 

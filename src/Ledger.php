@@ -344,8 +344,8 @@ final readonly class Ledger
     /**
      * Settled trades this character has not applied, as LedgerMath::view
      * takes them, after stamping those the save lists as applied and those
-     * older than PENDING_FOR (never an administrator's give or a letter's
-     * receipt with an unpriced class: they wait). $applied: the save's applied trade ids, or
+     * older than PENDING_FOR (never an administrator's give, goods taken out of a letter
+     * or a letter's receipt with an unpriced class: they wait). $applied: the save's applied trade ids, or
      * null to stamp nothing (a read).
      *
      * @return list<array{trade: string, gave: array, got: array}>
@@ -362,7 +362,8 @@ final readonly class Ledger
             $id = (string) $r['trade_id'];
             // An administrator's give (AdminConsole) waits however long the player is away: nothing else delivers it.
             // So does a letter's receipt carrying a class the ledger does not carry (#217): only the receipt moves it.
-            $old = !AdminConsole::isGive($id) && !LedgerMail::waitsForSave($id, $gaveA, $gaveB, $this->economy) && strtotime((string) $r['created_at'] . ' UTC') < $now - self::PENDING_FOR;
+            // And what was taken out of a letter or an auction delivery (#1884).
+            $old = !AdminConsole::isGive($id) && !LedgerMail::isCollect($id) && !LedgerMail::waitsForSave($id, $gaveA, $gaveB, $this->economy) && strtotime((string) $r['created_at'] . ' UTC') < $now - self::PENDING_FOR;
             if ($applied !== null && (in_array($id, $applied, true) || $old)) {
                 $this->stamp($id, $mine, $now);
                 continue;
