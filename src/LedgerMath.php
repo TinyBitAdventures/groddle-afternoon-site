@@ -2557,8 +2557,14 @@ final class LedgerMath
      * save has no hold for it), the rest of the hold goes back to the pack,
      * what was got comes in, and the trade is remembered as applied. A save
      * that already lists the trade is left as it is.
+     *
+     * $stacks (W168): the stacks that left, each with the wear (r) and words (t) its record keeps, so the
+     * copies that leave the pack are those (LedgerCopies::leave), and what the hold gives back keeps its own.
+     * They never change a count. Null: the counts alone (nothing of the copies is touched).
+     *
+     * @param list<array{c: string, n: int, r?: ?int, t?: mixed}>|null $stacks
      */
-    public static function applyTrade(array $entries, string $trade, array $gave, array $got): array
+    public static function applyTrade(array $entries, string $trade, array $gave, array $got, ?array $stacks = null): array
     {
         $state = self::objects($entries['playerState'] ?? null);
         if (!$state instanceof \stdClass || in_array($trade, self::applied($entries), true)) {
@@ -2588,10 +2594,26 @@ final class LedgerMath
         };
         $hold = ($slice->hold ?? null) instanceof \stdClass && ($slice->hold->trade ?? null) === $trade ? $slice->hold : null;
         $held = $hold !== null && ($hold->items ?? null) instanceof \stdClass ? array_map(self::count(...), get_object_vars($hold->items)) : [];
+        $back = [];
         foreach (array_unique(array_merge(array_keys($held), array_keys($gave['items']))) as $c) {
             $n = ($held[$c] ?? 0) - ($gave['items'][$c] ?? 0);
-            $short = -$n - self::count($inv->{(string) $c} ?? 0);
+            $had = self::count($inv->{(string) $c} ?? 0);
+            $short = -$n - $had;
             $put((string) $c, $n);
+            if ($stacks !== null) {
+                $left = array_values(array_filter($stacks, static fn (array $it): bool => $it['c'] === (string) $c));
+                if ($hold !== null && is_array($hold->points->{(string) $c} ?? null)) {
+                    // Offered copies left the pack for the hold, which keeps theirs (js/features/trade-feature.js).
+                    $of = LedgerCopies::fromHold($hold, (string) $c, $held[$c] ?? 0, $gave['items'][$c] ?? 0, $left);
+                    $left = $of['left'];
+                    if ($of['back'] !== []) {
+                        $back[(string) $c] = [$had, $of['back']];
+                    }
+                }
+                if ($n < 0 && (isset($state->systems->tools->condition->{(string) $c}) || $c === 'note')) {
+                    LedgerCopies::leave($state, (string) $c, $had, min($had, -$n), $left);
+                }
+            }
             // Furniture is offered from home storage too (js/features/trade-feature.js): a save from before it
             // went into the hold still shows it there, and it leaves that storage as it would the pack.
             $stored = $state->systems->features->homes->decor->storage ?? null;
@@ -2616,6 +2638,10 @@ final class LedgerMath
         $applied[] = $trade;
         $slice->applied = array_values(array_slice($applied, -(self::isProject($trade) ? self::PROJECT_APPLIED_KEEP : (self::isFeat($trade) ? self::FEAT_APPLIED_KEEP : self::APPLIED_KEEP))));
         $entries['playerState'] = self::encode($state);
+        foreach ($back as $c => [$had, $copies]) {
+            $tags = array_column($copies, 't');
+            $entries = LedgerDrop::withToolPoints($entries, (string) $c, array_column($copies, 'r'), $had, 1, null, array_filter($tags, static fn (mixed $t): bool => $t !== null) === [] ? null : $tags);
+        }
         return $entries;
     }
 

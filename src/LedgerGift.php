@@ -470,7 +470,7 @@ final readonly class LedgerGift
 
     /**
      * The game's own apply (js/gifts.js applyGiftToGame), on a stored save:
-     * a plain stack moves through LedgerMath::applyTrade; a note keeps its
+     * a plain stack moves through LedgerMath::applyTrade, the copy given leaving with it (W168); a note keeps its
      * writing (the street-furniture slice's carried notes); a wrapped box is
      * a box in the gifts slice and one bag_gift_box_wrapped in the pack.
      *
@@ -497,7 +497,7 @@ final readonly class LedgerGift
         }
         if (!$g['box'] && $g['note'] === null) {
             if ($side === 'gave') {
-                return LedgerMath::applyTrade($entries, $g['op'], $counts, $none);
+                return LedgerMath::applyTrade($entries, $g['op'], $counts, $none, $g['items']);
             }
             $it = $g['items'][0] ?? null;
             $had = is_array($it) ? LedgerMath::count($state->inventory->{$it['c']} ?? 0) : 0;
@@ -599,7 +599,7 @@ final readonly class LedgerGift
         $bagCls = (string) ($g['items'][0]['c'] ?? '');
         $slots = array_slice($g['items'], 1);
         if ($side === 'gave') {
-            $entries = LedgerMath::applyTrade($entries, $g['op'], $counts, $none);
+            $entries = LedgerMath::applyTrade($entries, $g['op'], $counts, $none, $g['items']);
         } else {
             $had = [];
             foreach ($slots as $it) {

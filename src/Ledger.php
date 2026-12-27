@@ -763,11 +763,14 @@ final readonly class Ledger
             LedgerBoard::isBoard($p['trade']) => LedgerBoard::catchUp($this->db, $entries, $user, $p),
             // An emptied jar or bottle (slice 4): it leaves the pack, and its charges with it.
             LedgerUse::isUse($p['trade']) => LedgerUse::catchUp($entries, $p + ['k' => LedgerUse::spentCopies($this->db, $p['trade'])]),
+            // W168: a plain parcel takes the copy left with the Butler, and brings its wear and words to the owner.
+            LedgerCopies::isPlainParcel($this->db, $p['trade']) => LedgerCopies::apply($this->db, $entries, $user, $p),
             // G332: a wrapped Gift Box left with a Butler leaves (or comes into) the gifts slice whole.
             ButlerParcels::isParcel($p['trade']) => ButlerParcels::catchUp($this->db, $entries, $user, $p),
             // What came out of a letter or an auction delivery keeps its wear and words.
             LedgerMail::isCollect($p['trade']) => LedgerMail::catchUp($this->db, $entries, $p),
-            default => LedgerMath::applyTrade($entries, $p['trade'], $p['gave'], $p['got']),
+            // W168: what was sent, listed, traded, dropped or given to your Butler is the copy chosen, not the class's last.
+            default => LedgerCopies::apply($this->db, $entries, $user, $p),
         };
     }
 

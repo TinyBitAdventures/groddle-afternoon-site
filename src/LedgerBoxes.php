@@ -1358,7 +1358,7 @@ final readonly class LedgerBoxes
     public static function catchUp(Db $db, array $entries, int $user, array $p): array
     {
         $op = substr($p['trade'], 0, -2);
-        $o = $db->row('SELECT uid, kind, class_tsid, n, slot, tags FROM ' . $db->table(self::OPS) . ' WHERE op = ? AND owner_id = ?', [$op, $user]);
+        $o = $db->row('SELECT uid, kind, class_tsid, n, slot, points, tags FROM ' . $db->table(self::OPS) . ' WHERE op = ? AND owner_id = ?', [$op, $user]);
         $raw = $entries['playerState'] ?? null;
         $state = is_string($raw) && $raw !== '' ? json_decode($raw, false) : null;
         if ($o === null || !$state instanceof \stdClass || in_array($p['trade'], LedgerMath::applied($entries), true)) {
@@ -1452,15 +1452,18 @@ final readonly class LedgerBoxes
                 $state->inventory = new \stdClass();
             }
             $inv = $state->inventory;
-            // #1055: a copy sold by its words that was taken back to the pack leaves the pack, that copy.
-            $packed = $kind === 'buy' && $fromPack !== [] && self::packCopiesOut($state, $class, $fromPack, LedgerMath::count($inv->{$class} ?? 0));
-            $inv->{$class} = max(0, LedgerMath::count($inv->{$class} ?? 0) + ($kind === 'put' ? $left : -$left));
-            if ($packed) {
-                // The copies that left were the last: the pack's copies and words end with the count.
-                $tool = $state->systems->tools->condition->{$class};
-                $tool->copies = array_slice($tool->copies, 0, $inv->{$class});
-                $tool->tags = array_slice($tool->tags, 0, $inv->{$class});
+            $have = LedgerMath::count($inv->{$class} ?? 0);
+            if ($kind !== 'put') {
+                // #1055, W168: a copy sold that was taken back to the pack leaves the pack, that very copy: all of the
+                // sale's when the box had none of them, else the named ones it lacked. The rest go as any do: plain first.
+                $points = $left === $n ? self::opPoints($o['points'] ?? null) : null;
+                $stacks = [];
+                foreach (array_slice(array_values($points ?? $fromPack), 0, $left) as $i => $_) {
+                    $stacks[] = ['n' => 1, 'r' => $points[$i] ?? null, 't' => $fromPack[$i] ?? null];
+                }
+                LedgerCopies::leave($state, $class, $have, min($have, $left), [...$stacks, ['n' => $left - count($stacks)]]);
             }
+            $inv->{$class} = max(0, $have + ($kind === 'put' ? $left : -$left));
         }
         if (!($state->systems->features->{LedgerMath::TRADE_SLICE} ?? null) instanceof \stdClass) {
             $state->systems->features->{LedgerMath::TRADE_SLICE} = new \stdClass();
@@ -1471,43 +1474,6 @@ final readonly class LedgerBoxes
         $slice->applied = array_values(array_slice($applied, -LedgerMath::APPLIED_KEEP));
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return $entries;
-    }
-
-    /**
-     * #1055: the copies a sale named by their words leave a stored save's pack (js/tools.js copies and
-     * tags, systems.tools.condition[class]): each matching copy is moved last, so the count going down
-     * takes it (the game's js/box-copies.js soldCopiesLeaveLast). $held: the count before. True when
-     * any moved.
-     *
-     * @param list<mixed> $words
-     */
-    public static function packCopiesOut(\stdClass $state, string $class, array $words, int $held): bool
-    {
-        $row = $state->systems->tools->condition->{$class} ?? null;
-        if (!$row instanceof \stdClass || !is_array($row->tags ?? null)) {
-            return false;
-        }
-        $tags = json_decode((string) json_encode(array_values($row->tags)), true);
-        $copies = is_array($row->copies ?? null) ? array_values($row->copies) : [];
-        $tags = array_pad(array_slice($tags, 0, $held), $held, null);
-        $copies = array_pad(array_slice($copies, 0, $held), $held, null);
-        $last = [];
-        foreach ($words as $t) {
-            $want = self::wordsKey($t);
-            foreach ($tags as $i => $h) {
-                if ($h !== null && !isset($last[$i]) && self::wordsKey($h) === $want) {
-                    $last[$i] = true;
-                    break;
-                }
-            }
-        }
-        if ($last === []) {
-            return false;
-        }
-        $order = array_merge(array_values(array_filter(array_keys($tags), static fn ($i) => !isset($last[$i]))), array_keys($last));
-        $row->tags = json_decode((string) json_encode(array_map(static fn ($i) => $tags[$i], $order)), false);
-        $row->copies = array_map(static fn ($i) => $copies[$i], $order);
-        return true;
     }
 
     /** #922: the buyer's side of a purchase from a box: sdb- <16 hex>. */

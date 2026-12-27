@@ -880,12 +880,8 @@ final readonly class LedgerMail
             return null;
         }
         $c = (string) $row['class_tsid'];
-        $raw = CopyTags::decode($row['tag']);
-        $tag = $raw === null ? null : CopyTags::decode(CopyTags::json(Economy::shared(), $c, (int) $row['count'], $raw));
-        if ($tag !== null && $c === CopyTags::NOTE) {
-            // Its cleaned words with the writer the site found and their name, as the letter shows them.
-            $tag = ['title' => $tag['title'], 'body' => $tag['body']] + (array) GroundNotes::outOne($db, $row['tag']);
-        }
+        $raw = (int) $row['count'] === 1 ? CopyTags::decode($row['tag']) : null;
+        $tag = $raw === null ? null : LedgerCopies::arrived($db, $c, $raw);
         $r = $row['r'] === null ? null : max(0, min(1000000, (int) $row['r']));
         return $r === null && $tag === null ? null : ['c' => $c, 'r' => $r, 't' => $tag];
     }
