@@ -1833,12 +1833,16 @@ final readonly class Neighbours
     private static function livePlots(object $room, int $n, ?object $state, string $kind = self::PLACE_TREEHOUSE, bool $bog = false): void
     {
         unset($room->yardLive);
-        $plots = $kind === self::PLACE_APARTMENT || is_object($room->yard ?? null) ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000), $n, $kind, $bog) : [];
+        $hasYard = $kind === self::PLACE_APARTMENT || is_object($room->yard ?? null);
+        $plots = $hasYard ? HomeYard::treeYardPlots($state, (int) floor(microtime(true) * 1000), $n, $kind, $bog) : [];
         if ($plots !== []) {
             $room->plots = (object) $plots;
             $room->yardLive = true;
         } else {
             unset($room->plots);
+            if ($hasYard && HomeYard::hasRoomStock($state, $n, $kind, $bog)) {
+                $room->yardLive = true;
+            }
         }
     }
 }

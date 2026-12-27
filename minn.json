@@ -797,7 +797,7 @@
       "owner_id bigint(20) unsigned NOT NULL",
       "visitor_id bigint(20) unsigned NOT NULL",
       "kind varchar(8) NOT NULL",
-      "target varchar(24) NOT NULL",
+      "target varchar(32) NOT NULL",
       "verb varchar(8) NOT NULL",
       "took int(11) NOT NULL DEFAULT 0",
       "what varchar(80) NULL",
@@ -809,7 +809,7 @@
     ],
     "groddle_home_yard_stock": [
       "owner_id bigint(20) unsigned NOT NULL",
-      "target varchar(24) NOT NULL",
+      "target varchar(32) NOT NULL",
       "n int(11) NOT NULL DEFAULT 0",
       "due_ms bigint(20) unsigned NOT NULL DEFAULT 0",
       "at_ms bigint(20) unsigned NOT NULL DEFAULT 0",

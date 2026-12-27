@@ -161,8 +161,8 @@ final readonly class HomeYard
     public const BACK = 'b:';
     /** The most of a treehouse's or an apartment's Patches a visitor is shown (the game's homes-feature visitorPlots). */
     public const TREE_YARD_PATCHES = 24;
-    /** The table's target column (minn.json varchar(24)). */
-    public const TARGET_MAX = 24;
+    /** The table's target column (minn.json varchar(32)). */
+    public const TARGET_MAX = 32;
     public const TEXT_NOT_INSIDE = "You can't see into their back yard from here."; // the remake's line (G1018)
     /** #1258: the same for the treehouse and the apartment. */
     public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here.", 'model' => "You can't see into their estate from here."];
@@ -451,7 +451,7 @@ final readonly class HomeYard
                 $patches[] = ['key' => $key, 'rx' => $rx, 'plot' => $plot];
             }
         }
-        $animals = self::animalView(self::livingRows($state, $waiting), '');
+        $animals = self::animalView(self::livingRows($state, $waiting), '', $waiting);
         $mine = [];
         foreach (self::placeKeyed(self::mineOf($db, $owner, $me, HomePool::today()), 'street') as $what => $n) {
             $mine[$what] = $n;
@@ -547,7 +547,7 @@ final readonly class HomeYard
             'cult' => is_object($cult) ? $cult : (object) [],
             'patches' => $patches,
             // #1258: the house's ground floor herd, which keeps to the back yard (G1225), named "b:…".
-            'animals' => self::animalView(self::livingRows($state, $here), self::BACK),
+            'animals' => self::animalView(self::livingRows($state, $here), self::BACK, $here),
             // Austin 2026-11-28 (as Glitch): Magic Sticks and Remote Herdkeeping's machines work in the house and
             // its back yard too, so a guest there sees them as on the home street (RH_HOME_INT's ground floor).
             'sticks' => self::stickRows($saved, self::INTERIOR),
@@ -578,11 +578,29 @@ final readonly class HomeYard
         $nowMs ??= (int) floor(microtime(true) * 1000);
         $state = self::placeState($saved, $place, $bog);
         $here = self::placeRows($waiting, $place);
+        $rules = self::rules();
         $trees = [];
         foreach (array_slice(self::patchItems($state), 0, self::TREE_YARD_PATCHES, true) as $key => $rx) {
-            $plot = self::plotNow(self::storedPlot($state, $key), $key, $here, $nowMs, self::rules());
+            $plot = self::plotNow(self::storedPlot($state, $key), $key, $here, $nowMs, $rules);
             if ($plot !== null) {
                 $trees[] = ['key' => $prefix . $key, 'rx' => $rx, 'plot' => $plot];
+            }
+        }
+        // #1851: rocks and resource nodes cultivated in an apartment cellar or treehouse yard (e.g. Dirt Pile).
+        $rocks = [];
+        foreach (self::homeRocks($rules, $state) as $r) {
+            if (!self::worn($rules, $state, $here, $r['item'], $nowMs)) {
+                $rocks[] = ['id' => $prefix . $r['id'], 'classId' => $r['classId'], 'rx' => $r['rx'], 'rock' => self::rockNow($rules, $state, $here, $r, $nowMs)];
+            }
+        }
+        $nodes = [];
+        foreach (self::homeNodes($rules, $state, $nowMs) as $n) {
+            if (!self::worn($rules, $state, $here, $n['item'], $nowMs)) {
+                $node = self::nodeNow($rules, $state, $here, $n, $nowMs);
+                if ($n['cls'] === 'npc_firefly' && $node['units'] < 1) {
+                    $node += ['depleted' => true, 'respawnAt' => $node['regrowAt']];
+                }
+                $nodes[] = ['id' => $prefix . $n['id'], 'classTsid' => $n['classTsid'], 'rx' => $n['rx'], 'dy' => $n['dy'], 'node' => $node];
             }
         }
         $mine = [];
@@ -596,11 +614,11 @@ final readonly class HomeYard
             'cult' => $state?->systems?->features?->homes?->cult ?? (object) [],
             'patches' => [],
             'trees' => $trees,
-            'animals' => self::animalView(self::livingRows($state, $here), $prefix),
+            'animals' => self::animalView(self::livingRows($state, $here), $prefix, $here),
             'sticks' => self::stickRows($saved, $tsid),
             'machines' => self::machineRows($saved, $tsid),
-            'rocks' => [],
-            'nodes' => [],
+            'rocks' => $rocks,
+            'nodes' => $nodes,
             'mine' => (object) $mine,
         ];
     }
@@ -639,20 +657,42 @@ final readonly class HomeYard
         return array_values(array_filter(self::animalRows($state), static fn (object $r): bool => self::lifeOf($r, $waiting) !== 0));
     }
 
+    /** #1851: whether an apartment cellar or treehouse yard holds live rocks or resource nodes. */
+    public static function hasRoomStock(?object $saved, int $n = 0, string $kind = HomeKinds::TREEHOUSE, bool $bog = false): bool
+    {
+        $state = self::placeState($saved, HomeKinds::placeOf($kind, $n), $bog);
+        if ($state === null) {
+            return false;
+        }
+        $rules = self::rules();
+        return self::homeRocks($rules, $state) !== [] || self::homeNodes($rules, $state, (int) floor(microtime(true) * 1000)) !== [];
+    }
+
     /**
      * Animal rows as a visitor is sent them: id (with the place's prefix), class, where it stands, its
      * own spot (ticket 99: the middle of its walk, the game's js/yard-wander.js) and its state.
+     * #1909: replays waiting `pet` acts onto Piggy mood so a refresh after petting keeps the Piggy nibblable.
      *
      * @param list<object> $rows animalRows
+     * @param list<array<string, mixed>> $waiting that place's waiting acts, named bare
      * @return list<array<string, mixed>>
      */
-    public static function animalView(array $rows, string $prefix): array
+    public static function animalView(array $rows, string $prefix, array $waiting = []): array
     {
         $out = [];
         foreach ($rows as $row) {
             $x = is_numeric($row->x ?? null) ? (int) $row->x : 0;
             $homeX = is_numeric($row->homeX ?? null) ? (int) $row->homeX : $x;
-            $item = ['id' => $prefix . $row->id, 'classId' => $row->classId, 'x' => $x, 'homeX' => $homeX, 'state' => is_object($row->state ?? null) ? $row->state : (object) []];
+            $st = is_object($row->state ?? null) ? clone $row->state : (object) [];
+            if (($row->classId ?? '') === 'npc_piggy' && $waiting !== []) {
+                foreach ($waiting as $w) {
+                    if ((string) ($w['kind'] ?? '') === 'animal' && (string) ($w['target'] ?? '') === (string) $row->id && (string) ($w['verb'] ?? '') === 'pet') {
+                        $st->mood = min(2, max(0, (int) ($st->mood ?? 1)) + 1);
+                        $st->hasBeenPetted = 1;
+                    }
+                }
+            }
+            $item = ['id' => $prefix . $row->id, 'classId' => $row->classId, 'x' => $x, 'homeX' => $homeX, 'state' => $st];
             if (is_numeric($row->homeY ?? null)) {
                 $item['homeY'] = (int) $row->homeY;
             }
@@ -726,7 +766,15 @@ final readonly class HomeYard
             $slots = (object) ['features' => (object) ['animal-husbandry' => (object) ['animals' => $herd]]];
             $yard = self::roomYard($state, $place, $bog);
             if ($yard !== null) {
-                $slots->features->patches = $state->world->streets->{$tsid}->features->patches ?? null;
+                $roomStreet = $state->world->streets->{$tsid} ?? null;
+                $slots->features->patches = $roomStreet->features->patches ?? null;
+                // #1851: copy cultivated rocks and resource nodes (e.g. Dirt Pile in a Bog apartment cellar).
+                if (is_object($roomStreet) && isset($roomStreet->rocks)) {
+                    $slots->rocks = $roomStreet->rocks;
+                }
+                if (is_object($roomStreet->features ?? null) && isset($roomStreet->features->{'resource-nodes'})) {
+                    $slots->features->{'resource-nodes'} = $roomStreet->features->{'resource-nodes'};
+                }
             }
             return (object) [
                 'place' => $place,
@@ -840,7 +888,7 @@ final readonly class HomeYard
         $place = self::placeOf($id);
         if ($place !== 'street') {
             $rest = self::bare($id);
-            return ($place === 'yard' || $kind === 'animal' || $kind === 'tree' || $kind === 'plot') && self::placeOf($rest) === 'street' && self::validId($kind, $rest);
+            return self::placeOf($rest) === 'street' && self::validId($kind, $rest);
         }
         return match ($kind) {
             'animal' => preg_match('/^a\d{1,6}$/', $id) === 1,
@@ -1009,13 +1057,13 @@ final readonly class HomeYard
             return null;
         }
         $plot = json_decode((string) json_encode($stored), false);
-        $dayStart = HomePool::GAME_EPOCH_MS + HomePool::dayOf($nowMs) * HomePool::GAME_DAY_MS;
+        $dayStartOf = static fn (int $ms): int => HomePool::GAME_EPOCH_MS + HomePool::dayOf($ms) * HomePool::GAME_DAY_MS;
+        $dayStart = $dayStartOf($nowMs);
         $s = is_object($plot->tree ?? null) && is_object($plot->tree->state ?? null) ? $plot->tree->state : null;
+        $resetAt = (int) ($plot->tree->resetAt ?? 0);
+        $resetDay = $resetAt > 0 ? $dayStartOf($resetAt) : 0;
         if ($s !== null && ($plot->tree->classId ?? '') === 'wood_tree') {
             self::woodState($s);
-        } elseif ($s !== null && (int) ($plot->tree->resetAt ?? 0) < $dayStart) {
-            $s->petted = false;
-            $s->watered = false;
         }
         $pets = (int) $rules['seedling']['pets'];
         foreach ($waiting as $w) {
@@ -1026,6 +1074,8 @@ final readonly class HomeYard
             self::regrow($plot, $at);
             if (self::growTree($plot, $at, $rules)) {
                 $s = $plot->tree->state;
+                $resetAt = (int) ($plot->tree->resetAt ?? $at);
+                $resetDay = $resetAt > 0 ? $dayStartOf($resetAt) : 0;
             }
             $verb = (string) $w['verb'];
             if ((string) $w['kind'] === 'plot') {
@@ -1041,6 +1091,8 @@ final readonly class HomeYard
                     }
                     if (self::growTree($plot, $at, $rules)) {
                         $s = $plot->tree->state;
+                        $resetAt = (int) ($plot->tree->resetAt ?? $at);
+                        $resetDay = $resetAt > 0 ? $dayStartOf($resetAt) : 0;
                     }
                     continue;
                 }
@@ -1076,8 +1128,28 @@ final readonly class HomeYard
             if (($verb === 'pet' || $verb === 'water') && ($plot->tree->classId ?? '') === 'wood_tree') {
                 // The owner's game applies it the same way (js/yard-verbs-mp.js applyTreeAct, noteWoodCare own: false).
                 self::woodCare($s, $verb, $at);
-            } elseif (($verb === 'pet' || $verb === 'water') && $at >= $dayStart) {
-                $s->{$verb === 'pet' ? 'petted' : 'watered'} = true;
+            } elseif ($verb === 'pet' || $verb === 'water') {
+                // #1909: mirror js/yard-verbs-mp.js applyTreeAct — replay living-trant pet+water cycles across
+                // days, incrementing health and running trantFruitCycle when both land on the same game day.
+                $actDay = $dayStartOf($at);
+                if ($actDay < $resetDay) {
+                    continue;
+                }
+                if ($actDay > $resetDay) {
+                    $s->petted = false;
+                    $s->watered = false;
+                    $resetDay = $actDay;
+                }
+                $flag = $verb === 'pet' ? 'petted' : 'watered';
+                if (!($s->{$flag} ?? false)) {
+                    $s->{$flag} = true;
+                    if (($s->petted ?? false) && ($s->watered ?? false)) {
+                        $s->health = max(1, min(10, (int) ($s->health ?? 5) + 1));
+                        self::trantFruitCycle($s, (string) ($plot->tree->classId ?? ''), $rules);
+                    }
+                }
+                $plot->tree->resetAt = $actDay;
+                $resetAt = $actDay;
             } elseif ($verb === 'harvest' && ($plot->tree->classId ?? '') === 'wood_tree') {
                 // wood_tree.js 744-764: a maturity off every second harvest, at once at 2 or less.
                 $m = (int) ($s->maturity ?? 0);
@@ -1091,9 +1163,29 @@ final readonly class HomeYard
                 $s->fruitCount = max(0, (int) ($s->fruitCount ?? 0) - (int) $w['took']);
             }
         }
+        if ($s !== null && ($plot->tree->classId ?? '') !== 'wood_tree' && $resetDay < $dayStart) {
+            $s->petted = false;
+            $s->watered = false;
+        }
         self::regrow($plot, $nowMs);
         self::growTree($plot, $nowMs, $rules);
         return $plot;
+    }
+
+    /** #1909: js/trant-care.js trantFruitCycle — refresh capacity and regrow fruit for maturity/health. */
+    private static function trantFruitCycle(object $s, string $class, array $rules): void
+    {
+        $t = $rules['trants'][$class] ?? null;
+        if (!is_array($t)) {
+            return;
+        }
+        $m = max(1, min(10, (int) ($s->maturity ?? 1)));
+        $h = max(1, min(10, (int) ($s->health ?? 1)));
+        $cap = (int) ($t['cap'][$m - 1][$h - 1] ?? 0);
+        $prod = max(0, (int) ($t['prod'][$m - 1][$h - 1] ?? 0));
+        $s->fruitCapacity = $cap;
+        $before = min($cap, max(0, (int) ($s->fruitCount ?? 0)));
+        $s->fruitCount = min($cap, $before + $prod);
     }
 
     /**
