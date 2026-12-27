@@ -185,6 +185,34 @@ final readonly class PlaceAccess
         return array_filter($access, static fn (string $s): bool => $s !== self::DEFAULT);
     }
 
+    /** What the seal's key is made from, with the secret the pass is signed with. */
+    public const SEAL_KEY = 'groddle home access';
+
+    /** The sealed settings are this long before they are sealed, so their length tells nothing (every place not knock fits). */
+    private const SEAL_BYTES = 256;
+
+    /**
+     * The door settings a visitor's pass carries: "acc" the ones the visit's answer shows them ($shown:
+     * Neighbours::accessShown), and "acx" the rest sealed (AES-256-GCM: iv, text, tag), for the realtime server
+     * alone (home_access_seal.go), which holds every door to its setting. A pass's claims can be read by whoever
+     * holds it, and a home whose owner hides their name there stays unknown. Always there, always as long.
+     *
+     * @param array<string, string> $access every place's
+     * @param array<string, string> $shown
+     * @return array{acc?: array<string, string>, acx?: string}
+     */
+    public static function passClaims(array $access, array $shown, string $secret): array
+    {
+        $acc = self::passClaim($shown);
+        $hidden = json_encode((object) self::passClaim(array_diff_key($access, $shown)), JSON_THROW_ON_ERROR);
+        $iv = random_bytes(12);
+        $sealed = openssl_encrypt(str_pad($hidden, self::SEAL_BYTES), 'aes-256-gcm', hash_hmac('sha256', self::SEAL_KEY, $secret, true), OPENSSL_RAW_DATA, $iv, $tag);
+        if ($sealed === false) {
+            throw new \RuntimeException('The visit pass could not be sealed.');
+        }
+        return ($acc === [] ? [] : ['acc' => $acc]) + ['acx' => rtrim(strtr(base64_encode($iv . $sealed . $tag), '+/', '-_'), '=')];
+    }
+
     /** PURE: what a visitor hears at a locked place (the realtime server's homeLockedText says the same). */
     public static function lockedText(string $place): string
     {

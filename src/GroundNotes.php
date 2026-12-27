@@ -352,7 +352,7 @@ final readonly class GroundNotes
         $why = BugReports::clean(is_string($body['why'] ?? null) ? $body['why'] : '', self::WHY_MAX, true);
         $street = (string) $row['street'];
         $dropper = (int) $row['dropper_id'];
-        $owner = preg_match('/^(?:HOME|HOUSE|TOWER)-([1-9][0-9]{0,17})/', $street, $m) === 1 ? (int) $m[1] : 0;
+        $owner = LedgerDrop::placeOwner($street);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter([$dropper, $owner]))));
         $label = self::placeLabel($street, (new LedgerBoard($this->minn))->streetIndex(), $names);
         $note = self::outOne($db, $row['tag'] ?? null) ?? ['title' => '', 'body' => '', 'author' => null];
@@ -385,7 +385,7 @@ final readonly class GroundNotes
 
     /**
      * PURE: where a ground note lies, in words: the street's name, or a home as "<owner>'s home" (the
-     * site's street names: HOME-7, HOUSE-7, HOUSE-7-1, TOWER-7-2).
+     * site's street names: HOME-7, HOUSE-7, HOUSE-7-1, TOWER-7-2; APT-7-1: HomeKinds::ofStreet).
      *
      * @param array<string, array<string, mixed>> $streets
      */
@@ -399,6 +399,10 @@ final readonly class GroundNotes
                 'HOUSE' => "{$who} house",
                 default => "{$who} Tower",
             };
+        }
+        $room = HomeKinds::ofStreet($street);
+        if ($room !== null) {
+            return (isset($names[$room['owner']]) ? "{$names[$room['owner']]}'s" : "player #{$room['owner']}'s") . ' ' . HomeKinds::noun($room['kind']);
         }
         $g = preg_replace('/^L/', 'G', $street);
         return (string) ($streets[$street]['label'] ?? $streets[$g]['label'] ?? $street);
@@ -426,9 +430,7 @@ final readonly class GroundNotes
         foreach ($rows as $row) {
             $ids[] = (int) $row['dropper_id'];
             array_push($ids, ...self::peopleOf($row['tag'] ?? null));
-            if (preg_match('/^(?:HOME|HOUSE|TOWER)-([1-9][0-9]{0,17})/', (string) $row['street'], $m) === 1) {
-                $ids[] = (int) $m[1];
-            }
+            $ids[] = LedgerDrop::placeOwner((string) $row['street']);
         }
         $ids = array_values(array_unique(array_filter($ids)));
         $names = $ids === [] ? [] : (new Characters($db))->namesOf($ids);

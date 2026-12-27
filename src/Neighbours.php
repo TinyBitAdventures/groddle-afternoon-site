@@ -808,8 +808,9 @@ final readonly class Neighbours
             'apartment' => $aptPlace,
             // Each place's door setting (PlaceAccess): the door's verb and a locked door's line.
             'access' => $owner === $me ? $access : self::accessShown($access, $held, $rooms),
-            // The realtime server holds the door to every setting, so its pass carries them all.
-            'pass' => $this->pass($me, $owner, $name, $keys, $homesHeld, PlaceAccess::passClaim($access)),
+            // The realtime server holds the door to every setting, so its pass carries them all: those the visitor is
+            // not told (a hidden home's) sealed.
+            'pass' => $this->pass($me, $owner, $name, $keys, $homesHeld, $access, $owner === $me ? $access : self::accessShown($access, $held, $rooms)),
         ], $house, $apartment, $treehouse, $rooms);
     }
 
@@ -1063,20 +1064,18 @@ final readonly class Neighbours
      *
      * @param list<string> $keys the homes the visitor has a key to (placesKeyed)
      * @param list<string> $held the owner's apartments and treehouses, by place name
-     * @param array<string, string> $access the places not knock (PlaceAccess::passClaim): the pass's "acc", none when empty
+     * @param array<string, string> $access every place's door setting
+     * @param array<string, string> $shown those the visit's answer tells (PlaceAccess::passClaims: "acc"; the rest sealed, "acx")
      * @return array{token: string, expiresIn: int}|null
      */
-    private function pass(int $me, int $owner, string $name, array $keys, array $held, array $access = []): ?array
+    private function pass(int $me, int $owner, string $name, array $keys, array $held, array $access, array $shown): ?array
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         if ($secret === null) {
             return null;
         }
         $now = time();
-        $payload = ['k' => 'home', 'sub' => $me, 'o' => $owner, 'name' => $name, ...self::passKeys($keys, $held), 'iat' => $now, 'exp' => $now + self::PASS_TTL];
-        if ($access !== []) {
-            $payload['acc'] = $access;
-        }
+        $payload = ['k' => 'home', 'sub' => $me, 'o' => $owner, 'name' => $name, ...self::passKeys($keys, $held), 'iat' => $now, 'exp' => $now + self::PASS_TTL, ...PlaceAccess::passClaims($access, $shown, $secret)];
         return ['token' => RealtimeTicket::sign($payload, $secret), 'expiresIn' => self::PASS_TTL];
     }
 

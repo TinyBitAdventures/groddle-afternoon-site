@@ -126,6 +126,26 @@ final class HomeKinds
         return $share === null ? null : ($paid > 0 ? intdiv($paid * $share[0], $share[1]) : 0);
     }
 
+    /**
+     * The home with a room number a street of the realtime server's is, as the site is told it ("APT-7", "APT-7-1",
+     * "MODEL-7-1": drops.go dropSiteStreet), or null for any other street, the house's among them.
+     *
+     * @return array{owner: int, kind: string, room: int}|null
+     */
+    public static function ofStreet(string $street): ?array
+    {
+        if (preg_match('/^([A-Z]+)-([1-9][0-9]{0,17})(?:-([1-9][0-9]?))?$/D', $street, $m) !== 1) {
+            return null;
+        }
+        $room = (int) ($m[3] ?? 0);
+        foreach (self::rows() as $kind => $r) {
+            if ($r['rooms'] && $r['realtime'] === $m[1] . '_') {
+                return self::isRoom($kind, $room) ? ['owner' => (int) $m[2], 'kind' => $kind, 'room' => $room] : null;
+            }
+        }
+        return null;
+    }
+
     // —— Gardens (HomeTending) ——
 
     /** The garden a yard's name names ("back", "balcony:1", "model:2"), or null. @return array{kind: string, yard: string, room: int}|null */

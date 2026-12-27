@@ -649,14 +649,15 @@ final readonly class LedgerDrop
     /**
      * A house or a Tower floor as the site names it (drops.go dropSiteStreet), and whose it is; 0 for any
      * other street. Every floor of the house is the house (R5, G1313): HOUSE-<owner> and an upper floor,
-     * HOUSE-<owner>-<floor> (1 or 2).
+     * HOUSE-<owner>-<floor> (1 or 2). So is each home of theirs with a room number (HomeKinds::ofStreet: an
+     * apartment, a treehouse, a model home), whose floor is shared as the house's is (Austin 2026-12-26).
      */
     public static function floorOwner(string $street): int
     {
         if (preg_match('/^HOUSE-([1-9][0-9]{0,17})(-[12])?$/', $street, $m) === 1 || preg_match('/^TOWER-([1-9][0-9]{0,17})-[0-9]$/', $street, $m) === 1) {
             return (int) $m[1];
         }
-        return 0;
+        return HomeKinds::ofStreet($street)['owner'] ?? 0;
     }
 
     /**
