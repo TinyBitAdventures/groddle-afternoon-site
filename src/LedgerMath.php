@@ -176,10 +176,10 @@ final class LedgerMath
 
     /**
      * Confetti Poppers (#1920, Austin 2026-12-27: "yes" to selling and trading them): classes the ledger carries
-     * from v0.127.0 on, so the ones a save already held are credited once, outside the budget, as the Books
-     * were: up to POPPERS_SEED of each (three full stacks; the most any save held was one), with a mark a class.
+     * from v0.127.0 on, so the ones a save already held (including SDB hoards like 1,000 per colour) are credited
+     * once, outside the budget, with a mark per class.
      */
-    public const POPPERS_SEED = 60;
+    public const POPPERS_SEED = 5000;
     public const POPPERS_MARK = 'seed:';
     public const POPPER_CLASSES = ['confetti_popper', 'confetti_popper_red', 'confetti_popper_green', 'confetti_popper_blue', 'confetti_popper_shiny'];
 
@@ -280,15 +280,15 @@ final class LedgerMath
     /** Credited kinds that count per day (Ledger keeps today's only): capped gains, card purchases, level-ups, progression currants, earned records, what waits today, transform surplus. */
     public const DAILY_KINDS = ['cap', 'cardday', 'lvlday', self::PROG_DAY, self::MARK_DAY, self::WAIT_DAY, self::TRANSFORM_DAY];
 
-    /** C2: daily credited kind tracking net positive transform value surplus (ref "surplus") per UTC day. */
+    /** C2 / #1936: daily credited kind tracking net positive transform value surplus (ref "surplus") per UTC day. */
     public const TRANSFORM_DAY = 'xfday';
-    public const TRANSFORM_SURPLUS_DAILY = 20000.0;
+    public const TRANSFORM_SURPLUS_DAILY = 250000.0;
     /**
-     * #1754: a player's gardens have a day's room of their own (TRANSFORM_DAY ref "garden"). A run counts at the
-     * triple super harvest (economy garden:*), 501 for Yellow Crumb Flowers, so the 20,000 shared with machines and
-     * crafting ended after 40 plots. This is 300 of the dearest plots a day. Ours.
+     * #1754 / #1936: a player's gardens have a day's room of their own (TRANSFORM_DAY ref "garden").
+     * Combined with actual-output surplus accounting in run(), 500,000 supports heavy multi-abode potion gardening
+     * while still bounding forged seed/crop loops.
      */
-    public const GARDEN_SURPLUS_DAILY = 150000.0;
+    public const GARDEN_SURPLUS_DAILY = 500000.0;
     /** C2 / #1936: minimum age (seconds) for a pooled garden seed before its crop can stand (allows double-Guano Spinach with 5s save debounce). */
     public const GARDEN_MIN_AGE = 5;
 
@@ -1073,11 +1073,11 @@ final class LedgerMath
                 $want = (int) ceil($need[$c] / max(1, (int) $t['o'][$c]));
                 // A dry run says how many the losses cover; the real run then takes exactly that many.
                 $try = $state;
-                $k = self::run($t, $want, $try, $economy, self::EXPLAIN_DEPTH, $only);
+                $k = self::run($t, $want, $try, $economy, self::EXPLAIN_DEPTH, $only, $need);
                 if ($k <= 0) {
                     continue;
                 }
-                self::run($t, $k, $state, $economy, self::EXPLAIN_DEPTH, $only);
+                self::run($t, $k, $state, $economy, self::EXPLAIN_DEPTH, $only, $need);
                 foreach ($t['o'] as $o => $q) {
                     $o = (string) $o;
                     $m = min($need[$o] ?? 0, $k * (int) $q);
@@ -1110,30 +1110,52 @@ final class LedgerMath
      * taken), budget, surplusRoom, runs, made (stand-ins made on the way), left (I465: what a broken compound
      * gave beyond the need, kept for the rest of the write).
      */
-    private static function run(array $t, int $want, array &$state, Economy $economy, int $depth, ?callable $only = null): int
+    private static function run(array $t, int $want, array &$state, Economy $economy, int $depth, ?callable $only = null, ?array $actualNeed = null): int
     {
         $k = $want;
         $isRoll = !empty($t['r']);
         $surplus = 0.0;
-        if ($isRoll || ($state['surplusRoom'] !== null && empty($t['b']))) {
+        $inVal = 0.0;
+        $trackSurplus = $isRoll || ($state['surplusRoom'] !== null && empty($t['b']));
+        if ($trackSurplus) {
             $outVal = 0.0;
             foreach ($t['o'] as $o => $q) {
                 $outVal += (int) $q * $economy->value((string) $o);
             }
-            $inVal = 0.0;
             foreach ($t['i'] as $i => $q) {
                 $inVal += (int) $q * $economy->value((string) $i);
             }
             $surplus = max(0.0, $outVal - $inVal);
-            if ($surplus > 0.0) {
-                if ($isRoll) {
-                    // A roll worth more than its inputs pays the difference directly from the budget.
-                    $k = min($k, (int) floor(($state['budget'] + 1e-9) / $surplus));
-                } else {
-                    // C2: non-roll transform surplus draws from the daily surplus room first, then budget.
-                    $k = min($k, (int) floor(($state['surplusRoom'] + $state['budget'] + 1e-9) / $surplus));
-                }
+        }
+        // #1936: when actual gained output is known (top-level explain), charge surplus only for the actual
+        // output gained in this write (e.g. 3 flowers on a normal harvest instead of 9 for a triple super harvest).
+        $costFor = static function (int $runs) use ($t, $economy, $surplus, $inVal, $actualNeed): float {
+            if ($runs <= 0 || $surplus <= 0.0) {
+                return 0.0;
             }
+            if ($actualNeed === null || !empty($t['b'])) {
+                return $runs * $surplus;
+            }
+            $gotVal = 0.0;
+            foreach ($t['o'] as $o => $q) {
+                $o = (string) $o;
+                $gotVal += min((int) ($actualNeed[$o] ?? 0), $runs * (int) $q) * $economy->value($o);
+            }
+            return max(0.0, $gotVal - $runs * $inVal);
+        };
+        $capRuns = static function (int $runs, float $avail) use ($surplus, $costFor): int {
+            if ($runs <= 0 || $surplus <= 0.0 || $costFor($runs) <= $avail + 1e-9) {
+                return $runs;
+            }
+            $m = min($runs, (int) floor(($avail + 1e-9) / $surplus));
+            while ($m < $runs && $costFor($m + 1) <= $avail + 1e-9) {
+                $m++;
+            }
+            return $m;
+        };
+        if ($surplus > 0.0) {
+            $avail = $isRoll ? $state['budget'] : ($state['surplusRoom'] + $state['budget']);
+            $k = $capRuns($k, $avail);
         }
         if ($k <= 0) {
             return 0;
@@ -1177,11 +1199,8 @@ final class LedgerMath
             $k = min($k, intdiv((int) ($state['avail'][$i] ?? 0) + (int) ($state['made'][$i] ?? 0), $q));
         }
         if ($surplus > 0.0) {
-            if ($isRoll) {
-                $k = min($k, (int) floor(($state['budget'] + 1e-9) / $surplus));
-            } else {
-                $k = min($k, (int) floor(($state['surplusRoom'] + $state['budget'] + 1e-9) / $surplus));
-            }
+            $avail = $isRoll ? $state['budget'] : ($state['surplusRoom'] + $state['budget']);
+            $k = $capRuns($k, $avail);
         }
         if ($k <= 0) {
             return 0;
@@ -1201,15 +1220,17 @@ final class LedgerMath
             }
         }
         if ($surplus > 0.0) {
-            $cost = $k * $surplus;
-            if ($isRoll) {
-                $state['budget'] = max(0.0, $state['budget'] - $cost);
-            } else {
-                $fromRoom = min($state['surplusRoom'], $cost);
-                $state['surplusRoom'] -= $fromRoom;
-                $rem = $cost - $fromRoom;
-                if ($rem > 0.0) {
-                    $state['budget'] = max(0.0, $state['budget'] - $rem);
+            $cost = $costFor($k);
+            if ($cost > 0.0) {
+                if ($isRoll) {
+                    $state['budget'] = max(0.0, $state['budget'] - $cost);
+                } else {
+                    $fromRoom = min($state['surplusRoom'], $cost);
+                    $state['surplusRoom'] -= $fromRoom;
+                    $rem = $cost - $fromRoom;
+                    if ($rem > 0.0) {
+                        $state['budget'] = max(0.0, $state['budget'] - $rem);
+                    }
                 }
             }
         }

@@ -314,7 +314,7 @@
 "furniture_walldeco":{"v":315,"sv":0,"n":"Wall Decoration","p":"Wall Decorations"},
 "furniture_walllamp":{"v":540,"sv":0,"n":"Wall Lamp","p":"Wall Lamps"},
 "game_box":{"v":1000,"sv":0,"n":"Game","p":"Games","g":"capped","cap":5},
-"gameshow_ticket":{"v":1000,"sv":0,"n":"Gameshow Ticket","p":"Gameshow Tickets","d":1,"dcap":15},
+"gameshow_ticket":{"v":1000,"sv":0,"n":"Gameshow Ticket","p":"Gameshow Tickets","d":1,"dcap":60},
 "gammas_pancakes":{"v":51,"sv":47,"n":"Gamma's Pancake","p":"Gamma's Pancakes"},
 "gandlevery":{"v":36,"sv":33,"n":"Gandlevery","p":"Sprigs of Gandlevery"},
 "garlic":{"v":4,"sv":3,"n":"Garlic","p":"Garlic"},
