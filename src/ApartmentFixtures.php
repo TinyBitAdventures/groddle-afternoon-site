@@ -12,6 +12,9 @@ namespace Groddle\Minn;
  * shelves: { <shelf>: { pod, x, y } } }`
  * (its js/apartment-fixtures.js, which also fits each to its exact spot). Here a save keeps only what is one of
  * those, inside its pod; anything else is left out, and the room shows the layout's own spot.
+ *
+ * And `bulb` (#1896), the brightness of all the lights an apartment came with, the Tower's too: true Full, false Off,
+ * or a dimmer's step between (LEVELS). Anything else is left out, and they show at Full.
  */
 final class ApartmentFixtures
 {
@@ -38,7 +41,7 @@ final class ApartmentFixtures
             ],
         ],
         'grand' => [
-            'lights' => ['lowerLeft'],
+            'lights' => ['lowerLeft', 'upperRight'],
             'shelves' => ['bog-wall-shelf'],
             'pods' => [
                 'upperLeft' => ['door' => null, 'switch' => [327, 592, 128, 214], 'light' => [334, 584], 'shelf' => null],
@@ -55,7 +58,7 @@ final class ApartmentFixtures
             ],
         ],
         'den' => [
-            'lights' => ['mainLeft', 'downstairs'],
+            'lights' => ['mainLeft', 'mainRight', 'downstairs'],
             'shelves' => ['bog-wall-shelf', 'bog-wall-shelf-den'],
             'pods' => [
                 'mainLeft' => ['door' => [288, 613], 'switch' => [138, 661, 110, 230], 'light' => [150, 654], 'shelf' => [237, 562, 128, 230]],
@@ -65,8 +68,14 @@ final class ApartmentFixtures
         ],
     ];
 
+    /** The dimmer's steps between Off and Full: the game's home-lights.js LIGHT_STEPS (spike tests/apartment-brightness-1896.test.js). */
+    public const LEVELS = [0.75, 0.5, 0.25];
+
+    /** A `bulb` in a save's text that is not one of the settings (most saves have none, so they are not read through). */
+    private const ODD_BULB = '/"bulb"\s*:\s*+(?!(?:true|false|0\.75|0\.5|0\.25)\s*+[,}])/';
+
     /**
-     * PURE: the save's entries with every apartment's `bogFixtures` cleaned (the first's and, #1746, each further one's
+     * PURE: the save's entries with every apartment's `bogFixtures` and `bulb` cleaned (the first's and, #1746, each further one's
      * in homes.apartmentRooms); the same entries when there are none or they are already clean.
      *
      * @param array<string, string> $entries
@@ -75,7 +84,7 @@ final class ApartmentFixtures
     public static function cleanSave(array $entries): array
     {
         $raw = $entries['playerState'] ?? null;
-        if (!is_string($raw) || !str_contains($raw, '"bogFixtures"')) {
+        if (!is_string($raw) || (!str_contains($raw, '"bogFixtures"') && preg_match(self::ODD_BULB, $raw) !== 1)) {
             return $entries;
         }
         $state = json_decode($raw, false, 128);
@@ -83,7 +92,11 @@ final class ApartmentFixtures
         $rooms = $homes instanceof \stdClass ? array_merge([$homes->apartment ?? null], array_values((array) ($homes->apartmentRooms ?? []))) : [];
         $changed = false;
         foreach ($rooms as $room) {
-            if (!$room instanceof \stdClass || !property_exists($room, 'bogFixtures')) {
+            if (!$room instanceof \stdClass) {
+                continue;
+            }
+            $changed = self::cleanBulb($room) || $changed;
+            if (!property_exists($room, 'bogFixtures')) {
                 continue;
             }
             $clean = self::clean($room->bogFixtures);
@@ -104,10 +117,23 @@ final class ApartmentFixtures
         return $entries;
     }
 
-    /** PURE: a room (as a visitor is given it) copied, its `bogFixtures` cleaned. */
+    /** A room's `bulb` kept only when it is one of the settings; true when it was left out. */
+    private static function cleanBulb(\stdClass $room): bool
+    {
+        if (!property_exists($room, 'bulb') || is_bool($room->bulb) || in_array($room->bulb, self::LEVELS, true)) {
+            return false;
+        }
+        unset($room->bulb);
+        return true;
+    }
+
+    /** PURE: a room (as a visitor is given it) copied, its `bogFixtures` and `bulb` cleaned. */
     public static function cleanRoom(object $room): object
     {
         $copy = clone $room;
+        if ($copy instanceof \stdClass) {
+            self::cleanBulb($copy);
+        }
         $copy->bogFixtures = self::clean($room->bogFixtures ?? null);
         if ($copy->bogFixtures === null) {
             unset($copy->bogFixtures);
