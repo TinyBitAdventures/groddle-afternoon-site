@@ -46,6 +46,9 @@ final class Contribute
     private static ?array $data = null;
     private static ?array $book = null;
 
+    /** How many of the most recent Money in entries show inline before the "View more" spreadsheet popup. */
+    public const GIFTS_PREVIEW = 5;
+
     /** The street's art in design pixels (a 960 x 500 stage, scaled by the .ct-* styles in style.css): file, left, bottom, width, and a class. */
     private const DECOR = [
         ['/assets/decos/groddle/wallpaper_tree_short_1.webp', -140, 70, 820, 'ct-forest'],
@@ -380,17 +383,66 @@ final class Contribute
             . '<thead><tr><th scope="col">Cost</th><th scope="col" class="ct-when">Charged</th><th scope="col" class="ct-num">Each time</th><th scope="col" class="ct-num ct-times">Times</th><th scope="col" class="ct-num">All time</th></tr></thead>'
             . '<tbody>' . $rows . '</tbody>'
             . '<tfoot><tr><th scope="row">Money out<span class="ct-every">' . Html::esc($each) . '</span></th><td class="ct-when">' . Html::esc($each) . '</td><td></td><td class="ct-times"></td><td class="ct-num">' . self::money($t['out']) . '</td></tr></tfoot></table></div>';
-        $gifts = '';
-        foreach ($d['in'] ?? [] as $e) {
+        $today = self::date($iso);
+        $entries = [];
+        foreach (array_values($d['in'] ?? []) as $idx => $e) {
             $on = self::date((string) $e['date']);
-            if ($on !== null && $on <= self::date($iso)) {
-                $gifts .= '<tr><td><time datetime="' . Html::attr((string) $e['date']) . '">' . Html::esc(self::day((string) $e['date'])) . '</time></td><td>' . Html::esc((string) $e['source']) . '</td><td class="ct-num">' . self::money((int) $e['cents']) . '</td></tr>';
+            if ($on !== null && $on <= $today) {
+                $entries[] = [
+                    'date' => (string) $e['date'],
+                    'source' => (string) $e['source'],
+                    'cents' => (int) $e['cents'],
+                    'idx' => $idx,
+                ];
             }
+        }
+        // Compute chronological running totals oldest-first, then display newest-first.
+        usort($entries, static fn (array $a, array $b): int => [$a['date'], $a['idx']] <=> [$b['date'], $b['idx']]);
+        $running = 0;
+        foreach ($entries as &$e) {
+            $running += $e['cents'];
+            $e['running'] = $running;
+        }
+        unset($e);
+        $entries = array_reverse($entries);
+
+        $count = count($entries);
+        $preview = array_slice($entries, 0, self::GIFTS_PREVIEW);
+        $gifts = '';
+        foreach ($preview as $e) {
+            $gifts .= '<tr><td><time datetime="' . Html::attr($e['date']) . '">' . Html::esc(self::day($e['date'])) . '</time></td><td>' . Html::esc($e['source']) . '</td><td class="ct-num">' . self::money($e['cents']) . '</td></tr>';
+        }
+        $more = '';
+        if ($count > self::GIFTS_PREVIEW) {
+            $sheetRows = '';
+            foreach ($entries as $i => $e) {
+                $sheetRows .= '<tr>'
+                    . '<td class="ct-sheet-rn">' . ($i + 1) . '</td>'
+                    . '<td><time datetime="' . Html::attr($e['date']) . '">' . Html::esc(self::day($e['date'])) . '</time></td>'
+                    . '<td>' . Html::esc($e['source']) . '</td>'
+                    . '<td class="ct-num">' . self::money($e['cents']) . '</td>'
+                    . '<td class="ct-num ct-sheet-run">' . self::money($e['running']) . '</td>'
+                    . '</tr>';
+            }
+            $totalMoney = self::money($t['in']);
+            $more = '<p class="ct-more"><button type="button" class="ct-more-open" popovertarget="ct-gifts-all">View more (all ' . $count . ' payments)</button></p>'
+                . '<div class="ct-sheet-pop" id="ct-gifts-all" popover role="dialog" aria-labelledby="ct-gifts-all-title">'
+                . '<header class="ct-sheet-head">'
+                . '<div class="ct-sheet-titles"><h3 class="ct-sheet-title" id="ct-gifts-all-title">Money in</h3>'
+                . '<p class="ct-sheet-sub">' . Html::esc($count . ' payments · ' . $totalMoney . ' total · newest first') . '</p></div>'
+                . '<button type="button" class="ct-sheet-close" popovertarget="ct-gifts-all" popovertargetaction="hide" aria-label="Close">×</button>'
+                . '</header>'
+                . '<div class="ct-sheet-scroll">'
+                . '<table class="ct-sheet" aria-labelledby="ct-gifts-all-title">'
+                . '<thead><tr><th scope="col" class="ct-sheet-rn">#</th><th scope="col">Date</th><th scope="col">From</th><th scope="col" class="ct-num">Amount</th><th scope="col" class="ct-num ct-sheet-run">Running total</th></tr></thead>'
+                . '<tbody>' . $sheetRows . '</tbody>'
+                . '<tfoot><tr><td class="ct-sheet-rn" aria-hidden="true"></td><th scope="row" colspan="2">Total (' . $count . ' payments)</th><td class="ct-num">' . $totalMoney . '</td><td class="ct-num ct-sheet-run">' . $totalMoney . '</td></tr></tfoot>'
+                . '</table></div></div>';
         }
         $in = $gifts === ''
             ? '<p class="ct-none">Nothing has come in yet.</p>'
             : '<div class="ct-table-wrap"><table class="ct-table ct-gifts" aria-labelledby="ct-in-h"><thead><tr><th scope="col">Date</th><th scope="col">From</th><th scope="col" class="ct-num">Amount</th></tr></thead><tbody>' . $gifts . '</tbody>'
-                . '<tfoot><tr><th scope="row" colspan="2">Money in</th><td class="ct-num">' . self::money($t['in']) . '</td></tr></tfoot></table></div>';
+                . '<tfoot><tr><th scope="row" colspan="2">Money in</th><td class="ct-num">' . self::money($t['in']) . '</td></tr></tfoot></table></div>' . $more;
         $asOf = 'As of ' . self::day($iso) . '.' . ($note === '' ? '' : ' ');
         return '<div class="ct-ledger" data-ct-ledger="' . Html::attr($iso) . '">'
             . '<div class="tiles ct-tiles">' . $tiles . '</div>'
