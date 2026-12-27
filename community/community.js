@@ -7,7 +7,8 @@
  * - Quote, React (the chat's set as chips), Edit (15 minutes), Delete and Report on each post;
  * - new and changed posts come in while the thread is open (GET community/threads/<id>/updates every
  *   POLL_MS while the tab is visible): appended on the newest page, a "new posts" link on older ones;
- * - a link to another site asks first (the game's own js/chat-links.js, as in its chat);
+ * - a link to another site asks first (the game's own js/chat-links.js, as in its chat), and a Snap linked in
+ *   a post shows its picture;
  * - a sign-in panel can sign you in here (groddle/v1/session), then the page reloads; when the site
  *   has a Google client id it carries Continue with Google too, as the game's forms do;
  * - the chat app's header (src/SiteNav.php app layout): for a signed-in player the bell (notifications.js)
@@ -156,7 +157,13 @@ try { globalThis.matchMedia?.(TOUCH_KEYS).addEventListener?.('change', () => ent
 // —— Links to other sites ask first ——
 
 if (main) {
-  import('/js/chat-links.js').then((m) => m.bindChatLinks(main)).catch(() => { /* plain links */ });
+  import('/js/chat-links.js').then((m) => {
+    m.bindChatLinks(main);
+    // A Snap linked in a post shows its picture (the game's js/snap-links.js appendPostSnaps), in posts that come in or change too.
+    if (!m.appendPostSnaps) return;
+    m.appendPostSnaps(main);
+    new MutationObserver(() => m.appendPostSnaps(main)).observe(main, { childList: true, subtree: true });
+  }).catch(() => { /* plain links */ });
 }
 
 // —— Sign in here ——
