@@ -175,6 +175,15 @@ final class LedgerMath
     public const BOOK_CLASS = 'book';
 
     /**
+     * Confetti Poppers (#1920, Austin 2026-12-27: "yes" to selling and trading them): classes the ledger carries
+     * from v0.127.0 on, so the ones a save already held are credited once, outside the budget, as the Books
+     * were: up to POPPERS_SEED of each (three full stacks; the most any save held was one), with a mark a class.
+     */
+    public const POPPERS_SEED = 60;
+    public const POPPERS_MARK = 'seed:';
+    public const POPPER_CLASSES = ['confetti_popper', 'confetti_popper_red', 'confetti_popper_green', 'confetti_popper_blue', 'confetti_popper_shiny'];
+
+    /**
      * Artifact pieces and necklace beads (G895): only a cracked Petrified Rock gives them
      * (js/artifacts.js CRACK_STEPS, petrified_rock_*.js onCrack: a small rock one row of
      * petrified_rock_small_crack, at most 3 beads or a piece; a medium two artifact_pieces rolls; a large
@@ -3004,6 +3013,15 @@ final class LedgerMath
                 $out['goods']['items'][self::BOOK_CLASS] = ($out['goods']['items'][self::BOOK_CLASS] ?? 0) + $c;
                 $out['detail'][self::BOOK_CLASS] = ($out['detail'][self::BOOK_CLASS] ?? 0) + $c;
                 $out['rows'][] = [self::MARK, self::BOOKS_MARK, 1];
+            }
+        }
+        // Confetti Poppers (POPPERS_SEED): the same, each class once.
+        foreach (self::POPPER_CLASSES as $class) {
+            $c = isset($had[self::POPPERS_MARK . $class]) || !$economy->tradeable($class) ? 0 : min($gainOf($class), self::POPPERS_SEED);
+            if ($c > 0) {
+                $out['goods']['items'][$class] = ($out['goods']['items'][$class] ?? 0) + $c;
+                $out['detail'][$class] = ($out['detail'][$class] ?? 0) + $c;
+                $out['rows'][] = [self::MARK, self::POPPERS_MARK . $class, 1];
             }
         }
         // Gameshow Tickets: one a shrine donation at most.
