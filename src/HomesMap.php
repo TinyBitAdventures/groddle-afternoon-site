@@ -44,6 +44,8 @@ use Minn\Extension\Seams;
  *   plaque on its door, #854, POST quarter/look with "kind":"apartment"): a public character with
  *   the plaque on is named and linked to their Players page; one who hides it, or has no public
  *   page, is a taken door with no name and no link. An apartment has no house or lot name.
+ * - a model home (own-a-model-home, quarter.kind "model") is an area of kind `model`: the lot's own house as its street
+ *   JSON draws it, never its owner's, with the owner's name by the same rule (its own show_name) and no lot name.
  * - a treehouse (Quarter kind treehouse, a Doon Way Treehouses block, quarter.style "treehouse"; ours,
  *   Austin 2026-12-06) shows its owner's name by the same rule, from the treehouse's own show_name
  *   (POST quarter/look with "kind":"treehouse"), apart from the house's and the apartment's; a hidden
@@ -85,8 +87,22 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments). */
-    public const FORMAT = 10;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments; 11: model homes, a home with no price it can be sold at). */
+    public const FORMAT = 11;
+
+    /** What an area is called by the kind of home it sells. */
+    public const AREA_KINDS = [Quarter::KIND_MODEL => 'model', Quarter::KIND_LOT => 'quarter', Quarter::KIND_TREEHOUSE => 'treehouse', Quarter::KIND_APARTMENT => 'tower'];
+
+    /** What a block of model homes says beside its number, by the end of its layout's name (Quarter::layoutOf: "alakol-large"). */
+    public const SIZES = ['large' => 'Large homes', 'medium' => 'Medium homes', 'small' => 'Small homes'];
+
+    /**
+     * Austin's local site only (2026-12-26): a folder with an index.json and street files of its own (the game's
+     * tools/build-rebuilt-rooms.mjs --waiting=<dir>) whose homes the Homes page shows beside the real ones, marked not open
+     * yet (withPreview). Read here and nowhere else, never kept in the snapshot, and nothing can be claimed from it:
+     * Quarter reads the game's own streets.
+     */
+    public const PREVIEW_OPTION = 'groddle_homes_preview_dir';
 
     public function __construct(private Seams $minn, private StaticRoot $root)
     {
@@ -243,7 +259,10 @@ final readonly class HomesMap
             $tower = $matched && ($m[3] ?? '') !== '';
             $street = is_string($row['file'] ?? null) ? $load($row['file']) : null;
             $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : null;
-            $treehouse = Quarter::kindOf($street) === Quarter::KIND_TREEHOUSE;
+            $kind = Quarter::kindOf($street);
+            if ($q !== null && $kind === null) {
+                continue; // a kind of home this site does not know is not shown as another
+            }
             $lots = [];
             foreach (is_array($q['lots'] ?? null) ? $q['lots'] : [] as $spot) {
                 $lot = is_array($spot) ? ($spot['lot'] ?? null) : null;
@@ -253,7 +272,7 @@ final readonly class HomesMap
                 $sprite = is_string($spot['sprite'] ?? null) && preg_match(self::SPRITE, $spot['sprite']) === 1 ? $spot['sprite'] : '';
                 // What it costs, as Quarter charges it (the street JSON's price, Quarter::priceOf). A treehouse too
                 // since every one nobody holds is for sale (Austin 2026-12-07: no daily limit).
-                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => Quarter::priceOf($street, $lot)];
+                $lots[] = ['lot' => $lot, 'x' => is_numeric($spot['x'] ?? null) ? (int) $spot['x'] : 0, 'sprite' => $sprite, 'price' => Quarter::priceOf($street, $lot) ?? 0];
             }
             if ($lots === []) {
                 if ($tower) {
@@ -261,14 +280,14 @@ final readonly class HomesMap
                 }
                 continue;
             }
-            $apartment = ($q['style'] ?? '') === 'apartment';
+            $apartment = $kind === Quarter::KIND_APARTMENT;
             $single = $apartment && ($q['single'] ?? false) === true;
             if (!$matched && !$single) {
                 continue;
             }
             $name = is_string($q['label'] ?? null) && $q['label'] !== '' ? $q['label'] : ($matched ? $m[1] : $label);
             $id = self::slug($name);
-            $areas[$id] ??= ['id' => $id, 'kind' => $apartment ? 'tower' : ($treehouse ? 'treehouse' : 'quarter'), 'name' => $name, 'parts' => []] + ($single ? ['single' => true] : []);
+            $areas[$id] ??= ['id' => $id, 'kind' => self::AREA_KINDS[$kind], 'name' => $name, 'parts' => []] + ($single ? ['single' => true] : []);
             if ($single) {
                 // Single-street Bottletree apartment building (e.g. Froughtful Villa Apartments): group pods by floor digit.
                 $byFloor = [];
@@ -289,6 +308,7 @@ final readonly class HomesMap
                 continue;
             }
             usort($lots, static fn (array $a, array $b): int => [$a['x'], $a['lot']] <=> [$b['x'], $b['lot']]);
+            $size = $kind === Quarter::KIND_MODEL ? (self::SIZES[substr((string) strrchr('-' . Quarter::layoutOf($street), '-'), 1)] ?? null) : null;
             $y = is_int($q['block']['y'] ?? null) ? $q['block']['y'] : 1;
             $x = is_int($q['block']['x'] ?? null) ? $q['block']['x'] : 1;
             $areas[$id]['parts'][] = [
@@ -296,14 +316,14 @@ final readonly class HomesMap
                 'label' => $apartment ? 'Floor ' . ($m[3] !== '' ? (int) $m[3] : $y) : $m[2] . ' block',
                 'order' => $apartment ? ($m[3] !== '' ? (int) $m[3] : $y) : $y * 100 + $x,
                 'lots' => $lots,
-            ] + (Quarter::soonOf($street) ? ['soon' => true] : []);
+            ] + (Quarter::soonOf($street) ? ['soon' => true] : []) + ($size !== null ? ['size' => $size] : []);
         }
         foreach ($areas as &$area) {
             usort($area['parts'], static fn (array $a, array $b): int => [$a['order'], $a['street']] <=> [$b['order'], $b['street']]);
         }
         unset($area);
-        // Quarters first, then the treehouses, then towers, each by name.
-        $rank = ['quarter' => 0, 'treehouse' => 1, 'tower' => 2];
+        // The model homes first (few and dear, Austin 2026-12-26), then the quarters, the treehouses and the towers, each by name.
+        $rank = array_flip(array_values(self::AREA_KINDS));
         uasort($areas, static fn (array $a, array $b): int => [$rank[$a['kind']], $a['name']] <=> [$rank[$b['kind']], $b['name']]);
         $unopened = [];
         foreach ($closed as $name => $floors) {
@@ -337,14 +357,13 @@ final readonly class HomesMap
         }
         $paceFrom = gmdate('Y-m-d', $now - (self::PACE_DAYS - 1) * 86400);
         $areas = [];
-        $totals = ['quarter' => [0, 0], 'tower' => [0, 0], 'treehouse' => [0, 0]];
+        $totals = array_fill_keys(self::AREA_KINDS, [0, 0]);
         foreach ($places['areas'] ?? [] as $area) {
-            $tower = $area['kind'] === 'tower';
             $a = ['id' => $area['id'], 'kind' => $area['kind'], 'name' => $area['name'], 'claimed' => 0, 'total' => 0, 'recent' => 0, 'week' => 0, 'parts' => []] + (($area['single'] ?? false) === true ? ['single' => true] : []);
             foreach ($area['parts'] as $part) {
                 // Kept for something new: listed, nothing for sale, counted nowhere (the class note).
                 $soon = ($part['soon'] ?? false) === true;
-                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []);
+                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []) + (isset($part['size']) ? ['size' => $part['size']] : []);
                 foreach ($part['lots'] as $spot) {
                     $r = $byLot[$part['street'] . ':' . $spot['lot']] ?? null;
                     $p['total'] += $soon ? 0 : 1;
@@ -359,7 +378,7 @@ final readonly class HomesMap
                                 $a['week']++;
                             }
                         }
-                        $claim = $tower || $area['kind'] === 'treehouse' ? self::door($r) : self::shown($r);
+                        $claim = $area['kind'] === 'quarter' ? self::shown($r) : self::door($r);
                     }
                     // Lane treestyle: a held treehouse shows the style its owner picked (the lot's own with none).
                     $sprite = $r !== null && $area['kind'] === 'treehouse' ? Quarter::treeStyleSprite((string) ($r['tree_style'] ?? '')) : '';
@@ -379,9 +398,54 @@ final readonly class HomesMap
             'lots' => ['claimed' => $totals['quarter'][0], 'total' => $totals['quarter'][1]],
             'apartments' => ['claimed' => $totals['tower'][0], 'total' => $totals['tower'][1]],
             'treehouses' => ['claimed' => $totals['treehouse'][0], 'total' => $totals['treehouse'][1]],
+        ] + ($totals['model'][1] > 0 ? ['models' => ['claimed' => $totals['model'][0], 'total' => $totals['model'][1]]] : []) + [
             'days' => $days,
             'unopened' => array_values($places['unopened'] ?? []),
         ];
+    }
+
+    /**
+     * PREVIEW_OPTION's homes added to a snapshot, for the page asked for at $host: only the areas of streets the game does
+     * not have, every home for sale, each area marked `waiting`. The snapshot as it is without the option, and wherever
+     * the site or the host is not a local one.
+     *
+     * @param array<string, mixed> $snap
+     * @return array<string, mixed>
+     */
+    public function withPreview(array $snap, string $host): array
+    {
+        $dir = (string) ($this->minn->site->option(self::PREVIEW_OPTION) ?? '');
+        $home = (string) parse_url((string) ($this->minn->site->option('home') ?? ''), PHP_URL_HOST);
+        if ($dir === '' || !self::isLocal($host) || !self::isLocal($home) || !is_file($dir . '/index.json')) {
+            return $snap;
+        }
+        $read = static fn (string $file): array => (array) json_decode((string) @file_get_contents($file), true);
+        $new = array_diff_key((array) ($read($dir . '/index.json')['streets'] ?? []), (array) ($read($this->root->dir . '/assets/streets/index.json')['streets'] ?? []));
+        $places = self::placesFrom($new, static fn (string $file): ?array => preg_match('#^assets/streets/([A-Z0-9]{8,20}\.json)$#', $file, $m) === 1 ? $read($dir . '/' . $m[1]) : null);
+        return self::merged($snap, self::build($places, [], (int) $snap['at']));
+    }
+
+    /** PURE: a host name (its port left off) of a site on this machine or Austin's own network. */
+    public static function isLocal(string $host): bool
+    {
+        return preg_match('/^[a-z0-9.-]+\.(?:localhost|ts\.net)(?::\d+)?$/iD', $host) === 1;
+    }
+
+    /** PURE: a snapshot with the areas of one that waits put in their order, `waiting`, and its homes counted in. */
+    public static function merged(array $snap, array $waiting): array
+    {
+        if ($waiting['areas'] === []) {
+            return $snap;
+        }
+        foreach (['lots', 'apartments', 'treehouses', 'models'] as $k) {
+            if (isset($waiting[$k])) {
+                $snap[$k] = ['claimed' => (int) ($snap[$k]['claimed'] ?? 0), 'total' => (int) ($snap[$k]['total'] ?? 0) + (int) $waiting[$k]['total']];
+            }
+        }
+        $areas = [...array_map(static fn (array $a): array => $a + ['waiting' => true], $waiting['areas']), ...$snap['areas']];
+        $rank = array_flip(array_values(self::AREA_KINDS));
+        usort($areas, static fn (array $a, array $b): int => $rank[$a['kind']] <=> $rank[$b['kind']]); // stable: each kind's stay by name
+        return ['areas' => $areas] + $snap;
     }
 
     /**
@@ -407,7 +471,7 @@ final readonly class HomesMap
     }
 
     /**
-     * What an apartment door (or a treehouse, 2026-12-06) shows of its claim: its owner's name and Players page by
+     * What an apartment door (or a treehouse, 2026-12-06, or a model home) shows of its claim: its owner's name and Players page by
      * the lot's rule (shown(), from its own show_name), never a house or a lot name (it has neither).
      *
      * @param array<string, mixed> $r a claims() row
@@ -434,13 +498,18 @@ final readonly class HomesMap
      */
     public static function advice(array $area): array
     {
-        $tower = $area['kind'] === 'tower';
         $total = (int) $area['total'];
         $free = $total - (int) $area['claimed'];
         $pct = self::percent((int) $area['claimed'], $total);
-        $tree = $area['kind'] === 'treehouse';
-        $what = $tower ? ['apartment', 'apartments'] : ($tree ? ['treehouse', 'treehouses'] : ['lot', 'lots']);
-        $more = $tower ? 'reopen another tower' : ($tree ? 'open another treehouse block' : 'open another block or street');
+        [$what, $more] = match ($area['kind']) {
+            'tower' => [['apartment', 'apartments'], 'reopen another tower'],
+            'treehouse' => [['treehouse', 'treehouses'], 'open another treehouse block'],
+            'model' => [['model home', 'model homes'], 'open another street of model homes'],
+            default => [['lot', 'lots'], 'open another block or street'],
+        };
+        if (($area['waiting'] ?? false) === true) {
+            return ['hot' => false, 'text' => HomesPages::WAITING . '.'];
+        }
         if ($total === 0) {
             return ['hot' => false, 'text' => 'No homes here.'];
         }

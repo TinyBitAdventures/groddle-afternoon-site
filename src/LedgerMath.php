@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * The ledger's arithmetic, pure (no database, no engine), so a test can run
  * it on fixture saves: what a multiplayer save holds of the things that can
@@ -543,7 +546,7 @@ final class LedgerMath
         return $out;
     }
 
-    /** @return list<array> every home decor map (ground floor, tower floors, upper house floors, apartment, treehouse, and the further apartments and treehouses, #1746) */
+    /** @return list<array> every home decor map (ground floor, tower floors, upper house floors, apartment, treehouse, the further apartments and treehouses, #1746, and the model homes: HomeKinds::savedRooms) */
     private static function homeDecors(array $homes): array
     {
         $raw = array_merge(
@@ -551,8 +554,7 @@ final class LedgerMath
             is_array($homes['towerDecor'] ?? null) ? $homes['towerDecor'] : [],
             is_array($homes['floors']['upper'] ?? null) ? $homes['floors']['upper'] : [],
             [$homes['apartment'] ?? null, $homes['treehouse'] ?? null],
-            is_array($homes['apartmentRooms'] ?? null) ? array_values($homes['apartmentRooms']) : [],
-            is_array($homes['treehouseRooms'] ?? null) ? array_values($homes['treehouseRooms']) : []
+            ...array_map(static fn (string $key): array => is_array($homes[$key] ?? null) ? array_values($homes[$key]) : [], array_values(HomeKinds::savedRooms()))
         );
         return array_values(array_filter($raw, 'is_array'));
     }
@@ -1927,8 +1929,8 @@ final class LedgerMath
                     $decors[] = $homes->decor;
                 }
                 $upper = ($homes->floors ?? null) instanceof \stdClass ? ($homes->floors->upper ?? null) : null;
-                // #1746: and the apartments and treehouses past the first of each, {"1": {...}} by room.
-                $rooms = array_merge(array_values((array) ($homes->apartmentRooms ?? [])), array_values((array) ($homes->treehouseRooms ?? [])));
+                // #1746: and the apartments and treehouses past the first of each, and the model homes, {"1": {...}} by room.
+                $rooms = array_merge(...array_map(static fn (string $key): array => array_values((array) ($homes->{$key} ?? [])), array_values(HomeKinds::savedRooms())));
                 foreach (array_merge(is_array($homes->towerDecor ?? null) ? $homes->towerDecor : [], is_array($upper) ? $upper : [], [$homes->apartment ?? null, $homes->treehouse ?? null], $rooms) as $d) {
                     if ($d instanceof \stdClass) {
                         $decors[] = $d;

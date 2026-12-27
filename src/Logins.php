@@ -29,7 +29,8 @@ use Minn\RestError;
  * retires (hidden, its data kept, restorable), and its name stays its own
  * for NAME_HOLD seconds, then it stops counting and another player may take
  * the name (Characters::taken and claim). A restore after that needs a free
- * place, and a new name when the old one was taken.
+ * place, and a new name when the old one was taken. A model home the character still has when that hold ends goes back on
+ * sale (Austin 2026-12-26: Quarter::putBack, homeReleased); one brought back before then has it still.
  *
  * Who shares a login is for administrators and moderators only (the console,
  * the mod API): nothing a player reads names another player's characters.
@@ -151,6 +152,13 @@ final readonly class Logins
     public function nameReleased(int $user, int $now): bool
     {
         $at = $this->retiredAt($user);
+        return $at !== null && $now - $at >= self::NAME_HOLD;
+    }
+
+    /** nameReleased, asked inside a transaction with the row held, so restore waits until what is done with the answer is done. */
+    public function homeReleased(int $user, int $now): bool
+    {
+        $at = self::unix($this->db->value('SELECT retired_at FROM ' . $this->db->table(self::TABLE) . ' WHERE user_id = ? FOR UPDATE', [$user]));
         return $at !== null && $now - $at >= self::NAME_HOLD;
     }
 

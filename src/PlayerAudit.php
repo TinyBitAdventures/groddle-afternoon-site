@@ -50,6 +50,7 @@ final readonly class PlayerAudit
         $postTable = $db->table(Community::POSTS);
         $houseKeys = $db->table(Neighbours::KEYS);
         $aptKeys = $db->table(Neighbours::APT_KEYS);
+        $homeKeys = $db->table(Neighbours::HOME_KEYS);
         $ignores = $db->table(Buddies::IGNORES);
         $buddies = $db->table(Buddies::TABLE);
         $modRep = $db->table(ModReports::TABLE);
@@ -198,14 +199,17 @@ final readonly class PlayerAudit
             $stats[$uid]['playerReports'] = (int) $r['n'];
         }
 
-        // House + Apartment keys (all standing keys; check external vs household below)
+        // House + Apartment keys and those to every other home (all standing keys; check external vs household below). The
+        // ones Neighbours::splitKeys made out of one key, given at its very time, count as the one that was given.
         $keyEdges = [];
-        foreach ($db->rows("SELECT owner_id, holder_id, granted_at, 'house' AS place FROM {$houseKeys} UNION ALL SELECT owner_id, holder_id, granted_at, 'apartment' AS place FROM {$aptKeys}") as $r) {
+        $given = [];
+        foreach ($db->rows("SELECT owner_id, holder_id, granted_at, 'house' AS place FROM {$houseKeys} UNION ALL SELECT owner_id, holder_id, granted_at, 'apartment' AS place FROM {$aptKeys} UNION ALL SELECT owner_id, holder_id, granted_at, place FROM {$homeKeys}") as $r) {
             $o = (int) $r['owner_id'];
             $h = (int) $r['holder_id'];
-            if ($o <= 0 || $h <= 0 || $o === $h) {
+            if ($o <= 0 || $h <= 0 || $o === $h || isset($given["{$o}:{$h}:{$r['granted_at']}"])) {
                 continue;
             }
+            $given["{$o}:{$h}:{$r['granted_at']}"] = true;
             $ensure($o);
             $ensure($h);
             $stats[$o]['keysGiven']++;

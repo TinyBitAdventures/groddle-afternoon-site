@@ -14,6 +14,9 @@ use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\RestError;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * Visitors' verbs on the animals, Patches and trees of another player's
  * home street (registers G328 and G201). In the original a home street was
@@ -139,6 +142,9 @@ use Minn\RestError;
  * W148 (Austin 2026-12-25: apartments the same): so do the trees in an apartment's Patches, on a tower's balcony
  * (homes.apartment.balcony) or in a Bottletree apartment's root cellar (homes.apartment.bogCellar; which of the two
  * is the building's: Quarter::isBogApartment), kept in the patches slot of RH_HOME_APT: "p:patch:0" ("p1:patch:0").
+ *
+ * A model home (own-a-model-home, ours) the same, as a further treehouse: ?place=model:1, "m1:a3" and "m1:patch:0",
+ * its yard homes.modelRooms.1.yard and its world RH_HOME_MODEL_1. A place or a prefix that is no home's is refused.
  */
 final readonly class HomeYard
 {
@@ -149,30 +155,17 @@ final readonly class HomeYard
 
     /** The home street's tsid in a save (js/features/homes-feature.js HOME_STREET_TSID). */
     public const STREET = 'RH_HOME_EXT';
-    /** Lane treeyard: the treehouse and its yard (js/homes.js HOME_TREEHOUSE_TSID). */
-    public const TREEHOUSE = 'RH_HOME_TREE';
     /** G1018: the house and its back yard (js/homes.js HOME_INTERIOR_TSID). */
     public const INTERIOR = 'RH_HOME_INT';
     /** G1018: what names a thing in the back yard. */
     public const BACK = 'b:';
-    /** The owner's apartment (js/homes.js HOME_APARTMENT_TSID). */
-    public const APARTMENT = 'RH_HOME_APT';
-    /** #1258: what names an animal in the treehouse, and in the apartment. */
-    public const TREE = 't:';
-    public const APT = 'p:';
-    /** #1258: each place's prefix (the street's none) and the save's tsid its animals live in. */
-    public const PLACE_PREFIX = ['yard' => self::BACK, 'treehouse' => self::TREE, 'apartment' => self::APT];
-    public const PLACE_TSID = ['yard' => self::INTERIOR, 'treehouse' => self::TREEHOUSE, 'apartment' => self::APARTMENT];
-    /** #1746: the prefix of a thing in a treehouse or an apartment past the first ("t1:", "p2:"), and such a place's name. */
-    public const ROOM_PREFIX = '/^([tp])([1-9][0-9]?):/';
-    public const ROOM_NAME = '/^(treehouse|apartment):([1-9][0-9]?)$/D';
     /** The most of a treehouse's or an apartment's Patches a visitor is shown (the game's homes-feature visitorPlots). */
     public const TREE_YARD_PATCHES = 24;
     /** The table's target column (minn.json varchar(24)). */
     public const TARGET_MAX = 24;
     public const TEXT_NOT_INSIDE = "You can't see into their back yard from here."; // the remake's line (G1018)
     /** #1258: the same for the treehouse and the apartment. */
-    public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here."];
+    public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here.", 'model' => "You can't see into their model home from here."];
     /** The game's js/animal-husbandry.js MAGIC_STICKS. */
     public const MAGIC_STICKS = ['magic_pig_stick', 'magic_chicken_stick', 'magic_butterfly_stick'];
     /** The game's js/animal-husbandry.js REMOTE_MACHINES: what Remote Herdkeeping sets down at home (the street, the house, its back yard). */
@@ -188,7 +181,7 @@ final readonly class HomeYard
     public const KINDS = ['animal', 'plot', 'tree', 'rock', 'node'];
     public const ANIMAL_VERBS = ['npc_piggy' => ['pet', 'nibble'], 'npc_butterfly' => ['massage', 'milk', 'sing_to'], 'npc_chicken' => ['squeeze']];
     public const PLOT_VERBS = ['dig', 'tend', 'pet', 'plant'];
-    /** #1820, W148: a visitor's verbs on a Patch in a treehouse's yard or an apartment: a Seedling's pet only. */
+    /** #1820, W148: a visitor's verbs on a Patch in a treehouse's yard, an apartment or a model home: a Seedling's pet only. */
     public const TREEHOUSE_PLOT_VERBS = ['pet'];
     public const TREE_VERBS = ['pet', 'water', 'harvest'];
     public const WOOD_VERBS = ['pet', 'water', 'harvest'];
@@ -293,7 +286,8 @@ final readonly class HomeYard
         }
         $db = $this->minn->db;
         // #1746: a room past the first is a place only while its owner holds that home.
-        if (preg_match(self::ROOM_NAME, self::placeOf($id), $room) === 1 && !Quarter::holdsRoom($db, $owner, $room[1], (int) $room[2])) {
+        $home = HomeKinds::ofThing($id);
+        if ($home !== null && $home['room'] > 0 && !Quarter::holdsRoom($db, $owner, $home['kind'], $home['room'])) {
             return Response::json(['status' => 'refused', 'why' => 'gone', 'text' => self::TEXT_GONE], 409);
         }
         $rules = self::rules();
@@ -400,18 +394,20 @@ final readonly class HomeYard
         if ($owner <= 0 || ($owner !== $me && $this->blocked($owner, $me))) {
             throw new RestError('groddle_yard_blocked', self::TEXT_BLOCKED, 403);
         }
-        $asked = $request->query('place');
-        $place = is_string($asked) && self::prefixOf($asked) !== null ? $asked : 'street';
-        // #1258, #1746: any of the owner's treehouses and apartments.
-        $kind = explode(':', $place)[0];
-        $home = $kind === 'treehouse' || $kind === 'apartment';
+        $place = (string) ($request->query('place') ?? '') ?: 'street';
+        // A name that is no place of a home's is none of theirs, never the street.
+        if ($place !== 'street' && self::prefixOf($place) === null) {
+            throw new RestError('groddle_yard_place', PlaceAccess::TEXT_NO_PLACE, 404);
+        }
+        // #1258, #1746: any of the owner's treehouses, apartments and model homes.
+        $home = !in_array($place, ['street', 'yard'], true);
         $neighbours = new Neighbours($this->minn);
         if ($place === 'yard' && !$neighbours->mayEnter($request, $owner, $me)) {
             throw new RestError('groddle_yard_inside', self::TEXT_NOT_INSIDE, 403);
         }
-        // #1258: a treehouse or an apartment, each to whoever its own door lets in.
+        // #1258: any other home, each to whoever its own door lets in.
         if ($home && !$neighbours->mayEnter($request, $owner, $me, $place)) {
-            throw new RestError('groddle_yard_inside', self::TEXT_NOT_INSIDE_PLACE[$kind], 403);
+            throw new RestError('groddle_yard_inside', self::TEXT_NOT_INSIDE_PLACE[explode(':', $place)[0]], 403);
         }
         $saved = Neighbours::state($db, $owner);
         if (!Neighbours::hasHome($saved)) {
@@ -668,27 +664,36 @@ final readonly class HomeYard
     /** What names a thing in that place ('yard', 'treehouse', "apartment:1"), or null for the street or no such place. */
     public static function prefixOf(string $place): ?string
     {
-        return self::PLACE_PREFIX[$place] ?? (preg_match(self::ROOM_NAME, $place, $m) === 1 ? substr(self::PLACE_PREFIX[$m[1]], 0, 1) . $m[2] . ':' : null);
+        $at = self::homeAt($place);
+        return $place === 'yard' ? self::BACK : ($at === null ? null : HomeKinds::things($at['kind'], $at['room']));
     }
 
     /** The save's key for that place's world ("apartment:1": RH_HOME_APT_1), or null for the street or no such place. */
     public static function tsidOf(string $place): ?string
     {
-        return self::PLACE_TSID[$place] ?? (preg_match(self::ROOM_NAME, $place, $m) === 1 ? self::PLACE_TSID[$m[1]] . '_' . $m[2] : null);
+        $at = self::homeAt($place);
+        return $place === 'yard' ? self::INTERIOR : ($at === null ? null : HomeKinds::scene($at['kind'], $at['room']));
     }
 
-    /** G1018: 'yard' for a thing in the back yard ("b:…"), #1258 'treehouse' ("t:…") or 'apartment' ("p:…"), #1746 one past the first ("t1:…": "treehouse:1"), else 'street'. */
+    /** The home a place here names, of those apart from the house (its back yard is 'yard' here), or null. @return array{kind: string, room: int}|null */
+    private static function homeAt(string $place): ?array
+    {
+        $at = HomeKinds::read($place);
+        return $at === null || $at['kind'] === HomeKinds::HOUSE ? null : $at;
+    }
+
+    /**
+     * G1018: 'yard' for a thing in the back yard ("b:…"), #1258 'treehouse' ("t:…") or 'apartment' ("p:…"), #1746 one
+     * past the first ("t1:…": "treehouse:1", "m1:…": "model:1"), else 'street' (whose rules know no id with a prefix).
+     */
     public static function placeOf(string $id): string
     {
-        if (preg_match(self::ROOM_PREFIX, $id, $m) === 1) {
-            return ($m[1] === 't' ? 'treehouse' : 'apartment') . ':' . $m[2];
-        }
-        foreach (self::PLACE_PREFIX as $place => $prefix) {
-            if (str_starts_with($id, $prefix)) {
-                return $place;
-            }
-        }
-        return 'street';
+        $at = HomeKinds::ofThing($id);
+        return match ($at['kind'] ?? null) {
+            null => 'street',
+            HomeKinds::HOUSE => 'yard',
+            default => HomeKinds::placeOf($at['kind'], $at['room']),
+        };
     }
 
     /** A thing's id without its place's prefix. */
@@ -774,17 +779,20 @@ final readonly class HomeYard
 
     /**
      * #1820: the yard a treehouse's save keeps (homes.treehouse.yard, "treehouse:1" homes.treehouseRooms.1.yard); W148: an
-     * apartment's, its balcony or ($bog) its root cellar (homes.apartment, homes.apartmentRooms.1). Null for any other place or none kept.
+     * apartment's, its balcony or ($bog) its root cellar (homes.apartment, homes.apartmentRooms.1); a model home's
+     * (homes.modelRooms.1.yard). Null for any other place or none kept.
      */
     private static function roomYard(?object $state, string $place, bool $bog): ?object
     {
         $homes = $state?->systems?->features?->homes ?? null;
-        [$kind, $n] = explode(':', $place) + [1 => ''];
-        if (!is_object($homes) || !in_array($kind, ['treehouse', 'apartment'], true)) {
+        $at = self::homeAt($place);
+        if (!is_object($homes) || $at === null) {
             return null;
         }
-        $room = $n === '' ? ($homes->{$kind} ?? null) : ($homes->{$kind . 'Rooms'}->{$n} ?? null);
-        $yard = is_object($room) ? ($room->{$kind === 'treehouse' ? 'yard' : ($bog ? 'bogCellar' : 'balcony')} ?? null) : null;
+        $yard = HomeKinds::savedRoom($homes, $at['kind'], $at['room'])?->{match ($at['kind']) {
+            HomeKinds::APARTMENT => $bog ? 'bogCellar' : 'balcony',
+            default => 'yard',
+        }} ?? null;
         return is_object($yard) ? $yard : null;
     }
 
@@ -898,8 +906,8 @@ final readonly class HomeYard
             return ['why' => 'gone', 'text' => self::TEXT_GONE];
         }
         $stage = (string) ($plot->stage ?? 'dirty');
-        // #1820, W148: a treehouse's and an apartment's Patches are their owner's to dig, tend and plant (placeState's `place`; the street's has none).
-        if ($kind === 'plot' && in_array(explode(':', (string) ($state?->place ?? ''))[0], ['treehouse', 'apartment'], true) && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
+        // #1820, W148: a treehouse's, an apartment's and a model home's Patches are their owner's to dig, tend and plant (placeState's `place`; the street's has none).
+        if ($kind === 'plot' && self::homeAt((string) ($state?->place ?? '')) !== null && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
             return ['why' => 'owner', 'text' => self::TEXT_BLOCKED];
         }
         if ($kind === 'plot') {
@@ -1680,7 +1688,7 @@ final readonly class HomeYard
      * and a Seedling's growing), from the owner's save (the patches slot of RH_HOME_TREE). To look at
      * only, for a page from before #1820: the ones a visitor tends are placeAnimalsView's `trees`.
      * $room: which treehouse (#1746: homes.treehouseRooms.<room>.yard and RH_HOME_TREE_<room> past the first).
-     * W148: an apartment's ($kind 'apartment', $bog its root cellar's) the same.
+     * W148: an apartment's ($kind 'apartment', $bog its root cellar's) and a model home's ('model') the same.
      *
      * @return array<string, object> plot key => plot
      */

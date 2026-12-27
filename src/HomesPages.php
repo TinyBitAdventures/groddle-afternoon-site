@@ -32,6 +32,10 @@ use Minn\Http\Route;
  * open more?" note per area and the towers not reopened yet. Signed out it asks to sign in; anyone
  * else gets the plain refusal (AdminConsolePage::refused). Never an email, an IP or a user id.
  *
+ * Model homes (own-a-model-home, ours, Austin 2026-12-26) come first: their two blocks as strips, large and medium, each
+ * house as its lot draws it in full colour, with its price or its owner by the same rule as a lot. A sentence under the
+ * page's first words says what they are. HomesMap::withPreview adds the ones not open yet, on Austin's local site only.
+ *
  * A floor kept for something new (Austin 2026-12-12: Sabudana Drama Towers' floor 1, a coffee shop to come;
  * HomesMap's part `soon`) is drawn "Floor 1" with "Coming soon" where its count and price would be, its doors
  * greyed (not the For sale dashes, no price, no title; screen readers hear "coming soon"), with no bar: it
@@ -52,6 +56,12 @@ final readonly class HomesPages
     public const TITLE = 'Homes';
     public const DESCRIPTION = 'Every Quarter lot, tower apartment and treehouse in Groddle Afternoon multiplayer, claimed or still for sale.';
     public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse, and two later quests make room for up to three more. Buy them in the game.";
+
+    /** What a model home is, said after LEAD while there are any (ours, Austin 2026-12-26). */
+    public const LEAD_MODELS = 'Model homes are big houses you furnish yourself: one takes the place of your Quarter lot or uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
+
+    /** The tag on an area that is not open (HomesMap::withPreview). */
+    public const WAITING = 'Not open yet';
 
     /** The key's filters (#1713): the ?show= word => the box's data-state and the key's word. Any other word shows every home. */
     public const SHOWS = [
@@ -79,7 +89,7 @@ final readonly class HomesPages
     #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]
     public function page(Request $request): Response
     {
-        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::shown($this->minn->db, $this->minn->site));
+        $snap = LotBanners::apply($this->snapshot($request), LotBanners::shown($this->minn->db, $this->minn->site));
         return $this->document(self::body($snap, false, '/', '', (string) ($request->query('show') ?? '')), false)
             ->withHeader('Cache-Control', $this->minn->reader->userId > 0 ? 'private, no-cache' : 'public, max-age=60');
     }
@@ -100,10 +110,17 @@ final readonly class HomesPages
         if (!Capabilities::fromDb($this->minn->db)->can($user->id, 'manage_options')) {
             return Response::html(AdminConsolePage::refused(), 403)->withHeader('Cache-Control', 'no-store');
         }
-        $snap = LotBanners::apply((new HomesMap($this->minn, $this->root))->snapshot(time()), LotBanners::shown($this->minn->db, $this->minn->site));
+        $snap = LotBanners::apply($this->snapshot($request), LotBanners::shown($this->minn->db, $this->minn->site));
         return $this->document(self::body($snap, true, '/', '', (string) ($request->query('show') ?? '')), true)
             ->withHeader('Cache-Control', 'no-store')
             ->withHeader('X-Robots-Tag', 'noindex');
+    }
+
+    /** @return array<string, mixed> the homes as they stand, and on Austin's local site those not open yet */
+    private function snapshot(Request $request): array
+    {
+        $map = new HomesMap($this->minn, $this->root);
+        return $map->withPreview($map->snapshot(time()), $request->host);
     }
 
     /** The whole page in the site's look: the head the themed pages carry, the header menu, the footer. */
@@ -150,6 +167,7 @@ final readonly class HomesPages
             . '    <p class="kicker"><span>Multiplayer</span>' . ($admin ? '<span>For administrators</span>' : '') . "</p>\n"
             . '    <h1>' . self::TITLE . "</h1>\n"
             . '    <p class="lead">' . self::esc(self::LEAD) . "</p>\n"
+            . (isset($snap['models']) ? '    <p class="lead">' . self::esc(self::LEAD_MODELS) . "</p>\n" : '')
             . "  </div>\n</header>\n"
             . "<main class=\"band homes\">\n  <div class=\"wrap\">\n";
         if ($sample !== '') {
@@ -170,6 +188,7 @@ final readonly class HomesPages
             $out .= match ($area['kind']) {
                 'tower' => self::tower($area, $admin, $assets),
                 'treehouse' => self::treehouses($area, $admin, $assets),
+                'model' => self::models($area, $admin, $assets),
                 default => self::quarter($area, $admin, $assets),
             };
         }
@@ -188,8 +207,9 @@ final readonly class HomesPages
         $lots = $snap['lots'];
         $apts = $snap['apartments'];
         $trees = $snap['treehouses'] ?? ['claimed' => 0, 'total' => 0];
-        $all = ['claimed' => $lots['claimed'] + $apts['claimed'] + $trees['claimed'], 'total' => $lots['total'] + $apts['total'] + $trees['total']];
-        $figures = [['Quarter lots claimed', $lots], ['Apartments taken', $apts]];
+        $models = $snap['models'] ?? ['claimed' => 0, 'total' => 0];
+        $all = ['claimed' => $lots['claimed'] + $apts['claimed'] + $trees['claimed'] + $models['claimed'], 'total' => $lots['total'] + $apts['total'] + $trees['total'] + $models['total']];
+        $figures = [...($models['total'] > 0 ? [['Model homes claimed', $models]] : []), ['Quarter lots claimed', $lots], ['Apartments taken', $apts]];
         if ($trees['total'] > 0) {
             $figures[] = ['Treehouses held', $trees];
         }
@@ -249,6 +269,29 @@ final readonly class HomesPages
                 . '          <ol class="homes-strip" style="--lots: ' . count($part['lots']) . "\">\n";
             foreach ($part['lots'] as $lot) {
                 $out .= self::treehouseLot($lot, $assets);
+            }
+            $out .= "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n";
+        }
+        return $out . "      </div>\n    </section>\n";
+    }
+
+    /**
+     * The model homes (own-a-model-home, ours): their blocks as strips of lots, "Large homes" and "Medium homes" by their
+     * numbers, each the lot's own house, with a treehouse's card (the owner's name where they show it). A block kept for
+     * something new sells nothing. @param array<string, mixed> $area
+     */
+    public static function models(array $area, bool $admin, string $assets): string
+    {
+        $out = self::areaHead($area, $admin, 'model homes claimed') . "      <div class=\"homes-map\">\n";
+        foreach ($area['parts'] as $part) {
+            $soon = ($part['soon'] ?? false) === true;
+            $out .= '        <div class="homes-block">' . "\n"
+                . '          <h3 class="homes-block-name">' . self::esc($part['label']) . (isset($part['size']) ? ', ' . self::esc(lcfirst($part['size'])) : '') . ' <span class="homes-count">' . ($soon ? lcfirst(self::SOON) : (int) $part['claimed'] . ' of ' . (int) $part['total']) . "</span></h3>\n"
+                . '          <ol class="homes-strip" style="--lots: ' . count($part['lots']) . "\">\n";
+            foreach ($part['lots'] as $lot) {
+                $out .= $soon && $lot['claim'] === null
+                    ? '            <li class="homes-lot" data-state="soon"><span class="homes-lot-no">' . (int) $lot['lot'] . '</span><span class="homes-lot-who">' . self::SOON . "</span></li>\n"
+                    : self::treehouseLot($lot, $assets);
             }
             $out .= "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n";
         }
@@ -409,8 +452,8 @@ final readonly class HomesPages
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
     private static function areaHead(array $area, bool $admin, string $words): string
     {
-        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : 'quarter')) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
-            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2><p class="homes-count">' . (int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words . '</p>';
+        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : ($area['kind'] === 'model' ? 'quarter homes-models' : 'quarter'))) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
+            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2>' . (($area['waiting'] ?? false) === true ? '<p class="homes-waiting">' . self::WAITING . '</p>' : '') . '<p class="homes-count">' . (int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words . '</p>';
         if ($admin) {
             $advice = HomesMap::advice($area);
             $out .= '<p class="homes-advice"' . ($advice['hot'] ? ' data-hot=""' : '') . '><strong>' . HomesMap::percent((int) $area['claimed'], (int) $area['total']) . '% full.</strong> ' . self::esc($advice['text']) . '</p>';

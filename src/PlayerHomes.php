@@ -24,8 +24,9 @@ use Minn\Html;
  *   number, tower and floor. The balcony is part of the room's own picture (js/apartment.js
  *   apartment_room): no street shows it from outside, so it is not drawn.
  * - Treehouse: the treehouse on its Doon Way lot, the deco its block's street JSON lays there.
+ * - Model home: the house on its lot as its street JSON draws it (never the owner's own house).
  *
- * Hidden: a lot, an apartment and a treehouse each have their own "show my name" (Quarter's
+ * Hidden: a lot, an apartment, a treehouse and a model home each have their own "show my name" (Quarter's
  * show_name, the sign or the plaque, POST quarter/look): off, the card is left out for everyone but
  * the owner, who sees it marked as hidden (the Homes page leaves the name off the same way). The
  * home street and the Tower have no such setting: they show as the profile always showed them.
@@ -34,7 +35,7 @@ use Minn\Html;
 final class PlayerHomes
 {
     /** The kinds of home a Quarter row is, in the order the cards show, with their card titles. */
-    public const KINDS = [Quarter::KIND_LOT => 'Quarter lot', Quarter::KIND_APARTMENT => 'Apartment', Quarter::KIND_TREEHOUSE => 'Treehouse'];
+    public const KINDS = [Quarter::KIND_LOT => 'Quarter lot', Quarter::KIND_APARTMENT => 'Apartment', Quarter::KIND_TREEHOUSE => 'Treehouse', Quarter::KIND_MODEL => 'Model home'];
 
     /** The door an apartment floor draws when its lot names none (HomesPages::DOOR). */
     public const DOOR = HomesPages::DOOR;
@@ -116,7 +117,11 @@ final class PlayerHomes
     /** Where a home is, in words: "Lot 1105, Mien Evoke Quarter, 1100 block", "Apartment 110, Gregarious Towers, floor 1". */
     public static function where(array $home): string
     {
-        $what = $home['kind'] === Quarter::KIND_APARTMENT ? 'Apartment' : 'Lot';
+        $what = match ($home['kind']) {
+            Quarter::KIND_APARTMENT => 'Apartment',
+            Quarter::KIND_MODEL => 'Model home',
+            default => 'Lot',
+        };
         $part = $home['kind'] === Quarter::KIND_APARTMENT ? strtolower($home['part']) : $home['part'];
         return "{$what} {$home['lot']}, {$home['area']}, {$part}";
     }
@@ -149,7 +154,9 @@ final class PlayerHomes
             $pic = match ($home['kind']) {
                 Quarter::KIND_LOT => self::lotPicture($home, $assets, $root),
                 Quarter::KIND_APARTMENT => self::doorPicture($home, $assets, $root),
-                default => self::deco($home['sprite'], $assets, $root, 'ph-treehouse'),
+                Quarter::KIND_TREEHOUSE => self::deco($home['sprite'], $assets, $root, 'ph-treehouse'),
+                Quarter::KIND_MODEL => self::deco($home['sprite'], $assets, $root, 'ph-house'),
+                default => '',
             };
             $words = self::where($home) . ($home['lotName'] !== '' ? ' · ' . $home['lotName'] : '');
             $seenKind[$home['kind']] = ($seenKind[$home['kind']] ?? 0) + 1;

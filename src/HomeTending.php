@@ -14,6 +14,9 @@ use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\RestError;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * Tending another player's gardens (register G328, slice 2; G777). In the
  * source a garden's tend verb (items/garden_new.js 87-140) is the owner's,
@@ -64,6 +67,9 @@ use Minn\RestError;
  * same keys, while the owner holds that home. The table's yard column is 8 wide: a room's is kept as "p<room>" /
  * "t<room>" (yardKept) and read back by its name (yardNamed).
  *
+ * A model home's garden (own-a-model-home) is yard "model:<room>" (homes.modelRooms.<room>.yard), kept as "m<room>",
+ * tended with that very home's key. A yard no home has is refused, never read as the street's.
+ *
  *   POST groddle/v1/homes/{owner}/tend  {"acts":[{"yard":"street"|"back"|"balcony"|"tree","garden":"<item id>","plot":"1-2","act":"water|plant|clear|harvest|guano","seed":"seed_carrot"}]}
  *        200 {"acts":[{"id":"tend-…","ok":true,…}|{"ok":false,"text":"…","plot":Plot}],"tell":"<proof>"}
  *   GET  groddle/v1/homes/tending        the signed-in owner's waiting acts, oldest first
@@ -89,8 +95,8 @@ final readonly class HomeTending
 
     public const ACTS = ['water', 'plant', 'clear', 'harvest', 'guano'];
 
-    /** #1746 / #1851: a garden's yard in an apartment (balcony or Bog cellar) or treehouse past the first: the yard and the room. */
-    public const ROOM_YARD = '/^(balcony|bog_cellar|tree):([1-9][0-9]?)$/D';
+    /** Where a home's saved room keeps each yard (HomeKinds' yards: homes.apartment.balcony, homes.modelRooms.1.yard). */
+    private const YARD_KEYS = ['balcony' => 'balcony', 'bog_cellar' => 'bogCellar', 'tree' => 'yard', 'model' => 'yard'];
 
     public const TEXT_NO_KEY = 'Only a key-holder can tend these gardens.';
     /** GardenView.as 484: someone else's crop in its planter's first minute. */
@@ -230,38 +236,16 @@ final readonly class HomeTending
         return self::named($db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . " WHERE owner_id = ?{$not} ORDER BY at_ms, id{$limit}", $applied === [] ? [$owner] : [$owner, $applied]));
     }
 
-    /** PURE (#1746, #1851): a yard as the table keeps it (fits varchar(8)): "bog_cellar" is "cellar", "balcony:2" is "p2", "bog_cellar:2" is "c2", "tree:1" is "t1", any other itself. */
+    /** PURE (#1746, #1851): a yard as the table keeps it (fits varchar(8)): "bog_cellar" is "cellar", "balcony:2" is "p2", "bog_cellar:2" is "c2", "tree:1" is "t1", "model:1" is "m1", any other itself. */
     public static function yardKept(string $yard): string
     {
-        if ($yard === 'bog_cellar') {
-            return 'cellar';
-        }
-        if (preg_match(self::ROOM_YARD, $yard, $m) === 1) {
-            $prefix = match ($m[1]) {
-                'balcony' => 'p',
-                'bog_cellar' => 'c',
-                default => 't',
-            };
-            return $prefix . $m[2];
-        }
-        return $yard;
+        return HomeKinds::yardKept($yard);
     }
 
     /** PURE (#1746, #1851): the yard a kept one names (yardKept, the other way). */
     public static function yardNamed(string $kept): string
     {
-        if ($kept === 'cellar') {
-            return 'bog_cellar';
-        }
-        if (preg_match('/^([pct])([1-9][0-9]?)$/D', $kept, $m) === 1) {
-            $name = match ($m[1]) {
-                'p' => 'balcony',
-                'c' => 'bog_cellar',
-                default => 'tree',
-            };
-            return $name . ':' . $m[2];
-        }
-        return $kept;
+        return HomeKinds::yardNamed($kept);
     }
 
     /** The table's rows with each yard by its name. */
@@ -270,11 +254,11 @@ final readonly class HomeTending
         return array_map(static fn (array $r): array => ['yard' => self::yardNamed((string) $r['yard'])] + $r, $rows);
     }
 
-    /** #1746 / #1851: whether a yard is one to tend: an apartment's or a treehouse's past the first only while the owner holds that home. */
+    /** #1746 / #1851: whether a yard is one to tend: a home's past the first only while the owner holds that home. */
     private static function yardHeld(Db $db, int $owner, string $yard): bool
     {
-        return preg_match(self::ROOM_YARD, $yard, $m) !== 1
-            || Quarter::holdsRoom($db, $owner, $m[1] === 'tree' ? Quarter::KIND_TREEHOUSE : Quarter::KIND_APARTMENT, (int) $m[2]);
+        $at = HomeKinds::readYard($yard);
+        return $at === null || $at['room'] === 0 || Quarter::holdsRoom($db, $owner, $at['kind'], $at['room']);
     }
 
     /** A visit's homes slice with the waiting acts on its gardens (display: a copy, the save is untouched). */
@@ -403,14 +387,16 @@ final readonly class HomeTending
      * Whether a visitor may tend a garden in that yard (G777): the home street's are public
      * (include/garden.js isPublic 1244-1247, main.js doGardenAction 6513-6518), the back
      * yard's need the house's key, the apartment balcony's the apartment's, the treehouse yard's
-     * ("tree") the house's (its keys are the house's); the same for each apartment and treehouse (#1746).
+     * ("tree") the house's (its keys are the house's); the same for each apartment and treehouse (#1746), and a model
+     * home's its own ($key: to the home the yard is at, Neighbours::yardPlace). No other yard is anyone's to tend.
      */
     public static function mayTend(string $yard, bool $key, bool $aptKey = false): bool
     {
         return match (explode(':', $yard)[0]) {
             'street' => true,
             'balcony', 'bog_cellar' => $aptKey,
-            default => $key,
+            'back', 'tree', 'model' => $key,
+            default => false,
         };
     }
 
@@ -543,11 +529,8 @@ final readonly class HomeTending
             return null;
         }
         $yard = $raw['yard'] ?? 'street';
-        if (!in_array($yard, ['back', 'balcony', 'bog_cellar', 'tree'], true) && !(is_string($yard) && preg_match(self::ROOM_YARD, $yard) === 1)) {
-            if (is_string($yard) && str_contains($yard, ':')) {
-                return null; // no such room
-            }
-            $yard = 'street';
+        if ($yard !== 'street' && (!is_string($yard) || HomeKinds::readYard($yard) === null)) {
+            return null; // no such yard or room
         }
         $garden = $raw['garden'] ?? null;
         $plot = $raw['plot'] ?? null;
@@ -566,19 +549,15 @@ final readonly class HomeTending
         return is_object($homes) ? $homes : null;
     }
 
-    /** The garden's plots: the home street's cultivations (cult), the back yard's, the apartment balcony's/Bog cellar's, or the treehouse yard's. */
+    /** The garden's plots: the home street's cultivations (cult), the back yard's, or a home's own (YARD_KEYS): the apartment balcony's/Bog cellar's, the treehouse yard's, a model home's. */
     private static function garden(?object $homes, string $yard, string $id): ?object
     {
-        $room = preg_match(self::ROOM_YARD, $yard, $m) === 1 ? $m : null;
+        $at = HomeKinds::readYard($yard);
         $where = match (true) {
-            $room !== null && $room[1] === 'balcony' => $homes?->apartmentRooms?->{$room[2]}?->balcony ?? null,
-            $room !== null && $room[1] === 'bog_cellar' => $homes?->apartmentRooms?->{$room[2]}?->bogCellar ?? null,
-            $room !== null => $homes?->treehouseRooms?->{$room[2]}?->yard ?? null,
+            $yard === 'street' => $homes?->cult ?? null,
             $yard === 'back' => $homes?->backYard ?? null,
-            $yard === 'balcony' => $homes?->apartment?->balcony ?? null,
-            $yard === 'bog_cellar' => $homes?->apartment?->bogCellar ?? null,
-            $yard === 'tree' => $homes?->treehouse?->yard ?? null,
-            default => $homes?->cult ?? null,
+            $at !== null => HomeKinds::savedRoom($homes, $at['kind'], $at['room'])?->{self::YARD_KEYS[$at['yard']]} ?? null,
+            default => null,
         };
         $garden = is_object($where?->gardens ?? null) ? ($where->gardens->{$id} ?? null) : null;
         return is_object($garden) && is_object($garden->plots ?? null) ? $garden : null;

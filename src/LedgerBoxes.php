@@ -14,6 +14,9 @@ use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\RestError;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * Storage in a player's house that other players reach (ticket 51, register
  * G404): selling from a Storage Display Box, and a key-holder taking from or
@@ -127,6 +130,9 @@ use Minn\RestError;
  * Every home its own room (#1746): a cabinet in an apartment or a treehouse past the first is ROOM_UID x its room
  * number further on (a room's piece ids stay under that): apartment 2's piece 5 is APARTMENT_UID_BASE + 2000005. The
  * keys are the kind's; a key-holder reaches it while the owner holds that home (roomHeld).
+ *
+ * A model home's (own-a-model-home, ours) the same way: the numbers from 300,000,000 (HomeKinds), opened with that very
+ * home's key. A number in no home that there is names no cabinet.
  *
  * Find Sellers (Austin 2026-11-29): also a box on a floor of the owner's Tower
  * (systems.features.homes.towerDecor[floor].placed), which every visitor may
@@ -749,7 +755,7 @@ final readonly class LedgerBoxes
     {
         $ops = $db->table(self::OPS);
         $trades = $db->table(Ledger::TRADES);
-        $sql = "SELECT o.op, o.uid, o.kind, o.class_tsid, o.n, o.slot, o.tags FROM {$ops} o JOIN {$trades} t ON t.trade_id = CONCAT(o.op, '-o') WHERE o.owner_id = ? AND o.kind IN ('buy', 'take', 'put') AND t.status = 'settled' AND t.a_applied_at IS NULL";
+        $sql = "SELECT o.op, o.uid, o.kind, o.class_tsid, o.n, o.slot, o.tags, o.created_at FROM {$ops} o JOIN {$trades} t ON t.trade_id = CONCAT(o.op, '-o') WHERE o.owner_id = ? AND o.kind IN ('buy', 'take', 'put') AND t.status = 'settled' AND t.a_applied_at IS NULL";
         $args = [$owner];
         if ($uid !== null) {
             $sql .= ' AND o.uid = ?';
@@ -757,7 +763,12 @@ final readonly class LedgerBoxes
         }
         $out = [];
         foreach ($db->rows($sql . ' ORDER BY o.created_at, o.op LIMIT ' . self::PENDING_MAX, $args) as $r) {
-            $out[] = ['op' => (string) $r['op'], 'uid' => (int) $r['uid'], 'kind' => (string) $r['kind'], 'class' => (string) $r['class_tsid'], 'n' => (int) $r['n'], 'slot' => (int) $r['slot'] >= 0 ? (int) $r['slot'] : null,
+            // One in a home given up since is in no cabinet there is now (uid 0): the owner's game settles it with the pack.
+            $before = self::ofBefore($db, $owner, (int) $r['uid'], (string) $r['created_at']);
+            if ($before && $uid !== null) {
+                continue;
+            }
+            $out[] = ['op' => (string) $r['op'], 'uid' => $before ? 0 : (int) $r['uid'], 'kind' => (string) $r['kind'], 'class' => (string) $r['class_tsid'], 'n' => (int) $r['n'], 'slot' => (int) $r['slot'] >= 0 ? (int) $r['slot'] : null,
                 'tags' => self::opTags($r['tags'] ?? null)['own']];
         }
         return $out;
@@ -1032,16 +1043,15 @@ final readonly class LedgerBoxes
      * 'id' => the room's piece id], with 'treehouse' => true for one in the owner's treehouse only (read it as
      * `$at['treehouse'] ?? false`); tower null and apartment false with no treehouse is the house's ground floor.
      * 'room' => the room number of an apartment or a treehouse past the first (#1746; read it as `$at['room'] ?? 0`).
+     * A model home's says 'model' => true; a number in no home at all, 'none' => true. HomeKinds::readBox names the home.
      */
     public static function place(int $uid): array
     {
-        if ($uid >= self::TREEHOUSE_UID_BASE) {
-            $rest = $uid - self::TREEHOUSE_UID_BASE;
-            return ['tower' => null, 'apartment' => false, 'treehouse' => true, 'id' => $rest % self::ROOM_UID] + ($rest >= self::ROOM_UID ? ['room' => intdiv($rest, self::ROOM_UID)] : []);
-        }
-        if ($uid >= self::APARTMENT_UID_BASE) {
-            $rest = $uid - self::APARTMENT_UID_BASE;
-            return ['tower' => null, 'apartment' => true, 'id' => $rest % self::ROOM_UID] + ($rest >= self::ROOM_UID ? ['room' => intdiv($rest, self::ROOM_UID)] : []);
+        $home = HomeKinds::readBox($uid);
+        if ($home !== null) {
+            $kind = $home['kind'] === '' ? 'none' : $home['kind'];
+            return ['tower' => null, 'apartment' => $kind === HomeKinds::APARTMENT] + ($kind === HomeKinds::APARTMENT ? [] : [$kind => true])
+                + ['id' => $home['id']] + ($home['room'] > 0 ? ['room' => $home['room']] : []);
         }
         if ($uid < self::TOWER_UID_BASE) {
             return ['tower' => null, 'apartment' => false, 'id' => $uid];
@@ -1061,40 +1071,45 @@ final readonly class LedgerBoxes
         return self::TREEHOUSE_UID_BASE + self::ROOM_UID * $room + $id;
     }
 
-    /** The saved room of an apartment's or a treehouse's cabinet: homes.apartment, or homes.apartmentRooms.<room> past the first (#1746). @param array<string, mixed> $at place() */
-    private static function roomOf(?object $homes, array $at): ?object
+    /** The saved room a cabinet's number is in: homes.apartment, homes.apartmentRooms.<room> past the first (#1746), homes.modelRooms.<room>. @param array{kind: string, room: int, id: int} $home HomeKinds::readBox */
+    private static function roomOf(?object $homes, array $home): ?object
     {
-        return Neighbours::savedRoom($homes, $at['apartment'] ? Neighbours::PLACE_APARTMENT : Neighbours::PLACE_TREEHOUSE, $at['room'] ?? 0);
+        return HomeKinds::savedRoom($homes, $home['kind'], $home['room']);
     }
 
-    /** #1746: whether the owner holds the home a cabinet's uid is in, asked only of an apartment or a treehouse past the first. */
+    /** #1746: whether the owner holds the home a cabinet's uid is in, asked only of one past the first (a model home always is). */
     private static function roomHeld(Db $db, int $owner, int $uid): bool
     {
-        $at = self::place($uid);
-        $room = $at['room'] ?? 0;
-        return $room === 0 || Quarter::holdsRoom($db, $owner, $at['apartment'] ? Quarter::KIND_APARTMENT : Quarter::KIND_TREEHOUSE, $room);
+        $home = HomeKinds::readBox($uid);
+        return $home === null || $home['room'] === 0 || Quarter::holdsRoom($db, $owner, $home['kind'], $home['room']);
     }
 
-    /** The place whose key opens a cabinet: the apartment or treehouse it is in (I772: that very one), else the house. */
+    /** Whether a cabinet's move at $at (UTC, as stored) was in a home given up since, whose number the owner's next home of the kind has. */
+    private static function ofBefore(Db $db, int $owner, int $uid, string $at): bool
+    {
+        $home = HomeKinds::readBox($uid);
+        $since = $home === null || $home['kind'] === '' ? null : Quarter::heldSince($db, $owner, $home['kind'], $home['room']);
+        return $since !== null && $at < $since;
+    }
+
+    /** The place whose key opens a cabinet: the home it is in (I772: that very one), else the house; '' for a number in no home. */
     public static function keyPlace(int $uid): string
     {
-        $at = self::place($uid);
-        $kind = $at['apartment'] ? Neighbours::PLACE_APARTMENT : (($at['treehouse'] ?? false) ? Neighbours::PLACE_TREEHOUSE : '');
-        return $kind === '' ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $at['room'] ?? 0);
+        $home = HomeKinds::readBox($uid);
+        return $home === null ? Neighbours::PLACE_HOUSE : Neighbours::placeName($home['kind'], $home['room']);
     }
 
-    /** The placed row a cabinet's uid names: on the house's ground floor, or in the owner's apartment or treehouse (cabinets stay off the Tower). */
+    /** The placed row a cabinet's uid names: on the house's ground floor, or in another of the owner's homes (cabinets stay off the Tower). */
     public static function cabinetRow(?object $state, int $uid): ?object
     {
-        $at = self::place($uid);
-        $tree = $at['treehouse'] ?? false;
-        if (!$at['apartment'] && !$tree) {
-            return $at['tower'] === null ? LedgerFurniture::placed($state, $uid) : null;
+        $home = HomeKinds::readBox($uid);
+        if ($home === null) {
+            return self::place($uid)['tower'] === null ? LedgerFurniture::placed($state, $uid) : null;
         }
         $homes = $state?->systems?->features?->homes ?? null;
-        $placed = self::roomOf($homes, $at)?->placed ?? null;
+        $placed = self::roomOf(is_object($homes) ? $homes : null, $home)?->placed ?? null;
         foreach (is_array($placed) ? $placed : [] as $row) {
-            if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $at['id'] && $at['id'] > 0) {
+            if (is_object($row) && is_numeric($row->id ?? null) && (int) $row->id === $home['id'] && $home['id'] > 0) {
                 return $row;
             }
         }
@@ -1110,10 +1125,10 @@ final readonly class LedgerBoxes
     /** The placed row a box's uid names: on the house's ground floor, or on a floor of the Tower. */
     public static function boxRow(?object $state, int $uid): ?object
     {
-        $at = self::place($uid);
-        if ($at['apartment'] || ($at['treehouse'] ?? false)) {
+        if (HomeKinds::readBox($uid) !== null) {
             return null;
         }
+        $at = self::place($uid);
         if ($at['tower'] === null) {
             return LedgerFurniture::placed($state, $uid);
         }
@@ -1358,7 +1373,7 @@ final readonly class LedgerBoxes
     public static function catchUp(Db $db, array $entries, int $user, array $p): array
     {
         $op = substr($p['trade'], 0, -2);
-        $o = $db->row('SELECT uid, kind, class_tsid, n, slot, points, tags FROM ' . $db->table(self::OPS) . ' WHERE op = ? AND owner_id = ?', [$op, $user]);
+        $o = $db->row('SELECT uid, kind, class_tsid, n, slot, points, tags, created_at FROM ' . $db->table(self::OPS) . ' WHERE op = ? AND owner_id = ?', [$op, $user]);
         $raw = $entries['playerState'] ?? null;
         $state = is_string($raw) && $raw !== '' ? json_decode($raw, false) : null;
         if ($o === null || !$state instanceof \stdClass || in_array($p['trade'], LedgerMath::applied($entries), true)) {
@@ -1366,7 +1381,8 @@ final readonly class LedgerBoxes
         }
         $at = self::place((int) $o['uid']);
         $homes = $state->systems->features->homes ?? null;
-        $decor = $at['apartment'] || ($at['treehouse'] ?? false) ? self::roomOf(is_object($homes) ? $homes : null, $at) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null));
+        $home = HomeKinds::readBox((int) $o['uid']);
+        $decor = $home !== null ? self::roomOf(is_object($homes) ? $homes : null, $home) : ($at['tower'] === null ? ($homes->decor ?? null) : ($homes->towerDecor[$at['tower']] ?? null));
         $placed = $decor instanceof \stdClass && is_array($decor->placed ?? null) ? $decor->placed : [];
         $uid = $at['id'];
         $class = (string) $o['class_tsid'];
@@ -1377,6 +1393,10 @@ final readonly class LedgerBoxes
             if ($r instanceof \stdClass && (int) ($r->id ?? 0) === $uid) {
                 $row = $r;
             }
+        }
+        // A move in a home given up since goes into the pack, or out of it while it has them: the cabinet here now is the next home's.
+        if ($row !== null && self::ofBefore($db, $user, (int) $o['uid'], (string) $o['created_at']) && ($kind === 'put' || LedgerMath::count($state->inventory->{$class} ?? 0) >= $n)) {
+            $row = null;
         }
         $left = $n;
         $sold = $kind === 'buy' ? self::opTags($o['tags'] ?? null)['own'] : null;

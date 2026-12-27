@@ -14,6 +14,9 @@ use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\RestError;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * The Quarter's house lots (register G1186, Austin 2026-11-23): a shared block street whose lots
  * players claim, each lot showing its owner's house and leading to their home street (the game's
@@ -54,7 +57,7 @@ use Minn\RestError;
  *   POST groddle/v1/ledger/quarter/claim    (signed) {"op":"quarter-<16 hex>","id":7,"street":"GQR…","lot":1105}
  *        200 {"status":"settled","lot":1105,"currants":4000,"room":0,"lots":[Row]} (`room`: the room it was given, #1746)
  *        | 409 {"status":"refused","why":"lot|taken|have|currants|no_home|newxp","text":"…","lots":[Row]}
- *   POST groddle/v1/ledger/quarter/release  (signed) {"op":"quarter-…","id":7,"street"?:"GQR…","lot"?:1105,"kind"?:"lot"|"apartment"|"treehouse"}
+ *   POST groddle/v1/ledger/quarter/release  (signed) {"op":"quarter-…","id":7,"street"?:"GQR…","lot"?:1105,"kind"?:"lot"|"apartment"|"treehouse"|"model"}
  *        the holding of the kind named, or of the street's kind (the server sends the street and
  *        lot it gives up), or the only one held; several held and none named: refused "which".
  *        200 {"status":"settled","street":"GQR…","lot":1105,"currants":3200,"room":0,"lots":[Row]} (`room`: the one it frees; not said again to a repeated op) | 409 {"status":"refused","why":"none|which","text":"…","lots":[Row]}
@@ -87,7 +90,7 @@ use Minn\RestError;
  *        game can say "one lot each" before it asks and what selling it back brings:
  *        {"street","lots":[{"lot","owner":{"id","name","staff"?},"house","style","homeHouse","showName","name"}],"mine":{"street","lot","paid","homeHouse"?}|null,
  *         "held":{"lot":…|null,"apartment":…|null,"treehouse":…|null},"signKinds":["lot","apartment"]}
- *        (`mine` is the caller's home of the block's kind; `held` every kind's, as `mine` is)
+ *        (`mine` is the caller's home of the block's kind; `held` every kind's, as `mine` is, `model` only while one is held)
  *        (owner.staff true: an administrator's house that says Staff, StaffPlaque; a hidden name keeps it)
  *        (owner.hidden true: the owner hides their name here from the caller; `name` is null and `id` the lot's
  *        stand-in number, standIn, which GET homes/{id} takes and finds the owner by, still unnamed)
@@ -124,6 +127,17 @@ use Minn\RestError;
  * migrateRooms() numbers the homes held before, in the order they were bought. A block's lots, `mine`, `held` and the
  * home street's apartment say `room` only when it is not 0.
  *
+ * Model homes (own-a-model-home, ours, Austin 2026-12-26): a block whose street JSON says `quarter.kind` "model" sells
+ * homes of kind "model". One takes the Quarter lot's slot (HomeKinds::slotOf: hold one of the two, or have a deed's
+ * extra slot), is a room of its own from 1 ("model:1"), brings half of what was paid back (HomeKinds::sellBack, 80% for
+ * the others), shows the lot's own house and never its owner's, and does not move house. Eleven homes at 200,000 and
+ * 120,000 are why a price that is missing, not whole or over PRICE_MAX refuses the claim (it once read as 0), and why a
+ * block of a kind this site does not know sells nothing.
+ * One held by a deleted character goes back on sale when that character's name is free again (30 days, Logins::NAME_HOLD),
+ * half of what was paid into that character's purse, once (putBack). Nothing runs by itself here, so it is done when a
+ * model block is read, when a home on it is claimed and when the realtime server asks for the table. A character brought
+ * back before then keeps the home. Only this kind.
+ *
  * A block's lots are the game's own street JSON (assets/streets/<tsid>.json `quarter.lots`): every
  * block (1100, 1200, ...) of every quarter is one street there, and nothing here names one, so a
  * new block or quarter needs no change on the site. HomeStreet sends the owner's lot (lotFor) for the home street's quarter arm.
@@ -144,8 +158,8 @@ final readonly class Quarter
     /** pols_sellHouse 126-158: selling a house back paid Math.floor(cost * 0.8) (4/5, exactly). */
     public const SELL_BACK_NUM = 4;
     public const SELL_BACK_DEN = 5;
-    /** The most a lot may cost (inc_data_pols_prod.js's dearest house is 50,000). */
-    public const PRICE_MAX = 50000;
+    /** The most a lot may cost (inc_data_pols_prod.js's dearest house is 50,000; a model home is four times that, ours). Anything over it sells nothing (priceOf). */
+    public const PRICE_MAX = 250000;
 
     public const LOTS = '/groddle/v1/ledger/quarter/lots';
     public const CLAIM = '/groddle/v1/ledger/quarter/claim';
@@ -198,15 +212,27 @@ final readonly class Quarter
     public const TEXT_HAVE = "This location is for sale. You already own a Quarter lot, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named (one of each, 2026-11-30)
     public const TEXT_HAVE_APARTMENT = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
     public const TEXT_HAVE_TREEHOUSE = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
+    public const TEXT_HAVE_MODEL = "This location is for sale. You already own a model home, which you'll need to sell before you can buy a new one."; // the same words, ours (HomeKinds)
+    /** Ours: a home of one kind asked for while the slot has the other (a Quarter lot and a model home): what is held, what is asked for. */
+    public const TEXT_HAVE_OTHER = "This location is for sale. You already own a %s, and a %s takes the same abode slot. You'll need to sell yours before you can buy this one.";
     public const TEXT_WHICH = 'Say which home to give up: your Quarter lot, your apartment or your treehouse.'; // ours
+    public const TEXT_WHICH_MODEL = 'Say which home to give up: your Quarter lot, your apartment, your treehouse or your model home.'; // ours
+    /** Ours: a block whose price or kind this site can't read (E1, E2). Never sold for nothing instead. */
+    public const TEXT_UNPRICED = "This home can't be sold right now. You still have all your currants.";
+    /** Ours: a model home stays where it is (moving house is for the other kinds). */
+    public const TEXT_NO_MOVE = "You can't move house with a model home. Give yours up first, then buy the other one.";
 
     /** A row's kind of home (one of each per player, 2026-11-30). */
     public const KIND_LOT = 'lot';
     public const KIND_APARTMENT = 'apartment';
     /** A Doon Way Treehouses lot (quarter.style "treehouse"; ours, Austin 2026-12-06). */
     public const KIND_TREEHOUSE = 'treehouse';
-    /** Every kind, one of each per player. */
-    public const KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE];
+    /** A model home (quarter.kind "model"; ours, Austin 2026-12-26). It takes the Quarter lot's slot. */
+    public const KIND_MODEL = 'model';
+    /** Every kind. */
+    public const KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE, self::KIND_MODEL];
+    /** The abode slots a player has one of each of (HomeKinds::slotOf says which a kind takes). */
+    public const SLOTS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE];
     /** Set once migrate() has backfilled the kinds and dropped the one-per-player key. */
     public const MIGRATED = 'groddle_quarter_kinds';
     /** Set once migrate() has replaced UNIQUE (user_id, kind) with non-unique KEY and created groddle_abode_unlocks (I502). */
@@ -239,9 +265,10 @@ final readonly class Quarter
     public const TREE_STYLE_SPRITE = 'door_asset_treehouse_';
     /**
      * #854: the kinds of home whose own sign look/look route keeps (the block answer's signKinds; an apartment's name
-     * plaque). Austin 2026-12-06: the treehouse's owner name too, hidden apart from the house's and the apartment's.
+     * plaque). Austin 2026-12-06: the treehouse's owner name too, hidden apart from the house's and the apartment's. A model
+     * home's owner name the same (own-a-model-home); it has no name of its own.
      */
-    public const SIGN_KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE];
+    public const SIGN_KINDS = [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE, self::KIND_MODEL];
     /**
      * Austin 2026-12-01: an owner who hides their name (show_name off) is named by no route to another
      * player, unless that player holds a key to the place or has the owner on their buddy list (they see
@@ -250,6 +277,7 @@ final readonly class Quarter
     public const OWNER_NAMES = 'shown-only';
     public const TEXT_NO_APARTMENT = "You don't have an apartment."; // ours
     public const TEXT_NO_TREEHOUSE = "You don't have a treehouse."; // ours
+    public const TEXT_NO_MODEL = "You don't have a model home."; // ours
     /** Ours: a treehouse lot not on the listing (an older realtime server's refusal, kept beside the others; since 2026-12-07 every free lot is listed). */
     public const TEXT_UNLISTED = "That treehouse isn't for sale.";
     /**
@@ -271,6 +299,7 @@ final readonly class Quarter
     {
         $this->signed($request, self::LOTS);
         $this->migrate();
+        $this->putBack(time());
         return Response::json(['lots' => $this->table()]);
     }
 
@@ -290,6 +319,9 @@ final readonly class Quarter
         $call['kind'] = self::kindOf($street);
         // A block kept for something new refuses every claim, whatever the realtime server asking (soonOf).
         $call['soon'] = self::soonOf($street);
+        if ($call['kind'] === self::KIND_MODEL) {
+            $this->putBack(time(), $call['street']);
+        }
         $state = Neighbours::state($this->minn->db, $call['id']);
         $out = Ledger::atomically($this->minn->db, fn () => $this->claim($call, $all, $price, Neighbours::hasHome($state), Neighbours::inTutorial($state), time()));
         $out['lots'] = $this->table();
@@ -306,7 +338,7 @@ final readonly class Quarter
         }
         $this->migrate();
         // Which holding: the exact (street, lot) when named, else the kind named, else the street's kind, else the only one.
-        $kind = $call['kind'] !== '' ? $call['kind'] : ($call['street'] !== '' && ($street = $this->blockStreet($call['street'])) !== null ? self::kindOf($street) : '');
+        $kind = $call['kind'] !== '' ? $call['kind'] : ($call['street'] !== '' && ($street = $this->blockStreet($call['street'])) !== null ? (self::kindOf($street) ?? '') : '');
         $out = Ledger::atomically($this->minn->db, fn () => $this->release($call['op'], $call['id'], $kind, $call['street'], $call['lot'], time()));
         $out['lots'] = $this->table();
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
@@ -423,10 +455,14 @@ final readonly class Quarter
     {
         $street = 'G' . substr($street, 1);
         $json = $this->blockStreet($street);
-        if (self::lotsOf($json) === []) {
+        $kind = self::kindOf($json);
+        if ($kind === null || self::lotsOf($json) === []) {
             throw new RestError('groddle_quarter_street', 'That street is not in a Quarter.', 404);
         }
         $this->migrate();
+        if ($kind === self::KIND_MODEL) {
+            $this->putBack(time(), $street);
+        }
         $db = $this->minn->db;
         $rows = $db->rows('SELECT lot, user_id, show_name, lot_name, home_house, tree_style, room FROM ' . $db->table(self::TABLE) . ' WHERE street = ? ORDER BY lot', [$street]);
         $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
@@ -437,7 +473,6 @@ final readonly class Quarter
         $architects = TesterLab::plaqueOf($db, $ownerIds);
         $lots = [];
         $me = (int) $this->minn->reader->userId;
-        $kind = self::kindOf($json);
         // An occasion banner on a treehouse an administrator holds (LotBanners, 2026-12-07): the game paints it on the plank.
         $banners = $kind === self::KIND_TREEHOUSE ? LotBanners::shown($db, $this->minn->site) : [];
         foreach ($rows as $r) {
@@ -447,7 +482,8 @@ final readonly class Quarter
             }
             $state = Neighbours::state($db, $id);
             $showName = (int) ($r['show_name'] ?? 1) !== 0;
-            $front = self::front((int) $r['lot'], $id, $names[$id], Neighbours::homeHouse($state), Neighbours::homeStyle($state), (int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT, $showName, (string) ($r['lot_name'] ?? ''));
+            // A model home stands as the lot's own house, never its owner's: the front says so to a game that would draw theirs.
+            $front = self::front((int) $r['lot'], $id, $names[$id], $kind === self::KIND_MODEL ? null : Neighbours::homeHouse($state), Neighbours::homeStyle($state), $kind === self::KIND_MODEL || ((int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT), $showName, (string) ($r['lot_name'] ?? ''));
             $front = self::nameShownTo($db, $id, $me, $kind, $showName, (int) $r['room']) ? $front : self::withoutName($front, $street);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
             $front['owner'] = TesterLab::markPlaque($front['owner'], isset($architects[$id]));
@@ -459,7 +495,7 @@ final readonly class Quarter
             // Which of its owner's homes of the kind is behind this door (#1746); none said for the first.
             $front += self::roomOut((int) $r['room']);
             // The game's I417: a lamp is on inside, so its windows glow at night. One word, nothing of the rooms.
-            if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_TREEHOUSE ? (int) $r['room'] : null)) {
+            if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_LOT ? null : (int) $r['room'], $kind)) {
                 $front['lampOn'] = true;
             }
             // I704: the Garden Gnome by an apartment's door, with what it says to this player (DoorGnomes).
@@ -492,9 +528,12 @@ final readonly class Quarter
             if ($hk === self::KIND_LOT) {
                 $compat['homeHouse'] = $h['homeHouse'];
             }
-            if ($held[$hk] === null || ($hk === $kind && $h['street'] === $street && $held[$hk]['street'] !== $street)) {
+            if (($held[$hk] ?? null) === null || ($hk === $kind && $h['street'] === $street && $held[$hk]['street'] !== $street)) {
                 $held[$hk] = $compat;
             }
+        }
+        if ($held[self::KIND_MODEL] === null && $kind !== self::KIND_MODEL) {
+            unset($held[self::KIND_MODEL]); // nothing said of a kind the caller has none of, off its own blocks
         }
         $unlocked = self::unlockedTiersOf($db, $me);
         $slots = self::slotSummary($holdings, $unlocked['bonus'], $unlocked['tiers']);
@@ -691,34 +730,37 @@ final readonly class Quarter
     }
 
     /**
-     * #1746: the apartments and treehouses `owner` holds past the first of each (room 1 and up), each with its place
-     * name (`at`, Neighbours::placeName), whether its owner shows their name there, and a treehouse's style. The
-     * visit view passes on only those the visitor may enter.
+     * #1746: the apartments and treehouses `owner` holds past the first of each (room 1 and up), and every model home,
+     * each with its place name (`at`, Neighbours::placeName), whether its owner shows their name there, a treehouse's
+     * style and a model home's layout (its address's, layoutAt). The visit view passes on only those the visitor may enter.
      *
-     * @return list<array{at: string, kind: string, room: int, street: string, lot: int, style?: string, showName: bool}>
+     * @return list<array{at: string, kind: string, room: int, street: string, lot: int, style?: string, layout?: string, showName: bool}>
      */
     public static function roomsOf(Seams $minn, int $owner): array
     {
         $out = [];
         foreach ($minn->db->rows('SELECT street, lot, kind, room, show_name, tree_style FROM ' . $minn->db->table(self::TABLE) . ' WHERE user_id = ? AND room > 0 ORDER BY kind, room', [$owner]) as $r) {
             $kind = (string) $r['kind'];
-            if ($kind !== self::KIND_APARTMENT && $kind !== self::KIND_TREEHOUSE) {
-                continue;
+            $at = Neighbours::placeName($kind, (int) $r['room']);
+            if ($at === '') {
+                continue; // a Quarter lot leads to the house; a kind that is none here
             }
-            $one = ['at' => Neighbours::placeName($kind, (int) $r['room']), 'kind' => $kind, 'room' => (int) $r['room'], 'street' => (string) $r['street'], 'lot' => (int) $r['lot']];
+            $one = ['at' => $at, 'kind' => $kind, 'room' => (int) $r['room'], 'street' => (string) $r['street'], 'lot' => (int) $r['lot']];
             if ($kind === self::KIND_TREEHOUSE) {
                 $one['style'] = self::treeStyleAt($minn, $one['street'], $one['lot'], self::treeStyle($r['tree_style'] ?? ''));
+            } elseif ($kind === self::KIND_MODEL) {
+                $one['layout'] = self::layoutOf(self::streetAt($minn, $one['street']));
             }
             $out[] = $one + ['showName' => (int) $r['show_name'] !== 0];
         }
         return $out;
     }
 
-    /** #1746: the place names of the apartments and treehouses past the first of each that a player holds. @return list<string> */
+    /** #1746: the place names of the apartments and treehouses past the first of each, and of the model homes, that a player holds. @return list<string> */
     public static function roomPlaces(Db $db, int $id): array
     {
         $out = [];
-        foreach ($id > 0 ? $db->rows('SELECT kind, room FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind IN (?) AND room > 0 ORDER BY kind, room', [$id, [self::KIND_APARTMENT, self::KIND_TREEHOUSE]]) : [] as $r) {
+        foreach ($id > 0 ? $db->rows('SELECT kind, room FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind IN (?) AND room > 0 ORDER BY kind, room', [$id, HomeKinds::roomKinds()]) : [] as $r) {
             $out[] = Neighbours::placeName((string) $r['kind'], (int) $r['room']);
         }
         return $out;
@@ -728,6 +770,13 @@ final readonly class Quarter
     public static function holdsRoom(Db $db, int $id, string $kind, int $room): bool
     {
         return $id > 0 && $db->value('SELECT 1 FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? AND room = ? LIMIT 1', [$id, $kind, $room]) !== null;
+    }
+
+    /** When a player bought the home of that kind and room (UTC, as stored; moving house keeps it), or null when they hold none. What is older than that was another home's with the number. */
+    public static function heldSince(Db $db, int $id, string $kind, int $room): ?string
+    {
+        $at = $id > 0 ? $db->value('SELECT claimed_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? AND room = ? LIMIT 1', [$id, $kind, $room]) : null;
+        return $at === null ? null : (string) $at;
     }
 
     /** W148: whether the apartment a player holds (room 0 the first) is in a Bottletree building (shapeOf), whose garden is a root cellar, not a balcony. */
@@ -748,8 +797,9 @@ final readonly class Quarter
     }
 
     /**
-     * PURE (#1746): the room number a new home of $kind takes: the smallest none of the player's homes of that kind has.
-     * A Quarter lot's is always 0. Null when every number is taken (never, with six homes at most).
+     * PURE (#1746): the room number a new home of $kind takes: the smallest none of the player's homes of that kind has,
+     * from the kind's first (0; a model home's 1). A Quarter lot's is always 0. Null when every number is taken (never,
+     * with six homes at most), and for a kind that is none here.
      *
      * @param list<array<string, mixed>> $rows the player's homes (kind, room)
      */
@@ -764,8 +814,8 @@ final readonly class Quarter
                 $taken[(int) ($r['room'] ?? 0)] = true;
             }
         }
-        for ($n = 0; $n <= Neighbours::ROOM_MAX; $n++) {
-            if (!isset($taken[$n])) {
+        for ($n = 0; $n <= HomeKinds::roomMax(); $n++) {
+            if (HomeKinds::isRoom($kind, $n) && !isset($taken[$n])) {
                 return $n;
             }
         }
@@ -834,7 +884,7 @@ final readonly class Quarter
         foreach ($rows as $r) {
             $k = (string) ($r['kind'] ?? self::KIND_LOT);
             if (!in_array($k, self::KINDS, true)) {
-                $k = self::KIND_LOT;
+                continue; // a kind that is none here is not said to be another
             }
             $out[] = [
                 'street' => (string) $r['street'],
@@ -882,9 +932,10 @@ final readonly class Quarter
 
     /**
      * PURE (I502): slot accounting for a player's holdings and unlocked bonus slots.
-     * Base slots: 1 lot + 1 apartment + 1 treehouse. Every 1st holding of each kind uses its free
-     * base slot; every 2nd+ holding of any kind consumes 1 bonus slot. Claiming a new holding of
-     * $kind is allowed iff count[$kind] === 0 || $bonusRemaining > 0.
+     * Base slots: 1 lot + 1 apartment + 1 treehouse. Every 1st holding in each slot uses that free
+     * base slot; every 2nd+ holding of any kind consumes 1 bonus slot. Claiming a new holding in
+     * $slot is allowed iff count[$slot] === 0 || $bonusRemaining > 0. `counts` and `canClaim` are by slot:
+     * a Quarter lot and a model home are both counted as `lot` (HomeKinds::slotOf).
      *
      * @param list<array<string, mixed>|string> $rows
      * @param list<int>|null $unlockedTiers
@@ -894,7 +945,7 @@ final readonly class Quarter
     {
         $counts = [self::KIND_LOT => 0, self::KIND_APARTMENT => 0, self::KIND_TREEHOUSE => 0];
         foreach ($rows as $r) {
-            $k = is_array($r) ? (string) ($r['kind'] ?? self::KIND_LOT) : (string) $r;
+            $k = HomeKinds::slotOf(is_array($r) ? (string) ($r['kind'] ?? self::KIND_LOT) : (string) $r);
             if (isset($counts[$k])) {
                 $counts[$k]++;
             }
@@ -908,7 +959,7 @@ final readonly class Quarter
         }
         $bonusRemaining = max(0, $bonusUnlocked - $bonusUsed);
         $canClaim = [];
-        foreach (self::KINDS as $k) {
+        foreach (self::SLOTS as $k) {
             $canClaim[$k] = $counts[$k] === 0 || $bonusRemaining > 0;
         }
         $tiers = [];
@@ -930,7 +981,7 @@ final readonly class Quarter
             'base' => [self::KIND_LOT => 1, self::KIND_APARTMENT => 1, self::KIND_TREEHOUSE => 1],
             'counts' => $counts,
             'totalHeld' => array_sum($counts),
-            'totalCapacity' => count(self::KINDS) + $bonusUnlocked,
+            'totalCapacity' => count(self::SLOTS) + $bonusUnlocked,
             'bonusUnlocked' => $bonusUnlocked,
             'bonusUsed' => $bonusUsed,
             'bonusRemaining' => $bonusRemaining,
@@ -1018,7 +1069,8 @@ final readonly class Quarter
      * The shape of the home behind a lot, from its block's street JSON: homes of one shape have the same rooms, so
      * what stands in one stands in the other (the game's js/home-move.js homeShape reads the same). Every Quarter
      * lot leads to its owner's own home street: one shape. An apartment is a tower's or a Bottletree building's
-     * (`quarter.single`); a treehouse hangs or stands on the ground (its lot's own style). '' for no such lot.
+     * (`quarter.single`); a treehouse hangs or stands on the ground (its lot's own style); a model home is its
+     * layout's. '' for no such lot, or a kind that is none here.
      */
     public static function shapeOf(mixed $street, int $lot): string
     {
@@ -1028,13 +1080,15 @@ final readonly class Quarter
         return match (self::kindOf($street)) {
             self::KIND_APARTMENT => ($street['quarter']['single'] ?? false) === true ? 'apartment-bog' : 'apartment-tower',
             self::KIND_TREEHOUSE => in_array(self::lotStyle($street, $lot), self::GROUND_TREE_STYLES, true) ? 'treehouse-ground' : 'treehouse-hanging',
-            default => 'lot',
+            self::KIND_MODEL => 'model:' . self::layoutOf($street),
+            self::KIND_LOT => 'lot',
+            default => '',
         };
     }
 
     /**
      * pols_canBuy for one lot: null when $me may claim $lot, else why ('lot' not on the block,
-     * 'taken' owned by another, 'have' a home of the block's kind already (one of each), 'currants' fewer than its $price (no_money,
+     * 'taken' owned by another, 'have' a home in the block's slot already (one of each), 'currants' fewer than its $price (no_money,
      * inc_pols.js 38-43), 'newxp' in the tutorial, 'no_home' no home street for the front to lead
      * to). $owner is who holds $lot (0: nobody); $mine the lot $me holds anywhere (0: none);
      * $currants what $me's ledger holds. The game (js/quarter.js judgeClaim) checks the same, and the
@@ -1072,13 +1126,15 @@ final readonly class Quarter
         return null;
     }
 
-    public static function text(string $why, string $kind = self::KIND_LOT): string
+    /** The words of a refusal. $kind: the home asked for; $held: for 'have', the kind of the one in its slot where that is another. */
+    public static function text(string $why, string $kind = self::KIND_LOT, string $held = ''): string
     {
         return match ($why) {
             'taken' => self::TEXT_TAKEN,
-            'have' => match ($kind) {
+            'have' => $held !== '' && $held !== $kind ? sprintf(self::TEXT_HAVE_OTHER, HomeKinds::noun($held), HomeKinds::noun($kind)) : match ($kind) {
                 self::KIND_APARTMENT => self::TEXT_HAVE_APARTMENT,
                 self::KIND_TREEHOUSE => self::TEXT_HAVE_TREEHOUSE,
+                self::KIND_MODEL => self::TEXT_HAVE_MODEL,
                 default => self::TEXT_HAVE,
             },
             'which' => self::TEXT_WHICH,
@@ -1087,6 +1143,7 @@ final readonly class Quarter
             'none' => match ($kind) {
                 self::KIND_APARTMENT => self::TEXT_NO_APARTMENT,
                 self::KIND_TREEHOUSE => self::TEXT_NO_TREEHOUSE,
+                self::KIND_MODEL => self::TEXT_NO_MODEL,
                 default => self::TEXT_NONE,
             },
             'unlisted' => self::TEXT_UNLISTED,
@@ -1123,40 +1180,53 @@ final readonly class Quarter
     }
 
     /**
-     * A block's kind of home from its street JSON: 'apartment' for a tower floor (quarter.style "apartment"),
-     * 'treehouse' for a Doon Way Treehouses block (quarter.style "treehouse"), else 'lot'.
+     * A block's kind of home from its street JSON: what `quarter.kind` says ('model' for the model homes), and with none
+     * (every block from before it) by `quarter.style`: 'apartment' for a tower floor, 'treehouse' for a Doon Way
+     * Treehouses block, else 'lot'. Null for a `quarter.kind` this site does not know: nothing is sold or shown there, and
+     * it is never read as a lot.
      */
-    public static function kindOf(mixed $street): string
+    public static function kindOf(mixed $street): ?string
     {
-        $style = is_array($street) && is_array($street['quarter'] ?? null) ? ($street['quarter']['style'] ?? '') : '';
-        return match ($style) {
+        $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : [];
+        if (array_key_exists('kind', $q)) {
+            return in_array($q['kind'], self::KINDS, true) ? $q['kind'] : null;
+        }
+        return match ($q['style'] ?? '') {
             'apartment' => self::KIND_APARTMENT,
             'treehouse' => self::KIND_TREEHOUSE,
             default => self::KIND_LOT,
         };
     }
 
+    /** A model block's layout from its street JSON (`quarter.layout`: "alakol-large", "alakol-medium"), checked for shape, or ''. */
+    public static function layoutOf(mixed $street): string
+    {
+        $layout = is_array($street) && is_array($street['quarter'] ?? null) ? ($street['quarter']['layout'] ?? null) : null;
+        return is_string($layout) && preg_match('/^[a-z0-9-]{1,32}$/D', $layout) === 1 ? $layout : '';
+    }
+
     /**
      * What a lot costs, from its block's street JSON: the lot's own `price` where it has one, else the
-     * block's (`quarter.price`, inc_data_pols_prod.js's template, cited by `quarter.pol`); 0 when the
-     * street names none.
+     * block's (`quarter.price`, inc_data_pols_prod.js's template, cited by `quarter.pol`). Null when the
+     * street names none, or one that is not whole or is over PRICE_MAX: such a home is not sold, where it
+     * once cost 0.
      */
-    public static function priceOf(mixed $street, int $lot): int
+    public static function priceOf(mixed $street, int $lot): ?int
     {
         $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : [];
-        $price = $q['price'] ?? 0;
+        $price = $q['price'] ?? null;
         foreach (is_array($q['lots'] ?? null) ? $q['lots'] : [] as $row) {
             if (is_array($row) && ($row['lot'] ?? null) === $lot && array_key_exists('price', $row)) {
                 $price = $row['price'];
             }
         }
-        return is_int($price) && $price >= 0 && $price <= self::PRICE_MAX ? $price : 0;
+        return is_int($price) && $price >= 0 && $price <= self::PRICE_MAX ? $price : null;
     }
 
-    /** pols_sellHouse: what selling a lot bought for $paid brings back, floor($paid * 0.8). */
-    public static function sellBack(int $paid): int
+    /** pols_sellHouse: what selling a home bought for $paid brings back, floor($paid * 0.8), or its kind's own share (HomeKinds::sellBack: a model home's is half). Null for a kind that is none here. */
+    public static function sellBack(int $paid, string $kind = self::KIND_LOT): ?int
     {
-        return $paid > 0 ? intdiv($paid * self::SELL_BACK_NUM, self::SELL_BACK_DEN) : 0;
+        return HomeKinds::sellBack($kind, $paid);
     }
 
     /**
@@ -1171,8 +1241,7 @@ final readonly class Quarter
     /**
      * Austin 2026-12-01: whether `me` may read the name of `owner`, who holds a place of `kind` with
      * show_name `showName`: always while it is shown; hidden, only the owner, a holder of that place's key
-     * (a Quarter lot leads to the house, an apartment to the apartment, a treehouse to the house: its keys are
-     * the house's) or one with the owner on their buddy list.
+     * (a Quarter lot leads to the house, any other home to itself) or one with the owner on their buddy list.
      */
     public static function nameShownTo(Db $db, int $owner, int $me, string $kind, bool $showName, int $room = 0): bool
     {
@@ -1332,8 +1401,8 @@ final readonly class Quarter
 
     /**
      * #854: a look request as the game sends it: lookChange's fields plus "kind" ("lot", the default,
-     * "apartment" or "treehouse"). An apartment's door and a treehouse carry their owner's name only, so for
-     * them only showName may change (a name or a house style is refused). @return array{kind: string, change: array<string, string|int>|null, why: string|null}
+     * "apartment", "treehouse" or "model"). An apartment's door, a treehouse and a model home carry their owner's name
+     * only, so for them only showName may change (a name or a house style is refused). @return array{kind: string, change: array<string, string|int>|null, why: string|null}
      */
     public static function lookRequest(mixed $body): array
     {
@@ -1470,7 +1539,7 @@ final readonly class Quarter
      *
      * @return array{status: string, why?: string, text?: string, lot?: int, currants?: int, room?: int}
      */
-    private function claim(array $call, array $all, int $price, bool $hasHome, bool $tutorial, int $now): array
+    private function claim(array $call, array $all, ?int $price, bool $hasHome, bool $tutorial, int $now): array
     {
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
@@ -1480,6 +1549,10 @@ final readonly class Quarter
         if ($asked !== null) {
             $room = (int) ($db->value("SELECT room FROM {$t} WHERE user_id = ? AND street = ? AND lot = ?", [$call['id'], $asked['street'], $asked['lot']]) ?? 0);
             return ['status' => 'settled', 'lot' => $asked['lot'], 'currants' => $asked['currants'], 'room' => $room];
+        }
+        // A block of a kind this site does not know sells nothing (E2): it was once read as a lot.
+        if ($call['kind'] === null) {
+            return $all === [] ? ['status' => 'refused', 'why' => 'lot', 'text' => self::TEXT_LOT] : ['status' => 'refused', 'why' => 'closed', 'text' => self::TEXT_UNPRICED];
         }
         // Serialize concurrent claims/releases/unlocks for this player even when they currently hold 0 rows.
         $db->row("SELECT ID FROM {$users} WHERE ID = ? FOR UPDATE", [$call['id']]);
@@ -1495,24 +1568,30 @@ final readonly class Quarter
             $bonusUnlocked += max(0, (int) $ur['slots']);
         }
         $slots = self::slotSummary($myRows, $bonusUnlocked, $unlockedTiers);
-        // Any other lot of this block's kind the caller already holds elsewhere (told apart by street + lot).
+        // Any other home in this block's slot the caller already holds elsewhere (told apart by street + lot): slots, not
+        // kinds, since a Quarter lot and a model home share one (E4).
         $other = 0;
+        $otherKind = '';
         foreach ($myRows as $mine) {
-            if ((string) $mine['kind'] === $call['kind'] && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot'])) {
+            if (HomeKinds::slotOf((string) $mine['kind']) === HomeKinds::slotOf($call['kind']) && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot'])) {
                 $other = (int) $mine['lot'];
+                $otherKind = (string) $mine['kind'];
                 break;
             }
         }
         $bonusRemaining = (int) $slots['bonusRemaining'];
         $soon = ($call['soon'] ?? false) === true;
         $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, PHP_INT_MAX, 0, $soon, $bonusRemaining);
+        if ($why === null && $owner !== $call['id'] && $price === null) {
+            return ['status' => 'refused', 'why' => 'closed', 'text' => self::TEXT_UNPRICED]; // E1: no price is no sale, never a free home
+        }
         if ($why === null && $owner !== $call['id'] && $price > 0) {
             // pols_canBuy no_money, against the ledger locked for the rest of the transaction.
             $purse = Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'];
             $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, $purse, $price, $soon, $bonusRemaining);
         }
         if ($why !== null) {
-            return ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $call['kind'])];
+            return ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $call['kind'], $otherKind)];
         }
         if ($owner === $call['id']) {
             $this->record($call['op'], $call['id'], 'claim', $call['street'], $call['lot'], 0, $now);
@@ -1536,6 +1615,7 @@ final readonly class Quarter
                 return ['status' => 'refused', 'why' => 'currants', 'text' => self::TEXT_CURRANTS];
             }
         }
+        $this->clearRoom($call['id'], $call['kind'], $room); // what a home given up before this was cleared left under the number
         $this->record($call['op'], $call['id'], 'claim', $call['street'], $call['lot'], $price, $now);
         return ['status' => 'settled', 'lot' => $call['lot'], 'currants' => $price, 'room' => $room];
     }
@@ -1543,8 +1623,8 @@ final readonly class Quarter
     /**
      * The release, in one transaction: an op asked before answers as it did; else the exact row
      * goes (by street+lot when named, else the single matching row of kind or all holdings; multiple
-     * matches without street+lot are refused 'which') and floor(paid * 0.8) comes back into the
-     * ledger (pols_sellHouse), nothing for a lot claimed free.
+     * matches without street+lot are refused 'which') and floor(paid * 0.8), half for a model home
+     * (sellBack), comes back into the ledger (pols_sellHouse), nothing for a lot claimed free.
      *
      * @return array{status: string, why?: string, text?: string, street?: string, lot?: int, currants?: int, room?: int}
      */
@@ -1565,36 +1645,115 @@ final readonly class Quarter
             return ['status' => 'refused', 'why' => 'none', 'text' => self::text('none', $kind)];
         }
         if (count($rows) > 1) {
-            return ['status' => 'refused', 'why' => 'which', 'text' => self::TEXT_WHICH];
+            return ['status' => 'refused', 'why' => 'which', 'text' => in_array(self::KIND_MODEL, array_column($rows, 'kind'), true) ? self::TEXT_WHICH_MODEL : self::TEXT_WHICH];
         }
         $mine = $rows[0];
+        $back = self::sellBack((int) $mine['paid'], (string) $mine['kind']);
+        if ($back === null) {
+            return ['status' => 'refused', 'why' => 'none', 'text' => self::TEXT_LOT]; // a kind that is none here: its share is not known, so it stays theirs
+        }
+        $this->vacate($op, 'release', $id, $mine, $back, $now);
+        return ['status' => 'settled', 'street' => (string) $mine['street'], 'lot' => (int) $mine['lot'], 'currants' => $back, 'room' => (int) $mine['room']];
+    }
+
+    /**
+     * One home leaves its owner, for release's transaction or putBack's: its row, its keys and door setting, and $back
+     * currants into their ledger, once per $op.
+     *
+     * @param array<string, mixed> $mine the row (street, lot, paid, kind, room), locked
+     */
+    private function vacate(string $op, string $did, int $id, array $mine, int $back, int $now): void
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
         $mineStreet = (string) $mine['street'];
         $mineLot = (int) $mine['lot'];
         $mineKind = (string) $mine['kind'];
-        $back = self::sellBack((int) $mine['paid']);
         // Only that exact holding: never touch another lot, even of the same kind (I502).
         $db->execute("DELETE FROM {$t} WHERE user_id = ? AND street = ? AND lot = ?", [$id, $mineStreet, $mineLot]);
-        $stillHasKind = $db->value("SELECT 1 FROM {$t} WHERE user_id = ? AND kind = ? LIMIT 1", [$id, $mineKind]) !== null;
-        // Giving a home up takes every key to it back (pols_sellHouse acl_keys_remove_all_keys, inc_pols.js 161);
-        // their other homes keep theirs (I772).
-        Neighbours::dropHomeKeys($db, $id, $mineKind, (int) $mine['room']);
-        // Its own door setting goes with it (PlaceAccess, #1746: each home has one), so the next home with that room
-        // starts as knock; another home of the kind keeps its own.
-        if ($mineKind !== self::KIND_LOT) {
-            PlaceAccess::forget($db, $id, Neighbours::placeName($mineKind, (int) $mine['room']));
-        }
-        // With the last of a kind, none is left under the kind's own name either.
-        if (!$stillHasKind && in_array($mineKind, [Neighbours::PLACE_APARTMENT, Neighbours::PLACE_TREEHOUSE], true)) {
-            PlaceAccess::forget($db, $id, $mineKind);
-        }
+        $this->clearRoom($id, $mineKind, (int) $mine['room']);
         if ($back > 0) {
             $paid = (new LedgerProject($this->minn))->settle($op, $id, ['items' => [], 'currants' => 0], ['items' => [], 'currants' => $back], $now);
             if ($paid['status'] !== 'settled') {
                 throw new \RuntimeException("quarter: release {$op} found its trade {$paid['status']}");
             }
         }
-        $this->record($op, $id, 'release', $mineStreet, $mineLot, $back, $now);
-        return ['status' => 'settled', 'street' => $mineStreet, 'lot' => $mineLot, 'currants' => $back, 'room' => (int) $mine['room']];
+        $this->record($op, $id, $did, $mineStreet, $mineLot, $back, $now);
+    }
+
+    /**
+     * Nothing kept by a home's number goes on to the next home with it (Austin 2026-12-26: "Doing something in one house
+     * shouldn't affect the other house"), so it goes when the home is given up, and again when one is bought:
+     * - every key to it (pols_sellHouse acl_keys_remove_all_keys, inc_pols.js 161); their other homes keep theirs (I772).
+     * - its door setting (PlaceAccess, #1746), so the next starts as knock.
+     * - the help still waiting in its garden (HomeTending) and on its trees and animals (HomeYard). Dropped: the owner's
+     *   game packs the home as it stands there, with the help it has taken, and finds no garden for the rest.
+     * A let-in from before is told by its time (Neighbours::letInNow), and a cabinet's move settles out of or into the pack
+     * (LedgerBoxes::ofBefore). Nothing for a Quarter lot, which leads to the house.
+     */
+    private function clearRoom(int $id, string $kind, int $room): void
+    {
+        $place = Neighbours::placeName($kind, $room);
+        if ($place === '') {
+            return;
+        }
+        $db = $this->minn->db;
+        Neighbours::dropHomeKeys($db, $id, $kind, $room);
+        PlaceAccess::forget($db, $id, $place);
+        foreach (array_keys(HomeKinds::row($kind)['yards']) as $yard) {
+            $db->execute('DELETE FROM ' . $db->table(HomeTending::TABLE) . ' WHERE owner_id = ? AND yard = ?', [$id, HomeKinds::yardKept($room > 0 ? "{$yard}:{$room}" : $yard)]);
+        }
+        $db->execute('DELETE FROM ' . $db->table(HomeYard::TABLE) . ' WHERE owner_id = ? AND target LIKE ?', [$id, HomeKinds::things($kind, $room) . '%']);
+    }
+
+    /**
+     * The model homes (on $street, else everywhere) whose owner was deleted NAME_HOLD ago and never brought back, back on
+     * sale (Austin 2026-12-26; the class note). Each in a transaction of its own, its op made of the claim itself, so
+     * two requests at once give one back once. The half goes into that character's ledger and, in the same
+     * transaction, into their stored save: a settled trade a save has not taken within a day counts as taken
+     * (Ledger::PENDING_FOR), and a deleted character loads no save.
+     */
+    private function putBack(int $now, string $street = ''): void
+    {
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $logins = new Logins($db);
+        $rows = $db->rows("SELECT street, lot, user_id FROM {$t} WHERE kind = ?" . ($street !== '' ? ' AND street = ?' : ''), $street !== '' ? [self::KIND_MODEL, $street] : [self::KIND_MODEL]);
+        $gone = $logins->released(array_map(static fn (array $r): int => (int) $r['user_id'], $rows), $now);
+        foreach ($rows as $r) {
+            $id = (int) $r['user_id'];
+            if (!in_array($id, $gone, true)) {
+                continue;
+            }
+            $work = function () use ($db, $t, $logins, $id, $r, $now): void {
+                // Asked again under lock: the character may be coming back at this moment (Logins::restore waits for it).
+                if (!$logins->homeReleased($id, $now)) {
+                    return;
+                }
+                $saves = $db->table(MultiplayerSave::TABLE);
+                $save = SaveShape::decode((string) ($db->value("SELECT data FROM {$saves} WHERE user_id = ? FOR UPDATE", [$id]) ?? ''));
+                $mine = $db->row("SELECT street, lot, paid, kind, room, claimed_at FROM {$t} WHERE user_id = ? AND street = ? AND lot = ? AND kind = ? FOR UPDATE", [$id, $r['street'], $r['lot'], self::KIND_MODEL]);
+                if ($mine === null) {
+                    return; // another request has just done it
+                }
+                $op = 'quarter-' . substr(hash('sha256', "deleted {$mine['street']} {$mine['lot']} {$id} {$mine['claimed_at']}"), 0, 16);
+                $this->vacate($op, 'deleted', $id, $mine, (int) self::sellBack((int) $mine['paid'], self::KIND_MODEL), $now);
+                if ($save === null) {
+                    return;
+                }
+                $caught = Ledger::fromSeams($this->minn)->catchUp($id, array_filter((array) $save->entries, 'is_string'), $now);
+                if ($caught['changed']) {
+                    // Its own time stays (when they last played); the copy is nobody's page (MultiplayerSave::read).
+                    $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($save, $caught['entries'])), MultiplayerSave::levelOf($caught['entries']), $id]);
+                }
+            };
+            try {
+                Ledger::atomically($db, $work);
+            } catch (\Throwable $e) {
+                // Nothing of it happened (the transaction): the block still answers, and the next request tries again.
+                error_log("quarter: {$r['street']} {$r['lot']} not put back: " . $e->getMessage());
+            }
+        }
     }
 
     /**
@@ -1617,7 +1776,10 @@ final readonly class Quarter
         if ($asked !== null) {
             return $settled($asked['currants']);
         }
-        $kind = self::kindOf($to);
+        $kind = self::kindOf($to) ?? '';
+        if ($kind === self::KIND_MODEL || self::kindOf($from) === self::KIND_MODEL) {
+            return ['status' => 'refused', 'why' => 'shape', 'text' => self::TEXT_NO_MOVE];
+        }
         $refused = static fn (string $why): array => ['status' => 'refused', 'why' => $why, 'text' => self::text($why, $kind)];
         // The same order of locks as claim: the player, their homes, the lot asked for, then the ledger.
         $db->row('SELECT ID FROM ' . $db->table('users') . ' WHERE ID = ? FOR UPDATE', [$call['id']]);
@@ -1638,11 +1800,15 @@ final readonly class Quarter
         if ($mine === null) {
             return $refused('none');
         }
-        if ((string) $mine['kind'] !== $kind || self::shapeOf($to, $call['lot']) !== self::shapeOf($from, $call['fromLot'])) {
+        $shape = self::shapeOf($to, $call['lot']);
+        if ($kind === '' || (string) $mine['kind'] !== $kind || $shape === '' || $shape !== self::shapeOf($from, $call['fromLot'])) {
             return $refused('shape');
         }
         $price = self::priceOf($to, $call['lot']);
-        $cost = $price + self::MOVING_FEE - self::sellBack((int) $mine['paid']);
+        if ($price === null) {
+            return ['status' => 'refused', 'why' => 'closed', 'text' => self::TEXT_UNPRICED]; // E1, as a claim
+        }
+        $cost = $price + self::MOVING_FEE - (int) self::sellBack((int) $mine['paid'], $kind);
         if ($cost > 0 && Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'] < $cost) {
             return $refused('currants');
         }
@@ -1840,7 +2006,12 @@ final readonly class Quarter
     /** A block's street JSON (the game's assets/streets/<tsid>.json), or null. */
     private function blockStreet(string $street): mixed
     {
-        $file = StaticRoot::fromSite($this->minn)->dir . '/assets/streets/' . $street . '.json';
+        return self::streetAt($this->minn, $street);
+    }
+
+    private static function streetAt(Seams $minn, string $street): mixed
+    {
+        $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $street . '.json';
         if (preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_file($file)) {
             return null;
         }

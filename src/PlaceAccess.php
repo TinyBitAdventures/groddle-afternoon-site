@@ -38,8 +38,8 @@ use Minn\RestError;
  * (Quarter release), so a new one starts as knock.
  *
  * Every home its own room (#1746): an apartment or a treehouse past the first has a door setting of its own, under its
- * place name "apartment:1", "treehouse:2" (Neighbours::placeName). The answers list only those held; what a player
- * reads names the kind alone.
+ * place name "apartment:1", "treehouse:2" (Neighbours::placeName), and so does every model home ("model:1"). The
+ * answers list only those held; what a player reads names the kind alone.
  *
  * - GET groddle/v1/homes/access: {access: {house, apartment, treehouse, "apartment:1"?...}, places: {the same}}
  *   (places: which of them you hold).
@@ -109,7 +109,7 @@ final readonly class PlaceAccess
         return ['access' => $access, 'places' => $places];
     }
 
-    /** Whether id holds that very place: a home street for the house, the Quarter row with its room for an apartment or a treehouse. */
+    /** Whether id holds that very place: a home street for the house, the Quarter row with its room for any other. */
     public static function holds(Db $db, int $id, string $place): bool
     {
         $at = Neighbours::placeParts($place);
@@ -122,7 +122,7 @@ final readonly class PlaceAccess
 
     /**
      * Every place's setting for owner, knock where none is kept: the house, the apartment and the treehouse always,
-     * and each further apartment and treehouse they hold (#1746).
+     * and each further apartment, treehouse and model home they hold (#1746).
      *
      * @return array<string, string>
      */
@@ -188,13 +188,13 @@ final readonly class PlaceAccess
     /** PURE: what a visitor hears at a locked place (the realtime server's homeLockedText says the same). */
     public static function lockedText(string $place): string
     {
-        return 'That ' . (Neighbours::placeParts($place)['kind'] ?? Neighbours::PLACE_HOUSE) . ' is locked.';
+        return 'That ' . HomeKinds::noun(Neighbours::placeParts($place)['kind'] ?? '') . ' is locked.';
     }
 
     /** PURE: what the owner reads after a change: the kind of place, never a room's number. */
     public static function changedText(string $place, string $state): string
     {
-        $place = Neighbours::placeParts($place)['kind'] ?? $place;
+        $place = HomeKinds::noun(Neighbours::placeParts($place)['kind'] ?? '');
         return match ($state) {
             self::OPEN => "Your {$place} is open. Anyone you don't block can come in.",
             self::LOCKED => "Your {$place} is locked. Only key holders can come in.",
