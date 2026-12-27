@@ -1139,6 +1139,9 @@ final readonly class HomeYard
                     $s->petted = false;
                     $s->watered = false;
                     $resetDay = $actDay;
+                    // Only a turned day moves it: a tree that grew or turned later this same day keeps its time.
+                    $plot->tree->resetAt = $actDay;
+                    $resetAt = $actDay;
                 }
                 $flag = $verb === 'pet' ? 'petted' : 'watered';
                 if (!($s->{$flag} ?? false)) {
@@ -1148,8 +1151,6 @@ final readonly class HomeYard
                         self::trantFruitCycle($s, (string) ($plot->tree->classId ?? ''), $rules);
                     }
                 }
-                $plot->tree->resetAt = $actDay;
-                $resetAt = $actDay;
             } elseif ($verb === 'harvest' && ($plot->tree->classId ?? '') === 'wood_tree') {
                 // wood_tree.js 744-764: a maturity off every second harvest, at once at 2 or less.
                 $m = (int) ($s->maturity ?? 0);
