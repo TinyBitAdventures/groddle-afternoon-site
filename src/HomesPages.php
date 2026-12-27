@@ -58,7 +58,7 @@ final readonly class HomesPages
     public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse, and two later quests make room for up to three more. Buy them in the game.";
 
     /** What a model home is, said after LEAD while there are any (ours, Austin 2026-12-26). */
-    public const LEAD_MODELS = 'Estates are big houses you furnish yourself: one takes the place of your Quarter lot or uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
+    public const LEAD_MODELS = 'Estates are big houses you furnish yourself: each counts as a house and uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
 
     /** The tag on an area that is not open (HomesMap::withPreview). */
     public const WAITING = 'Not open yet';

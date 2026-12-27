@@ -213,7 +213,9 @@ final readonly class Quarter
     public const TEXT_HAVE_APARTMENT = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
     public const TEXT_HAVE_TREEHOUSE = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
     public const TEXT_HAVE_MODEL = "This location is for sale. You already own an estate, which you'll need to sell before you can buy a new one."; // the same words, ours (HomeKinds)
-    /** Ours: a home of one kind asked for while the slot has the other (a Quarter lot and a model home): what is held, what is asked for. */
+    /** Ours (Austin 2026-12-27): everyone starts with 1 house (their home street), so buying an estate needs an extra abode slot. */
+    public const TEXT_NEED_SLOT_MODEL = "This location is for sale. You already have a house, so you'll need an extra abode slot before you can buy an estate.";
+    /** Ours: kept for compatibility; a Quarter lot and an estate no longer block each other's base slot. */
     public const TEXT_HAVE_OTHER = "This location is for sale. You already own %s, and %s takes the same abode slot. You'll need to sell yours before you can buy this one.";
     public const TEXT_WHICH = 'Say which home to give up: your Quarter lot, your apartment or your treehouse.'; // ours
     /** Ours: a friend's pick or planting the owner's game has not taken yet (HomeTending::goodsWait); it does within a minute. */
@@ -933,11 +935,14 @@ final readonly class Quarter
     }
 
     /**
-     * PURE (I502): slot accounting for a player's holdings and unlocked bonus slots.
-     * Base slots: 1 lot + 1 apartment + 1 treehouse. Every 1st holding in each slot uses that free
-     * base slot; every 2nd+ holding of any kind consumes 1 bonus slot. Claiming a new holding in
-     * $slot is allowed iff count[$slot] === 0 || $bonusRemaining > 0. `counts` and `canClaim` are by slot:
-     * a Quarter lot and a model home are both counted as `lot` (HomeKinds::slotOf).
+     * PURE (I502, simplified Austin 2026-12-27): slot accounting for a player's holdings and unlocked bonus slots.
+     * Three abode kinds: houses (`lot` slot), apartments, and treehouses — everyone gets 1 of each from the start.
+     * Everyone starts with 1 house (their home street, whether off-Quarter or placed on 1 Quarter lot). Each estate
+     * (`model`) and each extra Quarter lot past the first adds another house and uses 1 extra abode slot.
+     * Claiming is allowed iff:
+     *   - Quarter lot (`lot`): 0 Quarter lots held yet (places your starter house) OR $bonusRemaining > 0
+     *   - Estate (`model`): $bonusRemaining > 0 (always an additional house beyond your starter house)
+     *   - Apartment / treehouse: 0 held yet OR $bonusRemaining > 0
      *
      * @param list<array<string, mixed>|string> $rows
      * @param list<int>|null $unlockedTiers
@@ -945,13 +950,20 @@ final readonly class Quarter
      */
     public static function slotSummary(array $rows, int $bonusUnlocked = 0, ?array $unlockedTiers = null): array
     {
+        $lotRows = 0;
+        $modelRows = 0;
         $counts = [self::KIND_LOT => 0, self::KIND_APARTMENT => 0, self::KIND_TREEHOUSE => 0];
         foreach ($rows as $r) {
-            $k = HomeKinds::slotOf(is_array($r) ? (string) ($r['kind'] ?? self::KIND_LOT) : (string) $r);
-            if (isset($counts[$k])) {
-                $counts[$k]++;
+            $kind = is_array($r) ? (string) ($r['kind'] ?? self::KIND_LOT) : (string) $r;
+            if ($kind === self::KIND_LOT) {
+                $lotRows++;
+            } elseif ($kind === self::KIND_MODEL) {
+                $modelRows++;
+            } elseif ($kind === self::KIND_APARTMENT || $kind === self::KIND_TREEHOUSE) {
+                $counts[$kind]++;
             }
         }
+        $counts[self::KIND_LOT] = max(1, $lotRows) + $modelRows;
         $bonusUnlocked = max(0, $bonusUnlocked);
         $bonusUsed = 0;
         foreach ($counts as $c) {
@@ -960,10 +972,12 @@ final readonly class Quarter
             }
         }
         $bonusRemaining = max(0, $bonusUnlocked - $bonusUsed);
-        $canClaim = [];
-        foreach (self::SLOTS as $k) {
-            $canClaim[$k] = $counts[$k] === 0 || $bonusRemaining > 0;
-        }
+        $canClaim = [
+            self::KIND_LOT => $lotRows === 0 || $bonusRemaining > 0,
+            self::KIND_APARTMENT => $counts[self::KIND_APARTMENT] === 0 || $bonusRemaining > 0,
+            self::KIND_TREEHOUSE => $counts[self::KIND_TREEHOUSE] === 0 || $bonusRemaining > 0,
+            self::KIND_MODEL => $bonusRemaining > 0,
+        ];
         $tiers = [];
         foreach (self::UNLOCK_TIERS as $t => $def) {
             $unlocked = $unlockedTiers !== null
@@ -1133,12 +1147,14 @@ final readonly class Quarter
     {
         return match ($why) {
             'taken' => self::TEXT_TAKEN,
-            'have' => $held !== '' && $held !== $kind ? sprintf(self::TEXT_HAVE_OTHER, HomeKinds::aNoun($held), HomeKinds::aNoun($kind)) : match ($kind) {
-                self::KIND_APARTMENT => self::TEXT_HAVE_APARTMENT,
-                self::KIND_TREEHOUSE => self::TEXT_HAVE_TREEHOUSE,
-                self::KIND_MODEL => self::TEXT_HAVE_MODEL,
-                default => self::TEXT_HAVE,
-            },
+            'have' => $kind === self::KIND_MODEL && $held === HomeKinds::HOUSE
+                ? self::TEXT_NEED_SLOT_MODEL
+                : ($held !== '' && $held !== $kind ? sprintf(self::TEXT_HAVE_OTHER, HomeKinds::aNoun($held), HomeKinds::aNoun($kind)) : match ($kind) {
+                    self::KIND_APARTMENT => self::TEXT_HAVE_APARTMENT,
+                    self::KIND_TREEHOUSE => self::TEXT_HAVE_TREEHOUSE,
+                    self::KIND_MODEL => self::TEXT_HAVE_MODEL,
+                    default => self::TEXT_HAVE,
+                }),
             'which' => self::TEXT_WHICH,
             'currants' => self::TEXT_CURRANTS,
             // The kind asked for ('' or a lot: the Quarter's words, as before the other kinds).
@@ -1570,23 +1586,28 @@ final readonly class Quarter
             $bonusUnlocked += max(0, (int) $ur['slots']);
         }
         $slots = self::slotSummary($myRows, $bonusUnlocked, $unlockedTiers);
-        // Any other home in this block's slot the caller already holds elsewhere (told apart by street + lot): slots, not
-        // kinds, since a Quarter lot and a model home share one (E4).
+        // Any other home of this kind the caller already holds elsewhere (told apart by street + lot).
+        // Everyone starts with 1 house (their home street): a 1st Quarter lot places that house in a Quarter
+        // (no extra slot needed), while any estate adds another house and always requires an extra abode slot.
         $other = 0;
         $otherKind = '';
         foreach ($myRows as $mine) {
-            if (HomeKinds::slotOf((string) $mine['kind']) === HomeKinds::slotOf($call['kind']) && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot'])) {
+            if ((string) $mine['kind'] === $call['kind'] && !((string) $mine['street'] === $call['street'] && (int) $mine['lot'] === $call['lot'])) {
                 $other = (int) $mine['lot'];
                 $otherKind = (string) $mine['kind'];
                 break;
             }
         }
+        if ($call['kind'] === self::KIND_MODEL && $other === 0) {
+            $other = 1;
+            $otherKind = HomeKinds::HOUSE;
+        }
         $bonusRemaining = (int) $slots['bonusRemaining'];
         $soon = ($call['soon'] ?? false) === true;
-        $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, PHP_INT_MAX, 0, $soon, $bonusRemaining);
-        if ($why === null && $owner !== $call['id'] && $price === null) {
+        if (in_array($call['lot'], $all, true) && !$soon && $owner !== $call['id'] && $price === null) {
             return ['status' => 'refused', 'why' => 'closed', 'text' => self::TEXT_UNPRICED]; // E1: no price is no sale, never a free home
         }
+        $why = self::judgeClaim($all, $call['lot'], $owner, $call['id'], $other, $hasHome, $tutorial, PHP_INT_MAX, 0, $soon, $bonusRemaining);
         if ($why === null && $owner !== $call['id'] && $price > 0) {
             // pols_canBuy no_money, against the ledger locked for the rest of the transaction.
             $purse = Ledger::fromSeams($this->minn)->lock($call['id'], $now)['currants'];
