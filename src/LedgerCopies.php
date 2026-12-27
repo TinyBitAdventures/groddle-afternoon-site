@@ -110,9 +110,11 @@ final class LedgerCopies
             // An older save's one value is the first copy's (js/tools.js normalizeToolConditionState).
             $points = [($row->broken ?? false) === true ? 0 : (int) $row->remaining];
         }
-        $points = array_pad(array_slice($points, 0, $held), $held, null);
-        $tags = array_pad(array_slice(is_array($row->tags ?? null) ? array_values($row->tags) : [], 0, $held), $held, null);
-        $words = $carried === null ? $tags : array_replace($tags, array_slice($carried, 0, $held));
+        $tags = is_array($row->tags ?? null) ? array_values($row->tags) : [];
+        $size = self::span($held, $n, $points, $tags, $carried ?? []);
+        $points = array_pad(array_slice($points, 0, $size), $size, null);
+        $tags = array_pad(array_slice($tags, 0, $size), $size, null);
+        $words = $carried === null ? $tags : array_replace($tags, array_slice($carried, 0, $size));
         $gone = array_flip(self::choose($class, self::pairs($points, $words), $n, $stacks));
         if ($carried !== null) {
             $slice->carried = array_values(array_diff_key($carried, $gone));
@@ -144,8 +146,11 @@ final class LedgerCopies
      */
     public static function fromHold(\stdClass $hold, string $class, int $held, int $gave, array $stacks): array
     {
-        $list = static fn (mixed $l): array => array_pad(array_slice(is_array($l) ? array_values($l) : [], 0, $held), $held, null);
-        $copies = self::pairs($list($hold->points->{$class} ?? null), $list($hold->tags->{$class} ?? null));
+        $list = static fn (mixed $l): array => is_array($l) ? array_values($l) : [];
+        $points = $list($hold->points->{$class} ?? null);
+        $tags = $list($hold->tags->{$class} ?? null);
+        $size = self::span($held, min($held, $gave), $points, $tags);
+        $copies = self::pairs(array_pad(array_slice($points, 0, $size), $size, null), array_pad(array_slice($tags, 0, $size), $size, null));
         if ($gave <= $held) {
             return ['back' => array_values(array_diff_key($copies, array_flip(self::choose($class, $copies, $gave, $stacks)))), 'left' => []];
         }
@@ -160,8 +165,20 @@ final class LedgerCopies
     }
 
     /**
+     * How many of $held copies to lay out when $n leave: every one the save lists something for, and enough of the
+     * new ones after them (all alike, a list may stop before them) for $n to go and one to be seen to stay. So a
+     * count the save claims costs no more than what it lists and what moves.
+     */
+    private static function span(int $held, int $n, array ...$lists): int
+    {
+        return min($held, max(array_map(count(...), $lists)) + $n + 1);
+    }
+
+    /**
      * PURE: which $n of these copies are the ones $stacks name: for each, the copy with its words and its wear, else
      * the one with its words (a named copy worn since is still that copy); the last copies for what none answers to.
+     * Of copies as good as one another the last goes. Each copy is looked at a few times at most, however many
+     * leave: they lie in piles by words and wear, and a stack takes from the top of the best pile.
      *
      * @param list<array{r: mixed, t: mixed}> $copies in pack order
      * @param list<array{n: int, r?: ?int, t?: mixed}> $stacks
@@ -171,27 +188,60 @@ final class LedgerCopies
     {
         $n = min($n, count($copies));
         $new = LedgerGift::NEW_EMPTY[$class] ?? (Economy::shared()->points($class) ?: null);
-        $own = array_map(static fn (array $c): array => self::words($class, $c['t']), $copies);
+        // Words as numbers, [as written, as they travel]: 0 is none, the same words the same number.
+        $seen = [];
+        $ids = [];
+        $id = static function (?string $s) use (&$ids): int {
+            return $s === null ? 0 : ($ids[$s] ??= count($ids) + 1);
+        };
+        $words = static function (mixed $t) use ($class, $id, &$seen): array {
+            return $t === null ? [0, 0] : ($seen[(string) json_encode($t)] ??= array_map($id, self::words($class, $t)));
+        };
+        $own = [];
+        foreach ($copies as $i => $c) {
+            $own[$i] = $words($c['t']);
+        }
+        // A copy with no value of its own is new; of a class with no points to be new with it answers to any wear.
+        $wear = static fn (mixed $r): int|string => $r ?? $new ?? 'any';
+        // The four piles, each made when first asked for: words as written or only as they travel, with the wear or not.
+        $piles = [];
         $gone = [];
-        foreach ($stacks as $it) {
-            $r = $it['r'] ?? null;
-            $want = self::words($class, (int) $it['n'] === 1 ? ($it['t'] ?? null) : null);
-            for ($k = 0; $k < (int) $it['n'] && count($gone) < $n; $k++) {
-                $best = null;
-                $score = 0;
+        $top = static function (bool $exact, bool $worn, string $key) use (&$piles, &$gone, $copies, $own, $wear): int {
+            $kind = ($exact ? 2 : 0) + ($worn ? 1 : 0);
+            if (!isset($piles[$kind])) {
+                $piles[$kind] = [];
                 foreach ($copies as $i => $c) {
-                    if (isset($gone[$i]) || $own[$i][1] !== $want[1]) {
-                        continue;
-                    }
-                    // A copy with no value of its own is new; a class with no points to be new with has no wear to differ in.
-                    $worn = $r === null || ($c['r'] === null ? $new === null || $new === $r : (int) $c['r'] === $r);
-                    $s = ($worn ? 2 : ($want[1] !== null ? 0 : -9)) + ($own[$i][0] === $want[0] ? 2 : 1);
-                    if ($s > 0 && $s >= $score) {
-                        $score = $s;
-                        $best = $i;
+                    $piles[$kind][$own[$i][1] . ($exact ? ':' . $own[$i][0] : '') . ($worn ? '/' . $wear($c['r']) : '')][] = $i;
+                }
+            }
+            while (isset($piles[$kind][$key]) && $piles[$kind][$key] !== []) {
+                $i = $piles[$kind][$key][array_key_last($piles[$kind][$key])];
+                if (!isset($gone[$i])) {
+                    return $i;
+                }
+                array_pop($piles[$kind][$key]);
+            }
+            return -1;
+        };
+        foreach ($stacks as $it) {
+            if (count($gone) >= $n) {
+                break;
+            }
+            $r = $it['r'] ?? null;
+            [$raw, $clean] = $words((int) $it['n'] === 1 ? ($it['t'] ?? null) : null);
+            for ($k = 0; $k < (int) $it['n'] && count($gone) < $n; $k++) {
+                $best = -1;
+                if ($r !== null) {
+                    foreach ([[true, "{$clean}:{$raw}/"], [false, "{$clean}/"]] as [$exact, $key]) {
+                        $best = $best >= 0 ? $best : max($top($exact, true, $key . $r), $new === null ? $top($exact, true, $key . 'any') : -1);
                     }
                 }
-                if ($best === null) {
+                // Any wear: none was named, or the words are the copy's own.
+                if ($best < 0 && ($r === null || $clean !== 0)) {
+                    $best = $top(true, false, "{$clean}:{$raw}");
+                    $best = $best >= 0 ? $best : $top(false, false, (string) $clean);
+                }
+                if ($best < 0) {
                     break;
                 }
                 $gone[$best] = true;
