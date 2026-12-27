@@ -35,7 +35,7 @@ use Minn\Html;
 final class PlayerHomes
 {
     /** The kinds of home a Quarter row is, in the order the cards show, with their card titles. */
-    public const KINDS = [Quarter::KIND_LOT => 'Quarter lot', Quarter::KIND_APARTMENT => 'Apartment', Quarter::KIND_TREEHOUSE => 'Treehouse', Quarter::KIND_MODEL => 'Model home'];
+    public const KINDS = [Quarter::KIND_LOT => 'Quarter lot', Quarter::KIND_APARTMENT => 'Apartment', Quarter::KIND_TREEHOUSE => 'Treehouse', Quarter::KIND_MODEL => 'Estate'];
 
     /** The door an apartment floor draws when its lot names none (HomesPages::DOOR). */
     public const DOOR = HomesPages::DOOR;
@@ -119,7 +119,7 @@ final class PlayerHomes
     {
         $what = match ($home['kind']) {
             Quarter::KIND_APARTMENT => 'Apartment',
-            Quarter::KIND_MODEL => 'Model home',
+            Quarter::KIND_MODEL => 'Estate',
             default => 'Lot',
         };
         $part = $home['kind'] === Quarter::KIND_APARTMENT ? strtolower($home['part']) : $home['part'];

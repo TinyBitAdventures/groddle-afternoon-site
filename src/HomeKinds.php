@@ -104,10 +104,17 @@ final class HomeKinds
         return self::isRoom($m[1], $room) ? ['kind' => $m[1], 'room' => $room] : null;
     }
 
-    /** What the player's words call a kind ("model home"), or 'home'. */
+    /** What the player's words call a kind ("estate"), or 'home'. */
     public static function noun(string $kind): string
     {
         return $kind === self::LOT ? 'Quarter lot' : (self::row($kind)['noun'] ?? 'home');
+    }
+
+    /** The same with its article ("an estate", "a Quarter lot"). */
+    public static function aNoun(string $kind): string
+    {
+        $noun = self::noun($kind);
+        return (preg_match('/^[aeiou]/i', $noun) === 1 ? 'an ' : 'a ') . $noun;
     }
 
     /** The abode slot a holding of that kind takes ("lot" for a Quarter lot and a model home), or '' for no such kind. */

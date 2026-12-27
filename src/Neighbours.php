@@ -244,8 +244,8 @@ final readonly class Neighbours
     public const TEXT_KEY_NO_TREEHOUSE = "You can't give out keys because you don't have a treehouse!";
     public const TEXT_KEY_TREEHOUSE_FULL = "You've already given out the maximum number of keys for your treehouse.";
     /** Ours, the same words: the model home named. */
-    public const TEXT_KEY_NO_MODEL = "You can't give out keys because you don't have a model home!";
-    public const TEXT_KEY_MODEL_FULL = "You've already given out the maximum number of keys for your model home.";
+    public const TEXT_KEY_NO_MODEL = "You can't give out keys because you don't have an estate!";
+    public const TEXT_KEY_MODEL_FULL = "You've already given out the maximum number of keys for your estate.";
     public const TEXT_KEY_NOT_YET = 'Keys are not ready yet. Try again in a moment.';
     public const TEXT_KEY_RING_FULL = 'They already have too many keys on their keyring!';
 

@@ -212,17 +212,17 @@ final readonly class Quarter
     public const TEXT_HAVE = "This location is for sale. You already own a Quarter lot, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named (one of each, 2026-11-30)
     public const TEXT_HAVE_APARTMENT = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
     public const TEXT_HAVE_TREEHOUSE = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."; // inc_houses.js:344, the kind named
-    public const TEXT_HAVE_MODEL = "This location is for sale. You already own a model home, which you'll need to sell before you can buy a new one."; // the same words, ours (HomeKinds)
+    public const TEXT_HAVE_MODEL = "This location is for sale. You already own an estate, which you'll need to sell before you can buy a new one."; // the same words, ours (HomeKinds)
     /** Ours: a home of one kind asked for while the slot has the other (a Quarter lot and a model home): what is held, what is asked for. */
-    public const TEXT_HAVE_OTHER = "This location is for sale. You already own a %s, and a %s takes the same abode slot. You'll need to sell yours before you can buy this one.";
+    public const TEXT_HAVE_OTHER = "This location is for sale. You already own %s, and %s takes the same abode slot. You'll need to sell yours before you can buy this one.";
     public const TEXT_WHICH = 'Say which home to give up: your Quarter lot, your apartment or your treehouse.'; // ours
     /** Ours: a friend's pick or planting the owner's game has not taken yet (HomeTending::goodsWait); it does within a minute. */
     public const TEXT_TENDED = 'Someone has just helped in the garden here. Try again in a minute.';
-    public const TEXT_WHICH_MODEL = 'Say which home to give up: your Quarter lot, your apartment, your treehouse or your model home.'; // ours
+    public const TEXT_WHICH_MODEL = 'Say which home to give up: your Quarter lot, your apartment, your treehouse or your estate.'; // ours
     /** Ours: a block whose price or kind this site can't read (E1, E2). Never sold for nothing instead. */
     public const TEXT_UNPRICED = "This home can't be sold right now. You still have all your currants.";
     /** Ours: a model home stays where it is (moving house is for the other kinds). */
-    public const TEXT_NO_MOVE = "You can't move house with a model home. Give yours up first, then buy the other one.";
+    public const TEXT_NO_MOVE = "You can't move house with an estate. Give yours up first, then buy the other one.";
 
     /** A row's kind of home (one of each per player, 2026-11-30). */
     public const KIND_LOT = 'lot';
@@ -279,7 +279,7 @@ final readonly class Quarter
     public const OWNER_NAMES = 'shown-only';
     public const TEXT_NO_APARTMENT = "You don't have an apartment."; // ours
     public const TEXT_NO_TREEHOUSE = "You don't have a treehouse."; // ours
-    public const TEXT_NO_MODEL = "You don't have a model home."; // ours
+    public const TEXT_NO_MODEL = "You don't have an estate."; // ours
     /** Ours: a treehouse lot not on the listing (an older realtime server's refusal, kept beside the others; since 2026-12-07 every free lot is listed). */
     public const TEXT_UNLISTED = "That treehouse isn't for sale.";
     /**
@@ -1133,7 +1133,7 @@ final readonly class Quarter
     {
         return match ($why) {
             'taken' => self::TEXT_TAKEN,
-            'have' => $held !== '' && $held !== $kind ? sprintf(self::TEXT_HAVE_OTHER, HomeKinds::noun($held), HomeKinds::noun($kind)) : match ($kind) {
+            'have' => $held !== '' && $held !== $kind ? sprintf(self::TEXT_HAVE_OTHER, HomeKinds::aNoun($held), HomeKinds::aNoun($kind)) : match ($kind) {
                 self::KIND_APARTMENT => self::TEXT_HAVE_APARTMENT,
                 self::KIND_TREEHOUSE => self::TEXT_HAVE_TREEHOUSE,
                 self::KIND_MODEL => self::TEXT_HAVE_MODEL,

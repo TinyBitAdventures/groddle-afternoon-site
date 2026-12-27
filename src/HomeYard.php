@@ -165,7 +165,7 @@ final readonly class HomeYard
     public const TARGET_MAX = 24;
     public const TEXT_NOT_INSIDE = "You can't see into their back yard from here."; // the remake's line (G1018)
     /** #1258: the same for the treehouse and the apartment. */
-    public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here.", 'model' => "You can't see into their model home from here."];
+    public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here.", 'model' => "You can't see into their estate from here."];
     /** The game's js/animal-husbandry.js MAGIC_STICKS. */
     public const MAGIC_STICKS = ['magic_pig_stick', 'magic_chicken_stick', 'magic_butterfly_stick'];
     /** The game's js/animal-husbandry.js REMOTE_MACHINES: what Remote Herdkeeping sets down at home (the street, the house, its back yard). */

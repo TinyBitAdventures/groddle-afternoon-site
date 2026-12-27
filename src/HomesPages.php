@@ -58,7 +58,7 @@ final readonly class HomesPages
     public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse, and two later quests make room for up to three more. Buy them in the game.";
 
     /** What a model home is, said after LEAD while there are any (ours, Austin 2026-12-26). */
-    public const LEAD_MODELS = 'Model homes are big houses you furnish yourself: one takes the place of your Quarter lot or uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
+    public const LEAD_MODELS = 'Estates are big houses you furnish yourself: one takes the place of your Quarter lot or uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
 
     /** The tag on an area that is not open (HomesMap::withPreview). */
     public const WAITING = 'Not open yet';
@@ -209,7 +209,7 @@ final readonly class HomesPages
         $trees = $snap['treehouses'] ?? ['claimed' => 0, 'total' => 0];
         $models = $snap['models'] ?? ['claimed' => 0, 'total' => 0];
         $all = ['claimed' => $lots['claimed'] + $apts['claimed'] + $trees['claimed'] + $models['claimed'], 'total' => $lots['total'] + $apts['total'] + $trees['total'] + $models['total']];
-        $figures = [...($models['total'] > 0 ? [['Model homes claimed', $models]] : []), ['Quarter lots claimed', $lots], ['Apartments taken', $apts]];
+        $figures = [...($models['total'] > 0 ? [['Estates claimed', $models]] : []), ['Quarter lots claimed', $lots], ['Apartments taken', $apts]];
         if ($trees['total'] > 0) {
             $figures[] = ['Treehouses held', $trees];
         }
@@ -282,7 +282,7 @@ final readonly class HomesPages
      */
     public static function models(array $area, bool $admin, string $assets): string
     {
-        $out = self::areaHead($area, $admin, 'model homes claimed') . "      <div class=\"homes-map\">\n";
+        $out = self::areaHead($area, $admin, 'estates claimed') . "      <div class=\"homes-map\">\n";
         foreach ($area['parts'] as $part) {
             $soon = ($part['soon'] ?? false) === true;
             $out .= '        <div class="homes-block">' . "\n"

@@ -504,7 +504,7 @@ final readonly class HomesMap
         [$what, $more] = match ($area['kind']) {
             'tower' => [['apartment', 'apartments'], 'reopen another tower'],
             'treehouse' => [['treehouse', 'treehouses'], 'open another treehouse block'],
-            'model' => [['model home', 'model homes'], 'open another street of model homes'],
+            'model' => [['estate', 'estates'], 'open another street of estates'],
             default => [['lot', 'lots'], 'open another block or street'],
         };
         if (($area['waiting'] ?? false) === true) {
