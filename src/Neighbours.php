@@ -769,7 +769,7 @@ final readonly class Neighbours
             // #1026: a hidden lot's street and number only to its owner, the sprite alone to anyone else.
             'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs), 'lotHouse' => Quarter::lotHouse($this->minn, $owner, $me)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
-            'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner)),
+            'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner, $theirs)),
             'butler' => self::butlerView($theirs, (self::feature($theirs, 'butler')?->owned ?? false) === true ? ButlerParcels::waitingFor($db, $owner) : []),
             'gnomes' => self::gnomeRows($theirs, $house),
             // #697: with each one's shared actions and last tither as the site keeps them (HomeIcons).

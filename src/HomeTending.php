@@ -44,7 +44,8 @@ use Minn\RestError;
  * its own gardens on its next load, or at once when the realtime server
  * tells it (homes.go home_tend_tell), and remembers their ids in its slice
  * (systems.features['neighbours-mp'].tended); an act the stored save lists
- * goes from the table. A visit (Neighbours) shows the gardens with the
+ * is done: it is not put on that save again, and goes from the table on the
+ * owner's next GET tending. A visit (Neighbours) shows the gardens with the
  * waiting acts on them, so the next visitor sees them watered.
  *
  * Apartment keys (Austin 2026-11-30): the gardens on the owner's apartment balcony
@@ -139,9 +140,10 @@ final readonly class HomeTending
             $keyed = [];
             $saves = $db->table(MultiplayerSave::TABLE);
             $db->value("SELECT version FROM {$saves} WHERE user_id = ? FOR UPDATE", [$owner]);
-            $homes = self::homesOf(Neighbours::state($db, $owner));
+            $state = Neighbours::state($db, $owner);
+            $homes = self::homesOf($state);
             $t = $db->table(self::TABLE);
-            $waiting = self::named($db->rows("SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM {$t} WHERE owner_id = ? ORDER BY at_ms, id", [$owner]));
+            $waiting = self::unapplied($db, $owner, $state);
             if (count($waiting) >= self::WAITING_MAX) {
                 throw new RestError('groddle_tend_busy', self::TEXT_BUSY, 429);
             }
@@ -169,7 +171,8 @@ final readonly class HomeTending
                 $type = ($garden->gardenType ?? 'default') === 'herb' ? 'herb' : 'default';
                 $why = self::refuse($plot, $act, $type, $nowMs, $seeds, $act['yard'] === 'street' ? ['me' => $me, 'owner' => $owner] : null);
                 if ($why !== null) {
-                    $results[] = $act + ['ok' => false, 'text' => $why, 'plot' => $plot];
+                    // #1899: the plot itself, not the act's key of it (`+` keeps the left one), so the page shows it as it is.
+                    $results[] = ['plot' => $plot] + $act + ['ok' => false, 'text' => $why];
                     continue;
                 }
                 $rowId = 'tend-' . bin2hex(random_bytes(8));
@@ -209,10 +212,22 @@ final readonly class HomeTending
         return Response::json(['acts' => $out]);
     }
 
-    /** The waiting acts for an owner, oldest first (for Neighbours' visit view). */
-    public static function rowsFor(Db $db, int $owner): array
+    /** The waiting acts for an owner, oldest first (for Neighbours' visit view), beside the save they go on ($state). */
+    public static function rowsFor(Db $db, int $owner, ?object $state): array
     {
-        return self::named($db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY at_ms, id LIMIT ' . self::WAITING_MAX, [$owner]));
+        return self::unapplied($db, $owner, $state, ' LIMIT ' . self::WAITING_MAX);
+    }
+
+    /**
+     * The owner's acts that $state, their stored save, has not applied, oldest first. One it has applied stays in the
+     * table until their next GET tending: done again to that save, a planting the owner had picked and cleared stood
+     * ripe a second time. Left out in the query, so the applied ones never use up its LIMIT.
+     */
+    private static function unapplied(Db $db, int $owner, ?object $state, string $limit = ''): array
+    {
+        $applied = self::applied($state);
+        $not = $applied === [] ? '' : ' AND id NOT IN (?)';
+        return self::named($db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . " WHERE owner_id = ?{$not} ORDER BY at_ms, id{$limit}", $applied === [] ? [$owner] : [$owner, $applied]));
     }
 
     /** PURE (#1746, #1851): a yard as the table keeps it (fits varchar(8)): "bog_cellar" is "cellar", "balcony:2" is "p2", "bog_cellar:2" is "c2", "tree:1" is "t1", any other itself. */
