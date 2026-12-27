@@ -137,7 +137,7 @@ use Minn\RestError;
  *   ur_* columns); maps/me and maps/drafts carry it on each Draft as `ur`.
  *
  *   The look (#1551, pick A: the map maker's Walk draws the walker in the player's own look):
- *   GET  me/look                          {"signedIn","appearance","patchHoodie"}: the signed-in
+ *   GET  me/look                          {"signedIn","appearance"}: the signed-in
  *                                         character's look and nothing else (the save's appearance
  *                                         entry as its JSON text, or null; never bags, currants or
  *                                         any other entry), read only. Signed out (or a map key,
@@ -1125,14 +1125,13 @@ final readonly class PlayerMaps
     {
         $user = $this->minn->user();
         if ($user === null) {
-            return self::fresh(Response::json(['signedIn' => false, 'appearance' => null, 'patchHoodie' => false]));
+            return self::fresh(Response::json(['signedIn' => false, 'appearance' => null]));
         }
         $db = $this->minn->db;
         $suspended = AdminConsole::banned($db, $user->id) !== null;
         return self::fresh(Response::json([
             'signedIn' => true,
             'appearance' => $suspended ? null : self::lookOf($db, $user->id),
-            'patchHoodie' => !$suspended && PatchHoodie::wears($db, $user->id),
         ]));
     }
 

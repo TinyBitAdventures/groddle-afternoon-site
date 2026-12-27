@@ -23,8 +23,8 @@ use Minn\RestError;
  *                                 refusal: why canCreate is false (character_limit, character_daily,
  *                                 groddle_suspended) or null, so the card says the true reason
  *                                 ?looks=1 adds what each wears, for choosing one by sight (I840, the game's
- *                                 js/character-select.js): "look" (the save's appearance, JSON text, "" for none),
- *                                 "hood" (the Patch Hoodie) and "made" (a piece made for them, MadeForYou, worn now)
+ *                                 js/character-select.js): "look" (the save's appearance, JSON text, "" for none)
+ *                                 and "made" (a piece made for them, MadeForYou, worn now)
  *   POST characters {"name"}      201 {"character":Character}; 409 character_limit (3, a retired character
  *                                 counting until its 30 day name hold ends), 429 character_daily
  *                                 (with nextCreateAt), 422 groddle_invalid / name_taken (fields.name)
@@ -271,8 +271,6 @@ final readonly class CharacterRoutes
     private function dressed(array $characters): array
     {
         $db = $this->minn->db;
-        $ids = array_column(array_filter($characters, static fn (array $c): bool => !$c['retired']), 'id');
-        $hoods = $ids === [] ? [] : PatchHoodie::of($db, $ids);
         foreach ($characters as &$c) {
             if ($c['retired']) {
                 continue;
@@ -281,7 +279,6 @@ final readonly class CharacterRoutes
             $save = is_string($data) ? SaveShape::decode($data) : null;
             $look = $save?->entries->appearance ?? null;
             $c['look'] = is_string($look) && strlen($look) <= PlayerMaps::LOOK_MAX ? $look : '';
-            $c['hood'] = isset($hoods[$c['id']]);
             $state = is_string($save?->entries->playerState ?? null) ? json_decode($save->entries->playerState, true) : null;
             $c['made'] = MadeForYou::worn($db, $c['id'], is_array($state) ? ($state['systems']['features']['made-for-you'] ?? null) : null);
         }

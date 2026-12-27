@@ -58,12 +58,10 @@ final readonly class Player
             'admin' => self::isAdmin($this->minn->db, $user->id),
             // The Staff plaque (StaffPlaque): this character's own houses say Staff (an administrator's, not turned off).
             'staffPlaque' => StaffPlaque::shows($this->minn->db, $user->id),
-            // The Patch Hoodie (PatchHoodie): this character's own Glitch wears it (an administrator's, not turned off).
-            'patchHoodie' => PatchHoodie::wears($this->minn->db, $user->id),
             // Clothes given to this character (MadeForYou::gift): the game shows the Made for you tab without the Lab.
             'madeForYou' => MadeForYou::given($this->minn->db, $user->id),
-            // On the team (Team, as PatchHoodie::team): the team's /code (a sit with a laptop); the realtime server checks its own claim.
-            'team' => PatchHoodie::team($this->minn->db, $user->id),
+            // On the team (Team::is): the team's /code (a sit with a laptop); the realtime server checks its own claim.
+            'team' => Team::is($this->minn->db, $user->id),
             // The Testers' Lab (ReportCredits, TesterLab): own credit points (leaderboard unchanged), effective Lab points/tier (may inherit linked main's tier via #1374), lab access, and Tier 5 Architect house plaque toggle.
             'testerPoints' => $lab['points'],
             'testerLabPoints' => $lab['labPoints'],

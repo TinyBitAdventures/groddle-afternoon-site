@@ -55,4 +55,10 @@ final readonly class Team
         sort($out);
         return $out;
     }
+
+    /** Whether this single character belongs to the team. */
+    public static function is(Db $db, int $id): bool
+    {
+        return $id > 0 && self::of($db, [$id]) !== [];
+    }
 }

@@ -824,8 +824,6 @@ export function menuFor(player, { me = 0, online = false } = {}) {
   // The staff pet cat (the site's PetCat): only an administrator's row (petCat true or false; null for a player).
   if (typeof player.petCat === 'boolean') items.push({ id: 'petcat', label: petCatLabel(player, self), enabled: true });
   if (player.petCat === true) items.push({ id: 'petcatskin', label: petCatSkinLabel(player, self), enabled: true });
-  // The Patch Hoodie (the site's PatchHoodie): only an administrator's row (patchHoodie true or false; null for a player).
-  if (typeof player.patchHoodie === 'boolean') items.push({ id: 'hoodie', label: patchHoodieLabel(player, self), enabled: true });
   if (player.banned) items.push({ id: 'unban', label: 'Unban', enabled: true });
   else items.push({ id: 'ban', label: 'Ban…', enabled: !self && !player.admin, reason: self ? 'Not yourself.' : player.admin ? 'Administrators cannot be banned.' : '' });
   return items.map((i) => ({ reason: '', ...i }));
@@ -838,15 +836,6 @@ export function menuFor(player, { me = 0, online = false } = {}) {
 export function staffPlaqueLabel(player, self = false) {
   const whose = self ? 'my house' : `${player.name}'s house`;
   return player.staffPlaque ? `Take Staff off ${whose}` : `Show Staff on ${whose}`;
-}
-
-/**
- * The Patch Hoodie's menu words (Austin 2026-12-12: a unique look for the administrator): Tiny Speck's plain hoodie
- * in the team's colour with its chest print, worn until taken off; it changes at that character's next connect.
- */
-export function patchHoodieLabel(player, self = false) {
-  const whose = self ? 'my' : `${player.name}'s`;
-  return player.patchHoodie ? `Take off ${whose} Patch Hoodie` : `Put on ${whose} Patch Hoodie`;
 }
 
 /**
@@ -1720,15 +1709,6 @@ function boot() {
         say(r.text || 'Done.');
         for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) o.staffPlaque = r.staffPlaque;
         p.staffPlaque = r.staffPlaque;
-        renderOnline();
-        renderFound();
-        loadLog();
-      }).catch(failed);
-    } else if (kind === 'hoodie') {
-      api.call(`admin/players/${p.id}/patch-hoodie`, { method: 'POST', body: { wear: !p.patchHoodie } }).then((r) => {
-        say(r.text || 'Done.');
-        for (const list of [state.online, state.found]) for (const o of list) if (o.id === p.id) o.patchHoodie = r.patchHoodie;
-        p.patchHoodie = r.patchHoodie;
         renderOnline();
         renderFound();
         loadLog();

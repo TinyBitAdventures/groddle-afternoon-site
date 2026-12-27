@@ -137,7 +137,7 @@ final readonly class TesterLab
         $points = $credits->loginPoints($userId);
         $linkedMain = self::altOf($db, $userId);
         $labPoints = $linkedMain > 0 ? max($points, $credits->loginPoints($linkedMain)) : $points;
-        $isAdmin = Player::isAdmin($db, $userId) || PatchHoodie::team($db, $userId);
+        $isAdmin = Player::isAdmin($db, $userId) || Team::is($db, $userId);
         $tier = ReportCredits::tierForPoints($labPoints, $isAdmin);
         return [
             'points' => $points,
@@ -164,7 +164,7 @@ final readonly class TesterLab
         if ($userId <= 0) {
             return 0;
         }
-        if (Player::isAdmin($db, $userId) || PatchHoodie::team($db, $userId)) {
+        if (Player::isAdmin($db, $userId) || Team::is($db, $userId)) {
             return 5;
         }
         return ReportCredits::tierForPoints(self::labPoints($db, $userId), false);

@@ -116,12 +116,9 @@ final readonly class RealtimeTicket
         if ($caps->can($user->id, 'manage_options') || ($payload['acct'] !== $user->id && $caps->can((int) $payload['acct'], 'manage_options'))) {
             $payload['adm'] = true;
         }
-        // The team (Team) and the Patch Hoodie (PatchHoodie): the team's /code seat, and the hoodie the street sees on them.
-        if (PatchHoodie::team($this->minn->db, $user->id)) {
+        // The team (Team::is): the team's /code seat.
+        if (Team::is($this->minn->db, $user->id)) {
             $payload['team'] = true;
-        }
-        if (PatchHoodie::wears($this->minn->db, $user->id)) {
-            $payload['hood'] = true;
         }
         // The Testers' Lab (ReportCredits, TesterLab): 5-tier progression ladder (>25, 100, 250, 500, 1000 points; admins are Tier 5; linked alts inherit main's tier via #1374).
         $tier = !empty($payload['adm']) ? 5 : TesterLab::tierOf($this->minn->db, $user->id);
