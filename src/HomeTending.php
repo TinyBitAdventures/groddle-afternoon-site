@@ -317,7 +317,7 @@ final readonly class HomeTending
     public static function waterMs(object $plot, array $seeds): int
     {
         return self::onPace($plot->wetPace ?? null, $seeds)
-            ? (int) ($seeds['waterMs'] ?? 4320000)
+            ? (int) ($seeds['waterMs'] ?? 5040000)
             : (int) ($seeds['legacyWaterMs'] ?? 43200000);
     }
 
@@ -333,8 +333,8 @@ final readonly class HomeTending
             return true;
         }
         $water = self::waterMs($plot, $seeds);
-        $full = (int) ($seeds['waterMs'] ?? 4320000);
-        $rewater = (int) ($seeds['rewaterMs'] ?? intdiv($full, 12));
+        $full = (int) ($seeds['waterMs'] ?? 5040000);
+        $rewater = (int) ($seeds['rewaterMs'] ?? 360000);
         $wetAt = is_numeric($plot->wetAt ?? null) ? (int) $plot->wetAt : $now;
         $left = max(0, $wetAt + $water - $now);
         return $left < min($water, $full) - $rewater;
@@ -635,7 +635,7 @@ final readonly class HomeTending
         if ($seeds === null) {
             $raw = @file_get_contents(dirname(__DIR__) . '/data/garden-seeds.json');
             $json = is_string($raw) ? json_decode($raw, true) : null;
-            $seeds = is_array($json) ? $json : ['pace' => 0, 'waterMs' => 43200000, 'legacyWaterMs' => 43200000, 'seeds' => []];
+            $seeds = is_array($json) ? $json : ['pace' => 0, 'waterMs' => 43200000, 'rewaterMs' => 3600000, 'legacyWaterMs' => 43200000, 'seeds' => []];
         }
         return $seeds;
     }
