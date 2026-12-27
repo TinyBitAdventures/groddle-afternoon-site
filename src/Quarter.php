@@ -1096,7 +1096,7 @@ final readonly class Quarter
         return match (self::kindOf($street)) {
             self::KIND_APARTMENT => ($street['quarter']['single'] ?? false) === true ? 'apartment-bog' : 'apartment-tower',
             self::KIND_TREEHOUSE => in_array(self::lotStyle($street, $lot), self::GROUND_TREE_STYLES, true) ? 'treehouse-ground' : 'treehouse-hanging',
-            self::KIND_MODEL => 'model:' . self::layoutOf($street),
+            self::KIND_MODEL => '',
             self::KIND_LOT => 'lot',
             default => '',
         };

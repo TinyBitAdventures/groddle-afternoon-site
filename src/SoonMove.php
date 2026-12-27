@@ -118,6 +118,9 @@ final class SoonMove
         $now ??= time();
         $soon = [];
         foreach ($places['areas'] ?? [] as $area) {
+            if (($area['kind'] ?? '') !== 'tower') {
+                continue;
+            }
             foreach ($area['parts'] ?? [] as $part) {
                 if (($part['soon'] ?? false) === true) {
                     $soon[] = (string) $part['street'];
