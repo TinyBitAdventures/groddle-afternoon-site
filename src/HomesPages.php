@@ -289,9 +289,12 @@ final readonly class HomesPages
                 . '          <h3 class="homes-block-name">' . self::esc($part['label']) . (isset($part['size']) ? ', ' . self::esc(lcfirst($part['size'])) : '') . ' <span class="homes-count">' . ($soon ? lcfirst(self::SOON) : (int) $part['claimed'] . ' of ' . (int) $part['total']) . "</span></h3>\n"
                 . '          <ol class="homes-strip" style="--lots: ' . count($part['lots']) . "\">\n";
             foreach ($part['lots'] as $lot) {
-                $out .= $soon && $lot['claim'] === null
-                    ? '            <li class="homes-lot" data-state="soon"><span class="homes-lot-no">' . (int) $lot['lot'] . '</span><span class="homes-lot-who">' . self::SOON . "</span></li>\n"
-                    : self::treehouseLot($lot, $assets);
+                if ($soon && $lot['claim'] === null) {
+                    $img = ($lot['sprite'] ?? '') !== '' ? '<img class="homes-house" src="' . self::esc($assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp') . '" alt="" loading="lazy" />' : '';
+                    $out .= '            <li class="homes-lot" data-state="soon"><span class="homes-lot-no">' . (int) $lot['lot'] . '</span>' . $img . '<span class="homes-lot-who">' . self::SOON . "</span></li>\n";
+                } else {
+                    $out .= self::treehouseLot($lot, $assets);
+                }
             }
             $out .= "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n";
         }
@@ -449,11 +452,28 @@ final readonly class HomesPages
         return '              <li class="homes-door" data-state="soon"><img src="' . self::esc($assets . $sprite) . '" alt="" loading="lazy" /><span class="homes-door-no">' . (int) $lot['lot'] . "</span><span class=\"visually-hidden\">, coming soon</span></li>\n";
     }
 
+    /** True when every part of an area is marked `soon` (kept for later, none for sale yet). @param array<string, mixed> $area */
+    private static function allSoon(array $area): bool
+    {
+        $parts = $area['parts'] ?? [];
+        if ($parts === []) {
+            return false;
+        }
+        foreach ($parts as $part) {
+            if (($part['soon'] ?? false) !== true) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
     private static function areaHead(array $area, bool $admin, string $words): string
     {
+        $allSoon = self::allSoon($area);
+        $countText = $allSoon ? self::SOON : ((int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words);
         $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : ($area['kind'] === 'model' ? 'quarter homes-models' : 'quarter'))) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
-            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2>' . (($area['waiting'] ?? false) === true ? '<p class="homes-waiting">' . self::WAITING . '</p>' : '') . '<p class="homes-count">' . (int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words . '</p>';
+            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2>' . (($area['waiting'] ?? false) === true ? '<p class="homes-waiting">' . self::WAITING . '</p>' : '') . '<p class="homes-count">' . $countText . '</p>';
         if ($admin) {
             $advice = HomesMap::advice($area);
             $out .= '<p class="homes-advice"' . ($advice['hot'] ? ' data-hot=""' : '') . '><strong>' . HomesMap::percent((int) $area['claimed'], (int) $area['total']) . '% full.</strong> ' . self::esc($advice['text']) . '</p>';
@@ -499,10 +519,10 @@ final readonly class HomesPages
         return $out . "      </ol>\n      <p class=\"homes-days-axis\" aria-hidden=\"true\"><span>" . self::esc($first) . '</span><span>' . self::esc($last) . "</span></p>\n";
     }
 
-    /** "8 of 20". @param array<string, mixed> $area */
+    /** "8 of 20" (or "Coming soon" when every part of the area is kept for later). @param array<string, mixed> $area */
     private static function of(array $area): string
     {
-        return (int) $area['claimed'] . ' of ' . (int) $area['total'];
+        return self::allSoon($area) ? self::SOON : ((int) $area['claimed'] . ' of ' . (int) $area['total']);
     }
 
     /** A bar of claimed over all, its words for screen readers. */

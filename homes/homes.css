@@ -73,6 +73,9 @@
   border-radius: 6px; text-align: center; font-size: 12px; line-height: 1.25;
 }
 .homes-lot[data-state="free"] { border: 1.5px dashed var(--muted); background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--muted); }
+.homes-lot[data-state="soon"] { border: 1.5px solid var(--border); background: color-mix(in srgb, var(--track) 65%, var(--surface)); color: var(--muted); }
+.homes-lot[data-state="soon"] .homes-house { opacity: 0.72; }
+.homes-lot[data-state="soon"] .homes-lot-who { font-weight: 600; }
 .homes-lot[data-state="claimed"] { border: 1.5px solid var(--lead); background: var(--surface); color: var(--fg); box-shadow: inset 0 -4px 0 var(--moss); }
 .homes-lot-no { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 .homes-house { --hh: 42px; display: block; width: 100%; max-width: 64px; height: var(--hh); object-fit: contain; object-position: center bottom; }
