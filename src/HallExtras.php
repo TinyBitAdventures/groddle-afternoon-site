@@ -466,8 +466,11 @@ final readonly class HallExtras
         });
         if (($out['status'] ?? '') === 'settled' && empty($out['again'])) {
             $this->tell($gid, 'pool', $out['note'] ?? '');
+            if ($kind === 'run' && ($out['mode'] ?? '') === 'cabinet' && !empty($out['job'])) {
+                $this->tellCabinet($gid, (string) $out['job']);
+            }
         }
-        unset($out['note']);
+        unset($out['note'], $out['job']);
         return Response::json($out, ($out['status'] ?? '') === 'refused' ? 409 : 200);
     }
 
@@ -623,6 +626,7 @@ final readonly class HallExtras
         $mode = (string) ($extras['pool_mode'] ?? 'split') === 'cabinet' ? 'cabinet' : 'split';
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $split = [];
+        $cabinet = null;
         if ($mode === 'cabinet') {
             $pack = LedgerStarter::table();
             $contents = LedgerBoxes::slots(HallSocial::CABINET, is_string($hallRow['cabinet'] ?? null) ? json_decode((string) $hallRow['cabinet'], true) : null);
@@ -634,6 +638,7 @@ final readonly class HallExtras
                 LedgerBoxes::applyOne($contents, 'put', $c, $n, null, $max);
             }
             $db->execute('UPDATE ' . $db->table(HallSocial::TABLE) . ' SET cabinet = ?, updated_at = ? WHERE group_id = ?', [(string) json_encode($contents, JSON_UNESCAPED_SLASHES), $stamp, $gid]);
+            $cabinet = $contents;
         } else {
             foreach ($made as $c => $n) {
                 foreach (self::split($n, $weights, $order) as $u => $k) {
@@ -665,7 +670,7 @@ final readonly class HallExtras
         $note = self::name($db, $me) . " ran the hall's {$label} from the hopper: {$what}, " . ($mode === 'cabinet' ? 'into the group cabinet.' : 'shared by ' . count($shares) . (count($shares) === 1 ? ' member.' : ' members.'));
         $out = ['status' => 'settled', 'op' => $op, 'machine' => $machine, 'recipe' => $recipe, 'qty' => $qty, 'made' => (object) $made, 'shares' => $shares, 'mode' => $mode, 'gave' => (object) [], 'got' => (object) [], 'currants' => 0];
         self::record($db, $op, $gid, $me, 'pool_run', $recipe, $qty, $out, $now);
-        return $out + ['note' => $note];
+        return $out + ['note' => $note] + ($mode === 'cabinet' ? ['job' => (string) $hall['job'], 'cabinet' => $cabinet] : []);
     }
 
     /**
@@ -991,6 +996,15 @@ final readonly class HallExtras
     {
         try {
             (new RealtimeCall($this->minn))->post('hall_extra', ['group' => $gid, 'kind' => $kind, 'text' => $text]);
+        } catch (\Throwable) {
+        }
+    }
+
+    /** #1924: notify players in the Hall Room that the group cabinet changed (no chat text: pool already noted it). */
+    private function tellCabinet(int $gid, string $job): void
+    {
+        try {
+            (new RealtimeCall($this->minn))->post('hall_note', ['group' => $gid, 'job' => $job, 'kind' => 'cabinet']);
         } catch (\Throwable) {
         }
     }
