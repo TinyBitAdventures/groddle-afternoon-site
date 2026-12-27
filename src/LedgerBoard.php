@@ -353,10 +353,9 @@ final readonly class LedgerBoard
     {
         $db = $this->minn->db;
         $me = $this->minn->reader->userId;
-        $since = gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR);
         $rows = $db->rows('SELECT t.trade_id, n.id, n.street, n.board, n.author_id, n.remake, n.title, n.body, n.created_at FROM ' . $db->table(Ledger::TRADES) . ' t JOIN ' . $db->table(self::TABLE) . " n ON (t.trade_id = n.id OR t.trade_id = CONCAT(n.id, '-t'))
-            WHERE t.status = 'settled' AND t.a_id = ? AND t.a_applied_at IS NULL AND t.created_at >= ? AND t.trade_id LIKE 'board-%'
-            ORDER BY t.created_at, t.trade_id LIMIT 40", [$me, $since]);
+            WHERE t.status = 'settled' AND t.a_id = ? AND t.a_applied_at IS NULL AND t.trade_id LIKE 'board-%'
+            ORDER BY t.created_at, t.trade_id LIMIT 40", [$me]);
         $names = $this->names($rows);
         $out = [];
         foreach ($rows as $r) {

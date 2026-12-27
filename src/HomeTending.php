@@ -248,6 +248,50 @@ final readonly class HomeTending
         return HomeKinds::yardNamed($kept);
     }
 
+    /**
+     * Whether a pick or a planting still waits in the gardens of $owner's home ($kind, room $room), for its sale
+     * (Quarter::release). A picked plot stands ripe in the owner's save until their game takes the pick: sold before that,
+     * their Moving Box held the crop the visitor has already (and lacked a seed they planted). Call it with the owner's save
+     * row locked, as tend adds an act.
+     */
+    public static function goodsWait(Db $db, int $owner, string $kind, int $room): bool
+    {
+        $rows = self::rowsAt($db, $owner, $kind, $room, "act IN ('harvest', 'plant')");
+        return $rows !== [] && array_diff(array_column($rows, 'id'), self::applied(Neighbours::storedState($db, $owner))) !== [];
+    }
+
+    /**
+     * A stored save's entries with the acts still waiting in that home's gardens done to it: for a home that goes with its
+     * owner away (Quarter::putBack), so what is packed when they come back is the home as visitors left it.
+     */
+    public static function intoSave(Db $db, int $owner, string $kind, int $room, array $entries): array
+    {
+        $rows = self::rowsAt($db, $owner, $kind, $room);
+        $state = $rows === [] || !is_string($entries['playerState'] ?? null) ? null : json_decode($entries['playerState'], false, 128);
+        $homes = $state instanceof \stdClass ? self::homesOf($state) : null;
+        $done = $homes === null ? [] : self::applied($state);
+        $rows = array_values(array_filter($rows, static fn (array $r): bool => !in_array($r['id'], $done, true)));
+        if ($homes === null || $rows === []) {
+            return $entries;
+        }
+        $state->systems->features->homes = self::overlay($homes, $rows);
+        $entries['playerState'] = (string) json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return $entries;
+    }
+
+    /** The acts waiting in one home's own gardens (its yards, HomeKinds), oldest first; none for a home with no yards. */
+    private static function rowsAt(Db $db, int $owner, string $kind, int $room, string $where = '1 = 1'): array
+    {
+        $yards = self::yardsOf($kind, $room);
+        return $yards === [] ? [] : self::named($db->rows('SELECT id, visitor_id, yard, garden, plot, act, seed, at_ms FROM ' . $db->table(self::TABLE) . " WHERE owner_id = ? AND yard IN (?) AND {$where} ORDER BY at_ms, id", [$owner, $yards]));
+    }
+
+    /** @return list<string> the yards of a home as the table keeps them (yardKept). */
+    public static function yardsOf(string $kind, int $room): array
+    {
+        return array_map(static fn (int|string $yard): string => self::yardKept($room > 0 ? "{$yard}:{$room}" : (string) $yard), array_keys(HomeKinds::row($kind)['yards'] ?? []));
+    }
+
     /** The table's rows with each yard by its name. */
     private static function named(array $rows): array
     {
@@ -594,12 +638,18 @@ final readonly class HomeTending
         return $this->minn->db->value("SELECT 1 FROM {$t} WHERE (user_id = ? AND ignored_id = ?) OR (user_id = ? AND ignored_id = ?)", [$a, $b, $b, $a]) !== null;
     }
 
+    /**
+     * The most of the save's applied ids that are looked at, its newest: the game keeps no more (js/neighbours-mp.js TENDED_KEEP)
+     * and the site never has as many waiting (WAITING_MAX), so a save that lists thousands makes no query of thousands.
+     */
+    public const TENDED_KEEP = 256;
+
     /** The tending ids the save says it applied (the neighbours-mp slice). */
     public static function applied(?object $state): array
     {
         $list = $state?->systems?->features?->{'neighbours-mp'}?->tended ?? [];
         $out = [];
-        foreach (is_array($list) ? $list : [] as $id) {
+        foreach (is_array($list) ? array_slice($list, -self::TENDED_KEEP) : [] as $id) {
             if (is_string($id) && preg_match('/^tend-[0-9a-f]{16}$/', $id) === 1) {
                 $out[] = $id;
             }

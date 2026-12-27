@@ -1266,21 +1266,21 @@ final readonly class LedgerDrop
     #[Route(Method::Get, '/groddle/v1/drops', policy: new Policy(Access::SignedIn))]
     public function mine(Request $request): Response
     {
-        return Response::json(['drops' => self::unapplied($this->minn->db, $this->minn->reader->userId, time())]);
+        return Response::json(['drops' => self::unapplied($this->minn->db, $this->minn->reader->userId)]);
     }
 
     /**
      * A character's settled drops and takes their save has not applied, oldest first: a drop's op
      * is the stack's id, a take's that id and -t, a part's -t and the count it was taken from.
+     * However long ago, as Ledger::pending has them.
      *
      * @return list<array{op: string, side: string, id: string, item: array, why?: string}>
      */
-    public static function unapplied(Db $db, int $me, int $now): array
+    public static function unapplied(Db $db, int $me): array
     {
-        $since = gmdate('Y-m-d H:i:s', $now - Ledger::PENDING_FOR);
         $rows = $db->rows('SELECT t.trade_id, t.a_gave, t.b_gave, d.id, d.class_tsid, d.count, d.points, d.tag, d.box, d.why FROM ' . $db->table(Ledger::TRADES) . ' t JOIN ' . $db->table(self::TABLE) . " d ON d.id = LEFT(t.trade_id, 21)
-            WHERE t.status = 'settled' AND t.a_id = ? AND t.a_applied_at IS NULL AND t.created_at >= ? AND t.trade_id LIKE 'drop-%'
-            ORDER BY t.created_at, t.trade_id LIMIT 40", [$me, $since]);
+            WHERE t.status = 'settled' AND t.a_id = ? AND t.a_applied_at IS NULL AND t.trade_id LIKE 'drop-%'
+            ORDER BY t.created_at, t.trade_id LIMIT 40", [$me]);
         $out = [];
         foreach ($rows as $r) {
             $trade = (string) $r['trade_id'];
@@ -1369,6 +1369,9 @@ final readonly class LedgerDrop
         return LedgerMath::count(is_array($state) ? ($state['inventory'][$class] ?? 0) : 0);
     }
 
+    /** withToolPoints writes out every new copy a pack holds up to this many, so what comes stands last, as the game has it. */
+    private const COPIES_WRITTEN = 1000;
+
     /**
      * A stored save's tools after a take (systems.tools.condition[class], js/tools.js): each tool
      * held keeps its own wear in `copies` (pack order), the $had held before keep theirs and the
@@ -1410,10 +1413,10 @@ final readonly class LedgerDrop
         } else {
             $copies = [];
         }
-        $copies = array_slice($copies, 0, max(0, $had));
-        while (count($copies) < $had) {
-            $copies[] = null;
-        }
+        // What the save claims to hold is not written out past what it lists and what comes (LedgerCopies::span): the copies after
+        // its list are new ones, all alike, and a list that stops before them says as much.
+        $had = min(max(0, $had), max(count($copies), is_array($row->tags ?? null) ? count($row->tags) : 0, self::COPIES_WRITTEN) + $n);
+        $copies = array_pad(array_slice($copies, 0, $had), $had, null);
         foreach ($add as $r) {
             $copies[] = $r;
         }
@@ -1431,10 +1434,7 @@ final readonly class LedgerDrop
         $row->copies = $copies;
         $each = $tags !== null ? array_values($tags) : null;
         if ($tag !== null || $each !== null || is_array($row->tags ?? null)) {
-            $list = array_slice(is_array($row->tags ?? null) ? array_values($row->tags) : [], 0, max(0, $had));
-            while (count($list) < $had) {
-                $list[] = null;
-            }
+            $list = array_pad(array_slice(is_array($row->tags ?? null) ? array_values($row->tags) : [], 0, $had), $had, null);
             for ($i = 0; $i < max(1, $n); $i++) {
                 $list[] = $each !== null ? ($each[$i] ?? null) : ($n === 1 ? $tag : null);
             }

@@ -75,7 +75,7 @@ final readonly class LedgerCredits
     /** Events in one call (credits.go sends at most creditBatch, 50). */
     public const BATCH = 100;
 
-    /** A receipt unused this long (seconds) is dropped; a settled trade's pending view lasts as long (Ledger::PENDING_FOR). */
+    /** A receipt unused this long (seconds) is dropped: it only backs a gain a save shows, and brings nothing itself (a settled trade does, and waits: Ledger::pending). */
     public const KEEP = 86400;
 
     /** How long what a write charged the budget waits for a late credit to give it back (seconds). */

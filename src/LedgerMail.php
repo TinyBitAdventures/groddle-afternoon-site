@@ -809,24 +809,12 @@ final readonly class LedgerMail
         return $r === null ? null : self::withCopy($this->minn->db, self::receiptOf($r));
     }
 
-    /**
-     * The mail moves this character's save has not applied yet: those of the last PENDING_FOR, and
-     * before them any older one taken from a letter (isCollect) or with an unpriced class, which waits
-     * until the save applies it (waitsForSave, as Ledger::pending keeps it).
-     */
+    /** The mail moves this character's save has not applied yet, oldest first, however long ago (Ledger::pending). */
     private function receipts(int $me): array
     {
         $db = $this->minn->db;
-        $t = $db->table(Ledger::TRADES);
-        $cut = gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR);
-        $where = "WHERE a_id = ? AND b_id = 0 AND status = 'settled' AND a_applied_at IS NULL AND trade_id LIKE 'mail-%'";
-        $economy = Economy::shared();
-        $old = array_values(array_filter(
-            $db->rows("SELECT trade_id, a_gave, b_gave FROM {$t} {$where} AND created_at < ? ORDER BY created_at, trade_id LIMIT 1000", [$me, $cut]),
-            static fn (array $r): bool => self::isCollect((string) $r['trade_id']) || self::waitsForSave((string) $r['trade_id'], LedgerMath::goods(json_decode((string) $r['a_gave'], true)), LedgerMath::goods(json_decode((string) $r['b_gave'], true)), $economy),
-        ));
-        $rows = $db->rows("SELECT trade_id, a_gave, b_gave FROM {$t} {$where} AND created_at >= ? ORDER BY created_at, trade_id LIMIT 60", [$me, $cut]);
-        return array_map(static fn (array $r): array => self::withCopy($db, self::receiptOf($r)), array_slice([...$old, ...$rows], 0, 60));
+        $rows = $db->rows('SELECT trade_id, a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . " WHERE a_id = ? AND b_id = 0 AND status = 'settled' AND a_applied_at IS NULL AND trade_id LIKE 'mail-%' ORDER BY created_at, trade_id LIMIT 60", [$me]);
+        return array_map(static fn (array $r): array => self::withCopy($db, self::receiptOf($r)), $rows);
     }
 
     /**
@@ -853,9 +841,9 @@ final readonly class LedgerMail
 
     /**
      * PURE (#1884): a letter's or an auction delivery's goods taken by their receiver (mail-<id>-c, auc-<id>-d).
-     * Its receipt is all that brings them, so it waits for the save however long that takes, as an administrator's
-     * give does: taken on the website (or in a game that closed before it saved) by a player who came back more
-     * than PENDING_FOR later, it was counted applied and what was in the letter never reached the pack.
+     * Its receipt is all that brings them, so it waits for the save however long that takes, as every settled trade
+     * does (Ledger::pending): taken on the website (or in a game that closed before it saved) by a player who came back
+     * more than a day later, it was counted applied and what was in the letter never reached the pack.
      */
     public static function isCollect(string $trade): bool
     {

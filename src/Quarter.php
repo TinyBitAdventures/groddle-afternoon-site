@@ -216,6 +216,8 @@ final readonly class Quarter
     /** Ours: a home of one kind asked for while the slot has the other (a Quarter lot and a model home): what is held, what is asked for. */
     public const TEXT_HAVE_OTHER = "This location is for sale. You already own a %s, and a %s takes the same abode slot. You'll need to sell yours before you can buy this one.";
     public const TEXT_WHICH = 'Say which home to give up: your Quarter lot, your apartment or your treehouse.'; // ours
+    /** Ours: a friend's pick or planting the owner's game has not taken yet (HomeTending::goodsWait); it does within a minute. */
+    public const TEXT_TENDED = 'Someone has just helped in the garden here. Try again in a minute.';
     public const TEXT_WHICH_MODEL = 'Say which home to give up: your Quarter lot, your apartment, your treehouse or your model home.'; // ours
     /** Ours: a block whose price or kind this site can't read (E1, E2). Never sold for nothing instead. */
     public const TEXT_UNPRICED = "This home can't be sold right now. You still have all your currants.";
@@ -1636,6 +1638,8 @@ final readonly class Quarter
         if ($asked !== null) {
             return ['status' => 'settled', 'street' => $asked['street'], 'lot' => $asked['lot'], 'currants' => $asked['currants']];
         }
+        // Their save's row first, as a visitor's help locks it (HomeTending::tend): what is picked and what is sold never cross.
+        $db->value('SELECT version FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ? FOR UPDATE', [$id]);
         if ($street !== '' && $lot > 0) {
             $rows = $db->rows("SELECT street, lot, paid, kind, room FROM {$t} WHERE user_id = ? AND street = ? AND lot = ? FOR UPDATE", [$id, $street, $lot]);
         } else {
@@ -1651,6 +1655,9 @@ final readonly class Quarter
         $back = self::sellBack((int) $mine['paid'], (string) $mine['kind']);
         if ($back === null) {
             return ['status' => 'refused', 'why' => 'none', 'text' => self::TEXT_LOT]; // a kind that is none here: its share is not known, so it stays theirs
+        }
+        if (HomeTending::goodsWait($db, $id, (string) $mine['kind'], (int) $mine['room'])) {
+            return ['status' => 'refused', 'why' => 'tended', 'text' => self::TEXT_TENDED];
         }
         $this->vacate($op, 'release', $id, $mine, $back, $now);
         return ['status' => 'settled', 'street' => (string) $mine['street'], 'lot' => (int) $mine['lot'], 'currants' => $back, 'room' => (int) $mine['room']];
@@ -1687,7 +1694,8 @@ final readonly class Quarter
      * - every key to it (pols_sellHouse acl_keys_remove_all_keys, inc_pols.js 161); their other homes keep theirs (I772).
      * - its door setting (PlaceAccess, #1746), so the next starts as knock.
      * - the help still waiting in its garden (HomeTending) and on its trees and animals (HomeYard). Dropped: the owner's
-     *   game packs the home as it stands there, with the help it has taken, and finds no garden for the rest.
+     *   game packs the home as it stands there, with the help it has taken, and finds no garden for the rest. Never a pick
+     *   or a planting, which move goods: release waits for those, and putBack does them to the save.
      * A let-in from before is told by its time (Neighbours::letInNow), and a cabinet's move settles out of or into the pack
      * (LedgerBoxes::ofBefore). Nothing for a Quarter lot, which leads to the house.
      */
@@ -1700,8 +1708,8 @@ final readonly class Quarter
         $db = $this->minn->db;
         Neighbours::dropHomeKeys($db, $id, $kind, $room);
         PlaceAccess::forget($db, $id, $place);
-        foreach (array_keys(HomeKinds::row($kind)['yards']) as $yard) {
-            $db->execute('DELETE FROM ' . $db->table(HomeTending::TABLE) . ' WHERE owner_id = ? AND yard = ?', [$id, HomeKinds::yardKept($room > 0 ? "{$yard}:{$room}" : $yard)]);
+        foreach (HomeTending::yardsOf($kind, $room) as $yard) {
+            $db->execute('DELETE FROM ' . $db->table(HomeTending::TABLE) . ' WHERE owner_id = ? AND yard = ?', [$id, $yard]);
         }
         $db->execute('DELETE FROM ' . $db->table(HomeYard::TABLE) . ' WHERE owner_id = ? AND target LIKE ?', [$id, HomeKinds::things($kind, $room) . '%']);
     }
@@ -1710,8 +1718,8 @@ final readonly class Quarter
      * The model homes (on $street, else everywhere) whose owner was deleted NAME_HOLD ago and never brought back, back on
      * sale (Austin 2026-12-26; the class note). Each in a transaction of its own, its op made of the claim itself, so
      * two requests at once give one back once. The half goes into that character's ledger and, in the same
-     * transaction, into their stored save: a settled trade a save has not taken within a day counts as taken
-     * (Ledger::PENDING_FOR), and a deleted character loads no save.
+     * transaction, into their stored save: a deleted character
+     * loads no save, and what they are owed stands in it when they come back.
      */
     private function putBack(int $now, string $street = ''): void
     {
@@ -1737,12 +1745,14 @@ final readonly class Quarter
                     return; // another request has just done it
                 }
                 $op = 'quarter-' . substr(hash('sha256', "deleted {$mine['street']} {$mine['lot']} {$id} {$mine['claimed_at']}"), 0, 16);
+                $entries = $save === null ? [] : array_filter((array) $save->entries, 'is_string');
+                $tended = HomeTending::intoSave($db, $id, self::KIND_MODEL, (int) $mine['room'], $entries);
                 $this->vacate($op, 'deleted', $id, $mine, (int) self::sellBack((int) $mine['paid'], self::KIND_MODEL), $now);
                 if ($save === null) {
                     return;
                 }
-                $caught = Ledger::fromSeams($this->minn)->catchUp($id, array_filter((array) $save->entries, 'is_string'), $now);
-                if ($caught['changed']) {
+                $caught = Ledger::fromSeams($this->minn)->catchUp($id, $tended, $now);
+                if ($caught['changed'] || $tended !== $entries) {
                     // Its own time stays (when they last played); the copy is nobody's page (MultiplayerSave::read).
                     $db->execute("UPDATE {$saves} SET data = ?, level = ?, version = version + 1, writer = '', seq = 0 WHERE user_id = ?", [SaveShape::encode(SaveShape::with($save, $caught['entries'])), MultiplayerSave::levelOf($caught['entries']), $id]);
                 }

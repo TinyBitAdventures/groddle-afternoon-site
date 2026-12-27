@@ -569,10 +569,8 @@ final readonly class LedgerAuction
      * The proceeds of the seller's sales not paid yet (op -p): the source paid
      * at once (inc_auctions.js:506 stats_add_currants); here they go into the
      * seller's ledger when the seller's game next asks (GET auctions/mine,
-     * within a minute while it runs, and at every start), so a sale made
-     * while the seller is away for days never leaves a receipt older than
-     * the ledger's pending window (Ledger::PENDING_FOR), which a load would
-     * stamp without applying.
+     * within a minute while it runs, and at every start), so all the
+     * sales made while the seller was away for days are one receipt.
      */
     private function pay(int $seller, int $now): void
     {
@@ -592,11 +590,11 @@ final readonly class LedgerAuction
         return $r === null ? null : LedgerMail::withCopy($this->minn->db, self::receiptOf($r));
     }
 
-    /** The auction moves this character's save has not applied yet; a delivery taken waits however long (LedgerMail::isCollect). */
+    /** The auction moves this character's save has not applied yet, however long ago (Ledger::pending). */
     private function receipts(int $me): array
     {
         $db = $this->minn->db;
-        $rows = $db->rows('SELECT trade_id, a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . " WHERE a_id = ? AND b_id = 0 AND status = 'settled' AND a_applied_at IS NULL AND trade_id LIKE 'auc-%' AND (created_at >= ? OR trade_id LIKE 'auc-%-d') ORDER BY created_at, trade_id LIMIT 60", [$me, gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR)]);
+        $rows = $db->rows('SELECT trade_id, a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . " WHERE a_id = ? AND b_id = 0 AND status = 'settled' AND a_applied_at IS NULL AND trade_id LIKE 'auc-%' ORDER BY created_at, trade_id LIMIT 60", [$me]);
         return array_map(static fn (array $r): array => LedgerMail::withCopy($db, self::receiptOf($r)), $rows);
     }
 

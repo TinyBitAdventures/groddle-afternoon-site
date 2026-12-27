@@ -417,10 +417,9 @@ final readonly class LedgerGift
     {
         $db = $this->minn->db;
         $me = $this->minn->reader->userId;
-        $since = gmdate('Y-m-d H:i:s', time() - Ledger::PENDING_FOR);
         $rows = $db->rows('SELECT g.id, g.from_id, g.to_id, g.goods, g.box, g.ref, g.note_title, g.note_body, g.note_author, g.created_at FROM ' . $db->table(self::TABLE) . ' g JOIN ' . $db->table(Ledger::TRADES) . " t ON t.trade_id = g.id
-            WHERE t.status = 'settled' AND g.created_at >= ? AND ((t.a_id = ? AND t.a_applied_at IS NULL) OR (t.b_id = ? AND t.b_applied_at IS NULL))
-            ORDER BY g.created_at, g.id LIMIT 40", [$since, $me, $me]);
+            WHERE t.status = 'settled' AND ((t.a_id = ? AND t.a_applied_at IS NULL) OR (t.b_id = ? AND t.b_applied_at IS NULL))
+            ORDER BY g.created_at, g.id LIMIT 40", [$me, $me]);
         $other = array_map(static fn (array $r): int => (int) $r['from_id'] === $me ? (int) $r['to_id'] : (int) $r['from_id'], $rows);
         $writers = array_map(static fn (array $r): int => $r['note_title'] === null && $r['note_body'] === null ? 0 : self::noteAuthor($r), $rows);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter([...$other, ...$writers]))));

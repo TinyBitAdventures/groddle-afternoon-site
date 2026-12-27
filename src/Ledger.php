@@ -80,7 +80,7 @@ final readonly class Ledger
     public const RATE = 60.0;
     public const CAPACITY = 50000.0;
 
-    /** A settled trade a save has not applied counts as applied after this (seconds). */
+    /** How far back reapply looks for a copy that does not say when it was saved (seconds). Nothing is ever taken for applied by its age (pending). */
     public const PENDING_FOR = 86400;
 
     /** One clamp log row per character per this many seconds (repeats are counted on it). */
@@ -343,10 +343,14 @@ final readonly class Ledger
 
     /**
      * Settled trades this character has not applied, as LedgerMath::view
-     * takes them, after stamping those the save lists as applied and those
-     * older than PENDING_FOR (never an administrator's give, goods taken out of a letter
-     * or a letter's receipt with an unpriced class: they wait). $applied: the save's applied trade ids, or
+     * takes them, after stamping those the save lists as applied. $applied: the save's applied trade ids, or
      * null to stamp nothing (a read).
+     *
+     * Only a save settles one, never a clock: every side waits until a save lists it or a load applies it
+     * (catchUp), however long the player is away. Until 2026-12-27 a day was taken for applied, and what came
+     * to a player who was away longer was lost: a stack sent back, a sale from their box, a letter taken on
+     * the website (#1884), a street project's Emblem. What the player gave waits as well, since the two go
+     * together: a drop taken for applied leaves the stack in the save, and its return would bring it twice.
      *
      * @return list<array{trade: string, gave: array, got: array}>
      */
@@ -354,20 +358,17 @@ final readonly class Ledger
     {
         $t = $this->db->table(self::TRADES);
         $out = [];
+        $listed = array_fill_keys($applied ?? [], true);
         $rows = $this->db->rows("SELECT trade_id, a_id, b_id, a_gave, b_gave, a_applied_at, b_applied_at, created_at FROM {$t} WHERE status = 'settled' AND ((a_id = ? AND a_applied_at IS NULL) OR (b_id = ? AND b_applied_at IS NULL)) ORDER BY created_at, trade_id", [$user, $user]);
         foreach ($rows as $r) {
             $mine = (int) $r['a_id'] === $user && $r['a_applied_at'] === null ? 'a' : 'b';
-            $gaveA = LedgerMath::goods(json_decode((string) $r['a_gave'], true));
-            $gaveB = LedgerMath::goods(json_decode((string) $r['b_gave'], true));
             $id = (string) $r['trade_id'];
-            // An administrator's give (AdminConsole) waits however long the player is away: nothing else delivers it.
-            // So does a letter's receipt carrying a class the ledger does not carry (#217): only the receipt moves it.
-            // And what was taken out of a letter or an auction delivery (#1884).
-            $old = !AdminConsole::isGive($id) && !LedgerMail::isCollect($id) && !LedgerMail::waitsForSave($id, $gaveA, $gaveB, $this->economy) && strtotime((string) $r['created_at'] . ' UTC') < $now - self::PENDING_FOR;
-            if ($applied !== null && (in_array($id, $applied, true) || $old)) {
+            if (isset($listed[$id])) {
                 $this->stamp($id, $mine, $now);
                 continue;
             }
+            $gaveA = LedgerMath::goods(json_decode((string) $r['a_gave'], true));
+            $gaveB = LedgerMath::goods(json_decode((string) $r['b_gave'], true));
             $out[] = $mine === 'a' ? ['trade' => $id, 'gave' => $gaveA, 'got' => $gaveB] : ['trade' => $id, 'gave' => $gaveB, 'got' => $gaveA];
         }
         return $out;
@@ -636,7 +637,27 @@ final readonly class Ledger
             $this->stamp($p['trade'], $this->sideOf($p['trade'], $user), $now);
             $this->log($user, 'credit', ['trade' => $p['trade'], 'applied' => 'on load'], $now);
         }
-        return ['entries' => $entries, 'changed' => $pending !== []];
+        return ['entries' => self::alsoListed($entries, array_column($pending, 'trade')), 'changed' => $pending !== []];
+    }
+
+    /**
+     * A load that applied more trades than the trade slice's list keeps (a sold home's floor, weeks of box sales): the page
+     * is given every one of them in `stamp`, which it lists until its first write lands and knows for ten minutes after
+     * (features/trade-feature.js stampKnown), so one the realtime server still tells of (a refund, a sale) is not applied again.
+     *
+     * @param list<string> $ids
+     */
+    private static function alsoListed(array $entries, array $ids): array
+    {
+        $ids = array_values(array_filter($ids, static fn (string $id): bool => !LedgerMath::isProject($id) && !LedgerMath::isFeat($id)));
+        $state = count($ids) > LedgerMath::APPLIED_KEEP && is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState'], false, 128) : null;
+        $slice = $state?->systems?->features?->{LedgerMath::TRADE_SLICE} ?? null;
+        if (!$slice instanceof \stdClass) {
+            return $entries;
+        }
+        $slice->stamp = array_slice(array_values(array_unique([...(is_array($slice->stamp ?? null) ? $slice->stamp : []), ...$ids])), -1000);
+        $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return $entries;
     }
 
     /**
