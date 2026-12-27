@@ -538,6 +538,12 @@ final class CommunityText
         return $out;
     }
 
+    /** Whether a post draws a video card: asked of bodyHtml itself, so a link in a sentence, a list, a quote or code is none. */
+    public static function hasVideo(string $body): bool
+    {
+        return stripos($body, 'youtu') !== false && str_contains(self::bodyHtml($body), '<figure class="cvideo">');
+    }
+
     /**
      * The YouTube video a line is, or null: the line holds only its address, or [title](address). The
      * address passes readLink first, then must be a YouTube host and carry a video's 11-character id

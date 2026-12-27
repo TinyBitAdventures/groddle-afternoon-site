@@ -416,7 +416,17 @@ final readonly class Community
                 $snips[(int) $p['id']] = CommunityText::snippet(CommunityText::plain((string) $p['body']), 90);
             }
         }
+        // Topics that open with a video get its icon on their row: the first post, so it is what the topic is about.
+        $videos = [];
+        $threadIds = array_map(static fn (array $r): int => (int) $r['id'], $rows);
+        if ($threadIds !== []) {
+            $p = $db->table(self::POSTS);
+            foreach ($db->rows("SELECT thread_id, body FROM {$p} WHERE status = 'shown' AND body LIKE '%youtu%' AND id IN (SELECT MIN(id) FROM {$p} WHERE thread_id IN (" . implode(',', $threadIds) . ') GROUP BY thread_id)') as $first) {
+                $videos[(int) $first['thread_id']] = CommunityText::hasVideo((string) $first['body']);
+            }
+        }
         foreach ($rows as &$r) {
+            $r['has_video'] = $videos[(int) $r['id']] ?? false;
             $r['author_name'] = $names[(int) $r['author_id']] ?? '';
             $r['last_author_name'] = $names[(int) $r['last_author_id']] ?? '';
             $r['last_snippet'] = $snips[(int) ($r['last_post_id'] ?? 0)] ?? '';

@@ -292,6 +292,8 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .cthread[data-pinned] .cx-row { background: color-mix(in srgb, var(--sun) 9%, transparent); }
 .cthread-title { font-weight: 800; }
 .cthread-by { color: var(--muted); }
+/* A topic that opens with a video. */
+.cthread-video { flex: none; display: inline-flex; align-self: center; color: var(--accent); }
 .cthread-count { font-weight: 700; }
 .cx .ctag { margin-left: 0; padding: 0 7px; border-color: var(--cx-strong); background: var(--bg); font-size: 11px; }
 .cx .cpager { display: flex; justify-content: space-between; align-items: center; margin: 8px 6px; font-size: 13px; color: var(--muted); }

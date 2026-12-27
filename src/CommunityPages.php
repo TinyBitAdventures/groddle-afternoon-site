@@ -164,6 +164,9 @@ final readonly class CommunityPages
         return Response::redirect("/chat/{$board}/" . self::query($request), 301);
     }
 
+    /** On a topic's row when its first post has a video (Community::threads has_video). */
+    private const VIDEO_MARK = '<span class="cthread-video" role="img" aria-label="Has a video" title="Has a video"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="4" fill="currentColor"/><path d="M10 8.9v6.2a.5.5 0 0 0 .76.43l5-3.1a.5.5 0 0 0 0-.86l-5-3.1a.5.5 0 0 0-.76.43z" fill="var(--bg)"/></svg></span>';
+
     /** A board's threads: its topics as the Chats list's rows. */
     #[Route(Method::Get, '/chat/{board:[a-z-]+}/', policy: new Policy(Access::Public))]
     public function board(Request $request, string $board): Response
@@ -180,6 +183,7 @@ final readonly class CommunityPages
             $url = CommunityText::threadPath($board, (int) $t['id'], (string) $t['title']);
             $replies = max(0, (int) $t['posts'] - 1);
             $marks = ((int) $t['pinned'] === 1 ? '<span class="ctag ctag-pin">Pinned</span>' : '') . ((int) $t['locked'] === 1 ? '<span class="ctag">Locked</span>' : '');
+            $marks = (($t['has_video'] ?? false) ? self::VIDEO_MARK : '') . $marks;
             $lastBy = (string) ($t['last_author_name'] ?? '');
             $rows .= "\n      <li class=\"cthread\"" . ((int) $t['pinned'] === 1 ? ' data-pinned=""' : '') . '><a class="cx-row cthread-row" href="' . Html::attr($url) . '">'
                 . self::avatar((string) $t['author_name'], 'cx-av-lg', $authors[(int) $t['author_id']]['tile'] ?? null)
