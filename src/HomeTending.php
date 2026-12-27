@@ -186,6 +186,14 @@ final readonly class HomeTending
                 $db->execute("INSERT INTO {$t} (id, owner_id, visitor_id, yard, garden, plot, act, seed, at_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [$rowId, $owner, $me, self::yardKept($act['yard']), $act['garden'], $act['plot'], $act['act'], $act['seed'], $at, gmdate('Y-m-d H:i:s')]);
                 $waiting[] = ['id' => $rowId, 'visitor_id' => $me, 'yard' => $act['yard'], 'garden' => $act['garden'], 'plot' => $act['plot'], 'act' => $act['act'], 'seed' => $act['seed'], 'at_ms' => $at];
                 $results[] = $act + ['ok' => true, 'id' => $rowId, 'at' => $at];
+                if ($act['act'] === 'plant' && $act['seed'] !== '') {
+                    // #1936: credit the owner's timed garden seed pool when a visitor plants a seed in their home garden.
+                    $nowSec = intdiv($at, 1000);
+                    $db->execute(
+                        'INSERT INTO ' . $db->table(Ledger::CREDITED) . ' (user_id, kind, ref, n, at) VALUES (?, ?, ?, 1, ?) ON DUPLICATE KEY UPDATE n = n + 1, at = VALUES(at)',
+                        [$owner, LedgerMath::POOL, $act['seed'] . '@t' . $nowSec, gmdate('Y-m-d H:i:s', $nowSec)]
+                    );
+                }
                 if ($act['act'] === 'harvest' && $act['yard'] === 'street') {
                     // G201: a visitor's harvest on the home street fills the owner's Magic Rock pool (include/garden.js:579).
                     HomePool::add($db, $owner, HomePool::HARVEST, HomePool::today());

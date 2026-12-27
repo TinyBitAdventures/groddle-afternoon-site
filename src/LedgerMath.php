@@ -289,8 +289,8 @@ final class LedgerMath
      * crafting ended after 40 plots. This is 300 of the dearest plots a day. Ours.
      */
     public const GARDEN_SURPLUS_DAILY = 150000.0;
-    /** C2: minimum age (seconds) for a pooled garden seed before its crop can stand (allows double-Guano Spinach). */
-    public const GARDEN_MIN_AGE = 15;
+    /** C2 / #1936: minimum age (seconds) for a pooled garden seed before its crop can stand (allows double-Guano Spinach with 5s save debounce). */
+    public const GARDEN_MIN_AGE = 5;
 
     /**
      * #691: the daily credited kind that remembers what the last write let stand in the save outside
@@ -341,7 +341,7 @@ final class LedgerMath
      * hours, fuelmaker.js expireOldContents 1146-1158).
      */
     public const POOL = 'pool';
-    public const POOL_HOURS = 48;
+    public const POOL_HOURS = 168;
 
     /**
      * I779 (ours): buying back what was just sold to a vendor (the game's js/vendor-buyback.js). The game
@@ -951,31 +951,64 @@ final class LedgerMath
         ksort($clamped['items']);
         ksort($capped);
         ksort($held);
-        // G905: the losses no transform used and the write's gains did not consume (the losses pay
-        // first, so what is left is their value past what was kept, shared out class by class).
+        // G905 / #1936: the losses no transform used and the write's gains did not consume.
+        // When no currants were gained ($dc <= 0, so seeds are not being sold to a vendor), garden seeds planted
+        // alongside drops or harvests are paid out of the earning budget first rather than erased from the pool;
+        // any seed loss kept in $spent is subtracted back out of $budget so nothing can ever double-dip.
         $left = [];
         $currantLoss = (float) max(0, -$dc);
         $itemLossValue = 0.0;
+        $seedLossValue = 0.0;
+        $otherItemLossValue = 0.0;
+        $isGardenSeed = static fn (string $c): bool => str_starts_with($c, 'seed_') || str_starts_with($c, 'herb_seed_');
         foreach ($loss as $c => $n) {
             if (self::nonVendorLoss((string) $c)) {
                 continue;
             }
             $k = $n - ($x['used'][$c] ?? 0);
             if ($k > 0) {
-                $left[(string) $c] = $k;
-                $itemLossValue += $k * $economy->sellValue((string) $c);
+                $cls = (string) $c;
+                $left[$cls] = $k;
+                $val = $k * $economy->sellValue($cls);
+                $itemLossValue += $val;
+                if ($isGardenSeed($cls)) {
+                    $seedLossValue += $val;
+                } else {
+                    $otherItemLossValue += $val;
+                }
             }
         }
         $lossValue = $currantLoss + $itemLossValue;
-        $unspent = max(0.0, $lossValue - $gained);
-        $currantUnspent = max(0.0, $currantLoss - $gained);
-        $itemUnspent = max(0.0, $unspent - $currantUnspent);
-        $share = $lossValue > 0 ? $unspent / $lossValue : 0.0;
         $spent = [];
-        foreach ($left as $c => $k) {
-            $m = (int) floor($k * $share + 1e-9);
-            if ($m > 0) {
-                $spent[$c] = $m;
+        $seedKeptValue = 0.0;
+        if ($dc <= 0 && $seedLossValue > 0.0) {
+            $otherLossValue = $currantLoss + $otherItemLossValue;
+            $remAfterOther = max(0.0, $gained - $otherLossValue);
+            $seedConsumed = max(0.0, $remAfterOther - $kept);
+            $seedUnspent = max(0.0, $seedLossValue - $seedConsumed);
+            $seedKeptValue = $seedUnspent;
+            $seedShare = $seedUnspent / $seedLossValue;
+            $otherUnspent = max(0.0, $otherLossValue - $gained);
+            $otherShare = $otherLossValue > 0.0 ? $otherUnspent / $otherLossValue : 0.0;
+            $currantUnspent = max(0.0, $currantLoss - $gained);
+            $itemUnspent = max(0.0, $otherUnspent - $currantUnspent) + $seedUnspent;
+            foreach ($left as $c => $k) {
+                $share = $isGardenSeed($c) ? $seedShare : $otherShare;
+                $m = (int) floor($k * $share + 1e-9);
+                if ($m > 0) {
+                    $spent[$c] = $m;
+                }
+            }
+        } else {
+            $unspent = max(0.0, $lossValue - $gained);
+            $currantUnspent = max(0.0, $currantLoss - $gained);
+            $itemUnspent = max(0.0, $unspent - $currantUnspent);
+            $share = $lossValue > 0 ? $unspent / $lossValue : 0.0;
+            foreach ($left as $c => $k) {
+                $m = (int) floor($k * $share + 1e-9);
+                if ($m > 0) {
+                    $spent[$c] = $m;
+                }
             }
         }
         ksort($spent);
@@ -983,7 +1016,7 @@ final class LedgerMath
             'delta' => $delta,
             'clamped' => $clamped,
             'held' => $held,
-            'budget' => max(0.0, min($kept, $capacity, $budget)),
+            'budget' => max(0.0, min($kept, $capacity, $budget - $seedKeptValue)),
             'gained' => $gained,
             'made' => $x['made'],
             'runs' => $x['runs'],
