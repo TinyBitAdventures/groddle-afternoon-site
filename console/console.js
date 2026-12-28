@@ -40,6 +40,11 @@
  *   own chip; no email) and Close or Reopen. A first message the player
  *   changed before anyone read it says edited. Polled every TICKETS_POLL_MS
  *   while the tab is visible. #reports opens the tab, #report=<id> a report.
+ *   A reply written for the next release (src/TicketDrafts.php, Austin 2026-12-27) fills the box: what is
+ *   changed there is saved as it is typed (DRAFT_SAVE_MS) and goes out with the release as it stands, unless
+ *   Hold back is ticked; Send now sends it at once, Discard draft takes it away, and Save for the release makes
+ *   one of a reply of your own. Ready to send lists them all with their words; the other reports one answers
+ *   say so. Its Don't email is the draft's own.
  *   Search (Austin 2026-11-24): the box searches the subject, every message's words, the player's
  *   name and the report number (#123 or 123) on the site (admin/tickets q, paged like the list; the
  *   status filter still applies), REPORT_SEARCH_MS after the last key; the line under it counts the
@@ -608,6 +613,30 @@ export function searchStatus({ q = '', total = null, shown = 0, status = 'all' }
 }
 
 /**
+ * PURE: what the reply box says about the draft in it (src/TicketDrafts.php; Austin 2026-12-27): { title, note, send }.
+ * It goes out with its release as it stands, unless it is held back; Send now sends it at once.
+ */
+export function draftWordsFor(d, { id = 0 } = {}) {
+  if (!d) return { title: 'Reply', note: '', send: '' };
+  const also = (d.closes || []).filter((n) => n !== id);
+  const closes = [...(d.closes || []).includes(id) ? ['closes this report'] : [], ...also.length ? [`${(d.closes || []).includes(id) ? '' : 'closes '}${also.map((n) => `#${n}`).join(', ')}`] : []];
+  return {
+    title: d.hold ? 'Draft, held back' : d.release ? `Goes out with ${d.release}` : 'Goes out with the next release',
+    note: [d.wroteSince ? 'They have written since this was drafted, so the release will leave it out until you change it.' : '', d.hold ? 'The release leaves it out.' : '', closes.length ? `Sending it ${closes.join(' and ')}.` : ''].filter(Boolean).join(' '),
+    send: d.email === false ? 'Send now, no email' : 'Send now',
+  };
+}
+
+/** PURE: a report's draft chip in the list: { text, kind } or null. */
+export function draftChip(t) {
+  if (t?.draft) return t.draft.wroteSince ? { text: 'Draft: they wrote since', kind: 'since' } : t.draft.hold ? { text: 'Held back', kind: 'hold' } : { text: 'Ready to send', kind: 'ready' };
+  return t?.coveredBy ? { text: `Answered by #${t.coveredBy}`, kind: 'covered' } : null;
+}
+
+/** How long after a keystroke a draft is saved. */
+export const DRAFT_SAVE_MS = 700;
+
+/**
  * What a report's menu offers, in the list and on the open report (Austin 2026-11-24):
  * [{ id, label, enabled, reason }]. open: it is the report shown (no Open). Working on it and Close
  * as the open report's own buttons offer them; Mark read only while it is unread (the site has no way
@@ -1156,7 +1185,7 @@ function createApi() {
     nonce = r.ok && /^[0-9a-f]{10}$/.test(t) ? t : '';
     return nonce;
   }
-  async function call(path, { method = 'GET', body } = {}, retried = false) {
+  async function call(path, { method = 'GET', body, keepalive = false } = {}, retried = false) {
     if (!nonce) await fresh();
     const r = await fetch(`/wp-json/groddle/v1/${path}`, {
       method,
@@ -1164,13 +1193,14 @@ function createApi() {
       cache: 'no-store',
       headers: { 'X-WP-Nonce': nonce, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      keepalive,
     });
     const data = await r.json().catch(() => null);
     if (r.status === 403 && data?.code === 'rest_cookie_invalid_nonce' && !retried) {
       await fresh();
-      return call(path, { method, body }, true);
+      return call(path, { method, body, keepalive }, true);
     }
-    if (!r.ok) throw Object.assign(new Error(data?.message || COPY.failed), { status: r.status, code: data?.code || '' });
+    if (!r.ok) throw Object.assign(new Error(data?.message || COPY.failed), { status: r.status, code: data?.code || '', data: data?.data || null });
     return data;
   }
   return { call };
@@ -2109,23 +2139,25 @@ function boot() {
         // The chips start the line under the title, so the title has the row's width (up to two lines).
         el('span', { class: 'console-sub console-ticket-meta' },
           chip(t.status),
+          draftChip(t) ? el('span', { class: `console-chip console-chip-draft-${draftChip(t).kind}`, text: draftChip(t).text }) : null,
           t.playerReport?.urgent ? el('span', { class: 'console-chip console-chip-urgent', text: 'URGENT SAFETY' }) : null,
           t.playerReport ? el('span', { class: 'console-chip console-chip-player', text: t.playerReport.source === 'im' ? 'IM report' : t.playerReport.source === 'group' ? 'Group report' : 'Player report' }) : null,
           `#${t.id} · `, ...marked(t.player.name), t.player.admin ? el('span', { class: 'console-tag', text: 'Admin' }) : null, ` · ${t.lastAuthor === 'admin' ? 'you replied' : 'they wrote'} ${when(t.lastMessageAt)}`),
+        tickets.status === 'drafts' && t.draft ? el('span', { class: 'console-sub console-ticket-draft', text: t.draft.line }) : null,
         matchLine(t, tickets.q) ? el('span', { class: 'console-sub console-ticket-match' }, ...marked(matchLine(t, tickets.q))) : null);
       const more = el('button', { type: 'button', class: 'console-menu-btn console-ticket-menu', 'aria-haspopup': 'menu', 'aria-label': `Actions for report #${t.id}`, onclick: (e) => openReportMenu(t, e.currentTarget, null) }, '⋯');
       return el('li', { 'data-unread': t.unread ? '1' : null }, btn, more);
     }));
     if (focused) list.querySelector(`[data-ticket="${focused}"]`)?.focus({ preventScroll: true });
     $('[data-console-tickets-empty]').hidden = tickets.list.length > 0;
-    $('[data-console-tickets-empty]').textContent = tickets.q ? 'No report matches that search.' : 'No reports here.';
+    $('[data-console-tickets-empty]').textContent = tickets.q ? 'No report matches that search.' : tickets.status === 'drafts' ? 'No reply is waiting for a release.' : 'No reports here.';
     const found = $('[data-console-ticket-search-status]');
     found.textContent = searchStatus({ q: tickets.q, total: tickets.total, shown: tickets.list.length, status: tickets.status });
     found.hidden = !found.textContent;
     const c = tickets.counts;
     $('[data-console-tickets-count]').textContent = reportsCount(tickets);
     $('[data-console-tickets-more]').hidden = !tickets.more;
-    for (const k of ['open', 'working', 'answered', 'closed']) $(`[data-console-status-count="${k}"]`).textContent = c[k] ? String(c[k]) : '';
+    for (const k of ['drafts', 'open', 'working', 'answered', 'closed']) $(`[data-console-status-count="${k}"]`).textContent = c[k] ? String(c[k]) : '';
     $('[data-console-reports-unread]').textContent = c.unread ? String(c.unread) : '';
     $('[data-console-tab="reports"]').setAttribute('aria-label', c.unread ? `Reports, ${c.unread} unread` : 'Reports');
     renderSteps();
@@ -2226,6 +2258,7 @@ function boot() {
     const rows = contextRows(r.context);
     $('[data-console-context]').hidden = rows.length === 0;
     $('[data-console-context-list]').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+    renderReplyBox(r);
     renderPlayerReport(r.playerReport);
     renderAuctionReport(r.auctionReport);
     const src = pictureSrc(r.picture);
@@ -2683,15 +2716,128 @@ function boot() {
   }
   const reply = $('[data-console-reply]');
   const replyCount = $('[data-console-reply-count]');
-  reply.message.addEventListener('input', () => { replyCount.textContent = `${reply.message.value.length} / ${TICKET_MAX}`; });
+  reply.message.addEventListener('input', () => countReply());
   const replySend = $('[data-console-reply-send]');
   const noEmail = $('[data-console-reply-noemail]');
   const replyWords = () => {
     const w = replyFormWords(noEmail.checked);
-    replySend.textContent = w.send;
+    replySend.textContent = box.draft ? draftWordsFor({ ...box.draft, email: !noEmail.checked }).send : w.send;
     reply.message.placeholder = w.placeholder;
   };
-  noEmail.addEventListener('change', replyWords);
+  // == The reply that goes out with the release (src/TicketDrafts.php; Austin 2026-12-27) ==
+  // The box holds the report's draft when it has one, and what is typed there is saved as it is typed: the release
+  // sends it as it stands. What is typed on a report with no draft waits for it here while another is read.
+  const holdBox = $('[data-console-draft-hold]');
+  const draftState = $('[data-console-draft-state]');
+  const draftNote = $('[data-console-draft-note]');
+  const box = { id: 0, draft: null, dirty: false, timer: 0, saving: null, typed: new Map(), revs: new Map(), read: new Map(), quiet: false };
+  const countReply = () => { replyCount.textContent = reply.message.value ? `${reply.message.value.length} / ${TICKET_MAX}` : ''; };
+  function showDraft(state = '') {
+    const d = box.draft;
+    const w = draftWordsFor(d, { id: box.id });
+    $('[data-console-reply-title]').textContent = w.title;
+    draftNote.textContent = w.note;
+    draftNote.hidden = !w.note;
+    draftState.textContent = state || (d?.editedAt ? `You changed it ${when(d.editedAt)}` : d ? `Written ${when(d.updatedAt)}` : '');
+    reply.toggleAttribute('data-draft', Boolean(d));
+    reply.toggleAttribute('data-held', Boolean(d?.hold));
+    holdBox.hidden = !d;
+    reply.hold.checked = Boolean(d?.hold);
+    $('[data-console-draft-drop]').hidden = !d;
+    $('[data-console-draft-save]').hidden = Boolean(d);
+    replyWords();
+  }
+  function renderReplyBox(r) {
+    const id = r.ticket.id;
+    const other = id !== box.id;
+    if (!box.draft) box.quiet = noEmail.checked; // Don't email stays ticked from report to report; a draft has its own
+    if (other && box.id) {
+      if (box.draft) saveDraft(); // what was typed there goes with that report
+      else if (reply.message.value.trim()) box.typed.set(box.id, reply.message.value);
+      else box.typed.delete(box.id);
+    }
+    const had = Boolean(box.draft);
+    clearTimeout(box.timer);
+    box.id = id;
+    box.draft = r.draft || null;
+    if (box.draft) { if (!box.dirty || other) { box.revs.set(id, box.draft.rev); box.read.set(id, box.draft.message); } } else box.revs.delete(id);
+    // Another report, or the draft was written, sent or discarded: its own words. The same one keeps what is typed.
+    if (other || (!box.dirty && box.draft) || (had && !box.draft)) {
+      reply.message.value = box.draft ? box.draft.message : box.typed.get(id) || '';
+      noEmail.checked = box.draft ? !box.draft.email : box.quiet;
+      box.dirty = false;
+    }
+    countReply();
+    showDraft();
+    const cover = $('[data-console-covered]');
+    cover.hidden = !r.coveredBy;
+    cover.replaceChildren(...(r.coveredBy ? ['The reply waiting on ', el('button', { type: 'button', class: 'console-linkish', text: `#${r.coveredBy}`, onclick: () => openTicket(r.coveredBy) }), ' answers this report too, and closes it.'] : []));
+  }
+  /** Saves the box to its report's draft (or makes one), one save at a time, the last words last. */
+  async function saveDraft({ make = false } = {}) {
+    clearTimeout(box.timer);
+    const id = box.id;
+    if (!id || (!box.draft && !make) || (box.draft && !box.dirty)) return true;
+    const message = reply.message.value.trim();
+    if (!message) { showDraft('Empty: the last words are kept'); return false; }
+    const body = { message, email: !noEmail.checked, hold: reply.hold.checked };
+    box.dirty = false;
+    if (box.saving) await box.saving;
+    const run = (async () => {
+      const here = () => box.id === id;
+      const rev = box.revs.get(id);
+      try {
+        if (here()) draftState.textContent = 'Saving…';
+        const put = (at) => api.call(`admin/tickets/${id}/draft`, { method: 'PUT', body: { ...body, ...(at ? { rev: at } : {}) }, keepalive: message.length < 9000 });
+        // Changed meanwhile, but not its words (what it closes, its release): nothing to ask about.
+        const r = await put(rev).catch((err) => { const now = err?.data?.draft; if (now && now.message === box.read.get(id)) return put(now.rev); throw err; });
+        box.revs.set(id, r.draft.rev);
+        box.read.set(id, r.draft.message);
+        if (here()) { box.draft = r.draft; showDraft(box.dirty ? 'Saving…' : 'Saved'); }
+        return true;
+      } catch (err) {
+        if (!here()) { failed(err); return false; }
+        box.dirty = true;
+        const now = err?.data?.draft;
+        if (now) { box.draft = now; box.revs.set(id, now.rev); box.read.set(id, now.message); } // read now: the next save is over it
+        showDraft(now ? 'Not saved: it was rewritten meanwhile. Your words are still here; change them to keep them.' : 'Not saved');
+        failed(err);
+        return false;
+      }
+    })();
+    box.saving = run;
+    const ok = await run;
+    if (box.saving === run) box.saving = null;
+    return ok;
+  }
+  function draftChanged() {
+    if (!box.draft) return;
+    box.dirty = true;
+    draftState.textContent = 'Saving…';
+    clearTimeout(box.timer);
+    box.timer = setTimeout(saveDraft, DRAFT_SAVE_MS);
+  }
+  reply.message.addEventListener('input', draftChanged);
+  reply.hold.addEventListener('change', async () => { draftChanged(); await saveDraft(); loadTickets(); });
+  noEmail.addEventListener('change', () => { replyWords(); draftChanged(); });
+  globalThis.addEventListener('pagehide', () => { if (box.draft && box.dirty) saveDraft(); });
+  $('[data-console-draft-save]').addEventListener('click', async () => {
+    if (!reply.message.value.trim()) return void reply.message.focus();
+    if (await saveDraft({ make: true })) { say('Saved. It goes out with the next release.'); box.typed.delete(box.id); loadTickets(); }
+  });
+  $('[data-console-draft-drop]').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!box.draft || !globalThis.confirm('Discard this draft? Nothing is sent.')) return;
+    btn.disabled = true;
+    clearTimeout(box.timer);
+    try {
+      const r = await api.call(`admin/tickets/${box.id}/draft`, { method: 'DELETE' });
+      box.dirty = false;
+      renderThread(r);
+      say(r.text || 'Discarded.');
+      loadTickets();
+    } catch (err) { failed(err); } finally { btn.disabled = false; }
+  });
   replyWords();
   reply.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2700,9 +2846,14 @@ function boot() {
     const send = replySend;
     send.disabled = true;
     try {
-      const r = await api.call(`admin/tickets/${tickets.open}/reply`, { method: 'POST', body: { message: text, email: !noEmail.checked } });
+      // A draft is sent by the site, as saved, with the reports it closes.
+      if (box.draft && !await saveDraft()) return;
+      if (box.saving && !await box.saving) return;
+      const r = await api.call(...(box.draft ? [`admin/tickets/${tickets.open}/draft/send`, { method: 'POST', body: {} }] : [`admin/tickets/${tickets.open}/reply`, { method: 'POST', body: { message: text, email: !noEmail.checked } }]));
       reply.message.value = '';
-      replyCount.textContent = '';
+      box.typed.delete(box.id);
+      box.dirty = false;
+      countReply();
       renderThread(r);
       say(r.text || 'Replied.', r.delivery === 'failed' ? 'bad' : 'ok');
       loadTickets();

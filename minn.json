@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.112",
+  "version": "0.5.113",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1179,6 +1179,19 @@
       "PRIMARY KEY  (id)",
       "KEY ticket_id (ticket_id,id)",
       "KEY player_user_id (player_user_id)"
+    ],
+    "groddle_ticket_drafts": [
+      "ticket_id bigint(20) unsigned NOT NULL",
+      "body text NOT NULL",
+      "email tinyint(1) unsigned NOT NULL DEFAULT 1",
+      "hold tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "closes varchar(600) NOT NULL DEFAULT '[]'",
+      "release_version varchar(16) NOT NULL DEFAULT ''",
+      "rev int(10) unsigned NOT NULL DEFAULT 1",
+      "edited_at datetime NULL DEFAULT NULL",
+      "created_at datetime NOT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (ticket_id)"
     ],
     "groddle_ticket_message_reactions": [
       "message_id bigint(20) unsigned NOT NULL",

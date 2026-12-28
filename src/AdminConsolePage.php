@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-31';
+    public const ASSET_KEY = 'skin-32';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-6';
@@ -392,6 +392,7 @@ HTML
         <h2 id="console-tickets-title">Reports <span class="console-count" data-console-tickets-count></span></h2>
         <div class="console-filter" role="group" aria-label="Show" data-console-ticket-filter>
           <button type="button" aria-pressed="true" data-status="all">All</button>
+          <button type="button" aria-pressed="false" data-status="drafts" title="Replies written and waiting for the release">Ready to send <span class="console-sub" data-console-status-count="drafts"></span></button>
           <button type="button" aria-pressed="false" data-status="open">Open <span class="console-sub" data-console-status-count="open"></span></button>
           <button type="button" aria-pressed="false" data-status="working">Working on it <span class="console-sub" data-console-status-count="working"></span></button>
           <button type="button" aria-pressed="false" data-status="answered">Answered <span class="console-sub" data-console-status-count="answered"></span></button>
@@ -471,10 +472,12 @@ HTML
           </form>
         </details>
         <ol class="console-list console-messages" data-console-messages aria-label="Messages"></ol>
+        <p class="console-draft-covered" data-console-covered hidden></p>
         <form class="console-reply" data-console-reply>
-          <label for="console-reply-text">Reply</label>
+          <div class="console-reply-head"><label for="console-reply-text" data-console-reply-title>Reply</label> <span class="console-sub" data-console-draft-state role="status"></span></div>
+          <p class="console-sub console-draft-note" data-console-draft-note hidden></p>
           <textarea id="console-reply-text" name="message" rows="4" maxlength="10000" required placeholder="Plain text. The player sees it in the game and gets an email."></textarea>
-          <div class="console-reply-foot"><span class="console-sub" data-console-reply-count></span><label class="console-check"><input type="checkbox" name="noemail" data-console-reply-noemail /> Don't email</label><button type="submit" class="console-primary" data-console-reply-send>Send reply</button></div>
+          <div class="console-reply-foot"><span class="console-sub" data-console-reply-count></span><label class="console-check" data-console-draft-hold hidden><input type="checkbox" name="hold" /> Hold back</label><label class="console-check"><input type="checkbox" name="noemail" data-console-reply-noemail /> Don't email</label><button type="button" class="console-small" data-console-draft-drop hidden>Discard draft</button><button type="button" class="console-small" data-console-draft-save title="Keep it here, and send it with the next release">Save for the release</button><button type="submit" class="console-primary" data-console-reply-send>Send reply</button></div>
         </form>
       </div>
     </section>
