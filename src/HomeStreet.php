@@ -25,11 +25,12 @@ use Minn\RestError;
  *            "poles":[Pole],"sales":[{"op","uid","class","price"}],
  *            "boxes":[{"uid","class","price","stock"}],"key":true,
  *            "restores":[{"job","proto","yard","item","cycle","mult","token"}],
- *            "towers":[{"job","floor","token"}],"quarter":{"street","lot"}|null}
+ *            "towers":[{"job","floor","token"}],"quarter":{"street","lot"}|null,
+ *            "guestbook":{"new"}|null}
  *
  * - signpost: the arms of the owner's post (HomeSignpost).
- * - poles: Note Poles (items/note_pole.js) placed on the home street or in
- *   the house, with the note posted on each (post 117-171: title and
+ * - poles: Note Poles (items/note_pole.js) placed on the home street, in
+ *   the house or on a floor of the Tower (Austin 2026-12-28), with the note posted on each (post 117-171: title and
  *   contents, last_editor and last_edited; onInputBoxResponse 323-347 keeps
  *   150 and 1000 characters). Kept in the owner's save, the game's
  *   features/home-street-mp-feature.js slice; cleaned here (text).
@@ -64,6 +65,8 @@ use Minn\RestError;
  *   or null; none to anyone but the owner while they hide their name on its
  *   door (#1026, Austin 2026-12-05). The two are kept apart: each follows its
  *   own home's show_name.
+ * - guestbook: the Tower's guestbook, how many new lines its owner has ({"new"}),
+ *   or null without a built Tower (TowerGuestbook).
  *
  * Who may read it: the owner, or anyone Neighbours lets visit (not blocked,
  * neither in the tutorial, the owner has a home).
@@ -97,10 +100,35 @@ final readonly class HomeStreet
     {
         $owner = (int) $id;
         $db = $this->minn->db;
+        $me = $this->minn->reader->userId;
+        $theirs = self::guest($db, $owner, $me);
+        $name = (new Characters($db))->namesOf([$owner])[$owner] ?? 'Someone';
+        return Response::json([
+            'owner' => ['id' => $owner, 'name' => $name],
+            'signpost' => HomeSignpost::neighbors($db, $owner),
+            // G1018: a Note Pole in the house is read by whoever may enter (Neighbours::mayEnter).
+            'poles' => (new Neighbours($this->minn))->mayEnter($request, $owner, $me) ? self::poles($theirs) : array_values(array_filter(self::poles($theirs), static fn (array $p): bool => $p['room'] !== 'house')),
+            'sales' => LedgerFurniture::listed($db, $owner),
+            // Ticket 51: what the owner's Storage Display Boxes sell (LedgerBoxes), and whether the caller holds a key.
+            'boxes' => LedgerBoxes::shown($db, $owner, $theirs),
+            'key' => $owner === $me || LedgerBoxes::hasKey($db, $owner, $me),
+            'restores' => $this->restores($theirs, $me, $owner),
+            'towers' => $this->towers($theirs, $me, $owner),
+            'quarter' => Quarter::lotFor($db, $owner, $me),
+            'apartment' => Quarter::apartmentFor($db, $owner, $me),
+            'guestbook' => TowerGuestbook::card($db, $owner, $me, $theirs),
+        ]);
+    }
+
+    /**
+     * The owner's stored save, for someone who may visit their home street (and so their Tower, a public home in
+     * Glitch: locations/tower.js 2-22); refused when they may not.
+     */
+    public static function guest(Db $db, int $owner, int $me): object
+    {
         if ($owner <= 0 || (new Users($db))->find($owner) === null) {
             throw new RestError('groddle_home_player', Neighbours::TEXT_NOT_FOUND, 404);
         }
-        $me = $this->minn->reader->userId;
         $theirs = Neighbours::state($db, $owner);
         if (!Neighbours::hasHome($theirs)) {
             throw new RestError('groddle_home_none', Neighbours::TEXT_NO_HOUSE, 404);
@@ -117,21 +145,14 @@ final readonly class HomeStreet
                 throw new RestError('groddle_home_newxp_us', Neighbours::TEXT_NEWXP_US, 403);
             }
         }
-        $name = (new Characters($db))->namesOf([$owner])[$owner] ?? 'Someone';
-        return Response::json([
-            'owner' => ['id' => $owner, 'name' => $name],
-            'signpost' => HomeSignpost::neighbors($db, $owner),
-            // G1018: a Note Pole in the house is read by whoever may enter (Neighbours::mayEnter).
-            'poles' => (new Neighbours($this->minn))->mayEnter($request, $owner, $me) ? self::poles($theirs) : array_values(array_filter(self::poles($theirs), static fn (array $p): bool => $p['room'] !== 'house')),
-            'sales' => LedgerFurniture::listed($db, $owner),
-            // Ticket 51: what the owner's Storage Display Boxes sell (LedgerBoxes), and whether the caller holds a key.
-            'boxes' => LedgerBoxes::shown($db, $owner, $theirs),
-            'key' => $owner === $me || LedgerBoxes::hasKey($db, $owner, $me),
-            'restores' => $this->restores($theirs, $me, $owner),
-            'towers' => $this->towers($theirs, $me, $owner),
-            'quarter' => Quarter::lotFor($db, $owner, $me),
-            'apartment' => Quarter::apartmentFor($db, $owner, $me),
-        ]);
+        return $theirs;
+    }
+
+    /** How many finished floors the Tower in this save has (0 without a built one), 9 at most (config_base.js towers MAX_FLOORS). */
+    public static function towerFloors(?object $state): int
+    {
+        $tower = $state?->systems?->features?->{'home-tower'} ?? null;
+        return is_object($tower) && ($tower->built ?? false) === true && is_numeric($tower->floors ?? null) ? max(0, min(9, (int) $tower->floors)) : 0;
     }
 
     /** I572 (G1338): owner-only whole-house storage listing for Crafty Bot online. */
@@ -187,8 +208,10 @@ final readonly class HomeStreet
     }
 
     /**
-     * The owner's Note Poles as the save keeps them, cleaned: room (street or
-     * house), rx (x from the house), the look and the note.
+     * The owner's Note Poles as the save keeps them, cleaned: room (street,
+     * house or tower), floor (a tower's: 0 its ground floor), rx (x from the
+     * house; on a Tower floor from the room's left end), the look and the note.
+     * One said to stand on a floor the Tower has not got is left out.
      *
      * @return list<array<string, mixed>>
      */
@@ -197,8 +220,14 @@ final readonly class HomeStreet
         $slice = $state?->systems?->features?->{self::SLICE} ?? null;
         $list = is_object($slice) && is_array($slice->poles ?? null) ? $slice->poles : [];
         $out = [];
+        $floors = self::towerFloors($state);
         foreach (array_slice($list, 0, self::POLES_MAX) as $p) {
             if (!is_object($p) || !is_numeric($p->id ?? null) || !is_numeric($p->rx ?? null)) {
+                continue;
+            }
+            $room = in_array($p->room ?? null, ['house', 'tower'], true) ? $p->room : 'street';
+            $floor = is_int($p->floor ?? null) ? $p->floor : 0;
+            if ($room === 'tower' && ($floor < 0 || $floor >= $floors)) {
                 continue;
             }
             $cfg = is_object($p->cfg ?? null) ? $p->cfg : (object) [];
@@ -207,12 +236,12 @@ final readonly class HomeStreet
             $sign = is_numeric($cfg->sign ?? null) ? max(1, min(self::SIGN_MAX, (int) $cfg->sign)) : 1;
             $row = [
                 'id' => max(1, (int) $p->id),
-                'room' => ($p->room ?? 'street') === 'house' ? 'house' : 'street',
+                'room' => $room,
                 'rx' => (int) round((float) $p->rx),
                 // #1861: a flipped pole is flipped for its visitors too (js/home-street-mp.js poleConfig).
                 'cfg' => ['size' => $size, 'pole' => (string) $pole, 'sign' => (string) $sign] + (($cfg->flip ?? null) === true ? ['flip' => true] : []),
                 'note' => null,
-            ];
+            ] + ($room === 'tower' ? ['floor' => $floor] : []);
             $note = is_object($p->note ?? null) ? $p->note : null;
             if ($note !== null) {
                 $by = is_object($note->by ?? null) ? $note->by : (object) [];
