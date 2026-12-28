@@ -91,6 +91,28 @@ final readonly class Buddies
     }
 
     /**
+     * Pins a buddy to the top of the caller's list, or lets go of the pin
+     * (report #1926): {"on": true}. It is the caller's own mark on their own
+     * row, so it goes when the buddy does, and nobody else is ever told.
+     */
+    #[Route(Method::Put, '/groddle/v1/buddies/{id:\d+}/pin', policy: new Policy(Access::SignedIn))]
+    public function pin(Request $request, string $id): Response
+    {
+        $on = $request->json()['on'] ?? null;
+        if (!is_bool($on)) {
+            throw new RestError('groddle_buddy_pin', 'Say on or off.', 400);
+        }
+        $db = $this->minn->db;
+        $buddies = $db->table(self::TABLE);
+        $row = [$this->me(), (int) $id];
+        if ($db->value("SELECT 1 FROM {$buddies} WHERE user_id = ? AND buddy_id = ?", $row) === null) {
+            throw new RestError('groddle_buddy_missing', 'They are not on your buddy list.', 404);
+        }
+        $db->execute("UPDATE {$buddies} SET pinned = ? WHERE user_id = ? AND buddy_id = ?", [$on ? 1 : 0, ...$row]);
+        return Response::json($this->answer());
+    }
+
+    /**
      * The add itself, for the route and for PlayerPages' form (a page
      * without JavaScript): the caller is always the signed-in reader. The
      * answer and, with a realtime secret, the one-use "added you" proof.
@@ -237,7 +259,7 @@ final readonly class Buddies
         $buddies = $db->table(self::TABLE);
         $ignores = $db->table(self::IGNORES);
         // Mine, but not those who ignore me (buddies_add_ignored_by took me off their list).
-        $mine = $db->rows("SELECT b.buddy_id, b.added_at, (SELECT 1 FROM {$buddies} r WHERE r.user_id = b.buddy_id AND r.buddy_id = b.user_id) AS mutual
+        $mine = $db->rows("SELECT b.buddy_id, b.added_at, b.pinned, (SELECT 1 FROM {$buddies} r WHERE r.user_id = b.buddy_id AND r.buddy_id = b.user_id) AS mutual
             FROM {$buddies} b WHERE b.user_id = ? AND NOT EXISTS (SELECT 1 FROM {$ignores} i WHERE i.user_id = b.buddy_id AND i.ignored_id = b.user_id)
             ORDER BY b.added_at DESC, b.buddy_id DESC", [$me]);
         // Who added me, but not those I ignore.
@@ -264,7 +286,7 @@ final readonly class Buddies
         foreach ($mine as $r) {
             $id = (int) $r['buddy_id'];
             if (isset($names[$id])) {
-                $out['buddies'][] = ['id' => $id, 'name' => $names[$id], 'addedAt' => SaveShape::time((string) $r['added_at']), 'mutual' => $r['mutual'] !== null,
+                $out['buddies'][] = ['id' => $id, 'name' => $names[$id], 'addedAt' => SaveShape::time((string) $r['added_at']), 'mutual' => $r['mutual'] !== null, 'pinned' => (int) $r['pinned'] === 1,
                     'imagined' => SaveShape::time($made[$id] ?? null), 'seen' => SaveShape::time($seen[$id] ?? null)];
             }
         }

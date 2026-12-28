@@ -1027,6 +1027,7 @@
       "group_name varchar(32) NOT NULL DEFAULT 'Buddies'",
       "added_at datetime NOT NULL",
       "noticed tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "pinned tinyint(1) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (user_id,buddy_id)",
       "KEY buddy_id (buddy_id)"
     ],
