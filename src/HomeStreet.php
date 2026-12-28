@@ -241,7 +241,9 @@ final readonly class HomeStreet
                 // #1861: a flipped pole is flipped for its visitors too (js/home-street-mp.js poleConfig).
                 'cfg' => ['size' => $size, 'pole' => (string) $pole, 'sign' => (string) $sign] + (($cfg->flip ?? null) === true ? ['flip' => true] : []),
                 'note' => null,
-            ] + ($room === 'tower' ? ['floor' => $floor] : []);
+            ] + ($room === 'tower' ? ['floor' => $floor] : [])
+                // #2006: how far into the room it stands (js/home-street-mp.js POLE_BANDS); on the walk line, nothing.
+                + ($room !== 'street' && in_array($p->band ?? null, ['bookshelf', 'chair', 'front'], true) ? ['band' => $p->band] : []);
             $note = is_object($p->note ?? null) ? $p->note : null;
             if ($note !== null) {
                 $by = is_object($note->by ?? null) ? $note->by : (object) [];
