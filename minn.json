@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.113",
+  "version": "0.5.114",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -122,6 +122,14 @@
       "user_id bigint(20) unsigned NOT NULL",
       "invited_by bigint(20) unsigned NOT NULL",
       "invited_at datetime NOT NULL",
+      "PRIMARY KEY  (group_id,user_id)",
+      "KEY user_id (user_id)"
+    ],
+    "groddle_group_requests": [
+      "group_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "asked_at datetime NOT NULL",
+      "declined_at datetime DEFAULT NULL",
       "PRIMARY KEY  (group_id,user_id)",
       "KEY user_id (user_id)"
     ],

@@ -23,13 +23,17 @@ use Minn\RestError;
  * game-wide channels with (groddle-afternoon-server channels.go).
  *
  * A group has a name, a description and a mode (group.js:24-35 doCreate:
- * public, or private; the source's third mode, public_apply, where an
- * administrator approves each request, is left out). Its creator is its
+ * public, private, or by request, the source's public_apply: I804, Austin
+ * 2026-12-28). Its creator is its
  * administrator (group.js:76-80, level 1); everyone joining is a member
  * (group.js:150-202). Anyone may find and join a public group; a private
  * one takes an invitation from a member (group.js:1203-1235 invite: the
  * inviter must be in the group; 1237-1260 accepting joins; 1262-1292
- * declining). A player is in at most MAX_GROUPS groups (config_prod.js:39
+ * declining). A group by request is found like a public one, and joined by
+ * asking (group.js:1473-1520 apply): its administrator and officers (Glitch:
+ * whoever had can_approve) accept or decline. A request waits REQUEST_DAYS,
+ * then it is as if it was never made; one declined keeps that player from
+ * asking again as long (ours). A player is in at most MAX_GROUPS groups (config_prod.js:39
  * max_groups; inc_groups.js:261 and group.js:267 report it). Leaving is
  * leaving (group.js:886-939); when the administrator leaves, the
  * longest-standing officer, else the longest-standing member, takes over
@@ -44,7 +48,7 @@ use Minn\RestError;
  * admin_edit set label and desc); a new name is told to the realtime
  * server (RealtimeCall group_rename, groddle-afternoon-server
  * group_rename.go), which puts one line in the group's chat (ours, Austin's
- * ruling, register G1300). Kicks, bans, applications and forums are not
+ * ruling, register G1300). Kicks, bans and forums are not
  * here. Roles (hallsocial1203, Austin 2026-12-02): Glitch's two default levels
  * kept their names, 1 "Administrator" (role 'admin', the group's creator,
  * every permission) and 2 "Member" (group.js:46-50); Glitch let an
@@ -94,6 +98,15 @@ final readonly class Groups
 
     public const INVITES = 'groddle_group_invites';
 
+    /** I804: who asks to join a group that is by request, and when; declined_at once somebody said no. */
+    public const REQUESTS = 'groddle_group_requests';
+
+    /** How long a request waits, and how long a declined one keeps the player from asking again (ours). */
+    public const REQUEST_DAYS = 14;
+
+    /** The most groups a player may be asking to join at once (ours). */
+    public const REQUESTS_MAX = 10;
+
     /** config_prod.js:39 max_groups. */
     public const MAX_GROUPS = 20;
 
@@ -114,7 +127,7 @@ final readonly class Groups
     /** An inviter with no character name: "Someone", as LedgerBoard.php and the realtime server say (the game's js/player-names.js UNNAMED_PLAYER). Our own word: no fallback name survives in the original. */
     public const UNNAMED_PLAYER = 'Someone';
 
-    public const MODES = ['public', 'private'];
+    public const MODES = ['public', 'request', 'private'];
 
     /** Seconds a watch token is good for (the game asks for a fresh one well before). */
     public const WATCH_TTL = 3600;
@@ -145,7 +158,7 @@ final readonly class Groups
      * output; HallSocial open house and upgrades; HallShrine the Giant's vote; setMember decorate) and what
      * stays the administrator's (edit, setMember role, HallLibrary titles).
      */
-    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, name the Library's bays, release a member's shop box, and choose who decorates. Only the administrator renames the group and names officers.";
+    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, name the Library's bays, release a member's shop box, answer people who ask to join, and choose who decorates. Only the administrator renames the group and names officers.";
 
     /**
      * I461: who can join, changed by the administrator (ours: Glitch asked only when the group was made,
@@ -153,7 +166,7 @@ final readonly class Groups
      * keeps them equal).
      */
     public const PUBLIC_YES = 'Make it public';
-    public const MODE_BAD = 'A group is public or private.';
+    public const MODE_BAD = 'A group is public, by request or private.';
     /** Groups whose name or privacy the realtime server has not heard yet: {"at": last try, "ids": [...]}. */
     public const UNSENT_OPTION = 'groddle_groups_unsent';
     /** How long between tries, in seconds, for the whole site. */
@@ -171,6 +184,9 @@ final readonly class Groups
         if ($mode === 'private') {
             $stay = $members === 1 ? 'You stay in it.' : "Your {$members} members stay.";
             return $stay . ($hall ? ' Your hall\'s sign will read "A Private Group" to everyone else, and the group leaves Find Groups.' : ' The group leaves Find Groups, and new members need an invitation.');
+        }
+        if ($mode === 'request') {
+            return 'Anyone can find the group and ask to join. Its administrator and officers say yes or no.' . ($hall ? " Your hall's sign will show the group's name." : '');
         }
         return "Anyone can find the group and join it. New members can read the group chat's recent lines." . ($hall ? " Your hall's sign will show the group's name." : '');
     }
@@ -212,7 +228,7 @@ final readonly class Groups
         return Response::json(['chats' => $chats])->withHeader('Cache-Control', 'private, no-store');
     }
 
-    /** Public groups by name (or the biggest, with no words), for Find a group. */
+    /** The groups anyone can join or ask to join, by name (or the biggest, with no words), for Find a group. */
     #[Route(Method::Get, '/groddle/v1/groups/search', policy: new Policy(Access::SignedIn))]
     public function search(Request $request): Response
     {
@@ -221,7 +237,7 @@ final readonly class Groups
         $db = $this->minn->db;
         $groups = $db->table(self::TABLE);
         $members = $db->table(self::MEMBERS);
-        $where = "g.mode = 'public'";
+        $where = "g.mode IN ('public', 'request')";
         $params = [];
         if ($q !== '') {
             $where .= ' AND g.name_key LIKE ?';
@@ -238,7 +254,7 @@ final readonly class Groups
         return Response::json(['q' => $q, 'groups' => $out]);
     }
 
-    /** One group: what it is and who is in it (public groups to anyone, private ones to members and invitees). */
+    /** One group: what it is and who is in it (public groups and those by request to anyone, private ones to members and invitees). */
     #[Route(Method::Get, '/groddle/v1/groups/{id:\d+}', policy: new Policy(Access::SignedIn))]
     public function show(Request $request, string $id): Response
     {
@@ -349,7 +365,7 @@ final readonly class Groups
         if ($row === null) {
             return true;
         }
-        $answer = (new RealtimeCall($this->minn))->post('group_mode', ['group' => $gid, 'name' => (string) $row['name'], 'private' => $row['mode'] === 'private'] + ($by !== '' ? ['by' => $by] : ['quiet' => true]));
+        $answer = (new RealtimeCall($this->minn))->post('group_mode', ['group' => $gid, 'name' => (string) $row['name'], 'private' => $row['mode'] === 'private'] + ($row['mode'] === 'request' ? ['request' => true] : []) + ($by !== '' ? ['by' => $by] : ['quiet' => true]));
         return $answer !== null && ($answer['http'] ?? 0) === 200;
     }
 
@@ -442,6 +458,9 @@ final readonly class Groups
             return Response::json($this->answer() + ['joined' => $gid]);
         }
         $invite = $this->invite($gid, $me);
+        if ($group['mode'] === 'request' && $invite === null) {
+            throw new RestError('groddle_group_by_request', 'That group is by request. Ask to join it.', 403);
+        }
         if ($group['mode'] !== 'public' && $invite === null) {
             throw new RestError('groddle_group_private', 'That group is invite only.', 403);
         }
@@ -452,7 +471,150 @@ final readonly class Groups
         $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $me, 'member', gmdate('Y-m-d H:i:s'), (int) ($invite['invited_by'] ?? 0)]);
         // group.js:189-193: joining takes up the invitation.
         $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ? AND user_id = ?', [$gid, $me]);
+        // group.js:195-202: and their request.
+        $db->execute('DELETE FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ? AND user_id = ?', [$gid, $me]);
         return Response::json($this->answer() + ['joined' => $gid]);
+    }
+
+    /**
+     * Asks to join a group by request (I804; group.js:1473-1520 apply). Invited already, or the group is public by
+     * now: they join. Its administrator and officers hear it at once (group_request.go) and find it in their groups.
+     */
+    #[Route(Method::Post, '/groddle/v1/groups/{id:\d+}/requests', policy: new Policy(Access::SignedIn))]
+    public function askToJoin(Request $request, string $id): Response
+    {
+        $me = $this->me();
+        $group = $this->group((int) $id);
+        $this->seen($group);
+        $gid = (int) $group['id'];
+        if ($group['mode'] === 'public' || $this->memberRole($group, $me) !== null || $this->invite($gid, $me) !== null) {
+            return $this->join($request, $id);
+        }
+        $this->underLimit($me);
+        $db = $this->minn->db;
+        $t = $db->table(self::REQUESTS);
+        $since = self::requestsSince();
+        $old = $db->row("SELECT asked_at, declined_at FROM {$t} WHERE group_id = ? AND user_id = ? AND COALESCE(declined_at, asked_at) > ?", [$gid, $me, $since]);
+        if ($old !== null && $old['declined_at'] !== null) {
+            $again = gmdate('F j', (int) strtotime($old['declined_at'] . ' UTC') + self::REQUEST_DAYS * 86400);
+            throw new RestError('groddle_group_declined', "That group said no for now. You can ask again after {$again}.", 409);
+        }
+        if ($old === null) {
+            if ((int) $db->value("SELECT COUNT(*) FROM {$t} WHERE user_id = ? AND declined_at IS NULL AND asked_at > ?", [$me, $since]) >= self::REQUESTS_MAX) {
+                throw new RestError('groddle_group_asking', 'You are asking to join ' . self::REQUESTS_MAX . ' groups already. Wait for an answer, or take one back.', 400);
+            }
+            $deciders = $this->deciders($gid);
+            $ignores = $db->table(Buddies::IGNORES);
+            foreach ($deciders as $m) {
+                if ($m['role'] === 'admin' && $db->value("SELECT 1 FROM {$ignores} WHERE (user_id = ? AND ignored_id = ?) OR (user_id = ? AND ignored_id = ?)", [$m['id'], $me, $me, $m['id']]) !== null) {
+                    throw new RestError('groddle_group_blocked', 'You are blocking or blocked by that group\'s administrator.', 403);
+                }
+            }
+            $db->execute("REPLACE INTO {$t} (group_id, user_id, asked_at, declined_at) VALUES (?, ?, ?, NULL)", [$gid, $me, gmdate('Y-m-d H:i:s')]);
+            $this->tellRequest('asked', array_map(static fn (array $m): int => $m['id'], $deciders), $group);
+        }
+        return Response::json($this->answer() + ['asked' => $gid], 201);
+    }
+
+    /** Takes the caller's own request back; one already declined stays, so it cannot be asked again at once. */
+    #[Route(Method::Delete, '/groddle/v1/groups/{id:\d+}/requests', policy: new Policy(Access::SignedIn))]
+    public function takeBack(Request $request, string $id): Response
+    {
+        $db = $this->minn->db;
+        $db->execute('DELETE FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ? AND user_id = ? AND declined_at IS NULL', [(int) $id, $this->me()]);
+        return Response::json($this->answer() + ['takenBack' => (int) $id]);
+    }
+
+    /** Lets somebody who asked in (group.js:1535 admin_accept_application): a member from now on. */
+    #[Route(Method::Post, '/groddle/v1/groups/{id:\d+}/requests/{uid:\d+}', policy: new Policy(Access::SignedIn))]
+    public function accept(Request $request, string $id, string $uid): Response
+    {
+        [$group, $who, $name] = $this->requestOf((int) $id, (int) $uid);
+        $gid = (int) $group['id'];
+        $db = $this->minn->db;
+        if ((int) $db->value('SELECT COUNT(*) FROM ' . $db->table(self::MEMBERS) . ' WHERE user_id = ?', [$who]) >= self::maxGroups($db, $who)) {
+            throw new RestError('groddle_group_limit', "{$name} is in as many groups as a player can be.", 400);
+        }
+        $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $who, 'member', gmdate('Y-m-d H:i:s'), $this->me()]);
+        foreach ([self::REQUESTS, self::INVITES] as $table) {
+            $db->execute('DELETE FROM ' . $db->table($table) . ' WHERE group_id = ? AND user_id = ?', [$gid, $who]);
+        }
+        $this->tellRequest('accepted', [$who], $group);
+        return Response::json($this->answer() + ['group' => $gid, 'accepted' => ['id' => $who, 'name' => $name]]);
+    }
+
+    /** Says no (group.js:1560 admin_decline_application). They are not told; asking again waits REQUEST_DAYS. */
+    #[Route(Method::Delete, '/groddle/v1/groups/{id:\d+}/requests/{uid:\d+}', policy: new Policy(Access::SignedIn))]
+    public function turnDown(Request $request, string $id, string $uid): Response
+    {
+        [$group, $who, $name] = $this->requestOf((int) $id, (int) $uid);
+        $db = $this->minn->db;
+        $db->execute('UPDATE ' . $db->table(self::REQUESTS) . ' SET declined_at = ? WHERE group_id = ? AND user_id = ?', [gmdate('Y-m-d H:i:s'), (int) $group['id'], $who]);
+        return Response::json($this->answer() + ['group' => (int) $group['id'], 'turnedDown' => ['id' => $who, 'name' => $name]]);
+    }
+
+    /** The oldest asked_at (or declined_at) that still counts. */
+    private static function requestsSince(): string
+    {
+        return gmdate('Y-m-d H:i:s', time() - self::REQUEST_DAYS * 86400);
+    }
+
+    /** Who may answer a group's requests: its administrator and officers. @return list<array{id: int, role: string}> */
+    private function deciders(int $gid): array
+    {
+        return array_values(array_filter($this->members($gid), static fn (array $m): bool => $m['role'] !== 'member'));
+    }
+
+    /**
+     * A waiting request the caller may answer: [the group, who asked, their name].
+     *
+     * @return array{0: array<string, mixed>, 1: int, 2: string}
+     */
+    private function requestOf(int $id, int $who): array
+    {
+        $group = $this->group($id);
+        $this->seen($group);
+        $gid = (int) $group['id'];
+        if (!in_array($this->memberRole($group, $this->me()), ['admin', 'officer'], true)) {
+            throw new RestError('groddle_group_not_officer', "Only the group's administrator and officers can answer requests.", 403);
+        }
+        $db = $this->minn->db;
+        if ($group['mode'] !== 'request' || $db->value('SELECT 1 FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ? AND user_id = ? AND declined_at IS NULL AND asked_at > ?', [$gid, $who, self::requestsSince()]) === null) {
+            throw new RestError('groddle_group_no_request', 'They are not asking to join any more.', 404);
+        }
+        return [$group, $who, (new Characters($db))->namesOf([$who])[$who] ?? self::UNNAMED_PLAYER];
+    }
+
+    /** Tells these players' games about a request now (group_request.go); it is kept whether or not the server answers. @param list<int> $players */
+    private function tellRequest(string $what, array $players, array $group): void
+    {
+        $by = (new Characters($this->minn->db))->namesOf([$this->me()])[$this->me()] ?? self::UNNAMED_PLAYER;
+        (new RealtimeCall($this->minn))->post('group_request', ['what' => $what, 'players' => $players, 'group' => (int) $group['id'], 'name' => (string) $group['name'], 'by' => $by]);
+    }
+
+    /**
+     * The requests waiting in the groups of $gids that are by request, oldest first, by group id.
+     *
+     * @param list<int> $gids
+     * @return array<int, list<array{id: int, name: string, askedAt: mixed}>>
+     */
+    public static function requestsIn(Db $db, array $gids): array
+    {
+        if ($gids === []) {
+            return [];
+        }
+        $rows = $db->rows('SELECT r.group_id, r.user_id, r.asked_at FROM ' . $db->table(self::REQUESTS) . ' r JOIN ' . $db->table(self::TABLE) . " g ON g.id = r.group_id AND g.mode = 'request'
+            WHERE r.group_id IN (" . implode(', ', array_fill(0, count($gids), '?')) . ') AND r.declined_at IS NULL AND r.asked_at > ? ORDER BY r.asked_at ASC, r.user_id ASC', [...$gids, self::requestsSince()]);
+        $names = (new Characters($db))->namesOf(array_map(static fn (array $r): int => (int) $r['user_id'], $rows));
+        $out = [];
+        foreach ($rows as $r) {
+            $who = (int) $r['user_id'];
+            // A character gone since asks no more.
+            if (isset($names[$who])) {
+                $out[(int) $r['group_id']][] = ['id' => $who, 'name' => $names[$who], 'askedAt' => SaveShape::time((string) $r['asked_at'])];
+            }
+        }
+        return $out;
     }
 
     /** Leaves a group (inc_groups.js:163-197 groups_leave, group.js:886-939). */
@@ -486,6 +648,7 @@ final readonly class Groups
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
             $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
+            $db->execute('DELETE FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
             $now = time();
             foreach (Ledger::atomically($db, fn () => self::hallAfterGroupEnds($db, $gid, $me, $now, $groupName)) as $hall) {
@@ -734,7 +897,7 @@ final readonly class Groups
     private function seen(array $group): void
     {
         $me = $this->me();
-        if ($group['mode'] !== 'public' && $this->memberRole($group, $me) === null && $this->invite((int) $group['id'], $me) === null) {
+        if ($group['mode'] === 'private' && $this->memberRole($group, $me) === null && $this->invite((int) $group['id'], $me) === null) {
             throw self::missing();
         }
     }
@@ -922,7 +1085,7 @@ final readonly class Groups
             'id' => (int) $row['id'],
             'name' => (string) $row['name'],
             'description' => (string) $row['description'],
-            'mode' => $row['mode'] === 'private' ? 'private' : 'public',
+            'mode' => in_array($row['mode'], self::MODES, true) ? (string) $row['mode'] : 'public',
             'members' => (int) ($row['members'] ?? 0),
             'hall' => $halls[(int) $row['id']] ?? null,
         ];
@@ -980,6 +1143,15 @@ final readonly class Groups
             $by = (int) $r['invited_by'];
             $out['invites'][] = self::card($r, $halls) + ['invitedBy' => ['id' => $by, 'name' => $names[$by] ?? self::UNNAMED_PLAYER], 'invitedAt' => SaveShape::time((string) $r['invited_at'])];
         }
+        $waiting = self::requestsIn($db, array_values(array_map(static fn (array $g): int => $g['id'], array_filter($out['groups'], static fn (array $g): bool => $g['mode'] === 'request' && $g['role'] !== 'member'))));
+        foreach ($out['groups'] as &$g) {
+            if (isset($waiting[$g['id']])) {
+                $g['requests'] = $waiting[$g['id']];
+            }
+        }
+        unset($g);
+        // The groups the caller is asking to join (I804).
+        $out['asking'] = array_map(static fn (array $r): int => (int) $r['group_id'], $db->rows('SELECT r.group_id FROM ' . $db->table(self::REQUESTS) . " r JOIN {$groups} g ON g.id = r.group_id AND g.mode = 'request' WHERE r.user_id = ? AND r.declined_at IS NULL AND r.asked_at > ?", [$me, self::requestsSince()]));
         $out['count'] = count($out['groups']);
         $out['chats'] = $this->chats($me);
         $out['channels'] = $this->channels($me);

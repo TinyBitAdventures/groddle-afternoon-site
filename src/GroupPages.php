@@ -30,7 +30,8 @@ use Minn\RestError;
  *                                  form that does it is drawn only here, so neither happens unasked
  *   ?ask=public                    the question before a private group goes public (I461), the same way
  *   POST <id>/edit/                name, description (Groups::edit)
- *   POST <id>/mode/                mode public|private (Groups::edit); public with confirm=yes, else back to
+ *   POST <id>/requests/<uid>/      answer yes|no to somebody asking to join a group by request (I804: Groups::accept, turnDown)
+ *   POST <id>/mode/                mode public|request|private (Groups::edit); public with confirm=yes, else back to
  *                                  the question. A plain form: community/group-manage.js leaves it alone
  *   POST <id>/members/<uid>/       role officer|member (Groups::setMember); admin with confirm=yes is the
  *                                  hand-over (without it, back to the question)
@@ -78,6 +79,15 @@ final readonly class GroupPages
         'isPublic' => 'Public: anyone can join.',
         'isPrivate' => 'Private: by invitation.',
         'goPublic' => 'Make public',
+        'isRequest' => 'By request: people ask to join.',
+        'goRequest' => 'Make it by request',
+        'nowRequest' => 'The group is by request now.',
+        'request' => 'By request',
+        'asking' => 'Asking to join',
+        'accept' => 'Accept',
+        'decline' => 'Decline',
+        'accepted' => '%s is in the group now.',
+        'turnedDown' => 'You declined %s.',
         'goPrivate' => 'Make private',
         'nowPublic' => 'The group is public now.',
         'nowPrivate' => 'The group is private now.',
@@ -110,12 +120,12 @@ final readonly class GroupPages
         });
     }
 
-    /** Who can join (I461): private at once, public only after the question. */
+    /** Who can join (I461): private or by request at once, public only after the question. */
     #[Route(Method::Post, '/chat/groups/{id:\d+}/mode/', policy: new Policy(Access::Public))]
     public function mode(Request $request, string $id): Response
     {
         $form = $request->json();
-        $mode = ($form['mode'] ?? '') === 'public' ? 'public' : 'private';
+        $mode = in_array($form['mode'] ?? '', ['public', 'request'], true) ? (string) $form['mode'] : 'private';
         if ($mode === 'public' && ($form['confirm'] ?? '') !== 'yes') {
             return Response::redirect(self::BASE . (int) $id . '/?ask=public', 303);
         }
@@ -129,6 +139,17 @@ final readonly class GroupPages
                 }
             }
             return $mode;
+        });
+    }
+
+    /** Yes or no to somebody asking to join (I804). */
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/requests/{uid:\d+}/', policy: new Policy(Access::Public))]
+    public function answer(Request $request, string $id, string $uid): Response
+    {
+        $yes = ($request->json()['answer'] ?? '') === 'yes';
+        return $this->write($request, (int) $id, function (Groups $groups) use ($request, $id, $uid, $yes): string {
+            $yes ? $groups->accept($request, $id, $uid) : $groups->turnDown($request, $id, $uid);
+            return ($yes ? 'accepted-' : 'turnedDown-') . (int) $uid;
         });
     }
 
@@ -220,13 +241,25 @@ final readonly class GroupPages
         $officers = HallFeatures::on();
         $hall = $db->value('SELECT 1 FROM ' . $db->table(LedgerHall::TABLE) . " WHERE group_id = ? AND status IN ('claimed', 'built') AND orphan_at IS NULL LIMIT 1", [$gid]) !== null;
         $base = self::BASE . $gid . '/';
-        $nameOf = static fn (int $id): string => $names[$id] ?? Groups::UNNAMED_PLAYER;
+        $nameOf = static fn (int $id): string => $names[$id] ?? (new Characters($db))->namesOf([$id])[$id] ?? Groups::UNNAMED_PLAYER;
 
         $log = self::said($request, $nameOf);
         if ($error !== '') {
             $log .= '<p class="csaid cgroup-said" role="status" data-tone="bad">' . Html::esc($error) . '</p>';
         }
         $log .= $this->ask($request, $gid, $me, $admin, $officers, $people, $nameOf, $name, $hall, $viewer, (string) $group['mode']);
+        // I804: who is asking to join, first, for the people who may answer.
+        $asking = $mine['role'] === 'member' ? [] : (Groups::requestsIn($db, [$gid])[$gid] ?? []);
+        if ($asking !== []) {
+            $rows = '';
+            foreach ($asking as $r) {
+                $form = static fn (string $answer): string => '<form class="cgroup-act" method="post" action="' . Html::attr($base . 'requests/' . $r['id'] . '/') . '">' . self::nonceField($viewer)
+                    . '<input type="hidden" name="answer" value="' . $answer . '" /><button class="cx-chip" type="submit">' . Html::esc(self::COPY[$answer === 'yes' ? 'accept' : 'decline']) . '</button></form>';
+                $rows .= '<li class="cgroup-person" data-gm-asking-player="' . $r['id'] . '">' . CommunityPages::avatar($r['name'], 'cx-av-lg') . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($r['name']) . '</span></span></span>'
+                    . '<span class="cgroup-acts">' . $form('yes') . $form('no') . '</span></li>';
+            }
+            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-asking"><h3 class="cgroup-title" id="cgroup-asking">' . Html::esc(self::COPY['asking']) . ' <span class="cx-note">' . count($asking) . '</span></h3><ul class="cx-list cgroup-people">' . $rows . '</ul></section>';
+        }
         if ($admin) {
             $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-about"><h3 class="cgroup-title" id="cgroup-about">' . Html::esc(self::COPY['about']) . '</h3>'
                 . '<form class="cform cgroup-edit" method="post" action="' . Html::attr($base . 'edit/') . '" data-gm-edit="">' . self::nonceField($viewer)
@@ -235,14 +268,20 @@ final readonly class GroupPages
                 . '<label class="cgroup-label" for="cgroup-description">' . Html::esc(self::COPY['description']) . '</label>'
                 . '<textarea class="ctext cinput" id="cgroup-description" name="description" rows="3" maxlength="' . Groups::DESCRIPTION_MAX . '">' . Html::esc((string) $group['description']) . '</textarea>'
                 . '<p class="cgroup-row"><button class="cbutton" type="submit">' . Html::esc(self::COPY['save']) . '</button></p></form></section>';
-            $private = $group['mode'] === 'private';
-            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-who" data-group-mode="' . ($private ? 'private' : 'public') . '"><h3 class="cgroup-title" id="cgroup-who">' . Html::esc(self::COPY['who']) . '</h3>'
-                . '<p class="cgroup-hint"><strong>' . Html::esc(self::COPY[$private ? 'isPrivate' : 'isPublic']) . '</strong></p>'
-                . '<p class="cgroup-hint">' . Html::esc(($private ? 'If you make it public: ' : 'If you make it private: ') . lcfirst(Groups::privacyLine($private ? 'public' : 'private', count($people), $hall))) . '</p>'
-                . ($private
-                    ? '<p class="cgroup-row"><a class="cx-chip" href="' . Html::attr($base . '?ask=public') . '">' . Html::esc(self::COPY['goPublic']) . '</a></p>'
-                    : '<form class="cgroup-row" method="post" action="' . Html::attr($base . 'mode/') . '">' . self::nonceField($viewer) . '<input type="hidden" name="mode" value="private" /><button class="cx-chip" type="submit">' . Html::esc(self::COPY['goPrivate']) . '</button></form>')
-                . '</section>';
+            $now = in_array($group['mode'], Groups::MODES, true) ? (string) $group['mode'] : 'public';
+            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-who" data-group-mode="' . $now . '"><h3 class="cgroup-title" id="cgroup-who">' . Html::esc(self::COPY['who']) . '</h3>'
+                . '<p class="cgroup-hint"><strong>' . Html::esc(self::COPY['is' . ucfirst($now)]) . '</strong></p>';
+            foreach (Groups::MODES as $to) {
+                if ($to === $now) {
+                    continue;
+                }
+                $if = ['public' => 'If you make it public: ', 'request' => 'If you make it by request: ', 'private' => 'If you make it private: '][$to];
+                $log .= '<p class="cgroup-hint">' . Html::esc($if . lcfirst(Groups::privacyLine($to, count($people), $hall))) . '</p>'
+                    . ($to === 'public'
+                        ? '<p class="cgroup-row"><a class="cx-chip" href="' . Html::attr($base . '?ask=public') . '">' . Html::esc(self::COPY['goPublic']) . '</a></p>'
+                        : '<form class="cgroup-row" method="post" action="' . Html::attr($base . 'mode/') . '">' . self::nonceField($viewer) . '<input type="hidden" name="mode" value="' . $to . '" /><button class="cx-chip" type="submit">' . Html::esc(self::COPY['go' . ucfirst($to)]) . '</button></form>');
+            }
+            $log .= '</section>';
         }
         $rows = '';
         foreach ($people as $m) {
@@ -270,7 +309,7 @@ final readonly class GroupPages
             . '<p class="cgroup-hint">' . Html::esc(self::COPY['leaveLine']) . '</p>'
             . '<p class="cgroup-row"><a class="cx-chip cgroup-danger" href="' . Html::attr($base . '?ask=leave') . '" data-gm-ask="leave" data-gm-confirm="' . Html::attr(self::leaveAsk($name, count($people), $mine['role'] === 'admin' ? Groups::heirOf($db, $gid, $me) : null, $nameOf, $hall)) . '">' . Html::esc(self::COPY['leave']) . '</a></p></section>';
 
-        $note = 'Group · ' . ($group['mode'] === 'private' ? self::COPY['private'] : self::COPY['public']) . ' · ' . CommunityText::count(count($people), 'member', 'members');
+        $note = 'Group · ' . self::COPY[in_array($group['mode'], Groups::MODES, true) ? $group['mode'] : 'public'] . ' · ' . CommunityText::count(count($people), 'member', 'members');
         $chat = '<a class="cx-chip" href="/chat/?c=group-' . $gid . '">' . Html::esc(self::COPY['chat']) . '</a>';
         $main = '<section class="cx-conv cgroup" aria-labelledby="cx-conv-title" data-group-manage="' . $gid . '" data-gm-officers="' . ($officers ? '1' : '0') . '">'
             . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, (string) $group['description'], '/chat/?c=group-' . $gid)
@@ -296,7 +335,7 @@ final readonly class GroupPages
             $action = $base . 'leave/';
             $hidden = '';
             $yes = self::COPY['leave'];
-        } elseif ($asked === 'public' && $admin && $mode === 'private') {
+        } elseif ($asked === 'public' && $admin && $mode !== 'public') {
             $text = Groups::publicAsk($group);
             $action = $base . 'mode/';
             $hidden = '<input type="hidden" name="mode" value="public" />';
@@ -339,6 +378,8 @@ final readonly class GroupPages
             $said === 'saved' => self::COPY['saved'],
             $said === 'public' => self::COPY['nowPublic'],
             $said === 'private' => self::COPY['nowPrivate'],
+            $said === 'request' => self::COPY['nowRequest'],
+            is_string($said) && preg_match('/^(accepted|turnedDown)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1]], $nameOf((int) $m[2])),
             is_string($said) && preg_match('/^(officer|member|admin)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1] === 'admin' ? 'handedOver' : $m[1]], $nameOf((int) $m[2])),
             default => '',
         };
