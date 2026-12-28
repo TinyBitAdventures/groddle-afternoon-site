@@ -10,10 +10,14 @@
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php mark-built slug=dec-14-15-checks
  *
  * Ideas (single source of truth in Cove's groddle_explainer_ideas table):
- *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-list [status=new|planned|liked|unread|all] [area=...] [q=...] [sort=newest|oldest|mentions|changed]
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-list [status=new|planned|liked|unread|all] [area=...] [q=...] [rec=build|smaller|later|skip|done|none|next] [sort=newest|oldest|mentions|changed|worth]
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-get id=I593
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-add title="..." detail="..." [area=homes] [who=a,b] [sources="report #123"] [glitch=new] [status=new] [file=/path/to/idea.json]
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-set id=I593 [status=built] [outcome="..."] [add_who=...] [add_source=...] [area=...] [ack=1] [force=1]
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-design id=I593 file=design.json [before=today.png after=idea.png | picture=pair.webp]
+ *       (a recommendation and its pictures, shown on the idea's card. design.json: verdict build|smaller|later|skip|done, size Small|Medium|Large,
+ *        impact Low|Medium|High, headline, rec, today, after, how[], ask[], risk, glitchNote, with[], next (place in "Build next"), nextWhy, nav.
+ *        Only what you give changes. before and after are 1280x960 each; a pair is both side by side, 2560x960.)
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-pull
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-ack id=I593 | file=/path/to/changes.json
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-normalize-areas
@@ -112,6 +116,7 @@ if ($cmd === 'ideas-list') {
         'status' => $opts['status'] ?? 'all',
         'area' => $opts['area'] ?? '',
         'glitch' => $opts['glitch'] ?? '',
+        'rec' => $opts['rec'] ?? '',
         'q' => $opts['q'] ?? '',
         'sort' => $opts['sort'] ?? 'newest',
     ]);
@@ -212,6 +217,59 @@ if ($cmd === 'ideas-set') {
         exit(1);
     }
     echo json_encode(['ok' => true, 'idea' => $idea], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    return;
+}
+
+if ($cmd === 'ideas-design') {
+    $id = Groddle\Minn\AdminIdeas::cleanKey($opts['id'] ?? '');
+    $patch = [];
+    if (!empty($opts['file'])) {
+        $patch = json_decode((string) @file_get_contents($opts['file']), true);
+        if (!is_array($patch)) {
+            fwrite(STDERR, "No readable JSON in {$opts['file']}\n");
+            exit(1);
+        }
+    }
+    unset($patch['picture']);
+    if ($id === '' || Groddle\Minn\AdminIdeas::getIdea($db, $id) === null) {
+        fwrite(STDERR, "Idea not found: {$id}\n");
+        exit(1);
+    }
+    $pair = null;
+    if (!empty($opts['picture'])) {
+        $bytes = (string) @file_get_contents($opts['picture']);
+        $size = @getimagesizefromstring($bytes);
+        if ($size === false || $size[0] !== 2560 || $size[1] !== 960 || $size['mime'] !== 'image/webp') {
+            fwrite(STDERR, "picture= takes a 2560x960 WebP: today on the left half, the idea on the right\n");
+            exit(1);
+        }
+        $pair = $bytes;
+    } elseif (!empty($opts['before']) && !empty($opts['after'])) {
+        $canvas = imagecreatetruecolor(2560, 960);
+        foreach ([$opts['before'], $opts['after']] as $n => $path) {
+            $img = @imagecreatefromstring((string) @file_get_contents($path));
+            if ($img === false) {
+                fwrite(STDERR, "Not a picture: {$path}\n");
+                exit(1);
+            }
+            imagecopyresampled($canvas, $img, $n * 1280, 0, 0, 0, 1280, 960, imagesx($img), imagesy($img));
+        }
+        ob_start();
+        imagewebp($canvas, null, 82);
+        $pair = (string) ob_get_clean();
+    }
+    if ($pair !== null) {
+        // The site's own uploads (this runs from its webroot; the theme there is a link to the repo).
+        $dir = getcwd() . '/wp-content/uploads/' . Groddle\Minn\AdminIdeas::PICTURES;
+        if (!is_dir(dirname($dir)) || (!is_dir($dir) && !mkdir($dir, 0755))) {
+            fwrite(STDERR, "Could not make {$dir}\n");
+            exit(1);
+        }
+        file_put_contents("{$dir}/{$id}.webp", $pair);
+        $patch['picture'] = "{$id}.webp";
+    }
+    $idea = Groddle\Minn\AdminIdeas::setDesign($db, $id, $patch);
+    echo json_encode(['ok' => true, 'id' => $id, 'design' => $idea['design'] ?? null], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
     return;
 }
 

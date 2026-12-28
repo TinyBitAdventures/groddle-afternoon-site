@@ -1,8 +1,9 @@
 /**
- * The Explainer's ideas list (/explainer/ideas, src/AdminExplainerPage.php ideasDocument): every idea
- * collected from players, Glitch and us (research/ideas/ideas.json, pushed by bin/explainer.php), with
- * filters in the rail and a card per idea. Austin marks an idea to build, likes or declines it, sets
- * any status, and leaves a note (autosaved). Claude reads the changes back with ideas-pull.
+ * The Explainer's ideas list (/explainer/ideas, src/AdminExplainerPage.php ideasDocument): the one place
+ * for every idea from players, Glitch and us, with filters in the rail and a card per idea: the game today
+ * beside the idea, Claude's recommendation, and who asked. Austin marks an idea to build (whole or smaller),
+ * likes or declines it, sets any status, and leaves a note (autosaved). Claude reads the changes back with
+ * ideas-pull, and adds recommendations and pictures with ideas-design (bin/explainer.php).
  * Data: groddle/v1/admin/explainer/ideas (src/AdminIdeas.php).
  */
 
@@ -32,15 +33,22 @@ const GLITCH_NAMES = {
   unbuilt: 'Glitch planned it',
   unknown: 'Not checked',
 };
-/** The quick decisions on each card. */
-const QUICK = [
-  ['planned', 'Build this'],
-  ['liked', 'Like'],
-  ['declined', 'Not doing it'],
-];
-const QUICK_LABEL = Object.fromEntries(QUICK);
-/** A chosen quick decision says what it did. */
-const QUICK_ON = { planned: 'Marked to build', liked: 'Liked', declined: 'Not doing it' };
+/** The quick decisions on a card, each with what it says once chosen. 'smaller' is To build with scope smaller. */
+const QUICK = {
+  planned: ['Build this', 'Marked to build'],
+  smaller: ['Build smaller', 'Marked to build smaller'],
+  liked: ['Like, for later', 'Liked, for later'],
+  declined: ['Not doing it', 'Not doing it'],
+  built: ['Already in the game, close it', 'Closed, already in the game'],
+};
+/** What Claude recommends, in the rail's order. */
+const RECS = { next: 'Build next', build: 'Build', smaller: 'Build a smaller version', later: 'Later', skip: 'Skip', done: 'Already in the game', none: 'Not looked at yet' };
+const REC_WORDS = { build: 'I would build this', smaller: 'I would build a smaller version', later: 'I would leave this for later', skip: 'I would skip this', done: 'Already in the game' };
+/** The decision that follows each recommendation. */
+const REC_PICK = { build: 'planned', smaller: 'smaller', later: 'liked', skip: 'declined', done: 'built' };
+const OPEN = ['new', 'liked', 'planned'];
+/** The quick decision an idea stands at. */
+const pickOf = (idea) => (idea.status === 'planned' && idea.scope === 'smaller' ? 'smaller' : idea.status);
 const PAGE = 60;
 
 function init(shell) {
@@ -48,6 +56,8 @@ function init(shell) {
     search: shell.querySelector('[data-idea-search]'),
     status: shell.querySelector('[data-idea-status]'),
     glitch: shell.querySelector('[data-idea-glitch]'),
+    rec: shell.querySelector('[data-idea-rec]'),
+    view: shell.querySelector('[data-idea-view]'),
     area: shell.querySelector('[data-idea-area]'),
     content: shell.querySelector('[data-idea-content]'),
     railOpen: shell.querySelector('[data-exp-rail-open]'),
@@ -87,8 +97,10 @@ function init(shell) {
     glitch: '',
     area: '',
     q: initialIdea,
-    sort: 'newest',
+    rec: '',
+    sort: 'worth',
     ideas: [],
+    next: [],
     counts: null,
     total: 0,
     shown: PAGE,
@@ -168,6 +180,7 @@ function init(shell) {
       ['noted', 'With your notes', c.noted ?? 0],
       ['unread', 'Changed, not read back yet', c.unread ?? 0],
     ], state.status, (v) => { state.status = v; reload(); });
+    facet(els.rec, [['', 'Any'], ...Object.entries(RECS).map(([k, v]) => [k, v, c.rec?.[k] ?? 0])], state.rec, (v) => { state.rec = v; reload(); });
     facet(els.glitch, [['', 'Any'], ...Object.entries(GLITCH_NAMES).map(([k, v]) => [k, v])], state.glitch, (v) => { state.glitch = v; reload(); });
     facet(els.area, [['', 'Any area'], ...(c.area || []).map((a) => [a.area, a.area || 'None', a.n])], state.area, (v) => { state.area = v; reload(); });
   }
@@ -183,7 +196,7 @@ function init(shell) {
       Object.assign(idea, out.idea);
       setSave('saved', `Saved ${clock()}`);
       setCardSave(card, 'saved', 'Saved');
-      syncCard(card, idea);
+      syncAll(idea);
       if (before !== idea.status && state.counts?.status) {
         state.counts.status[before] = Math.max(0, (state.counts.status[before] || 0) - 1);
         state.counts.status[idea.status] = (state.counts.status[idea.status] || 0) + 1;
@@ -192,18 +205,23 @@ function init(shell) {
     } catch (err) {
       setSave('error', 'Save failed');
       setCardSave(card, 'error', err.message || 'Save failed');
-      syncCard(card, idea);
+      syncAll(idea);
     }
+  }
+
+  /** The card in the list and the same idea in the large view. */
+  function syncAll(idea) {
+    for (const card of shell.querySelectorAll(`[data-idea="${idea.id}"]`)) syncCard(card, idea);
   }
 
   function syncCard(card, idea) {
     for (const s of STATUSES) card.classList.toggle(`is-${s}`, idea.status === s);
     card.querySelector('[data-idea-status-pick]')?.set?.(idea.status);
     for (const b of card.querySelectorAll('[data-idea-quick]')) {
-      const on = b.dataset.ideaQuick === idea.status;
+      const on = b.dataset.ideaQuick === pickOf(idea);
       b.classList.toggle('is-chosen', on);
       b.setAttribute('aria-pressed', String(on));
-      b.textContent = on ? QUICK_ON[b.dataset.ideaQuick] : QUICK_LABEL[b.dataset.ideaQuick];
+      b.textContent = QUICK[b.dataset.ideaQuick][on ? 1 : 0];
       b.title = on ? 'Click again to set it back to New' : '';
     }
     const hist = card.querySelector('[data-idea-hist-btn]');
@@ -212,7 +230,180 @@ function init(shell) {
     if (stamp) stamp.textContent = idea.changedAt ? `Changed ${fmtTime(idea.changedAt)}${idea.unread ? ', not read back yet' : ''}` : '';
   }
 
+  /** The decisions for one idea; the recommended one is outlined. */
+  function quickRow(idea, card) {
+    const d = idea.design;
+    const row = el('div', 'exp-alt-picks');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', `Your decision on ${idea.id}`);
+    const picks = d?.verdict === 'done' ? ['built', 'planned', 'liked'] : ['planned', ...(d?.verdict ? ['smaller'] : []), 'liked', 'declined'];
+    for (const value of picks) {
+      const b = el('button', 'exp-alt-btn', QUICK[value][0]);
+      b.type = 'button';
+      b.dataset.ideaQuick = value;
+      if (value === 'planned' || value === 'smaller') b.classList.add('exp-alt-build');
+      if (d && REC_PICK[d.verdict] === value) b.classList.add('is-rec');
+      b.addEventListener('click', () => savePatch(idea, pickOf(idea) === value ? { status: 'new' }
+        : value === 'smaller' ? { status: 'planned', scope: 'smaller' } : { status: value, scope: '' }, card));
+      row.append(b);
+    }
+    return row;
+  }
+
+  /** One half of an idea's picture (one file holds both: today on the left, the idea on the right). */
+  function half(idea, side) {
+    const d = idea.design;
+    const img = el('img', `exp-half is-${side}`);
+    img.src = d.picture;
+    img.width = 1280;
+    img.height = 960;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = side === 'before' ? `The game today: ${d.today}` : `The idea: ${d.after}`;
+    return img;
+  }
+
+  /** Today beside the idea; either opens the large view. */
+  function pair(idea) {
+    const d = idea.design;
+    const box = el('div', 'exp-pair');
+    for (const [side, title, words] of [['before', 'Today', d.today], ['after', 'The idea', d.after]]) {
+      const fig = el('figure', `exp-side is-${side}`);
+      fig.append(el('figcaption', '', title));
+      if (d.picture) {
+        const b = el('button', 'exp-side-pic');
+        b.type = 'button';
+        b.setAttribute('aria-label', `Enlarge: ${idea.title}, ${title.toLowerCase()}`);
+        b.append(half(idea, side));
+        b.addEventListener('click', () => openView(idea.id));
+        fig.append(b);
+      }
+      if (words) fig.append(el('p', '', words));
+      if (side === 'before' && d.beforeNote) fig.append(el('small', '', d.beforeNote));
+      box.append(fig);
+    }
+    return box;
+  }
+
+  /** What Claude would do and why. Only while the idea is open: a settled one says where it stands instead. */
+  function recBlock(idea) {
+    const d = idea.design;
+    const box = el('div', `exp-rec is-${d.verdict}`);
+    const top = el('div', 'exp-rec-top');
+    top.append(el('strong', '', REC_WORDS[d.verdict]));
+    if (d.size) top.append(el('span', '', `${d.size} job`));
+    if (d.impact) top.append(el('span', '', `${d.impact} impact`));
+    box.append(top);
+    if (d.rec) box.append(el('p', '', d.rec));
+    return box;
+  }
+
+  function detailsBlock(idea) {
+    const d = idea.design;
+    const part = (title, value) => {
+      if (!value?.length) return null;
+      const box = el('div', 'exp-context-block');
+      box.append(el('h4', '', title));
+      if (Array.isArray(value)) {
+        const ul = el('ul');
+        ul.append(...value.map((t) => el('li', '', t)));
+        box.append(ul);
+      } else box.append(el('p', '', value));
+      return box;
+    };
+    const parts = [part('How it would work', d.how), part('Yours to decide', d.ask), part('What could go wrong', d.risk), part('Did Glitch have it?', d.glitchNote)].filter(Boolean);
+    if (d.with?.length) {
+      const box = el('div', 'exp-context-block');
+      const chips = el('div', 'exp-card-chips');
+      for (const id of d.with) {
+        const known = state.ideas.find((i) => i.id === id);
+        const a = el('a', 'exp-chip', known ? `${id} ${known.design?.nav || known.title}` : id);
+        a.href = `/explainer/ideas/${encodeURIComponent(id)}`;
+        chips.append(a);
+      }
+      box.append(el('h4', '', 'Goes with'), chips);
+      parts.push(box);
+    }
+    if (!parts.length) return null;
+    const more = el('details', 'exp-idea-more');
+    const grid = el('div', 'exp-context');
+    grid.append(...parts);
+    more.append(el('summary', '', d.ask?.length ? 'How it would work, and what is yours to decide' : 'How it would work'), grid);
+    return more;
+  }
+
+  // The large view: both pictures, the recommendation and the decisions, arrows through the list shown.
+
+  let viewAt = -1;
+  const pictured = () => state.ideas.filter((i) => i.design?.picture);
+  function openView(id) {
+    const all = pictured();
+    viewAt = all.findIndex((i) => i.id === id);
+    if (viewAt < 0) return;
+    const idea = all[viewAt];
+    const turn = (n) => openView(all[(viewAt + n + all.length) % all.length].id);
+    const bar = el('div', 'exp-view-bar');
+    const btn = (label, fn) => {
+      const b = el('button', 'exp-btn', label);
+      b.type = 'button';
+      b.addEventListener('click', fn);
+      return b;
+    };
+    const nav = el('div', 'exp-view-nav');
+    const mini = el('span', 'exp-mini-save', '');
+    mini.dataset.expCardSave = '';
+    nav.append(mini, el('span', 'exp-view-n', `${viewAt + 1} of ${all.length}`), btn('Previous', () => turn(-1)), btn('Next', () => turn(1)), btn('Close', () => els.view.close()));
+    bar.append(el('h2', '', `${idea.id} ${idea.title}`), nav);
+    const pics = el('div', 'exp-pair');
+    for (const [side, title] of [['before', 'Today'], ['after', 'The idea']]) {
+      const fig = el('figure', `exp-side is-${side}`);
+      fig.append(el('figcaption', '', title), half(idea, side));
+      pics.append(fig);
+    }
+    const body = el('div', 'exp-view-body');
+    body.dataset.idea = idea.id;
+    body.append(bar, pics);
+    if (OPEN.includes(idea.status)) {
+      if (idea.design.verdict) body.append(recBlock(idea));
+      body.append(quickRow(idea, body));
+    }
+    els.view.replaceChildren(body);
+    syncCard(body, idea);
+    if (!els.view.open) els.view.showModal();
+  }
+  els.view.addEventListener('click', (e) => { if (e.target === els.view) els.view.close(); });
+  els.view.addEventListener('keydown', (e) => {
+    const n = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    const all = pictured();
+    if (n && all.length) { e.preventDefault(); openView(all[(viewAt + n + all.length) % all.length].id); }
+  });
+
+  /** The short list to build next, over the undecided ideas. */
+  function nextStrip() {
+    const box = el('section', 'exp-next');
+    box.append(el('h3', '', 'What I would build next'));
+    const row = el('ol');
+    for (const n of state.next) {
+      const li = el('li');
+      const a = el('a');
+      a.href = `/explainer/ideas/${n.id}`;
+      if (n.picture) {
+        const img = el('img', 'exp-half is-after');
+        img.src = n.picture;
+        img.alt = '';
+        img.loading = 'lazy';
+        a.append(img);
+      } else a.append(el('span', 'exp-next-none', 'No picture needed'));
+      a.append(el('strong', '', n.nav), el('span', '', n.why));
+      li.append(a);
+      row.append(li);
+    }
+    box.append(row);
+    return box;
+  }
+
   function renderCard(idea) {
+    const d = idea.design;
     const card = el('article', `exp-card exp-idea is-${idea.status}`);
     card.dataset.idea = idea.id;
 
@@ -248,6 +439,18 @@ function init(shell) {
     head.append(titleGroup, right);
     card.append(head);
 
+    const open = OPEN.includes(idea.status);
+    if (d && (d.picture || d.today || d.after)) {
+      if (open) card.append(pair(idea));
+      else {
+        const seen = el('details', 'exp-idea-more');
+        seen.append(el('summary', '', d.picture ? 'The pictures from when it was an idea' : 'What was proposed'), pair(idea));
+        card.append(seen);
+      }
+    }
+    if (open && d?.verdict) card.append(recBlock(idea));
+    if (open) card.append(quickRow(idea, card));
+
     const body = el('div', 'exp-context');
     const what = el('div', 'exp-context-block');
     what.append(el('h4', '', 'The idea'), el('p', '', idea.detail || idea.title));
@@ -263,23 +466,15 @@ function init(shell) {
       }
       body.append(from);
     }
-    if (idea.outcome) {
+    const stands = idea.outcome || (open ? d?.stands : '');
+    if (stands) {
       const out = el('div', 'exp-context-block');
-      out.append(el('h4', '', 'Where it stands'), el('p', '', idea.outcome));
+      out.append(el('h4', '', 'Where it stands'), el('p', '', stands));
       body.append(out);
     }
     card.append(body);
-
-    const quick = el('div', 'exp-alt-picks');
-    for (const [value, label] of QUICK) {
-      const b = el('button', 'exp-alt-btn', label);
-      b.type = 'button';
-      b.dataset.ideaQuick = value;
-      if (value === 'planned') b.classList.add('exp-alt-build');
-      b.addEventListener('click', () => savePatch(idea, { status: idea.status === value ? 'new' : value }, card));
-      quick.append(b);
-    }
-    card.append(quick);
+    const more = open && d ? detailsBlock(idea) : null;
+    if (more) card.append(more);
 
     const notes = el('div', 'exp-notes-block');
     const notesHead = el('div', 'exp-notes-head');
@@ -334,7 +529,7 @@ function init(shell) {
           const meta = el('div', 'exp-hist-meta');
           const what = h.action === 'status'
             ? `Status ${STATUS_NAMES[h.prev] || h.prev} -> ${STATUS_NAMES[h.next] || h.next}`
-            : 'Updated notes';
+            : h.action === 'created' ? 'Added to the list' : 'Updated notes';
           meta.append(el('strong', '', what), el('span', '', `by ${h.actorName || 'admin'}`), el('span', '', fmtTime(h.at)));
           li.append(meta);
           if (h.notes) li.append(el('p', 'exp-hist-note', h.notes));
@@ -365,6 +560,7 @@ function init(shell) {
     const bits = [`${state.ideas.length} shown of ${state.total}`];
     if (state.area) bits.push(state.area);
     if (state.glitch) bits.push(GLITCH_NAMES[state.glitch]);
+    if (state.rec) bits.push(RECS[state.rec]);
     if (state.q) bits.push(`matching "${state.q}"`);
     titleBox.append(el('p', 'exp-round-summary', bits.join(' · ')));
 
@@ -374,9 +570,9 @@ function init(shell) {
     const sort = statusPicker({
       label: 'Sort',
       value: state.sort,
-      options: ['newest', 'mentions', 'changed', 'oldest'],
-      names: { newest: 'Newest', mentions: 'Most asked', changed: 'Recently changed', oldest: 'Oldest' },
-      words: { newest: 'Highest I-number first', mentions: 'Most players asked', changed: 'Your latest changes first', oldest: 'Lowest I-number first' },
+      options: ['worth', 'newest', 'mentions', 'changed', 'oldest'],
+      names: { worth: 'Most worth it', newest: 'Newest', mentions: 'Most asked', changed: 'Recently changed', oldest: 'Oldest' },
+      words: { worth: 'What I recommend, then impact and size', newest: 'Highest I-number first', mentions: 'Most players asked', changed: 'Your latest changes first', oldest: 'Lowest I-number first' },
       onChange: (v) => { state.sort = v; reload(); },
     });
     sort.classList.add('exp-sort');
@@ -387,6 +583,7 @@ function init(shell) {
     els.content.append(head);
 
     const body = el('div', 'exp-inner');
+    if (state.next.length && state.status === 'new' && !state.rec && !state.area && !state.glitch && !state.q.trim()) body.append(nextStrip());
     if (!state.ideas.length) {
       body.append(el('div', 'exp-empty-state', 'No ideas match.'));
       els.content.append(body);
@@ -415,18 +612,20 @@ function init(shell) {
     if (state.status !== 'all') params.set('status', state.status);
     if (state.glitch) params.set('glitch', state.glitch);
     if (state.area) params.set('area', state.area);
+    if (state.rec) params.set('rec', state.rec);
     if (state.q.trim()) params.set('q', state.q.trim());
     if (state.sort !== 'newest') params.set('sort', state.sort);
     try {
       const data = await api(params.toString() ? `?${params}` : '');
       state.ideas = data.ideas || [];
+      state.next = data.next || [];
       state.counts = data.counts || null;
       state.total = data.total || 0;
       state.shown = PAGE;
       renderFacets();
       renderList();
       if (!state.total) {
-        els.content.replaceChildren(el('div', 'exp-empty-state', 'No ideas yet. Claude pushes the list with research/ideas/explainer-sync.mjs.'));
+        els.content.replaceChildren(el('div', 'exp-empty-state', 'No ideas yet. Claude adds them with bin/explainer.php ideas-add.'));
       }
     } catch (err) {
       els.content.replaceChildren(el('div', 'exp-empty-state', err.message));

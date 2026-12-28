@@ -29,6 +29,20 @@ final readonly class AdminIdeas
     public const IDEAS_TABLE = 'groddle_explainer_ideas';
     public const HISTORY_TABLE = 'groddle_explainer_idea_history';
 
+    /**
+     * What an agent thinks of an idea, beside what players said of it (Austin 2026-12-28: this list is the one place
+     * for everything, so the "Every open Groddle idea" sheet moved in here): a recommendation, the words under each
+     * picture, and one picture file that holds the game today on its left half and the idea on its right.
+     */
+    public const DESIGNS_TABLE = 'groddle_explainer_idea_designs';
+    /** Under uploads, on the local Cove site only. */
+    public const PICTURES = 'ideas';
+    public const VERDICTS = ['build', 'smaller', 'later', 'skip', 'done'];
+    private const DESIGN_TEXTS = ['nav', 'headline', 'rec', 'today', 'after', 'beforeNote', 'risk', 'glitchNote', 'stands', 'nextWhy'];
+    private const DESIGN_LISTS = ['how', 'ask', 'with'];
+    /** Where an idea nobody has judged yet stands among the judged ones (sort "worth"). */
+    private const WORTH_UNJUDGED = 24;
+
     /** Canonical idea statuses. */
     public const STATUSES = ['new', 'liked', 'planned', 'built', 'declined', 'as-glitch'];
     public const GLITCH = ['restoration', 'new', 'unbuilt', 'unknown'];
@@ -168,6 +182,25 @@ final readonly class AdminIdeas
             . "KEY idea_at (idea_key, created_at)"
             . ") DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
+        $designs = $db->table(self::DESIGNS_TABLE);
+        $db->execute(
+            "CREATE TABLE IF NOT EXISTS {$designs} ("
+            . "idea_key varchar(12) NOT NULL,"
+            . "verdict varchar(20) NOT NULL DEFAULT '',"
+            . "size varchar(10) NOT NULL DEFAULT '',"
+            . "impact varchar(10) NOT NULL DEFAULT '',"
+            . "worth int(11) NOT NULL DEFAULT 0,"
+            . "next_rank int(11) NOT NULL DEFAULT 0,"
+            . "picture varchar(120) NOT NULL DEFAULT '',"
+            . "body_json mediumtext NULL,"
+            . "designed_at datetime NOT NULL,"
+            . "PRIMARY KEY (idea_key)"
+            . ") DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        // Austin's "Build smaller": a planned idea's scope ('smaller', or '' for the whole idea).
+        if ($db->row("SHOW COLUMNS FROM {$ideas} LIKE 'scope'") === null) {
+            $db->execute("ALTER TABLE {$ideas} ADD COLUMN scope varchar(20) NOT NULL DEFAULT '' AFTER status");
+        }
     }
 
     private static function nowSql(): string
@@ -262,6 +295,8 @@ final readonly class AdminIdeas
             'mentions' => (int) ($row['mentions'] ?? 0),
             'glitch' => (string) ($row['glitch'] ?? 'unknown'),
             'status' => (string) ($row['status'] ?? 'new'),
+            'scope' => (string) ($row['scope'] ?? ''),
+            'design' => self::formatDesign($row),
             'outcome' => (string) ($row['outcome'] ?? ''),
             'register' => self::decodeList($row['register_json'] ?? null),
             'notes' => (string) ($row['notes'] ?? ''),
@@ -273,9 +308,84 @@ final readonly class AdminIdeas
         ];
     }
 
+    /** The columns of a design that ride along with its idea's row (formatDesign reads them). */
+    private const DESIGN_COLUMNS = 'd.idea_key AS d_key, d.verdict, d.size, d.impact, d.next_rank, d.picture, d.body_json, d.designed_at';
+
+    private static function from(Db $db): string
+    {
+        return $db->table(self::IDEAS_TABLE) . ' i LEFT JOIN ' . $db->table(self::DESIGNS_TABLE) . ' d ON d.idea_key = i.idea_key COLLATE utf8mb4_unicode_ci'; // the older table may have another collation
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function formatDesign(array $row): ?array
+    {
+        if (($row['d_key'] ?? null) === null) {
+            return null;
+        }
+        $body = json_decode((string) ($row['body_json'] ?? '{}'), true);
+        $body = is_array($body) ? $body : [];
+        $picture = (string) ($row['picture'] ?? '');
+        $at = (string) ($row['designed_at'] ?? '');
+        $out = [
+            'verdict' => (string) $row['verdict'],
+            'size' => (string) $row['size'],
+            'impact' => (string) $row['impact'],
+            'next' => (int) $row['next_rank'],
+            'picture' => $picture === '' ? '' : '/wp-content/uploads/' . self::PICTURES . '/' . $picture . '?v=' . rawurlencode(preg_replace('/\D/', '', $at) ?? ''),
+            'at' => self::iso($at),
+        ];
+        foreach (self::DESIGN_TEXTS as $k) {
+            $out[$k] = (string) ($body[$k] ?? '');
+        }
+        foreach (self::DESIGN_LISTS as $k) {
+            $out[$k] = array_values(array_map('strval', is_array($body[$k] ?? null) ? $body[$k] : []));
+        }
+        return $out;
+    }
+
+    /**
+     * An agent's design of an idea (bin/explainer.php ideas-design): only the fields given change. `picture` is a file
+     * already in uploads/ideas/. Never touches the idea's status, scope or notes, which are Austin's.
+     * @return array<string,mixed>|null the idea
+     */
+    public static function setDesign(Db $db, string $key, array $patch): ?array
+    {
+        self::ensureTables($db);
+        $idea = self::getIdea($db, $key);
+        if ($idea === null) {
+            return null;
+        }
+        $was = $idea['design'] ?? [];
+        $pick = static fn (string $k, array $ok): string => in_array($patch[$k] ?? null, [...$ok, ''], true) ? (string) $patch[$k] : (string) ($was[$k] ?? '');
+        $verdict = $pick('verdict', self::VERDICTS);
+        $size = $pick('size', ['Small', 'Medium', 'Large']);
+        $impact = $pick('impact', ['Low', 'Medium', 'High']);
+        $body = [];
+        foreach (self::DESIGN_TEXTS as $k) {
+            $body[$k] = mb_substr(trim((string) (array_key_exists($k, $patch) ? $patch[$k] : ($was[$k] ?? ''))), 0, 4000, 'UTF-8');
+        }
+        foreach (self::DESIGN_LISTS as $k) {
+            $body[$k] = self::cleanList(array_key_exists($k, $patch) ? $patch[$k] : ($was[$k] ?? []), 20, 1000);
+        }
+        $picture = (string) ($patch['picture'] ?? basename((string) parse_url((string) ($was['picture'] ?? ''), PHP_URL_PATH)));
+        if ($picture !== '' && preg_match('/^I\d{1,8}\.webp$/', $picture) !== 1) {
+            throw new \InvalidArgumentException('A picture is named after its idea: I816.webp');
+        }
+        $next = max(0, (int) (array_key_exists('next', $patch) ? $patch['next'] : ($was['next'] ?? 0)));
+        $worth = $verdict === '' ? self::WORTH_UNJUDGED
+            : ['build' => 40, 'smaller' => 30, 'later' => 15, 'done' => 5, 'skip' => 0][$verdict]
+                + (['High' => 9, 'Medium' => 5, 'Low' => 1][$impact] ?? 0) + (['Small' => 4, 'Medium' => 2, 'Large' => 0][$size] ?? 0);
+        $db->execute(
+            'REPLACE INTO ' . $db->table(self::DESIGNS_TABLE) . ' (idea_key, verdict, size, impact, worth, next_rank, picture, body_json, designed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$idea['id'], $verdict, $size, $impact, $worth, $next, $picture, (string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::nowSql()]
+        );
+        return self::getIdea($db, $idea['id']);
+    }
+
     /**
      * The list, filtered: status (one of STATUSES, 'all', or 'unread'), area, glitch, and a search over
-     * the key, title, detail, players, sources and notes. Counts by status and area come with it.
+     * the key, title, detail, players, sources, notes and the design's words; `rec` keeps one recommendation
+     * (a VERDICT, 'none' for ideas nobody has judged, 'next' for the short list to build next). Counts by status and area come with it.
      * @return array{ideas: list<array<string,mixed>>, counts: array<string,mixed>, total: int}
      */
     public static function listIdeas(Db $db, array $filter = []): array
@@ -303,20 +413,42 @@ final readonly class AdminIdeas
             $where[] = 'glitch = ?';
             $params[] = $glitch;
         }
+        // The recommendation counts follow the status shown, so the rail adds up to what the list holds.
+        $byRec = array_fill_keys([...self::VERDICTS, 'none', 'next'], 0);
+        $statusWhere = array_slice($where, 0, $status === 'all' ? 0 : 1);
+        $statusParams = in_array($status, self::STATUSES, true) ? [$status] : [];
+        foreach ($db->rows("SELECT COALESCE(d.verdict, '') AS v, COUNT(*) AS n, SUM(COALESCE(d.next_rank, 0) > 0) AS nx FROM " . self::from($db) . ($statusWhere ? ' WHERE ' . $statusWhere[0] : '') . " GROUP BY COALESCE(d.verdict, '')", $statusParams) as $r) {
+            $byRec[(string) $r['v'] === '' ? 'none' : (string) $r['v']] = (int) $r['n'];
+            $byRec['next'] += (int) $r['nx'];
+        }
+        $rec = strtolower(trim((string) ($filter['rec'] ?? '')));
+        if (in_array($rec, self::VERDICTS, true)) {
+            $where[] = 'd.verdict = ?';
+            $params[] = $rec;
+        } elseif ($rec === 'none') {
+            $where[] = "COALESCE(d.verdict, '') = ''";
+        } elseif ($rec === 'next') {
+            $where[] = 'd.next_rank > 0';
+        }
         $q = trim((string) ($filter['q'] ?? ''));
         if ($q !== '') {
             $like = '%' . $q . '%';
-            $where[] = '(idea_key = ? OR title LIKE ? OR detail LIKE ? OR who_json LIKE ? OR sources_json LIKE ? OR notes LIKE ? OR outcome LIKE ?)';
-            array_push($params, strtoupper($q), $like, $like, $like, $like, $like, $like);
+            $where[] = '(i.idea_key = ? OR title LIKE ? OR detail LIKE ? OR who_json LIKE ? OR sources_json LIKE ? OR notes LIKE ? OR outcome LIKE ? OR d.body_json LIKE ?)';
+            array_push($params, strtoupper($q), $like, $like, $like, $like, $like, $like, $like);
         }
         $sort = (string) ($filter['sort'] ?? 'newest');
         $order = match ($sort) {
             'mentions' => 'mentions DESC, num DESC',
+            'worth' => 'COALESCE(d.worth, ' . self::WORTH_UNJUDGED . ') DESC, mentions DESC, num DESC',
             'oldest' => 'num ASC',
             'changed' => 'admin_changed_at IS NULL, admin_changed_at DESC, num DESC',
             default => 'num DESC',
         };
-        $rows = $db->rows("SELECT * FROM {$t}" . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . " ORDER BY {$order} LIMIT 1000", $params);
+        if (self::cleanKey($q) !== '') {
+            // An I-number asked for comes before the ideas that only mention it.
+            $order = "i.idea_key = '" . self::cleanKey($q) . "' DESC, " . $order;
+        }
+        $rows = $db->rows('SELECT i.*, ' . self::DESIGN_COLUMNS . ' FROM ' . self::from($db) . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . " ORDER BY {$order} LIMIT 1000", $params);
 
         $h = $db->table(self::HISTORY_TABLE);
         $histCounts = [];
@@ -338,9 +470,23 @@ final readonly class AdminIdeas
 
         return [
             'ideas' => array_map(static fn (array $r): array => self::format($r, $histCounts[(string) $r['idea_key']] ?? 0), $rows),
-            'counts' => ['status' => $byStatus, 'area' => $byArea, 'unread' => $unread, 'noted' => $noted],
+            'counts' => ['status' => $byStatus, 'area' => $byArea, 'rec' => $byRec, 'unread' => $unread, 'noted' => $noted],
             'total' => $total,
+            'next' => self::nextUp($db),
         ];
+    }
+
+    /**
+     * What an agent would build next, in order: the ones Austin has not settled yet.
+     * @return list<array{id: string, nav: string, why: string, picture: string}>
+     */
+    private static function nextUp(Db $db): array
+    {
+        $rows = $db->rows('SELECT i.*, ' . self::DESIGN_COLUMNS . ' FROM ' . self::from($db) . " WHERE d.next_rank > 0 AND i.status IN ('new', 'liked') ORDER BY d.next_rank ASC LIMIT 20");
+        return array_map(static function (array $r): array {
+            $d = self::formatDesign($r) ?? [];
+            return ['id' => (string) $r['idea_key'], 'nav' => ($d['nav'] ?? '') !== '' ? $d['nav'] : (string) $r['title'], 'why' => $d['nextWhy'] ?? '', 'picture' => $d['picture'] ?? ''];
+        }, $rows);
     }
 
     /** @return array<string,mixed>|null */
@@ -351,7 +497,7 @@ final readonly class AdminIdeas
         if ($key === '') {
             return null;
         }
-        $row = $db->row('SELECT * FROM ' . $db->table(self::IDEAS_TABLE) . ' WHERE idea_key = ?', [$key]);
+        $row = $db->row('SELECT i.*, ' . self::DESIGN_COLUMNS . ' FROM ' . self::from($db) . ' WHERE i.idea_key = ?', [$key]);
         if ($row === null) {
             return null;
         }
@@ -381,7 +527,7 @@ final readonly class AdminIdeas
     }
 
     /**
-     * Austin's change on one idea: { status?, notes? }. Marks it unread for Claude's next pull.
+     * Austin's change on one idea: { status?, scope?, notes? } (scope 'smaller' with status planned: build less of it). Marks it unread for Claude's next pull.
      * @return array<string,mixed>|null
      */
     public static function updateIdea(Db $db, string $key, array $patch, int $actorId, string $actorName): ?array
@@ -397,16 +543,19 @@ final readonly class AdminIdeas
         $nextStatus = array_key_exists('status', $patch) ? self::cleanStatus($patch['status'], $prevStatus) : $prevStatus;
         $prevNotes = (string) ($row['notes'] ?? '');
         $nextNotes = array_key_exists('notes', $patch) ? mb_substr(trim((string) $patch['notes']), 0, 20000, 'UTF-8') : $prevNotes;
-        if ($nextStatus === $prevStatus && $nextNotes === $prevNotes) {
+        $prevScope = (string) ($row['scope'] ?? '');
+        $nextScope = $nextStatus !== 'planned' ? '' : (array_key_exists('scope', $patch) ? ($patch['scope'] === 'smaller' ? 'smaller' : '') : $prevScope);
+        if ($nextStatus === $prevStatus && $nextScope === $prevScope && $nextNotes === $prevNotes) {
             return self::getIdea($db, $key);
         }
         $now = self::nowSql();
         $db->execute(
-            "UPDATE {$t} SET status = ?, notes = ?, admin_changed_at = ?, updated_at = ? WHERE idea_key = ?",
-            [$nextStatus, $nextNotes, $now, $now, $key]
+            "UPDATE {$t} SET status = ?, scope = ?, notes = ?, admin_changed_at = ?, updated_at = ? WHERE idea_key = ?",
+            [$nextStatus, $nextScope, $nextNotes, $now, $now, $key]
         );
-        if ($nextStatus !== $prevStatus) {
-            self::record($db, $key, $actorId, $actorName, 'status', $prevStatus, $nextStatus, null);
+        if ($nextStatus !== $prevStatus || $nextScope !== $prevScope) {
+            $say = $nextStatus !== 'planned' ? null : ($nextScope === 'smaller' ? 'The smaller version' : ($prevScope !== '' ? 'The whole idea' : null));
+            self::record($db, $key, $actorId, $actorName, 'status', $prevStatus, $nextStatus, $say);
         }
         if ($nextNotes !== $prevNotes) {
             self::record($db, $key, $actorId, $actorName, 'note', '', '', $nextNotes);
@@ -497,7 +646,7 @@ final readonly class AdminIdeas
     /**
      * Austin's changes since the last pull (bin/explainer.php ideas-pull): status, notes and when.
      * Read only: ack() marks them read once they are in ideas.json.
-     * @return list<array{id: string, title: string, status: string, notes: string, changedAt: ?string}>
+     * @return list<array{id: string, title: string, status: string, scope: string, notes: string, changedAt: ?string}>
      */
     public static function pull(Db $db): array
     {
@@ -508,6 +657,7 @@ final readonly class AdminIdeas
             'id' => (string) $r['idea_key'],
             'title' => (string) $r['title'],
             'status' => (string) $r['status'],
+            'scope' => (string) ($r['scope'] ?? ''),
             'notes' => (string) ($r['notes'] ?? ''),
             'changedAt' => self::iso((string) $r['admin_changed_at']),
         ], $rows);
@@ -675,6 +825,9 @@ final readonly class AdminIdeas
                     $nextStatus = $want;
                     $sets[] = 'status = ?';
                     $params[] = $nextStatus;
+                    if ($nextStatus !== 'planned') {
+                        $sets[] = "scope = ''";
+                    }
                 }
             }
         }
@@ -727,8 +880,7 @@ final readonly class AdminIdeas
     public static function exportAll(Db $db): array
     {
         self::ensureTables($db);
-        $t = $db->table(self::IDEAS_TABLE);
-        $rows = $db->rows("SELECT * FROM {$t} ORDER BY num ASC");
+        $rows = $db->rows('SELECT i.*, ' . self::DESIGN_COLUMNS . ' FROM ' . self::from($db) . ' ORDER BY num ASC');
         $ideas = [];
         foreach ($rows as $r) {
             $item = [
@@ -749,6 +901,13 @@ final readonly class AdminIdeas
             $note = trim((string) ($r['notes'] ?? ''));
             if ($note !== '') {
                 $item['note'] = $note;
+            }
+            if (($r['scope'] ?? '') !== '') {
+                $item['scope'] = (string) $r['scope'];
+            }
+            $design = self::formatDesign($r);
+            if ($design !== null) {
+                $item['design'] = array_filter($design, static fn (mixed $v): bool => $v !== '' && $v !== [] && $v !== 0 && $v !== null);
             }
             $ideas[] = $item;
         }
@@ -812,6 +971,7 @@ final readonly class AdminIdeas
             'status' => (string) ($request->query('status') ?? 'all'),
             'area' => (string) ($request->query('area') ?? ''),
             'glitch' => (string) ($request->query('glitch') ?? ''),
+            'rec' => (string) ($request->query('rec') ?? ''),
             'q' => (string) ($request->query('q') ?? ''),
             'sort' => (string) ($request->query('sort') ?? 'newest'),
         ]))->withHeader('Cache-Control', 'no-store');

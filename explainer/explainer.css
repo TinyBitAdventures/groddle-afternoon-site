@@ -473,6 +473,55 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-combo[data-status="new"], .exp-combo-opt[data-status="new"], .exp-combo[data-status="liked"], .exp-combo-opt[data-status="liked"] { --dot: var(--sun); }
 .exp-more { display: block; margin: 18px auto 0; }
 
+/* Ideas: the game today beside the idea, and what Claude recommends (moved in from the idea sheet, 2026-12-28) */
+.exp-ideas :is(.exp-inner, .exp-round-head-inner) { max-width: 1180px; }
+.exp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.exp-side { margin: 0; min-width: 0; }
+.exp-side figcaption { margin-bottom: 5px; font-size: 13px; font-weight: 900; }
+.exp-side p { margin: 7px 0 0; font-size: 14px; color: var(--lead); }
+.exp-side small { display: block; margin-top: 3px; font-size: 12.5px; color: var(--muted); }
+.exp-side-pic { display: block; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--track); cursor: zoom-in; }
+.exp-side.is-after .exp-side-pic { border-color: var(--moss); box-shadow: 0 0 0 1px var(--moss); }
+.exp-half { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; object-position: 0 0; }
+.exp-half.is-after { object-position: 100% 0; }
+.exp-rec { --rec: var(--cx-strong); padding: 11px 14px; border-radius: 12px; background: color-mix(in srgb, var(--rec) 13%, var(--bg)); }
+.exp-rec.is-build { --rec: var(--moss); }
+.exp-rec.is-smaller { --rec: var(--sun); }
+.exp-rec.is-later { --rec: var(--accent); }
+.exp-rec.is-skip { --rec: var(--cx-danger); }
+.exp-rec-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 13px; color: var(--lead); }
+.exp-rec-top strong { font-size: 15px; font-weight: 900; color: var(--fg); }
+.exp-rec p { margin: 3px 0 0; font-size: 14.5px; color: var(--fg); max-width: 85ch; }
+.exp-ideas .exp-alt-btn { min-height: 34px; padding: 5px 14px; font-size: 13px; }
+.exp-ideas .exp-alt-btn.is-rec:not(.is-chosen) { border-color: var(--fg); color: var(--fg); }
+.exp-ideas .exp-alt-btn.is-rec:not(.is-chosen)::after { content: ' (recommended)'; font-weight: 700; color: var(--muted); }
+.exp-idea-more summary { cursor: pointer; font-size: 13.5px; font-weight: 800; color: var(--lead); }
+.exp-idea-more[open] summary { margin-bottom: 10px; }
+.exp-context-block ul { margin: 0; padding-left: 18px; font-size: 14px; color: var(--lead); }
+.exp-context-block li + li { margin-top: 4px; }
+.exp-next { margin: 0 0 22px; }
+.exp-next h3 { margin: 0 0 8px; font-size: 17px; font-weight: 900; }
+.exp-next ol { list-style: none; margin: 0; padding: 2px 2px 10px; display: flex; gap: 12px; overflow-x: auto; }
+.exp-next li { flex: 0 0 190px; }
+.exp-next a { display: block; color: inherit; text-decoration: none; }
+.exp-next :is(img, .exp-next-none) { border-radius: 10px; border: 1px solid var(--border); }
+.exp-next .exp-next-none { display: grid; place-items: center; aspect-ratio: 4 / 3; background: var(--track); color: var(--muted); font-size: 13px; }
+.exp-next a strong { display: block; margin-top: 6px; font-size: 14px; font-weight: 900; line-height: 1.25; }
+.exp-next a > span:last-child { display: block; font-size: 13px; line-height: 1.35; color: var(--lead); }
+.exp-next a:hover strong { text-decoration: underline; }
+.exp-view { width: min(1700px, 96vw); max-width: none; max-height: 95vh; box-sizing: border-box; padding: 16px 18px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg); color: var(--fg); }
+.exp-view::backdrop { background: rgb(20 12 6 / .72); }
+.exp-view-body { display: flex; flex-direction: column; gap: 12px; }
+.exp-view-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.exp-view-bar h2 { margin: 0; font-size: 18px; font-weight: 900; line-height: 1.25; flex: 1 1 280px; }
+.exp-view-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.exp-view-n { font-size: 13px; color: var(--muted); }
+.exp-view .exp-half { border-radius: 10px; }
+@media (max-width: 640px) {
+  .exp-pair { grid-template-columns: minmax(0, 1fr); }
+  .exp-ideas .exp-alt-btn { min-height: 40px; }
+}
+
 @media (max-width: 900px) {
   html:has(> body.explainer-page) { height: auto; overflow: visible; }
   body.explainer-page { height: auto; min-height: 100dvh; overflow: visible; }

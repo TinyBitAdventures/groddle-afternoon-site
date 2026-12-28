@@ -27,7 +27,7 @@ final readonly class AdminExplainerPage
 {
     public const PATH = '/explainer';
     private const ASSETS = '/wp-content/themes/groddle/explainer/';
-    public const ASSET_KEY = 'exp-8';
+    public const ASSET_KEY = 'exp-9';
 
     public function __construct(private Seams $minn)
     {
@@ -187,7 +187,8 @@ HTML;
 
     /**
      * /explainer/ideas: the player ideas list (AdminIdeas), filters in the rail, cards in the pane, where
-     * Austin notes on an idea and marks it to build, like, or decline (explainer/ideas.js).
+     * Austin notes on an idea and marks it to build, like, or decline (explainer/ideas.js). Since 2026-12-28 each
+     * card also has the game today beside the idea, and what Claude recommends (AdminIdeas::DESIGNS_TABLE).
      */
     private function ideasDocument(string $initialIdea): string
     {
@@ -210,6 +211,8 @@ HTML;
     <div class="exp-idea-facets">
       <h2 class="exp-facet-title">Status</h2>
       <ul class="exp-facet-list" data-idea-status></ul>
+      <h2 class="exp-facet-title">My recommendation</h2>
+      <ul class="exp-facet-list" data-idea-rec></ul>
       <h2 class="exp-facet-title">Glitch</h2>
       <ul class="exp-facet-list" data-idea-glitch></ul>
       <h2 class="exp-facet-title">Area</h2>
@@ -229,6 +232,8 @@ HTML;
       <div class="exp-loading">Loading ideas...</div>
     </div>
   </section>
+
+  <dialog class="exp-view" data-idea-view aria-label="Before and after"></dialog>
 
 </main>
 </body>
