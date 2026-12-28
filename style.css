@@ -355,6 +355,24 @@ svg.profile-avatar-art { width: 140px; height: 202px; }
 .profile-buddy-note { color: var(--muted); font-size: 15px; }
 .profile-buddy-note:empty { display: none; }
 .profile-buddy-note[data-tone="bad"] { color: var(--fg); font-weight: 700; }
+/* "Edit bio" on the player's own profile (PlayerPages::bioControl, players/bio.js): the button, then the form where the words were. */
+.profile-bio-edit { margin: 12px 0 0; max-width: 40em; }
+.profile-bio-btn { display: inline-flex; align-items: center; min-height: 38px; padding: 0 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.profile-bio-btn[hidden] { display: none; }
+.profile-bio-btn:hover { border-color: var(--fg); }
+.profile-bio-btn.is-save { background: var(--play-bg); border-color: var(--play-bg); color: var(--play-fg); }
+.profile-bio-btn.is-save:hover { background: var(--play-hover); border-color: var(--play-hover); }
+.profile-bio-btn:focus-visible, .profile-bio-form textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.profile-bio-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.profile-bio-form label { display: block; margin: 0 0 6px; font-weight: 700; }
+.profile-bio-form textarea { display: block; box-sizing: border-box; width: 100%; min-height: 8em; resize: vertical; padding: 10px 14px; border: 1px solid var(--muted); border-radius: var(--radius); background: var(--surface); color: var(--fg); font: inherit; font-size: 17px; line-height: 1.5; }
+.profile-bio-form textarea::placeholder { color: var(--muted); opacity: 1; }
+.profile-bio-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 0; }
+.profile-bio-count { margin-right: auto; color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.profile-bio-count[data-over] { color: var(--fg); font-weight: 700; }
+.profile-bio-note { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
+.profile-bio-note:empty { margin: 0; }
+.profile-bio-note[data-tone="bad"] { color: var(--fg); font-weight: 700; }
 .players-page main.band { padding-top: 32px; }
 /* A profile's pages (Skills, Badges, Buddies): the tabs under the name, a small header on the pages, a heading row with the way to all of them, and the skills grid (Tiny Speck's imagination card art, 230x310, shown at its own shape). */
 .profile-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; }

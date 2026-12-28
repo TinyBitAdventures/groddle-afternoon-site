@@ -112,7 +112,13 @@ final readonly class Profiles
     public function write(Request $request): Response
     {
         $character = $this->character();
-        $about = self::about($request->json()['about'] ?? null);
+        $body = $request->json();
+        // The profile page (players/bio.js) names the character it shows: a login that has since switched to
+        // another of its characters never writes this one's words onto that one. The game sends no id.
+        if (isset($body['id']) && $body['id'] !== $character['id']) {
+            throw new RestError('groddle_profile_other', 'You are playing another character now. Switch back to this one to change its bio.', 409);
+        }
+        $about = self::about($body['about'] ?? null);
         $this->ensureRow($character['id']);
         $db = $this->minn->db;
         $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET about = ?, updated_at = ? WHERE user_id = ?', [$about, gmdate('Y-m-d H:i:s'), $character['id']]);

@@ -54,7 +54,13 @@ use Minn\RestError;
  * online; the game tells them at their next sign-in. Nothing is offered when
  * either of them blocks the other. With JavaScript (players/buddy.js) the
  * button calls groddle/v1/buddies with the page's REST nonce; without, the
- * form posts here (buddy()) and comes back to the page. The save keeps no times for skills or
+ * form posts here (buddy()) and comes back to the page.
+ *
+ * The owner, signed in as this very character, gets "Edit bio" under the description on their own
+ * profile (#1975; bioControl(), players/bio.js): the game's Menu > Account editor, on the page. It is
+ * drawn for them alone, as the buddy button is for its reader, and saves through groddle/v1/profile.
+ *
+ * The save keeps no times for skills or
  * badges, so "newest" is the order they came in, with no dates.
  * Beside it, "Send them an IM" opens the game on an IM to them
  * (/play/online/#im=<id>&name=<name>; the realtime server's im.go decides).
@@ -129,6 +135,9 @@ final readonly class PlayerPages
     public const HOME_PAN_JS_KEY = 'pan-2';
 
     public const BUDDY_JS_KEY = 'buddy-2';
+
+    /** The owner's "Edit bio" on their own profile (bioControl(); keyed by its content, AssetKeys). */
+    public const BIO_JS = '/wp-content/themes/groddle/players/bio.js';
 
     /** G1298: the Players page's script (swaps the list in place; keyed by its content, AssetKeys). */
     public const PLAYERS_JS = '/wp-content/themes/groddle/players/players.js';
@@ -659,6 +668,9 @@ final readonly class PlayerPages
             . $private . $main
             . "  </div>\n</main>";
         $scripts = $who['buddy'] === '' ? '' : '<script src="' . self::BUDDY_JS . '?v=' . self::BUDDY_JS_KEY . "\" defer></script>\n";
+        if (($who['bio'] ?? '') !== '') {
+            $scripts .= '<script src="' . Html::attr(AssetKeys::url(self::BIO_JS, dirname(__DIR__), 'players/bio.js')) . "\" defer></script>\n";
+        }
         // A snaps grid's pop-up (snapsDialog): the site's picture pop-up, keyed by its content.
         if (str_contains($main, 'data-snap-modal')) {
             $scripts .= '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
@@ -716,6 +728,10 @@ final readonly class PlayerPages
             $who['streets'] = $this->streetIndex();
         }
         $who['buddy'] = $this->buddyButton($id, $name, $who['base'], $tab, (string) ($request->query('buddy') ?? ''));
+        $reader = $this->minn->reader;
+        $who['bio'] = $tab === '' && $own && $reader->sessionToken !== ''
+            ? self::bioControl($reader->userId, $id, $name, trim((string) ($profile['about'] ?? '')), Nonce::create($reader->userId, $reader->sessionToken))
+            : '';
         return $who;
     }
 
@@ -784,6 +800,35 @@ final readonly class PlayerPages
             }
         }
         return Response::redirect("{$back}?buddy={$said}", 303);
+    }
+
+    /** The line a profile shows with no description. */
+    private static function noBio(string $name): string
+    {
+        return "{$name} hasn't written anything about themselves yet.";
+    }
+
+    /**
+     * "Edit bio" on the reader's own profile (pure, for tests): the button, and the form it opens, in the
+     * words of the game's own editor (js/profiles.js PROFILE_COPY). '' for anyone but the character signed
+     * in. It needs players/bio.js, which shows it; without JavaScript it stays hidden.
+     */
+    public static function bioControl(int $viewer, int $id, string $name, string $about, string $nonce): string
+    {
+        if ($viewer <= 0 || $viewer !== $id || $nonce === '') {
+            return '';
+        }
+        $max = Profiles::ABOUT_MAX;
+        return '      <div class="profile-bio-edit" data-bio-edit="' . $id . '" data-bio-nonce="' . Html::attr($nonce) . '" data-bio-max="' . $max . '" data-bio-empty="' . Html::attr(self::noBio($name)) . "\" hidden>\n"
+            . "        <button type=\"button\" class=\"profile-bio-btn\" data-bio-open>Edit bio</button>\n"
+            . "        <form class=\"profile-bio-form\" data-bio-form hidden>\n"
+            . "          <label for=\"profile-bio-text\">About you</label>\n"
+            . '          <textarea id="profile-bio-text" name="about" rows="5" autocomplete="off" placeholder="A few words for other players." aria-describedby="profile-bio-count">' . Html::esc($about) . "</textarea>\n"
+            . '          <div class="profile-bio-row"><span class="profile-bio-count" id="profile-bio-count" data-bio-count>' . mb_strlen($about) . " / {$max}</span>"
+            . '<button type="submit" class="profile-bio-btn is-save" data-bio-save>Save</button><button type="button" class="profile-bio-btn" data-bio-cancel>Cancel</button></div>' . "\n"
+            . "        </form>\n"
+            . "        <p class=\"profile-bio-note\" role=\"status\" aria-live=\"polite\" data-bio-note></p>\n"
+            . "      </div>\n";
     }
 
     /**
@@ -900,8 +945,9 @@ final readonly class PlayerPages
             . ($joined ? '<li><strong>' . gmdate('M j, Y', $joined) . '</strong><span>Joined</span></li>' : '')
             . "</ul>\n"
             . ($about === ''
-                ? "      <p class=\"profile-bio profile-empty\">{$nameHtml} hasn't written anything about themselves yet.</p>\n"
+                ? "      <p class=\"profile-bio profile-empty\">" . Html::esc(self::noBio($name)) . "</p>\n"
                 : '      <p class="profile-bio">' . nl2br(Html::esc($about), false) . "</p>\n")
+            . ($who['bio'] ?? '')
             . $who['buddy']
             . $tabs
             . "    </div>\n  </div>\n</header>\n";
