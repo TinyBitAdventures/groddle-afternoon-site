@@ -305,7 +305,8 @@ final readonly class CommunityClothes
         return PlayerMaps::allowedUser($this->minn, $maker) === 'allowed';
     }
 
-    private function review(): string
+    /** 'first': a drawing waits for an administrator before it shows. 'after' (as it is without the option): it shows at once. */
+    public function review(): string
     {
         return trim((string) ($this->minn->site->option(self::REVIEW) ?? '')) === 'first' ? 'first' : 'after';
     }

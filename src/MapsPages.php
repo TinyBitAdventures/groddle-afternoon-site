@@ -104,6 +104,10 @@ final readonly class MapsPages
         'votedTitle' => 'You voted for this outfit. Press again to take your vote back.',
         'acts' => ['report' => 'Report', 'withdraw' => 'Take it down', 'allow' => 'Let it in', 'hide' => 'Hide it'],
     ];
+    /** The guidelines for clothes players send in (guide(); Austin 2026-12-28: he approves every piece himself). */
+    public const GUIDE_PATH = '/clothes/guidelines/';
+    public const GUIDE_TITLE = 'Clothes you send in';
+    public const GUIDE_LINK = 'Guidelines for clothes';
     /** What a vote posted without JavaScript came back with (?vote=). */
     public const VOTE_SAID = [
         'voted' => 'Thanks for voting.',
@@ -174,6 +178,72 @@ final readonly class MapsPages
             throw new RouteMiss();
         }
         return Response::redirect('/' . $show . '/', 301);
+    }
+
+    #[Route(Method::Get, '/clothes/guidelines', policy: new Policy(Access::Public))]
+    public function guideBare(Request $request): Response
+    {
+        if (!CommunityClothes::enabled($this->minn)) {
+            throw new RouteMiss();
+        }
+        return Response::redirect(self::GUIDE_PATH, 301);
+    }
+
+    /** The guidelines for clothes: linked from the listing's header and the Clothing maker. */
+    #[Route(Method::Get, self::GUIDE_PATH, policy: new Policy(Access::Public))]
+    public function guide(Request $request): Response
+    {
+        if (!CommunityClothes::enabled($this->minn)) {
+            throw new RouteMiss();
+        }
+        return $this->listPage(self::guideBody((new CommunityClothes($this->minn))->review() === 'first'), 'clothes', self::GUIDE_TITLE);
+    }
+
+    /**
+     * PURE: the guidelines, in Austin's words to a player who has never drawn anything. Who may post is
+     * CommunityClothes::NOT_ALLOWED's rule, the terms are the Clothing maker's own tick box (CC0), who may ask
+     * is MadeForYou::NOT_ALLOWED's, and $first is the site's own setting: whether a posted piece waits for him.
+     */
+    public static function guideBody(bool $first): string
+    {
+        $next = $first
+            ? 'It waits until I\'ve looked at it. Then it goes up on <a href="/clothes/">Community Creations</a>, where everyone can try it on and vote.'
+            : 'It goes up on <a href="/clothes/">Community Creations</a> straight away, where everyone can try it on and vote. I look at it there, and if it breaks a rule I take it down.';
+        return <<<HTML
+            <header class="masthead note-head maps-head">
+              <div class="wrap">
+                <p class="kicker"><a href="/clothes/">Community Creations</a></p>
+                <h1>Clothes you send in</h1>
+                <p class="lead">You don't need to know how to draw. I look at every piece before it goes in the game, and this is what I look for.</p>
+              </div>
+            </header>
+            <main class="band maps">
+              <div class="wrap clothes-guide">
+                <h2>What fits the game</h2>
+                <ul>
+                  <li>Simple, rounded shapes with a few bold details. Your character is small on the screen, so tiny details get lost.</li>
+                  <li>Soft light from the top left: a little paler there, a little darker low down.</li>
+                  <li>It looks right when it moves. Press Walk, Jump and Climb in the Clothing maker and look for gaps at the elbows and knees. Climb shows the back, so your piece needs one.</li>
+                </ul>
+                <h2>Make it your own</h2>
+                <p>Original work only. No brands, logos, real people, or characters from films or games. A space suit is great. The one from the film isn't. Claude or another helper may draw it with you.</p>
+                <p>Keep it friendly for everyone: nothing hateful, sexual or gory.</p>
+                <h2>How to send it</h2>
+                <ol>
+                  <li>Sign in, open the <a href="/clothing-maker/">Clothing maker</a> and stay on Ask Claude. Describe what you want to wear and give the words it makes to Claude.</li>
+                  <li>Try the piece on, and ask for changes until you like it.</li>
+                  <li>Under Post it for votes, name it, tick the box and press Post it.</li>
+                </ol>
+                <p>Anyone can make clothes there. Posting is open to players whose reports have helped the game. Send me a report from the game, and once it leads to a change, you're in.</p>
+                <p>Testers with over 25 report points can also ask me for one piece. Turn on Made for you in the Testers' Lab, then open your Look.</p>
+                <h2>What posting means</h2>
+                <p>You give the piece to the public domain (CC0). Other players may wear it freely in the game, and map makers can lend it to visitors. Your name stays on its card.</p>
+                <h2>What happens next</h2>
+                <p>{$next}</p>
+                <p>Votes show me what people like, but I decide what goes in the game.</p>
+              </div>
+            </main>
+            HTML;
     }
 
     private function show(Request $request, string $show): Response
@@ -471,7 +541,7 @@ final readonly class MapsPages
                 . '    <p class="kicker">' . Html::esc($m2['kicker']) . "</p>\n"
                 . '    <h1>' . Html::esc(self::MADE_TITLE) . "</h1>\n"
                 . '    <p class="lead">' . Html::esc($m2['lead']) . "</p>\n"
-                . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-maker/">' . Html::esc($m2['makeClothes']) . '</a>')
+                . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-maker/">' . Html::esc($m2['makeClothes']) . '</a><a class="maps-agents" href="' . self::GUIDE_PATH . '">' . Html::esc(self::GUIDE_LINK) . '</a>')
                 . ($show === 'clothes' ? '' : '<span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($m2['makeMap']) . '</a>' . $maker . '</span>'
                 . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a></span>') . "</p>\n"
                 . "  </div>\n</header>\n";
@@ -749,7 +819,7 @@ final readonly class MapsPages
         $path = $show === null ? self::LIST_PATH : self::SHOWS[$show][1];
         // The reader's own Glitchen in the clothes (the game's module, keyed by its bytes as the editor is).
         $root = StaticRoot::fromSite($this->minn)->dir;
-        $cards = $show === null || $show === 'maps' ? '' : AdminBuilderPage::key($root, 'clothing-maker/cards.js');
+        $cards = $show === null || $show === 'maps' || $title === self::GUIDE_TITLE ? '' : AdminBuilderPage::key($root, 'clothing-maker/cards.js');
         $footer = (string) preg_replace('/<!--.*?-->\s*/s', '', (string) @file_get_contents(dirname(__DIR__) . '/parts/footer.html'));
         $html = self::listDocument(
             SiteNav::nav(SiteNav::links($this->minn, 0), $path, SiteNav::badges($this->minn)),

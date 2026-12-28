@@ -126,3 +126,13 @@ a.map-version-n:hover { text-decoration-color: currentColor; }
 .map-votes-of { margin: 2px 0 4px; }
 .map-version-what:has(.map-votes-of, .map-vote-of) { display: flex; flex-direction: column; align-items: flex-start; }
 @media (pointer: coarse) { .map-vote-of .map-votes { min-height: 44px; padding-right: 14px; } }
+
+/* The guidelines for clothes (/clothes/guidelines/, MapsPages::guideBody): plain reading, the listing's own colours. */
+.clothes-guide { font-size: 18px; line-height: 1.6; color: var(--fg); }
+.clothes-guide > * { max-width: 40em; }
+.clothes-guide h2 { margin: 32px 0 10px; font-family: var(--font-title); font-weight: 800; font-size: 24px; line-height: 1.25; }
+.clothes-guide h2:first-child { margin-top: 0; }
+.clothes-guide p, .clothes-guide ul, .clothes-guide ol { margin: 0 0 14px; }
+.clothes-guide ul, .clothes-guide ol { padding-left: 1.4em; }
+.clothes-guide li { margin: 0 0 8px; }
+.clothes-guide a { color: var(--fg); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
