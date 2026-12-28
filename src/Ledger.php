@@ -496,6 +496,49 @@ final readonly class Ledger
             $this->credit($user, [[LedgerMath::MARK, LedgerMath::HUSBANDRY_PLACED_MARK, 1]], $day, $now);
             $credited = $this->credited($user, $day);
         }
+        // #1920 / #1953: existing characters already held Confetti Poppers in their stored save before
+        // the ledger carried them. Seed from the server-side stored save once (never trusting incoming
+        // PUT gains, so new or empty saves cannot mint poppers for free), and unconditionally mark all
+        // five classes done even when the stored save held 0.
+        $needPopperSeed = false;
+        foreach (LedgerMath::POPPER_CLASSES as $popperClass) {
+            if (!isset($credited[LedgerMath::MARK][LedgerMath::POPPERS_MARK . $popperClass])) {
+                $needPopperSeed = true;
+                break;
+            }
+        }
+        if ($needPopperSeed) {
+            $empty = $state['seeded'] === 'zeroing' || in_array($user, $this->startEmpty, true);
+            $prev = $empty ? null : $loadStored();
+            $storedItems = is_array($prev) ? LedgerMath::holdings($prev, $this->economy)['items'] : [];
+            $nextItems = $ledger['items'];
+            $addedAny = false;
+            $markRows = [];
+            foreach (LedgerMath::POPPER_CLASSES as $popperClass) {
+                $mark = LedgerMath::POPPERS_MARK . $popperClass;
+                if (isset($credited[LedgerMath::MARK][$mark])) {
+                    continue;
+                }
+                if ($this->economy->tradeable($popperClass)) {
+                    $have = (int) ($nextItems[$popperClass] ?? 0);
+                    $stored = (int) ($storedItems[$popperClass] ?? 0);
+                    $grant = min(max(0, $stored - $have), LedgerMath::POPPERS_SEED);
+                    if ($grant > 0) {
+                        $nextItems[$popperClass] = $have + $grant;
+                        $addedAny = true;
+                    }
+                }
+                $markRows[] = [LedgerMath::MARK, $mark, 1];
+            }
+            if ($addedAny) {
+                $this->writeItems($user, $ledger['items'], $nextItems);
+                $ledger['items'] = $nextItems;
+            }
+            if ($markRows !== []) {
+                $this->credit($user, $markRows, $day, $now);
+                $credited = $this->credited($user, $day);
+            }
+        }
         $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
         if ($stateArr === null && $rawState !== null) {
             $decoded = json_decode($rawState, true);

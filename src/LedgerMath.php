@@ -175,9 +175,10 @@ final class LedgerMath
     public const BOOK_CLASS = 'book';
 
     /**
-     * Confetti Poppers (#1920, Austin 2026-12-27: "yes" to selling and trading them): classes the ledger carries
-     * from v0.127.0 on, so the ones a save already held (including SDB hoards like 1,000 per colour) are credited
-     * once, outside the budget, with a mark per class.
+     * Confetti Poppers (#1920, Austin 2026-12-27: "yes" to selling and trading them; #1953 follow-up:
+     * seeded once from the server-side stored save in Ledger::write() rather than trusting incoming PUT
+     * gains): classes the ledger carries from v0.127.0 on, so pre-existing SDB/pack hoards are credited
+     * once outside the budget, and every class is marked done (even when 0) so new characters get 0.
      */
     public const POPPERS_SEED = 5000;
     public const POPPERS_MARK = 'seed:';
@@ -3067,15 +3068,6 @@ final class LedgerMath
                 $out['goods']['items'][self::BOOK_CLASS] = ($out['goods']['items'][self::BOOK_CLASS] ?? 0) + $c;
                 $out['detail'][self::BOOK_CLASS] = ($out['detail'][self::BOOK_CLASS] ?? 0) + $c;
                 $out['rows'][] = [self::MARK, self::BOOKS_MARK, 1];
-            }
-        }
-        // Confetti Poppers (POPPERS_SEED): the same, each class once.
-        foreach (self::POPPER_CLASSES as $class) {
-            $c = isset($had[self::POPPERS_MARK . $class]) || !$economy->tradeable($class) ? 0 : min($gainOf($class), self::POPPERS_SEED);
-            if ($c > 0) {
-                $out['goods']['items'][$class] = ($out['goods']['items'][$class] ?? 0) + $c;
-                $out['detail'][$class] = ($out['detail'][$class] ?? 0) + $c;
-                $out['rows'][] = [self::MARK, self::POPPERS_MARK . $class, 1];
             }
         }
         // Gameshow Tickets: one a shrine donation at most.

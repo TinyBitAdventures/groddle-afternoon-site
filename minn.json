@@ -367,6 +367,7 @@
       "updated_at datetime NOT NULL",
       "pays_to varchar(8) NOT NULL DEFAULT 'stocker'",
       "free_limit tinyint(3) unsigned NOT NULL DEFAULT 0",
+      "tags mediumtext NULL",
       "PRIMARY KEY  (group_id,uid)"
     ],
     "groddle_hall_ops": [
