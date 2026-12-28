@@ -26,7 +26,7 @@ final class HouseLamps
     ];
 
     /** The table ornaments that are candles, by style (kind fire). */
-    public const FLAMES = ['furniture_tabledeco' => ['138', '283', '358', '708']];
+    public const FLAMES = ['furniture_tabledeco' => ['138', '283', '358', '708'], 'furniture_roomdeco' => ['9324']];
 
     /** A Fireplace is lit unless its owner put it out (js/home-fireplace.js). */
     public const FIREPLACE = 'furniture_fireplace';

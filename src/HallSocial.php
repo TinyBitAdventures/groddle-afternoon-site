@@ -138,7 +138,7 @@ final readonly class HallSocial
     /** Nudgery III, Steward (ours, the game's js/nudgery.js): a member who has learned it may arrange the hall. */
     public const STEWARD = 'nudgery_3';
     /** What arranging may change on a piece (the game's js/home-arrange.js FURNITURE_FIELDS, but `yard`; #1442 adds `light`). */
-    public const ARRANGE_FIELDS = ['x', 'y', 'on', 'plat', 'sink', 'facingRight', 'z', 'tilt', 'light'];
+    public const ARRANGE_FIELDS = ['x', 'y', 'on', 'plat', 'sink', 'facingRight', 'z', 'tilt', 'light', 'over'];
     public const TEXT_ARRANGE = 'Arranging only moves what is already in the hall. Placing, picking up and the walls are for the members the group lets decorate.';
     public const TEXT_REV = 'Someone else changed the hall. Have another look.';
     public const TEXT_DECOR_BIG = 'That hall layout is too big.';
@@ -692,6 +692,10 @@ final readonly class HallSocial
             return false;
         }
         if (array_key_exists('light', $row) && $row['light'] !== null && !self::validLightLevel($row['light'])) {
+            return false;
+        }
+        // #1984: the holder a wall piece draws in when it is brought in front (js/home-decor.js WALL_OVER_HOLDERS).
+        if (array_key_exists('over', $row) && $row['over'] !== null && !in_array($row['over'], ['rug', 'bookshelf', 'chair'], true)) {
             return false;
         }
         return !array_key_exists('tilt', $row) || (is_int($row['tilt']) && abs($row['tilt']) <= 8);
