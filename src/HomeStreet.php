@@ -227,7 +227,8 @@ final readonly class HomeStreet
             }
             $room = in_array($p->room ?? null, ['house', 'tower'], true) ? $p->room : 'street';
             $floor = is_int($p->floor ?? null) ? $p->floor : 0;
-            if ($room === 'tower' && ($floor < 0 || $floor >= $floors)) {
+            // I880: a house's upper floors (js/home-street-mp.js HOUSE_POLE_FLOORS) have poles too.
+            if (($room === 'tower' && ($floor < 0 || $floor >= $floors)) || ($room === 'house' && ($floor < 0 || $floor > 2))) {
                 continue;
             }
             $cfg = is_object($p->cfg ?? null) ? $p->cfg : (object) [];
@@ -241,7 +242,7 @@ final readonly class HomeStreet
                 // #1861: a flipped pole is flipped for its visitors too (js/home-street-mp.js poleConfig).
                 'cfg' => ['size' => $size, 'pole' => (string) $pole, 'sign' => (string) $sign] + (($cfg->flip ?? null) === true ? ['flip' => true] : []),
                 'note' => null,
-            ] + ($room === 'tower' ? ['floor' => $floor] : [])
+            ] + ($room === 'tower' || ($room === 'house' && $floor > 0) ? ['floor' => $floor] : [])
                 // #2006: how far into the room it stands (js/home-street-mp.js POLE_BANDS); on the walk line, nothing.
                 + ($room !== 'street' && in_array($p->band ?? null, ['bookshelf', 'chair', 'front'], true) ? ['band' => $p->band] : []);
             $note = is_object($p->note ?? null) ? $p->note : null;
