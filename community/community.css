@@ -468,6 +468,28 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .chat-snap-card[data-snap-large][data-snap-state="ready"] .chat-snap-card-pic { width: 100%; height: auto; border-radius: 0; }
 .chat-snap-card[data-snap-large] .chat-snap-card-img { height: auto; max-height: 420px; object-fit: contain; }
 .chat-snap-card[data-snap-large][data-snap-state="ready"] .chat-snap-card-words { padding: 9px 14px 11px; }
+/* The Snap over the page (the game's js/ui/chat-snap-viewer.js; the look is its features/snaps-feature.js .snap-viewer). */
+.snap-viewer { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; box-sizing: border-box; background: rgb(0 0 0 / 0.94); color: #fff; font-family: Nunito, ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; outline: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+.snap-viewer [hidden] { display: none !important; }
+.snap-viewer-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px 64px 6px; touch-action: pan-y; }
+.snap-viewer-img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; background: #000; box-shadow: 0 6px 30px rgb(0 0 0 / 0.6); user-select: none; -webkit-user-drag: none; }
+.snap-viewer-x, .snap-viewer-step { position: absolute; display: inline-grid; place-items: center; margin: 0; padding: 0; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.14); color: #fff; cursor: pointer; }
+.snap-viewer-x { top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); z-index: 1; width: 44px; height: 44px; font: 400 28px/1 system-ui, sans-serif; }
+.snap-viewer-step { top: 50%; width: 48px; height: 48px; transform: translateY(-50%); font: 700 24px/1 system-ui, sans-serif; }
+.snap-viewer-step[data-snap-step="prev"] { left: 6px; }
+.snap-viewer-step[data-snap-step="next"] { right: 6px; }
+.snap-viewer-step:disabled { opacity: 0.25; cursor: default; }
+.snap-viewer-x:hover, .snap-viewer-step:hover:not(:disabled) { background: rgb(255 255 255 / 0.26); }
+.snap-viewer :focus-visible { outline: 2px solid #f2c14e; outline-offset: 2px; }
+.snap-viewer-info { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 12px 12px; text-align: center; }
+.snap-viewer-caption { max-width: 60em; margin: 0; font-weight: 800; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.snap-viewer-meta, .snap-viewer-state { margin: 0; font-size: 13px; opacity: 0.85; }
+.snap-viewer-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 4px; }
+.snap-viewer-btn { display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0 14px; border: 1px solid rgb(255 255 255 / 0.45); border-radius: 999px; background: transparent; color: #fff; font: inherit; font-size: 13px; font-weight: 700; text-decoration: none; cursor: pointer; }
+.snap-viewer-btn:hover { background: rgb(255 255 255 / 0.14); color: #fff; }
+.snap-viewer-msg { min-height: 1.3em; margin: 0; font-size: 13px; }
+.snap-viewer-msg input { width: min(420px, 90vw); margin-top: 4px; padding: 5px 8px; border: 0; border-radius: 6px; font: inherit; color: #33241a; background: #fff; }
+@media (max-width: 600px) { .snap-viewer-stage { padding-inline: 8px; } .snap-viewer-step { background: rgb(0 0 0 / 0.55); } }
 /* A link to another site asks first (the game's js/chat-links.js openLinkConfirm). */
 .chat-link-confirm { position: fixed; z-index: 40; max-width: min(320px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--fg); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2); font-size: 14px; }
 .chat-link-confirm-text { margin: 0 0 8px; overflow-wrap: anywhere; }

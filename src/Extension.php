@@ -62,6 +62,7 @@ final class Extension implements MinnExtension
      */
     public const MODULE_IMPORTS = [
         '/js/chat-links.js',
+        '/js/features/chat-snaps-feature.js',
         '/js/ui/context-menu.js',
         '/wp-content/themes/groddle/console/charts.js',
         // The site's picture pop-up (a Support report's pictures; a Snap's page loads it itself).

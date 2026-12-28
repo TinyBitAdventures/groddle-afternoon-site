@@ -162,6 +162,8 @@ if (main) {
     // A Snap linked in a post shows its picture (the game's js/snap-links.js appendPostSnaps), in posts that come in or change too.
     if (!m.appendPostSnaps) return;
     m.appendPostSnaps(main);
+    // A click on a Snap's picture opens it over the page, in the game's own viewer (Austin 2026-12-27); its page stays one button away.
+    import('/js/features/chat-snaps-feature.js').then((v) => v.chatSnapsFeature.init(null)).catch(() => { /* its page, in a new tab */ });
     new MutationObserver(() => m.appendPostSnaps(main)).observe(main, { childList: true, subtree: true });
   }).catch(() => { /* plain links */ });
 }

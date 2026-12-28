@@ -186,6 +186,8 @@ export function startNav({ main, hooks = {} }) {
   window.addEventListener('popstate', () => {
     const to = chatRoute(location.href, origin);
     if (!to) return void location.reload();
+    // The same address: a Snap over the page was closed (it keeps one entry, so a phone's Back closes it). Nothing to draw.
+    if (here && to.path + to.hash === here.path + here.hash) return;
     if (sameView(here, to) && !CONV.has(to.view)) {
       // Only the hash moved on a page: go to it.
       here = to;
