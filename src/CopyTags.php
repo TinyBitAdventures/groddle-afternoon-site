@@ -30,7 +30,7 @@ namespace Groddle\Minn;
  *   - still: {hopper, hooch, workingSince} whole numbers, at most hopper and
  *     hooch, and a start no later than now (still.js 30-31).
  *   - script: a Teleportation Script's {tsid, x, y, label, hubId, hubName,
- *     imbued} (teleportation_script.js 298-319): tsid and hubId letters, digits,
+ *     imbued, note} (teleportation_script.js 298-319): tsid and hubId letters, digits,
  *     _ and -, at most id; x and y whole numbers within coord (null when not
  *     known); label and hubName as one phrase of len. No tsid is no words.
  *   - plop: a Piggy Plop's seeds {seed, n} (plop.js seed_class, seed_count):
@@ -187,6 +187,7 @@ final class CopyTags
                 }
                 $len = (int) ($rules['script']['len'] ?? 0);
                 $coord = (int) ($rules['script']['coord'] ?? 0);
+                $note = is_string($value['note'] ?? null) ? self::phrase($value['note'], (int) ($rules['script']['note'] ?? 0)) : '';
                 return [
                     'tsid' => $tsid,
                     'x' => self::coord($value['x'] ?? null, $coord),
@@ -195,7 +196,7 @@ final class CopyTags
                     'hubId' => self::scriptId($value['hubId'] ?? null, $id),
                     'hubName' => is_string($value['hubName'] ?? null) ? self::phrase($value['hubName'], $len) : '',
                     'imbued' => ($value['imbued'] ?? null) === true,
-                ];
+                ] + ($note !== '' ? ['note' => $note] : []);
             case 'book':
                 if (!is_array($value) || ($value !== [] && array_is_list($value))) {
                     return null;
