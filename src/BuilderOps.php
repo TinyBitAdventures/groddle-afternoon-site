@@ -1227,7 +1227,7 @@ final class BuilderOps
             }
             $clips($s, ['clip']);
             $bools($s, ['sitting']);
-            foreach ([[$s, 'swoop'], ...(self::has($s, 'foiled') && $only($s->foiled, ['when', 'says', 'sound'], 'foiled') ? [[$s->foiled, 'foiled']] : [])] as [$o, $name]) {
+            foreach ([[$s, 'swoop'], ...(self::has($s, 'foiled') && $only($s->foiled, ['when', 'says', 'sound', 'lasts', 'breaks'], 'foiled') ? [[$s->foiled, 'foiled']] : [])] as [$o, $name]) {
                 $lines($o, $name, 4);
                 if (self::has($o, 'when') || $name === 'foiled') {
                     $flags($o->when ?? null, self::ROUTINE_CONDITION, "{$name}'s when");
@@ -1238,6 +1238,20 @@ final class BuilderOps
             }
             if (self::has($s, 'sets')) {
                 $flags($s->sets, self::ROUTINE_SETTING, 'swoop\'s sets');
+            }
+            // What it bounces off wears out (js/map-swoop.js): lasts knocks, then breaks.
+            $f = self::isObj($s->foiled ?? null) ? $s->foiled : new \stdClass();
+            if (self::has($f, 'lasts') && (!is_int($f->lasts) || $f->lasts < 1 || $f->lasts > 99)) {
+                $bad[] = 'foiled\'s lasts goes from 1 to 99 knocks.';
+            }
+            if (self::has($f, 'breaks') && $only($f->breaks, ['says', 'sound', 'sets'], 'breaks')) {
+                $lines($f->breaks, 'breaks', 4);
+                if (self::has($f->breaks, 'sound') && !in_array($f->breaks->sound, self::CREATURE_SOUNDS, true)) {
+                    $bad[] = "breaks's sound is one of the game's own.";
+                }
+                if (self::has($f->breaks, 'sets')) {
+                    $flags($f->breaks->sets, self::ROUTINE_SETTING, 'breaks\'s sets');
+                }
             }
         }
         if (self::has($c, 'long')) {
