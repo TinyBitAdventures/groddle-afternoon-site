@@ -148,6 +148,7 @@ final readonly class LedgerUse
     public const CLASSES = [
         'fertilidust' => [5, 'powders', 'charges'],
         'fertilidust_lite' => [5, 'powders', 'charges'],
+        'bog_sac_powder' => [5, 'powders', 'charges'],
         'potion_tree_poison' => [5, 'tree-death', 'uses'],
         'potion_tree_poison_antidote' => [5, 'tree-death', 'uses'],
         'sneezing_powder' => [5, 'powders', 'charges'],
