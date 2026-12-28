@@ -124,6 +124,29 @@ final class Supports
         return $live || StripeKeys::activeMode($this->site) === 'test';
     }
 
+    /**
+     * The monthly support right now: how many people give every month here, and what they give together (each one's
+     * amount a month), never who. A support set to stop still counts until it does. The page's own count, so no payment
+     * row is asked. @return array{people: int, cents: int}
+     */
+    public function monthly(): array
+    {
+        $live = array_values(array_diff(self::LIVE, ['paid']));
+        $rows = $this->db->rows('SELECT id, customer_id, cents FROM ' . $this->t(self::TABLE) . " WHERE kind = 'month' AND payments > 0 AND status IN (" . implode(',', array_fill(0, count($live), '?')) . ')' . ($this->counts(false) ? '' : ' AND livemode = 1'), $live);
+        $who = array_unique(array_map(static fn (array $r): string => (string) ($r['customer_id'] ?? '') !== '' ? (string) $r['customer_id'] : "#{$r['id']}", $rows));
+        return ['people' => count($who), 'cents' => array_sum(array_map(static fn (array $r): int => (int) $r['cents'], $rows))];
+    }
+
+    /** Monthly supporters somewhere else (GitHub Sponsors), as typed in the console: that site tells no other site. */
+    public const ELSEWHERE_OPTION = 'groddle_support_elsewhere';
+
+    /** @return array{people: int, cents: int} */
+    public static function elsewhere(Site $site): array
+    {
+        $d = json_decode((string) ($site->option(self::ELSEWHERE_OPTION) ?? ''), true);
+        return ['people' => max(0, (int) ($d['people'] ?? 0)), 'cents' => max(0, (int) ($d['cents'] ?? 0))];
+    }
+
     /** PURE: an object's mode as Stripe gives it (its livemode), else the row's. */
     public static function liveOf(array $o, array $row): bool
     {
@@ -595,6 +618,10 @@ final class Supports
             $fields['customer_id'] = $customer;
         }
         $this->set((int) $row['id'], $fields, $now);
+        // The Contribute page counts the monthly supporters.
+        if (($fields['status'] ?? $row['status']) !== $row['status']) {
+            $this->purge();
+        }
         // Only a monthly support that was paid at least once is told it stopped (not a Checkout left unpaid).
         if ($deleted && $row['settled_at'] !== null) {
             $this->stoppedOnce((int) $row['id'], $now);

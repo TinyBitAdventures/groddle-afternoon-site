@@ -1034,6 +1034,7 @@ export function contributeLogWords(d = {}) {
   const from = d.source || 'somewhere';
   switch (d.op) {
     case 'import': return `imported the Contribute ledger into the database (${d.costs ?? 0} costs, ${d.gifts ?? 0} gifts)`;
+    case 'monthly': return `set GitHub Sponsors' monthly supporters to ${d.people ?? 0} (${usd(d.cents)} a month) on the Contribute page`;
     case 'gift_add': return `added a gift of ${usd(d.cents)} from ${from} on ${d.date || '?'} to the Contribute ledger`;
     case 'gift_edit': return `changed the Contribute ledger's gift of ${d.was?.date || '?'} to ${usd(d.cents)} from ${from} on ${d.date || '?'}`;
     case 'gift_delete': return `deleted the gift of ${usd(d.cents)} from ${from} on ${d.date || '?'} from the Contribute ledger`;

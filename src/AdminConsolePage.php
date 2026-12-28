@@ -102,7 +102,7 @@ final readonly class AdminConsolePage
     public const LEDGER_ASSET_KEY = 'ledger-3';
 
     /** Bumped when console/contribute.js or console/contribute.css changes (the Contribute tab, AdminContribute). */
-    public const CONTRIBUTE_ASSET_KEY = 'contribute-2';
+    public const CONTRIBUTE_ASSET_KEY = 'contribute-3';
 
     /** Bumped when console/stripe.js or console/stripe.css changes (the Contribute tab's Stripe panel, AdminStripe). */
     public const STRIPE_ASSET_KEY = 'stripe-6';

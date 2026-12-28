@@ -890,12 +890,17 @@ a.cb-bar-label { color: var(--fg); }
   .ct-street.is-shut .ct-shrine-art { animation: none; }
 }
 /* The open ledger: the totals as the report's tiles, then the costs and the money in as tables. */
-.ct-tiles { margin-bottom: 8px; }
+.ct-tiles { margin-bottom: 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 @media (max-width: 560px) {
   .ct-tiles { grid-template-columns: 1fr 1fr; gap: 10px; }
   .ct-tiles .tile { padding: 13px 14px; }
+  .ct-tiles .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .ct-tiles .tile-num { font-size: 32px; }
 }
+.ct-cover { margin: 14px 0 26px; }
+.ct-cover p { margin: 0 0 8px; font-weight: 600; }
+.ct-bar { height: 14px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.ct-bar span { display: block; height: 100%; min-width: 14px; border-radius: 999px; background: var(--accent); }
 .ct-ledger .tile-label { margin: 0 0 6px; }
 .ct-ledger .tile-note { margin: 6px 0 0; }
 .ct-ledger h3.ct-sub-h { margin: 26px 0 10px; font-size: 20px; }

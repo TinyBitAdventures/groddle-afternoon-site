@@ -31,6 +31,7 @@ use Minn\RestError;
  *   POST   admin/contribute/costs/{id}/price {"from","cents"}           a price from a day this month or later, after its last
  *                                                                       change (appended: past months stay as charged)
  *   POST   admin/contribute/costs/{id}/end {"on"}                       not charged on that day or after
+ *   PUT    admin/contribute/monthly {"people","cents"}                  monthly supporters on GitHub Sponsors, added to the site's own on the page
  *
  *   400 groddle_contribute_invalid (the reason in words), 404 groddle_contribute_missing, 409 groddle_contribute_import
  *   (a write before the import, or the import without a built data.json)
@@ -144,6 +145,21 @@ final readonly class AdminContribute
         return $this->wrote($admin, ['op' => 'cost_end', 'name' => $c['name'], 'on' => $e['on']], ['text' => "{$c['name']} ends on {$e['on']}: not charged that day or after."]);
     }
 
+    /** GitHub Sponsors' monthly supporters, typed here: how many, and what they give a month together. */
+    #[Route(Method::Put, self::BASE . '/monthly', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function monthly(Request $request): Response
+    {
+        $admin = $this->admin();
+        $b = $request->json();
+        $people = $b['people'] ?? null;
+        $cents = $b['cents'] ?? null;
+        if (!is_int($people) || !is_int($cents) || $people < 0 || $people > 10000 || $cents < 0 || $cents > 10000000 || ($people === 0) !== ($cents === 0)) {
+            throw new RestError('groddle_contribute_invalid', 'Say how many people, and what they give a month together (both 0 for none).', 400);
+        }
+        $this->minn->site->setOption(Supports::ELSEWHERE_OPTION, (string) json_encode(['people' => $people, 'cents' => $cents]), 'off');
+        return $this->wrote($admin, ['op' => 'monthly', 'people' => $people, 'cents' => $cents], ['text' => "GitHub Sponsors: {$people} a month, " . Contribute::money($cents) . '.']);
+    }
+
     // == Helpers ==
 
     private function admin(): int
@@ -216,7 +232,7 @@ final readonly class AdminContribute
 
     private function answer(array $extra): Response
     {
-        return Response::json(self::state($this->ledger(), $this->json(), $this->today()) + $extra)->withHeader('Cache-Control', 'no-store');
+        return Response::json(self::state($this->ledger(), $this->json(), $this->today()) + ['monthly' => ['here' => (new Supports($this->minn->db, $this->minn->site, $this->minn->http))->monthly(), 'github' => Supports::elsewhere($this->minn->site)]] + $extra)->withHeader('Cache-Control', 'no-store');
     }
 
     /** The tab's state: the database's ledger once imported, else data.json's (to read, ids 0), with today's totals. */
