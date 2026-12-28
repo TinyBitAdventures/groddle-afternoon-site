@@ -143,6 +143,18 @@ final readonly class MultiplayerSave
     {
     }
 
+    /** Whether an entries map contains a non-empty playerState JSON string. */
+    public static function hasPlayerState(array $entries): bool
+    {
+        return is_string($entries['playerState'] ?? null) && trim($entries['playerState']) !== '';
+    }
+
+    /** Whether a stored save row is an incomplete level-0 new-player stub missing playerState. */
+    public static function isEmptyStubRow(array $row, array $entries): bool
+    {
+        return (int) ($row['level'] ?? 0) === 0 && !self::hasPlayerState($entries);
+    }
+
     /**
      * The player's save and its version; version 0 and no data before the first write.
      * ?writer=<page id> claims it for that page; ?peek=1 neither claims nor catches up.
@@ -155,17 +167,23 @@ final readonly class MultiplayerSave
         $user = $this->minn->reader->userId;
         self::refuseSuspended($db, (int) $user, $request);
         if ($request->query('peek') === '1') {
-            $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ?", [$user]);
-            return $row === null
-                ? Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'data' => null])
-                : Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'serverNow' => self::serverNowMs(), 'data' => SaveShape::decode((string) $row['data'])]);
+            $row = $db->row("SELECT data, version, level, updated_at FROM {$table} WHERE user_id = ?", [$user]);
+            if ($row === null) {
+                return Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'data' => null]);
+            }
+            $peekSave = SaveShape::decode((string) $row['data']);
+            $peekEntries = $peekSave !== null ? array_filter((array) $peekSave->entries, 'is_string') : [];
+            if ($peekSave !== null && self::isEmptyStubRow($row, $peekEntries)) {
+                return Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'data' => null]);
+            }
+            return Response::json(['version' => (int) $row['version'], 'updatedAt' => SaveShape::time((string) $row['updated_at']), 'serverNow' => self::serverNowMs(), 'data' => $peekSave]);
         }
         $writer = self::writerOf($request->query('writer'));
         $ua = (string) ($request->header('user-agent') ?? ($_SERVER['HTTP_USER_AGENT'] ?? ''));
         $readDiag = null;
         try {
             $row = Ledger::atomically($db, function () use ($db, $table, $user, $writer, &$readDiag): ?array {
-                $row = $db->row("SELECT data, version, updated_at FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
+                $row = $db->row("SELECT data, version, level, updated_at FROM {$table} WHERE user_id = ? FOR UPDATE", [$user]);
                 $nowTs = time();
                 if ($row === null) {
                     if ($writer !== '') {
@@ -187,6 +205,14 @@ final readonly class MultiplayerSave
                     throw new RestError('groddle_save_corrupt', 'The stored save could not be read.', 500);
                 }
                 $entries = array_filter((array) $save->entries, 'is_string');
+                if (self::isEmptyStubRow($row, $entries)) {
+                    // Self-heal incomplete level-0 stub rows written before playerState existed so new players are never locked out.
+                    $db->execute("DELETE FROM {$table} WHERE user_id = ? AND version = ? AND level = 0", [$user, (int) $row['version']]);
+                    if ($writer !== '') {
+                        self::recordWriter($db, (int) $user, $writer, $nowTs);
+                    }
+                    return null;
+                }
                 $ledger = Ledger::fromSeams($this->minn);
                 $caught = $ledger->catchUp($user, $entries, $nowTs);
                 // G1224: on the first load, the save's old house and Tower floor drops go to the shared floor (HouseFloors).
@@ -349,6 +375,13 @@ final readonly class MultiplayerSave
                 // #1746: the rooms a tab from before them does not send (HomeRooms), before anything counts the save.
                 $save['entries'] = HomeRooms::carry($save['entries'], (string) ($row['data'] ?? ''));
                 $entries = $save['entries'];
+                if ($held === null && !self::hasPlayerState($entries)) {
+                    // Never insert an initial version=1 row without playerState (e.g. early location-only flush during new-player boot).
+                    if ($writer !== '') {
+                        self::recordWriter($db, (int) $user, $writer, $nowTs);
+                    }
+                    return ['skipped' => 'no_player_state', 'version' => 0, 'updated_at' => null];
+                }
                 if ($did === 'takeover') {
                     // H10: server-tracked writer timestamp only (never trust client-supplied `since`).
                     $serverSince = self::writerSince($db, (int) $user, $writer);
@@ -444,6 +477,9 @@ final readonly class MultiplayerSave
                 'browser' => $ua,
             ]);
             throw $err;
+        }
+        if (isset($out['skipped'])) {
+            return Response::json(['version' => 0, 'updatedAt' => null, 'serverNow' => self::serverNowMs(), 'skipped' => $out['skipped']]);
         }
         if (isset($out['superseded'])) {
             return Response::json(['version' => $out['version'], 'updatedAt' => SaveShape::time($out['updated_at']), 'serverNow' => self::serverNowMs(), 'superseded' => true]);

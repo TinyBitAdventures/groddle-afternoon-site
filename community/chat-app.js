@@ -95,11 +95,94 @@ function hueOf(name) {
   for (const ch of s) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return h % 8;
 }
+/**
+ * Throttled avatar tile loader: limits concurrent /players/<id>/tile fetches so opening /chat/
+ * or /chat/idea-list/ with 50+ players never bursts past Kinsta's Nginx phpzone rate limit.
+ */
+const TILE_MAX_INFLIGHT = 6;
+const tileLoaded = new Set();
+const tilePending = new Map(); // url -> Set<HTMLElement>
+const tileQueue = [];
+let tileInFlight = 0;
+
+function mountTile(span, url) {
+  if (!span || !span.isConnected) return;
+  if (span.querySelector('img')) return;
+  const img = el('img', { src: url, alt: '', decoding: 'async' });
+  const dot = span.querySelector('.cx-dot');
+  span.replaceChildren(img, ...(dot ? [dot] : []));
+}
+
+function pumpTiles() {
+  while (tileInFlight < TILE_MAX_INFLIGHT && tileQueue.length) {
+    const url = tileQueue.shift();
+    const targets = tilePending.get(url);
+    if (!targets || !targets.size) { tilePending.delete(url); continue; }
+    // Drop detached targets (e.g. re-rendered lists) before spending a network slot.
+    for (const s of [...targets]) if (!s.isConnected) targets.delete(s);
+    if (!targets.size) { tilePending.delete(url); continue; }
+    tileInFlight += 1;
+    const probe = new Image();
+    probe.decoding = 'async';
+    const done = (ok) => {
+      tileInFlight = Math.max(0, tileInFlight - 1);
+      const waiting = tilePending.get(url);
+      tilePending.delete(url);
+      if (ok) {
+        tileLoaded.add(url);
+        if (waiting) for (const s of waiting) mountTile(s, url);
+      }
+      pumpTiles();
+    };
+    probe.onload = () => done(true);
+    probe.onerror = () => done(false);
+    probe.src = url;
+  }
+}
+
+function enqueueTile(span, url) {
+  if (tileLoaded.has(url)) { mountTile(span, url); return; }
+  let set = tilePending.get(url);
+  if (!set) {
+    set = new Set();
+    tilePending.set(url, set);
+    tileQueue.push(url);
+  }
+  set.add(span);
+  pumpTiles();
+}
+
+const tileObserver = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const span = entry.target;
+      tileObserver.unobserve(span);
+      const url = span.dataset.tileSrc;
+      if (url) {
+        delete span.dataset.tileSrc;
+        enqueueTile(span, url);
+      }
+    }
+  }, { rootMargin: '120px' })
+  : null;
+
 function avatar(name, cls = 'cx-av-lg', { tile = null, status = '' } = {}) {
   const s = String(name || '?').trim() || '?';
   const a = el('span', { class: `cx-av ${cls}`, 'data-hue': hueOf(s), 'aria-hidden': 'true' });
-  if (tile) a.append(el('img', { src: tile, alt: '', loading: 'lazy', decoding: 'async' }));
-  else a.textContent = [...s][0].toUpperCase();
+  if (tile && tileLoaded.has(tile)) {
+    a.append(el('img', { src: tile, alt: '', decoding: 'async' }));
+  } else {
+    a.textContent = [...s][0].toUpperCase();
+    if (tile) {
+      if (tileObserver) {
+        a.dataset.tileSrc = tile;
+        tileObserver.observe(a);
+      } else {
+        enqueueTile(a, tile);
+      }
+    }
+  }
   if (status) a.append(el('span', { class: 'cx-dot', 'data-status': status }));
   return a;
 }
