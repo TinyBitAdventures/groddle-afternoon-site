@@ -11,7 +11,7 @@ use Minn\Http\Response;
 use Minn\RestError;
 
 /**
- * I704: a Garden Gnome outside an apartment door. In Glitch a gnome stood on any street within 300 px of
+ * I704: a Garden Gnome outside an apartment door, or on a treehouse's porch. In Glitch a gnome stood on any street within 300 px of
  * an entrance to its owner's house (items/npc_garden_gnome.js place conditions 124-134) and said its
  * owner's phrases, chat-filtered, to whoever bumped it (talk_onRun 611-619); an apartment door in a
  * hallway is that entrance here. The gnome stays in its owner's own save (the garden-gnome feature's
@@ -31,6 +31,9 @@ use Minn\RestError;
  */
 final readonly class DoorGnomes
 {
+    /** The homes with a gnome by the door: an apartment's hallway and a treehouse's porch (2026-12-28). A Quarter lot has its yard. */
+    public const KINDS = [Quarter::KIND_APARTMENT, Quarter::KIND_TREEHOUSE];
+
     /** npc_garden_gnome.js: distanceFromPlayerXY <= 300. */
     public const REACH = 300;
 
@@ -105,10 +108,10 @@ final readonly class DoorGnomes
         return $owner !== $me && (Snaps::blocked($db, $me, $owner) || AdminConsole::banned($db, $owner) !== null);
     }
 
-    /** PURE: a door's middle and floor in the street's world px, only on an apartment floor. @return array{x: float, y: float}|null */
+    /** PURE: a door's middle and floor in the street's world px, only on an apartment floor or a treehouse block. @return array{x: float, y: float}|null */
     private static function door(mixed $json, int $lot): ?array
     {
-        if (!is_array($json) || Quarter::kindOf($json) !== Quarter::KIND_APARTMENT) {
+        if (!is_array($json) || !in_array(Quarter::kindOf($json), self::KINDS, true)) {
             return null;
         }
         foreach (is_array($json['quarter']['lots'] ?? null) ? $json['quarter']['lots'] : [] as $d) {

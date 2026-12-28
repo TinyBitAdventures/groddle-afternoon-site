@@ -502,8 +502,8 @@ final readonly class Quarter
             if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_LOT ? null : (int) $r['room'], $kind)) {
                 $front['lampOn'] = true;
             }
-            // I704: the Garden Gnome by an apartment's door, with what it says to this player (DoorGnomes).
-            $gnome = $kind === self::KIND_APARTMENT ? DoorGnomes::row($state, $json, $street, (int) $r['lot']) : null;
+            // I704: the Garden Gnome by an apartment's or treehouse's door, with what it says to this player (DoorGnomes).
+            $gnome = in_array($kind, DoorGnomes::KINDS, true) ? DoorGnomes::row($state, $json, $street, (int) $r['lot']) : null;
             if ($gnome !== null) {
                 $front['gnome'] = $gnome['phrases'] !== [] && DoorGnomes::quiet($db, $id, $me) ? ['phrases' => []] + $gnome : $gnome;
             }
