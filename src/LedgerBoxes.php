@@ -181,6 +181,8 @@ final readonly class LedgerBoxes
         'bag_cabinet_crap_2_3' => [2, 6], 'bag_cabinet_crap_3_3' => [3, 6], 'bag_cabinet_ok_2_3' => [2, 6], 'bag_cabinet_ok_3_3' => [3, 6], 'bag_cabinet_ok_3_4' => [3, 8],
         'bag_cabinet_ok_4_4' => [4, 8], 'bag_cabinet_nice_3_4' => [3, 8], 'bag_cabinet_nice_4_4' => [4, 8], 'bag_cabinet_fancy_4_4' => [4, 8], 'bag_cabinet_alakol_4_4' => [4, 8],
         'bag_cabinet_bottletree_3_3' => [3, 6], 'bag_cabinet_heights_3_3' => [3, 6], 'bag_cabinet_treehouse_3_3' => [3, 6], 'bag_cabinet_barrel' => [2, 3],
+        // An estate's built-in storage closet (the game's js/estate-closet.js), the Alakol cabinet's slots.
+        'bag_cabinet_estate' => [4, 8],
     ];
 
     /** Cabinets that only accept food and drinks (#1329 / I489 Refrigerator, 'f' flag in data/pack-slots.json). */
