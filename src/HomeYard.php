@@ -311,8 +311,10 @@ final readonly class HomeYard
             if (count($waiting) >= self::WAITING_MAX) {
                 return ['status' => 'refused', 'why' => 'busy', 'text' => self::TEXT_BUSY];
             }
-            $visitorState = Neighbours::state($db, $visitor);
-            $skills = self::learned($visitorState);
+            // #1958: jellisac scoop never inspects visitor skills or upgrades in judgeStock; skip full save decode.
+            $needVisitor = !($kind === 'node' && $verb === 'scoop');
+            $visitorState = $needVisitor ? Neighbours::state($db, $visitor) : [];
+            $skills = $needVisitor ? self::learned($visitorState) : [];
             $uses = self::usesOf($db, $owner, $visitor, $day);
             $nowMs = (int) floor(microtime(true) * 1000);
             // G1018: the back yard's things are judged on its own cultivations and slots, as the street's are.
@@ -322,7 +324,7 @@ final readonly class HomeYard
             $usesHere = self::placeKeyed($uses, $place);
             $bare = self::bare($id);
             $judged = $kind === 'rock' || $kind === 'node'
-                ? self::judgeStock($rules, $at, $here, $usesHere, self::upgrades($visitorState), $kind, $bare, $verb, $nowMs, static fn (int $lo, int $hi): int => random_int($lo, $hi), $help)
+                ? self::judgeStock($rules, $at, $here, $usesHere, $needVisitor ? self::upgrades($visitorState) : [], $kind, $bare, $verb, $nowMs, static fn (int $lo, int $hi): int => random_int($lo, $hi), $help)
                 : self::judge($rules, $at, $here, $usesHere, $skills, $kind, $bare, $verb, $nowMs, $kind === 'tree' ? self::placeKeyed(self::careOf($db, $owner, $visitor, $day), $place) : []);
             if (isset($judged['why'])) {
                 return ['status' => 'refused', 'why' => $judged['why'], 'text' => $judged['text']];
