@@ -123,6 +123,7 @@ function boot() {
 
   const status = el('p', { class: 'console-sub', role: 'status', 'aria-live': 'polite', 'data-ctb-status': '' }, 'Asking the site.');
   const totals = el('div', { class: 'ctb-totals', 'data-ctb-totals': '' });
+  const monthlyBox = el('div', { 'data-ctb-monthly': '' });
   const importBox = el('div', { class: 'ctb-import', hidden: true, 'data-ctb-import': '' });
   const giftsBox = el('div', { 'data-ctb-gifts': '' });
   const costsBox = el('div', { 'data-ctb-costs': '' });
@@ -132,7 +133,7 @@ function boot() {
     el('div', { class: 'console-panel-head' }, el('h2', { id: 'ctb-title' }, 'Contribute ledger'), status),
     el('p', { class: 'console-hint' }, 'The money ledger on ', el('a', { href: '/contribute/', target: '_blank', rel: 'noopener' }, 'the Contribute page'),
       '. Changes show there at once. Days are the site\'s; amounts in US dollars.'),
-    totals, importBox, sources),
+    totals, monthlyBox, importBox, sources),
   el('section', { class: 'console-panel ctb', 'aria-labelledby': 'ctb-in-title' }, el('div', { class: 'console-panel-head' }, el('h2', { id: 'ctb-in-title' }, 'Money in')), giftsBox),
   el('section', { class: 'console-panel ctb', 'aria-labelledby': 'ctb-out-title' }, el('div', { class: 'console-panel-head' }, el('h2', { id: 'ctb-out-title' }, 'Recurring costs')), costsBox));
 
@@ -168,6 +169,25 @@ function boot() {
     const tile = (label, value, cls) => el('div', { class: `ctb-tile${cls ? ` ${cls}` : ''}` }, el('span', { text: label }), el('b', { text: value }));
     totals.append(tile('Money in', money(t.in)), tile('Money out', money(t.out)), tile('Difference', money(t.difference), t.difference < 0 ? 'ctb-neg' : ''),
       tile('Months', String(t.months)), tile('Payments', String(t.gifts)));
+  }
+
+  /** What the page opens with (Austin 2026-12-27): the site counts its own monthly supporters; GitHub's are typed here. */
+  function drawMonthly() {
+    const m = state.monthly;
+    monthlyBox.replaceChildren();
+    if (!m) return;
+    const people = el('input', { type: 'number', required: true, min: '0', max: '10000', step: '1', value: String(m.github.people), 'data-ctb-monthly-people': '' });
+    const amount = el('input', { type: 'text', required: true, inputmode: 'decimal', size: '8', value: centsToDollars(m.github.cents), 'data-ctb-monthly-amount': '' });
+    const n = m.here.people + m.github.people;
+    monthlyBox.append(
+      el('p', { class: 'console-hint' }, `The page opens with ${n} monthly ${n === 1 ? 'supporter' : 'supporters'} giving ${money(m.here.cents + m.github.cents)} a month: ${m.here.people} here (${money(m.here.cents)}), counted by itself, and GitHub Sponsors' as typed below.`),
+      el('form', { class: 'ctb-form', onsubmit: (e) => {
+        e.preventDefault();
+        const cents = dollarsToCents(amount.value);
+        if (cents === null) return void say('Type the amount in dollars, like 25 or 7.50.', true);
+        run('/monthly', { method: 'PUT', body: { people: Number(people.value), cents } });
+      } },
+      el('label', {}, 'GitHub monthly supporters ', people), el('label', {}, 'Together, a month $ ', amount), el('button', { type: 'submit', class: 'console-small' }, 'Save')));
   }
 
   function drawImport() {
@@ -301,6 +321,7 @@ function boot() {
   function draw() {
     if (!state) return;
     drawTotals();
+    drawMonthly();
     drawImport();
     drawGifts();
     drawCosts();

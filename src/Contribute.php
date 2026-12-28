@@ -101,7 +101,7 @@ final class Contribute
                 return $pending('ledger');
             }
             $zone = Seasons::zone((string) ($minn->site->option('timezone_string') ?? ''), $minn->site->option('gmt_offset') ?? 0);
-            return self::ledger($d, (new \DateTimeImmutable('now', $zone))->format('Y-m-d'), (string) $a['note']);
+            return self::ledger($d, (new \DateTimeImmutable('now', $zone))->format('Y-m-d'), (string) $a['note'], self::monthly($minn));
         });
         $script = $root->dir . '/contribute/contribute.js';
         $minn->footer(static fn (): string => self::$used ? '<script src="/contribute/contribute.js?v=' . (is_file($script) ? filemtime($script) : 0) . '" type="module"></script>' . "\n" : '');
@@ -331,18 +331,48 @@ final class Contribute
         HTML;
     }
 
-    /** The open ledger on a day: the totals as tiles, the recurring costs, then what came in. */
-    public static function ledger(array $d, string $iso, string $note): string
+    /** The monthly support now, here and as typed in the console from elsewhere (Supports), or null when it cannot be read. */
+    private static function monthly(Seams $minn): ?array
+    {
+        try {
+            $here = (new Supports($minn->db, $minn->site, $minn->http))->monthly();
+        } catch (\Throwable) {
+            return null;
+        }
+        $there = Supports::elsewhere($minn->site);
+        return ['people' => $here['people'] + $there['people'], 'cents' => $here['cents'] + $there['cents']];
+    }
+
+    /**
+     * PURE: what the ledger opens with (Austin 2026-12-27: "We should be highlight number of monthly supporters and
+     * monthly support. People seeing the raw profit is a discouragement"): who gives every month, what that comes to,
+     * and what the game costs a month, with a bar of how much of it that covers. What came in and went out all time
+     * stays in the tables under it. $m null (it cannot be read): the cost alone.
+     */
+    public static function tiles(?array $m, int $month, int $year): string
+    {
+        $tile = static fn (string $label, string $value, string $line, string $cls): string => '<div class="tile ' . $cls . '"><p class="tile-label">' . Html::esc($label) . '</p><div class="tile-num">' . Html::esc($value) . '</div><p class="tile-note">' . Html::esc($line) . '</p></div>';
+        $cost = $tile('What it costs', self::money($month), 'a month' . ($year > 0 ? ', and ' . self::money($year) . ' a year' : ''), 'ct-cost');
+        if ($m === null) {
+            return '<div class="tiles ct-tiles">' . $cost . '</div>';
+        }
+        $out = '<div class="tiles ct-tiles">'
+            . $tile('Monthly supporters', (string) $m['people'], $m['people'] === 0 ? 'You could be the first' : 'Thank you!', 'ct-people')
+            . $tile('Monthly support', self::money($m['cents']), 'a month', 'ct-monthly')
+            . $cost . '</div>';
+        if ($month <= 0) {
+            return $out;
+        }
+        $part = (int) min(100, floor($m['cents'] * 100 / $month));
+        $line = $m['cents'] >= $month ? 'Monthly support covers what the game costs each month. Thank you!' : 'Monthly support covers ' . self::money($m['cents']) . ' of the ' . self::money($month) . ' the game costs each month.';
+        return $out . '<div class="ct-cover"><p id="ct-cover-line">' . Html::esc($line) . '</p><div class="ct-bar" role="meter" aria-labelledby="ct-cover-line" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' . $part . '">' . ($part > 0 ? '<span style="width:' . $part . '%"></span>' : '') . '</div></div>';
+    }
+
+    /** The open ledger on a day: the monthly support and cost as tiles, the recurring costs, then what came in. */
+    public static function ledger(array $d, string $iso, string $note, ?array $support = null): string
     {
         $t = self::totals($d, $iso);
         $start = self::date((string) $d['start']) ?? [0, 0, 0];
-        $since = 'since ' . self::day((string) $d['start']);
-        $diff = $t['difference'];
-        $tile = static fn (string $label, string $value, string $line, string $cls = ''): string => '<div class="tile' . ($cls === '' ? '' : " {$cls}") . '"><p class="tile-label">' . Html::esc($label) . '</p><div class="tile-num">' . Html::esc($value) . '</div><p class="tile-note">' . Html::esc($line) . '</p></div>';
-        $tiles = $tile('Money in, all time', self::money($t['in']), $t['gifts'] === 0 ? 'Nothing yet' : ($t['gifts'] === 1 ? 'From 1 payment' : "From {$t['gifts']} payments"), 'ct-in')
-            . $tile('Money out, all time', self::money($t['out']), $since, 'ct-out')
-            . $tile('Difference', self::money($diff), $diff < 0 ? 'More out than in' : ($diff > 0 ? 'More in than out' : 'Even'), 'ct-diff')
-            . $tile('Months counted', (string) $t['months'], $since);
         $rows = '';
         $monthly = 0;
         $yearly = 0;
@@ -453,7 +483,7 @@ final class Contribute
                 . '<tfoot><tr><th scope="row" colspan="2">' . ($more === '' ? 'Money in' : 'Money in, all ' . $count . ' payments') . '</th><td class="ct-num">' . self::money($t['in']) . '</td></tr></tfoot></table></div>' . $more;
         $asOf = 'As of ' . self::day($iso) . '.' . ($note === '' ? '' : ' ');
         return '<div class="ct-ledger" data-ct-ledger="' . Html::attr($iso) . '">'
-            . '<div class="tiles ct-tiles">' . $tiles . '</div>'
+            . self::tiles($support, $monthly, $yearly)
             . $costs
             . '<h3 class="ct-sub-h" id="ct-in-h">Money in</h3>' . $in
             . '<p class="ct-ledger-note">' . Html::esc($asOf) . Inline::html($note) . '</p>'
