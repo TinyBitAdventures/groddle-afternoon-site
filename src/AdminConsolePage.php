@@ -117,7 +117,7 @@ final readonly class AdminConsolePage
     public const UPKEEP_ASSET_KEY = 'upkeep-2';
 
     /** Bumped when console/maps.js changes (the Proposed for Ur card, #1551, MapVotes admin/maps/proposals). */
-    public const MAPS_ASSET_KEY = 'maps-1';
+    public const MAPS_ASSET_KEY = 'maps-2';
 
     /** Bumped when console/made-for-you.js changes (the Players tab's Made for you card, MadeForYou, I838). */
     public const MADE_ASSET_KEY = 'made-1';

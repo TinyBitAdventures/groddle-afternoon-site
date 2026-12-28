@@ -87,7 +87,9 @@ function boot() {
       el('h2', { id: 'console-proposals-title' }, 'Proposed for Ur ', count),
       el('p', { class: 'console-hint' }, 'Players\' shared maps their makers proposed for the world. Accept or Decline only records your decision and shows it to the maker. Linking a map into Ur stays your own step with tools/builder/cli.mjs link-world.')),
     list, empty, status);
-  panel.insertBefore(section, panel.querySelector('.console-panel') || null);
+  // On the Players tab (the builder is off on live) the panels stand in columns: beside the first one, wherever that is.
+  const first = panel.querySelector('.console-panel');
+  if (first) first.before(section); else panel.append(section);
 
   let rows = [];
   let busy = '';
