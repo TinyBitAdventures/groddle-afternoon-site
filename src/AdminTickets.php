@@ -34,6 +34,18 @@ use Minn\RestError;
  *   GET  admin/tickets/{id}        {"ticket":Row,"messages":[Message],"context":{..},"picture":{"url","width","height"}|null}   and marks it read
  *   POST admin/tickets/{id}/reply  {"message","email"?}  the thread + {"delivery","text"}; emails the player (below)
  *                                  unless "email" is false: a note (delivery note), for closing many related reports
+ *                                  a waiting draft (below) is gone with it: this was the reply
+ *   Drafts (Austin 2026-12-27; TicketDrafts, its Draft): the reply that goes out with a release, seen and changed in the console first
+ *   GET  admin/tickets?status=drafts   the reports with one; every row + "draft":{"line","hold","edited","wroteSince","release"}|null and
+ *                                  "coveredBy": the report whose waiting reply answers and closes this one, or null; counts + "drafts"
+ *   GET  admin/tickets/drafts      {"drafts":[Draft + {"ticket","subject","status","player":{"id","name"}}]}   all of them, for the release
+ *   PUT  admin/tickets/{id}/draft  {"message"?,"email"?,"hold"?,"closes"?:[ids],"release"?,"rev"?,"by"?:"agent"}  {"draft":Draft}; what is left out
+ *                                  stays; 409 groddle_draft_moved / _edited / _gone (+ data.draft) for words the writer has not read
+ *   DELETE admin/tickets/{id}/draft   the thread
+ *   POST admin/tickets/{id}/draft/send  {"release"?:true}  sends it as it stands, as reply does, then closes its closes (never one the
+ *                                  player wrote in since: "left":[ids]). release: 409 groddle_draft_held, or groddle_draft_since when
+ *                                  the player wrote in the report since the draft was last changed. A second send: 404
+ *   a thread also has "draft":Draft|null and "coveredBy"
  *   POST admin/tickets/{id}/close  the thread (closedBy admin)
  *   POST admin/tickets/{id}/reopen the thread (open, or answered when an administrator wrote last; closedBy null again)
  *   POST admin/tickets/{id}/working {"working":bool}  the thread: Working on it (ticket 49, 2026-11-02), or
@@ -91,7 +103,9 @@ final readonly class AdminTickets
         }
         $q = TicketStore::searchQuery($request->query('q') ?? '');
         $store = $this->store();
-        $list = $store->listAll(in_array($status, TicketStore::STATUSES, true) ? $status : null, (int) $offset, $q);
+        $list = $store->listAll(in_array($status, TicketStore::STATUSES, true) ? $status : null, (int) $offset, $q, $status === 'drafts');
+        $drafts = $this->drafts()->all();
+        $covered = TicketDrafts::covered($drafts);
         $ids = array_map(static fn (array $r): int => (int) $r['id'], $list['rows']);
         $players = array_map(static fn (array $r): int => (int) $r['player_user_id'], $list['rows']);
         $names = (new Characters($this->minn->db))->namesOf($players);
@@ -100,12 +114,16 @@ final readonly class AdminTickets
         $matches = $q === '' ? [] : $store->matchesIn($ids, $q);
         $out = [];
         foreach ($list['rows'] as $r) {
-            $out[] = $this->row($r, $names, $reported, $team) + (isset($matches[(int) $r['id']]) ? ['match' => $matches[(int) $r['id']]] : []);
+            $d = $drafts[(int) $r['id']] ?? null;
+            $out[] = $this->row($r, $names, $reported, $team) + [
+                'draft' => $d === null ? null : ['line' => TicketDrafts::line($d['message']), 'hold' => $d['hold'], 'edited' => $d['editedAt'] !== null, 'wroteSince' => $d['wroteSince'], 'release' => $d['release']],
+                'coveredBy' => $covered[(int) $r['id']] ?? null,
+            ] + (isset($matches[(int) $r['id']]) ? ['match' => $matches[(int) $r['id']]] : []);
         }
         return Response::json([
             'q' => $q,
             'tickets' => $out,
-            'counts' => $store->counts(),
+            'counts' => $store->counts() + ['drafts' => count($drafts)],
             'more' => $list['more'],
             'total' => $list['total'],
             'legacy' => (new TicketMigration($this->minn->db))->pending(),
@@ -120,6 +138,71 @@ final readonly class AdminTickets
         return $this->thread((int) $row['id']);
     }
 
+    #[Route(Method::Get, '/groddle/v1/admin/tickets/drafts', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function draftList(Request $request): Response
+    {
+        $out = [];
+        foreach ($this->drafts()->all() as $id => $d) {
+            $row = $this->ticket($id);
+            $player = (int) $row['player_user_id'];
+            $out[] = ['ticket' => $id, 'subject' => (string) $row['subject'], 'status' => (string) $row['status'], 'player' => ['id' => $player, 'name' => $this->nameOf($player)]] + $d;
+        }
+        return Response::json(['drafts' => $out])->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Put, '/groddle/v1/admin/tickets/{id:\d+}/draft', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function draft(Request $request, string $id): Response
+    {
+        $this->admin();
+        $body = $request->json();
+        return Response::json(['draft' => $this->drafts()->save($this->ticket((int) $id), $body, ($body['by'] ?? '') === 'agent', time())])->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Delete, '/groddle/v1/admin/tickets/{id:\d+}/draft', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function dropDraft(Request $request, string $id): Response
+    {
+        $this->admin();
+        $row = $this->ticket((int) $id);
+        return $this->thread((int) $row['id'], ['text' => $this->drafts()->take((int) $row['id']) ? 'Draft discarded. Nothing was sent.' : 'There is no draft here any more.']);
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/tickets/{id:\d+}/draft/send', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function sendDraft(Request $request, string $id): Response
+    {
+        $admin = $this->admin();
+        $row = $this->ticket((int) $id);
+        $d = $this->drafts()->find((int) $row['id']) ?? throw new RestError('groddle_draft_gone', 'There is no draft here any more.', 404);
+        if (($request->json()['release'] ?? false) === true) {
+            if ($d['hold']) {
+                throw new RestError('groddle_draft_held', 'That reply is held back.', 409);
+            }
+            if ($d['wroteSince']) {
+                throw new RestError('groddle_draft_since', 'The player has written since that reply was drafted. Read it first.', 409);
+            }
+        }
+        // Taken before it is sent, as it was read: two sends at once are one message.
+        if (!$this->drafts()->take((int) $row['id'], $d['rev'])) {
+            throw new RestError('groddle_draft_moved', 'This draft changed just now. Nothing was sent.', 409, ['draft' => $this->drafts()->find((int) $row['id'])]);
+        }
+        $sent = $this->say($admin, $row, $d['message'], $d['email'], time());
+        $left = [];
+        $closed = 0;
+        foreach ($d['closes'] as $also) {
+            $other = $this->store()->find($also);
+            if ($other === null || $other['status'] === TicketStore::CLOSED) {
+                continue;
+            }
+            if ($also !== (int) $row['id'] && $other['last_author_role'] === TicketStore::PLAYER && SaveShape::time((string) $other['last_message_at']) > $d['updatedAt']) {
+                $left[] = $also;
+                continue;
+            }
+            $this->shut($admin, $other);
+            $closed++;
+        }
+        $text = $sent['text'] . ($closed > 1 ? " Closed {$closed} reports." : ($closed === 1 ? ' Closed.' : '')) . ($left === [] ? '' : ' Left open, they wrote since: #' . implode(', #', $left) . '.');
+        return $this->thread((int) $row['id'], ['delivery' => $sent['delivery'], 'text' => $text, 'left' => $left]);
+    }
+
     #[Route(Method::Post, '/groddle/v1/admin/tickets/{id:\d+}/reply', policy: new Policy(Access::Cap, self::ADMIN))]
     public function reply(Request $request, string $id): Response
     {
@@ -130,9 +213,15 @@ final readonly class AdminTickets
         if ($message === '') {
             throw new RestError('groddle_ticket_empty', 'Write your reply first.', 400);
         }
-        $now = time();
         // Don't email: the console's checkbox sends "email": false.
-        $email = ($body['email'] ?? true) !== false;
+        $sent = $this->say($admin, $row, $message, ($body['email'] ?? true) !== false, time());
+        $this->drafts()->take((int) $row['id']); // this was the reply
+        return $this->thread((int) $row['id'], $sent);
+    }
+
+    /** An administrator's message in a report, and the player's email about it. @return array{delivery: string, text: string} */
+    private function say(UserRecord $admin, array $row, string $message, bool $email, int $now): array
+    {
         $waiting = $email && $this->mailWaiting($row);
         $this->store()->add((int) $row['id'], $admin->id, TicketStore::ADMIN, $message, $now);
         $delivery = !$email ? 'note' : ($waiting ? 'unread' : $this->mail((int) $row['player_user_id'], (int) $row['id'], (string) $row['subject'], $message, $now));
@@ -146,7 +235,7 @@ final readonly class AdminTickets
             'busy' => "Replied. The site is at its hourly email limit, so {$name} was not emailed; they see it in the game.",
             default => "Replied, but the email to {$name} did not send; they see it in the game.",
         };
-        return $this->thread((int) $row['id'], ['delivery' => $delivery, 'text' => $text]);
+        return ['delivery' => $delivery, 'text' => $text];
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/tickets/{id:\d+}/close', policy: new Policy(Access::Cap, self::ADMIN))]
@@ -154,9 +243,14 @@ final readonly class AdminTickets
     {
         $admin = $this->admin();
         $row = $this->ticket((int) $id);
+        $this->shut($admin, $row);
+        return $this->thread((int) $row['id'], ['text' => 'Closed.']);
+    }
+
+    private function shut(UserRecord $admin, array $row): void
+    {
         $this->store()->setStatus((int) $row['id'], TicketStore::CLOSED, time(), TicketStore::ADMIN);
         AdminConsole::recordAction($this->minn->db, $admin->id, (int) $row['player_user_id'], 'close', ['ticket' => (int) $row['id'], 'subject' => (string) $row['subject']], 'stored');
-        return $this->thread((int) $row['id'], ['text' => 'Closed.']);
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/tickets/{id:\d+}/reopen', policy: new Policy(Access::Cap, self::ADMIN))]
@@ -266,6 +360,8 @@ final readonly class AdminTickets
             'messages' => (new TicketReactions($this->minn->db))->attach($id, TicketStore::messagesOut($store->messages($id), $store->revisions($id), $store->messagePictures($id), $store->messageFiles($id), TicketStore::contextOf($row), (int) ($store->first($id)['id'] ?? 0)), (int) ($this->minn->user()?->id ?? 0)),
             'context' => (object) TicketStore::contextOf($row),
             'picture' => $store->pictureOut($id),
+            'draft' => $this->drafts()->find($id),
+            'coveredBy' => TicketDrafts::covered($this->drafts()->all())[$id] ?? null,
             'playerReport' => $report,
             // calls1203: a report of a note listed at the Auction House, with its listing as it is now (AdminAuctions).
             'auctionReport' => AdminAuctions::forContext($this->minn->db, TicketStore::contextOf($row)),
@@ -322,6 +418,11 @@ final readonly class AdminTickets
             throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
         }
         return $admin;
+    }
+
+    private function drafts(): TicketDrafts
+    {
+        return new TicketDrafts($this->minn->db);
     }
 
     private function store(): TicketStore
