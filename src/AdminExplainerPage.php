@@ -172,7 +172,7 @@ final readonly class AdminExplainerPage
       <ul class="exp-facet-list" data-clothes-players></ul>
     </div>
     <div class="exp-rail-foot">
-      <a href="https://groddleafternoon.com/console/players/">Live console</a> · <a href="/clothing-maker/">Clothing maker</a>
+      <a href="https://groddleafternoon.com/console/">Live console</a> · <a href="/clothing-maker/">Clothing maker</a>
     </div>
   </aside>
 
