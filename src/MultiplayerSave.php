@@ -156,6 +156,36 @@ final readonly class MultiplayerSave
     }
 
     /**
+     * #2012 (Austin 2026-12-28 Option A): true on the one write where a character's newxp.status
+     * transitions from an in-tutorial state into 'done' or 'skipped' (never fires for veterans who
+     * pre-dated newxp or for saves that already hold 'done'/'skipped').
+     */
+    public static function isTutorialGraduation(?array $prevRow, ?array $incomingState): bool
+    {
+        if (!is_array($incomingState)) {
+            return false;
+        }
+        $nextStatus = (string) ($incomingState['systems']['features']['newxp']['status'] ?? '');
+        if ($nextStatus !== 'done' && $nextStatus !== 'skipped') {
+            return false;
+        }
+        if ($prevRow === null) {
+            return false;
+        }
+        $prevSave = SaveShape::decode((string) ($prevRow['data'] ?? ''));
+        $prevRaw = $prevSave !== null && is_string($prevSave->entries->playerState ?? null) ? $prevSave->entries->playerState : '';
+        if ($prevRaw === '') {
+            return false;
+        }
+        $prevState = json_decode($prevRaw, true);
+        if (!is_array($prevState)) {
+            return false;
+        }
+        $prevStatus = (string) ($prevState['systems']['features']['newxp']['status'] ?? '');
+        return $prevStatus === 'active' || $prevStatus === 'paused';
+    }
+
+    /**
      * The player's save and its version; version 0 and no data before the first write.
      * ?writer=<page id> claims it for that page; ?peek=1 neither claims nor catches up.
      */
@@ -441,6 +471,9 @@ final readonly class MultiplayerSave
                 $finalEntries = ApartmentFixtures::cleanSave($finalEntries);
                 $json = SaveShape::encode(['entries' => $finalEntries] + $save);
                 $level = self::levelOf($finalEntries, $stateArr);
+                // #2012 (Austin 2026-12-28 Option A): detect first-time tutorial graduation so Global Chat
+                // can welcome the new player once, server-authoritatively.
+                $graduated = self::isTutorialGraduation($row, $stateArr);
                 if ($row !== null) {
                     self::maybeSnapshot($db, (int) $user, $row, $level, strlen($json), $nowTs);
                 }
@@ -460,7 +493,7 @@ final readonly class MultiplayerSave
                 if ($writer !== '') {
                     self::recordWriter($db, (int) $user, $writer, $nowTs);
                 }
-                return ['json' => $json, 'checked' => $checked, 'version' => ($held ?? 0) + 1, 'took' => $did === 'takeover', 'reload' => $reload];
+                return ['json' => $json, 'checked' => $checked, 'version' => ($held ?? 0) + 1, 'took' => $did === 'takeover', 'reload' => $reload, 'graduated' => $graduated];
             });
         } catch (\Throwable $err) {
             SaveErrors::record($db, ($writeDiag ?? [
@@ -494,6 +527,16 @@ final readonly class MultiplayerSave
         }
         if (!LedgerMath::nothing($checked['clamped'])) {
             $answer['ledger'] = ['corrected' => ['items' => (object) $checked['clamped']['items'], 'currants' => $checked['clamped']['currants']], 'text' => $checked['text']];
+        }
+        if (!empty($out['graduated'])) {
+            try {
+                $name = (new Characters($db))->namesOf([(int) $user])[(int) $user] ?? '';
+                if ($name !== '') {
+                    (new RealtimeCall($this->minn))->post('global_welcome', ['player' => (int) $user, 'name' => $name]);
+                }
+            } catch (\Throwable) {
+                // Best-effort welcome notice; never fail a save write.
+            }
         }
         return Response::json($answer);
     }

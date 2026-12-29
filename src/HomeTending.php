@@ -464,6 +464,10 @@ final readonly class HomeTending
         if (($plot->state ?? '') !== 'crop') {
             return false;
         }
+        // #2010 (Austin 2026-12-28 Option A): the home-street owner is exempt from the 60 s planter hold.
+        if ($me > 0 && $me === $owner) {
+            return false;
+        }
         $ripe = is_numeric($plot->ripeAt ?? null) ? (int) $plot->ripeAt : 0;
         if ($ripe <= 0) {
             return false;

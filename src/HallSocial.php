@@ -1239,10 +1239,10 @@ final readonly class HallSocial
         }
         $refuse = static fn (string $why, string $text): array => ['status' => 'refused', 'why' => $why, 'text' => $text, 'job' => $hall['job']];
         $flags = (string) ($pack['classes'][$class][1] ?? '');
-        if (str_contains($flags, 't')) {
-            return $refuse('tool', self::TEXT_BOX_TOOL);
-        }
         $shopTagged = $economy->tagKind($class) === 'giant';
+        // #2015 (Austin 2026-12-28 Option A): brand-new full-condition wear tools (flag 't') may be
+        // stocked in Group Hall Shop Boxes (cabinet() still keeps tools out). Non-tradeable, tagged
+        // (except giant-tagged potions), furniture/storage/bag/no-vendor classes stay refused.
         if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false || (!$shopTagged && !CopyTags::countable($economy, $class))) {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
         }
