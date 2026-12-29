@@ -466,7 +466,7 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-facet-n { flex: none; font-size: 12px; font-weight: 800; color: var(--muted); }
 
 /* Ideas: cards (the border colour follows the status) */
-.exp-idea { border-left-color: var(--cx-strong); }
+.exp-idea { border-left-color: var(--cx-strong); overflow-wrap: anywhere; }
 .exp-idea.is-new { border-left-color: var(--sun); }
 .exp-idea.is-liked { border-left-color: color-mix(in srgb, var(--moss) 55%, var(--sun)); }
 .exp-idea.is-planned { border-left-color: var(--moss); }
@@ -475,7 +475,7 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-idea-num { min-width: 44px; padding: 0 8px; text-decoration: none; font-size: 12.5px; }
 .exp-idea-num:hover { background: var(--cx-soft); color: var(--accent); }
 .exp-chip-strong { background: var(--sun-soft); color: var(--fg); }
-.exp-chip-glitch.is-restoration { background: var(--cx-soft); color: var(--accent); }
+.exp-chip-glitch.is-restoration { background: var(--accent); color: var(--play-fg); }
 .exp-chip-glitch.is-new { background: var(--moss-soft); color: var(--moss); }
 .exp-alt-btn.exp-alt-build { color: var(--moss); border-color: color-mix(in srgb, var(--moss) 45%, var(--border)); }
 .exp-alt-btn.exp-alt-build.is-chosen { color: var(--bg); }

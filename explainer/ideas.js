@@ -27,9 +27,10 @@ const STATUS_WORDS = {
   'as-glitch': 'Kept as Glitch had it',
 };
 const STATUSES = Object.keys(STATUS_NAMES);
+/** What kind of idea it is: a restoration puts back what Glitch had, so it needs no mockup (Austin 2026-12-29). */
 const GLITCH_NAMES = {
   new: 'New idea',
-  restoration: 'Glitch had it',
+  restoration: 'Restoration',
   unbuilt: 'Glitch planned it',
   unknown: 'Not checked',
 };
@@ -181,7 +182,7 @@ function init(shell) {
       ['unread', 'Changed, not read back yet', c.unread ?? 0],
     ], state.status, (v) => { state.status = v; reload(); });
     facet(els.rec, [['', 'Any'], ...Object.entries(RECS).map(([k, v]) => [k, v, c.rec?.[k] ?? 0])], state.rec, (v) => { state.rec = v; reload(); });
-    facet(els.glitch, [['', 'Any'], ...Object.entries(GLITCH_NAMES).map(([k, v]) => [k, v])], state.glitch, (v) => { state.glitch = v; reload(); });
+    facet(els.glitch, [['', 'Any'], ...Object.entries(GLITCH_NAMES).map(([k, v]) => [k, v, c.glitch?.[k] ?? 0])], state.glitch, (v) => { state.glitch = v; reload(); });
     facet(els.area, [['', 'Any area'], ...(c.area || []).map((a) => [a.area, a.area || 'None', a.n])], state.area, (v) => { state.area = v; reload(); });
   }
 
@@ -417,8 +418,10 @@ function init(shell) {
     titleGroup.append(titleRow);
 
     const chips = el('div', 'exp-card-chips');
+    const kind = el('span', `exp-chip exp-chip-glitch is-${idea.glitch}`, GLITCH_NAMES[idea.glitch] || idea.glitch);
+    if (idea.glitch === 'restoration') kind.title = 'Glitch had this, so it is rebuilt from the original and needs no mockup';
+    chips.append(kind);
     if (idea.area) chips.append(el('span', 'exp-chip', idea.area));
-    chips.append(el('span', `exp-chip exp-chip-glitch is-${idea.glitch}`, GLITCH_NAMES[idea.glitch] || idea.glitch));
     if (idea.mentions > 1) chips.append(el('span', 'exp-chip exp-chip-strong', `${idea.mentions} asked`));
     if (idea.origin && idea.origin !== 'player') chips.append(el('span', 'exp-chip', `From ${idea.origin}`));
     if (idea.firstSeen) chips.append(el('span', 'exp-chip', `First ${idea.firstSeen}`));

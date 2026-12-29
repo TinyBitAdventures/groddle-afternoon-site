@@ -413,13 +413,17 @@ final readonly class AdminIdeas
             $where[] = 'glitch = ?';
             $params[] = $glitch;
         }
-        // The recommendation counts follow the status shown, so the rail adds up to what the list holds.
+        // The recommendation and kind counts follow the status shown, so the rail adds up to what the list holds.
         $byRec = array_fill_keys([...self::VERDICTS, 'none', 'next'], 0);
         $statusWhere = array_slice($where, 0, $status === 'all' ? 0 : 1);
         $statusParams = in_array($status, self::STATUSES, true) ? [$status] : [];
         foreach ($db->rows("SELECT COALESCE(d.verdict, '') AS v, COUNT(*) AS n, SUM(COALESCE(d.next_rank, 0) > 0) AS nx FROM " . self::from($db) . ($statusWhere ? ' WHERE ' . $statusWhere[0] : '') . " GROUP BY COALESCE(d.verdict, '')", $statusParams) as $r) {
             $byRec[(string) $r['v'] === '' ? 'none' : (string) $r['v']] = (int) $r['n'];
             $byRec['next'] += (int) $r['nx'];
+        }
+        $byGlitch = array_fill_keys(self::GLITCH, 0);
+        foreach ($db->rows("SELECT i.glitch AS g, COUNT(*) AS n FROM " . self::from($db) . ($statusWhere ? ' WHERE ' . $statusWhere[0] : '') . ' GROUP BY i.glitch', $statusParams) as $r) {
+            $byGlitch[(string) $r['g']] = (int) $r['n'];
         }
         $rec = strtolower(trim((string) ($filter['rec'] ?? '')));
         if (in_array($rec, self::VERDICTS, true)) {
@@ -470,7 +474,7 @@ final readonly class AdminIdeas
 
         return [
             'ideas' => array_map(static fn (array $r): array => self::format($r, $histCounts[(string) $r['idea_key']] ?? 0), $rows),
-            'counts' => ['status' => $byStatus, 'area' => $byArea, 'rec' => $byRec, 'unread' => $unread, 'noted' => $noted],
+            'counts' => ['status' => $byStatus, 'area' => $byArea, 'rec' => $byRec, 'glitch' => $byGlitch, 'unread' => $unread, 'noted' => $noted],
             'total' => $total,
             'next' => self::nextUp($db),
         ];

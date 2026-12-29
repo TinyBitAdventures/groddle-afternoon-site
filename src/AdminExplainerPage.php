@@ -273,10 +273,10 @@ HTML;
     <div class="exp-idea-facets">
       <h2 class="exp-facet-title">Status</h2>
       <ul class="exp-facet-list" data-idea-status></ul>
+      <h2 class="exp-facet-title">Kind</h2>
+      <ul class="exp-facet-list" data-idea-glitch></ul>
       <h2 class="exp-facet-title">My recommendation</h2>
       <ul class="exp-facet-list" data-idea-rec></ul>
-      <h2 class="exp-facet-title">Glitch</h2>
-      <ul class="exp-facet-list" data-idea-glitch></ul>
       <h2 class="exp-facet-title">Area</h2>
       <ul class="exp-facet-list" data-idea-area></ul>
     </div>
