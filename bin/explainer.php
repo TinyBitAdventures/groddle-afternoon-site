@@ -22,6 +22,14 @@
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-ack id=I593 | file=/path/to/changes.json
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-normalize-areas
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php ideas-export [file=/path/to/research/ideas/ideas.json]
+ *
+ * Clothes players asked for (/explainer/clothes, AdminClothes; the requests are live's Made for you):
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-pull                (reads live again; what waits, and what Austin said)
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-draft id=<request> file=/a.svg name="..." changed="what changed, to Austin" note="to the player" pics=/dir/<name>
+ *       (a draft for Austin to look at; pics: <name>-stand.webp, -walk, -jump, -back. A draft of the same name replaces the last.)
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-pics piece=<line id> pics=/dir/<name>   (pictures of a version already sent)
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-send [draft=<id>] [go=1] [force=1]
+ *       (writes to LIVE, and the player sees it at once: only when Austin says to. Sends the drafts he marked; without go=1 it only lists them.)
  */
 
 spl_autoload_register(static function (string $class): void {
@@ -30,6 +38,8 @@ spl_autoload_register(static function (string $class): void {
         require $file;
     }
 });
+
+use Groddle\Minn\AdminClothes;
 
 $given = $args ?? [];
 $cmd = $given[0] ?? 'list';
@@ -307,6 +317,105 @@ if ($cmd === 'ideas-push') {
 if ($cmd === 'ideas-pull') {
     echo json_encode(['changes' => Groddle\Minn\AdminIdeas::pull($db)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
     return;
+}
+
+if (str_starts_with($cmd, 'clothes-')) {
+    $say = static function (array $data): void {
+        echo json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    };
+    $fail = static function (string $why): never {
+        fwrite(STDERR, $why . "\n");
+        exit(1);
+    };
+    if (!AdminClothes::here()) {
+        $fail('No live application password in ~/.config/groddle/live-api.env');
+    }
+    AdminClothes::ensureTables($db);
+    $drafts = $db->table(AdminClothes::DRAFTS);
+    $uploads = getcwd() . '/wp-content/uploads';
+    $folder = $uploads . '/' . AdminClothes::PICTURES;
+    /** Copies a version's pictures from one name to another. */
+    $pictures = static function (string $from, string $to) use ($folder, $fail): int {
+        if (!is_dir($folder) && !mkdir($folder, 0755, true)) {
+            $fail("Could not make {$folder}");
+        }
+        $n = 0;
+        foreach (AdminClothes::POSES as $pose) {
+            $size = is_file("{$from}-{$pose}.webp") ? @getimagesize("{$from}-{$pose}.webp") : false;
+            $n += $size !== false && $size['mime'] === 'image/webp' && copy("{$from}-{$pose}.webp", "{$folder}/{$to}-{$pose}.webp") ? 1 : 0;
+        }
+        return $n;
+    };
+
+    if ($cmd === 'clothes-pull') {
+        $n = AdminClothes::pull($db) ?? $fail('The live site did not answer.');
+        $list = AdminClothes::listing($db, $uploads)['requests'];
+        $say(['requests' => $n, 'open' => array_values(array_filter($list, static fn (array $r): bool => in_array($r['stage'], ['look', 'change', 'draw', 'send'], true)))]);
+        return;
+    }
+    if ($cmd === 'clothes-draft') {
+        $svg = (string) @file_get_contents($opts['file'] ?? '');
+        $why = Groddle\Minn\BuilderOps::outfitRefusal($svg);
+        if ($why !== null) {
+            $fail($why);
+        }
+        $request = (int) ($opts['id'] ?? 0);
+        if ($db->value('SELECT 1 FROM ' . $db->table(AdminClothes::TABLE) . ' WHERE request_id = ?', [$request]) === null) {
+            $fail('No such request here. Run clothes-pull first.');
+        }
+        if (trim($opts['name'] ?? '') === '') {
+            $fail('Pass name="...", what the piece is called.');
+        }
+        $id = AdminClothes::addDraft($db, $request, $opts['name'], $svg, $opts['changed'] ?? '', $opts['note'] ?? '');
+        $say(['ok' => true, 'draft' => $id, 'pictures' => $pictures($opts['pics'] ?? '', "draft-{$id}")]);
+        return;
+    }
+    if ($cmd === 'clothes-pics') {
+        $say(['ok' => true, 'pictures' => $pictures($opts['pics'] ?? '', 'piece-' . (int) ($opts['piece'] ?? 0))]);
+        return;
+    }
+    if ($cmd === 'clothes-send') {
+        AdminClothes::pull($db) ?? $fail('The live site did not answer.');
+        $one = (int) ($opts['draft'] ?? 0);
+        $lines = [];
+        foreach (AdminClothes::listing($db, $uploads)['requests'] as $r) {
+            $lines[(int) $r['id']] = $r;
+        }
+        foreach ($db->rows("SELECT * FROM {$drafts} WHERE state = 'send'" . ($one > 0 ? " AND id = {$one}" : '') . ' ORDER BY id') as $d) {
+            $r = $lines[(int) $d['request_id']] ?? null;
+            $row = ['draft' => (int) $d['id'], 'request' => (int) $d['request_id'], 'player' => $r['character'] ?? '', 'name' => $d['name'], 'note' => $d['note']];
+            $newer = array_filter($r['lines'] ?? [], static fn (array $l): bool => in_array($l['kind'], ['ask', 'note'], true) && $l['at'] > str_replace(' ', 'T', (string) $d['created_at']) . 'Z');
+            if ($r === null || !in_array($r['state'], ['waiting', 'ready'], true)) {
+                $say($row + ['skipped' => 'That request is closed.']);
+                continue;
+            }
+            if ($newer !== [] && ($opts['force'] ?? '') !== '1') {
+                $say($row + ['skipped' => 'They wrote again after this was drawn (force=1 sends it anyway).']);
+                continue;
+            }
+            if (($opts['go'] ?? '') !== '1') {
+                $say($row + ['would' => 'send']);
+                continue;
+            }
+            [$code, $answer] = AdminClothes::live('admin/clothing/requests/' . (int) $d['request_id'], ['act' => 'send', 'svg' => $d['svg'], 'note' => (string) $d['note'], 'name' => $d['name']]);
+            if ($code !== 200) {
+                $say($row + ['failed' => $code, 'answer' => $answer]);
+                continue;
+            }
+            $db->execute("UPDATE {$drafts} SET state = 'sent', updated_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s'), (int) $d['id']]);
+            AdminClothes::pull($db);
+            $piece = 0;
+            foreach (AdminClothes::listing($db, $uploads)['requests'] as $now) {
+                if ((int) $now['id'] === (int) $d['request_id']) {
+                    foreach ($now['lines'] as $l) {
+                        $piece = $l['kind'] === 'piece' ? (int) $l['id'] : $piece;
+                    }
+                }
+            }
+            $say($row + ['sent' => true, 'piece' => $piece, 'pictures' => $piece > 0 ? $pictures("{$folder}/draft-{$d['id']}", "piece-{$piece}") : 0]);
+        }
+        return;
+    }
 }
 
 if ($cmd === 'ideas-ack') {

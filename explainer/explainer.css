@@ -328,23 +328,22 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-global-hist-link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 900; font-size: 14px; cursor: pointer; text-align: left; }
 .exp-global-hist-link:hover { text-decoration: underline; }
 
-/* Sections: Decisions, Ideas, and Next Release (tabs under the rail title) */
-.exp-modes {
-  display: flex; gap: 2px; padding: 3px; margin: 8px 0 4px; border: 1px solid var(--border); border-radius: 11px; background: var(--track);
-}
+/* Sections: Decisions, Ideas, Clothes and Release (a picture over its word, under the rail title) */
+.exp-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 8px 0 6px; }
 .exp-mode {
-  flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  padding: 5px 6px; border-radius: 8px; text-align: center; text-decoration: none;
-  color: var(--muted); font-size: 12.5px; font-weight: 800; white-space: nowrap;
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px 5px;
+  border: 1px solid transparent; border-radius: 12px; text-align: center; text-decoration: none;
+  color: var(--muted); font-size: 12px; font-weight: 800; white-space: nowrap;
 }
-.exp-mode:hover { color: var(--fg); background: color-mix(in srgb, var(--bg) 60%, transparent); }
-.exp-mode.is-active { background: var(--accent); color: var(--play-fg); }
+.exp-mode svg { width: 38px; height: 38px; transition: transform 0.18s ease; }
+.exp-mode:hover { color: var(--fg); background: var(--track); }
+.exp-mode:hover svg { transform: translateY(-2px) rotate(-3deg); }
+.exp-mode.is-active { background: var(--bg); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); color: var(--fg); }
 .exp-mode-badge {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px;
-  border-radius: 999px; font-size: 11px; font-weight: 900; line-height: 1;
-  background: var(--moss-soft); color: var(--moss);
+  position: absolute; top: 3px; right: 5px; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px;
+  padding: 0 5px; box-sizing: border-box; border-radius: 999px; font-size: 11px; font-weight: 900; line-height: 1; background: var(--moss); color: var(--bg);
 }
-.exp-mode.is-active .exp-mode-badge { background: color-mix(in srgb, var(--play-fg) 22%, transparent); color: var(--play-fg); }
+@media (prefers-reduced-motion: reduce) { .exp-mode svg { transition: none; } .exp-mode:hover svg { transform: none; } }
 
 /* Next Release / What's New preview (/explainer/release) */
 .exp-rel-kpis {
@@ -520,6 +519,42 @@ a.exp-chip:hover { text-decoration: underline; }
 @media (max-width: 640px) {
   .exp-pair { grid-template-columns: minmax(0, 1fr); }
   .exp-ideas .exp-alt-btn { min-height: 40px; }
+}
+
+/* Clothes: what a player asked for, the draft on their own Glitch, and what they have now */
+.exp-clothes :is(.exp-inner, .exp-round-head-inner) { max-width: 1100px; }
+.exp-made { scroll-margin-top: 110px; border-left-color: var(--cx-strong); }
+.exp-made.is-look { border-left-color: var(--sun); }
+.exp-made:is(.is-change, .is-draw) { border-left-color: var(--accent); }
+.exp-made.is-send { border-left-color: var(--moss); }
+.exp-made-stage.is-look { background: var(--sun-soft); color: var(--fg); }
+.exp-made-stage:is(.is-change, .is-draw) { background: var(--cx-soft); color: var(--accent); }
+.exp-made-stage.is-send { background: var(--moss-soft); color: var(--moss); }
+.exp-made-ask { margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--border); font-size: 15px; color: var(--fg); white-space: pre-line; overflow-wrap: anywhere; max-width: 80ch; }
+.exp-made-ask + .exp-made-ask { margin-top: 10px; }
+.exp-made-draft { display: flex; flex-direction: column; gap: 12px; }
+.exp-made-draft + .exp-made-draft { padding-top: 16px; border-top: 1px solid var(--row-line); }
+.exp-made-draft h4, .exp-made-now h4 { margin: 0; font-size: 15.5px; font-weight: 900; }
+.exp-made-draft p { margin: 0; font-size: 14.5px; color: var(--lead); max-width: 80ch; white-space: pre-line; }
+.exp-made-late { font-weight: 800; }
+.exp-made-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.exp-made .exp-alt-btn { min-height: 36px; padding: 5px 16px; font-size: 13.5px; }
+.exp-poses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.exp-pose { display: block; min-width: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #dfe3dc; cursor: zoom-in; }
+.exp-pose img { display: block; width: 100%; height: auto; }
+.exp-poses.is-small { grid-template-columns: repeat(4, minmax(0, 132px)); gap: 8px; }
+.exp-made-now { display: flex; flex-direction: column; gap: 8px; }
+.exp-made-now h4 { font-size: 13.5px; color: var(--muted); }
+.exp-made .exp-textarea { min-height: 0; }
+.exp-made-log { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.exp-made-log li { font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+.exp-made-log b { display: block; font-size: 12.5px; color: var(--muted); }
+.exp-view .exp-poses { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.exp-view .exp-pose { cursor: default; }
+@media (max-width: 640px) {
+  .exp-poses:not(.is-small) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exp-poses.is-small { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .exp-made .exp-alt-btn { min-height: 40px; }
 }
 
 @media (max-width: 900px) {
