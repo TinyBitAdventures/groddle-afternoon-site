@@ -160,7 +160,7 @@ final readonly class MultiplayerSave
      * transitions from an in-tutorial state into 'done' or 'skipped' (never fires for veterans who
      * pre-dated newxp or for saves that already hold 'done'/'skipped').
      */
-    public static function isTutorialGraduation(?array $prevRow, ?array $incomingState): bool
+    public static function isTutorialGraduation(?array $prevRow, ?array $incomingState, ?array $prevState = null): bool
     {
         if (!is_array($incomingState)) {
             return false;
@@ -172,14 +172,17 @@ final readonly class MultiplayerSave
         if ($prevRow === null) {
             return false;
         }
-        $prevSave = SaveShape::decode((string) ($prevRow['data'] ?? ''));
-        $prevRaw = $prevSave !== null && is_string($prevSave->entries->playerState ?? null) ? $prevSave->entries->playerState : '';
-        if ($prevRaw === '') {
-            return false;
-        }
-        $prevState = json_decode($prevRaw, true);
-        if (!is_array($prevState)) {
-            return false;
+        if ($prevState === null) {
+            $prevSave = SaveShape::decode((string) ($prevRow['data'] ?? ''));
+            $prevRaw = $prevSave !== null && is_string($prevSave->entries->playerState ?? null) ? $prevSave->entries->playerState : '';
+            if ($prevRaw === '') {
+                return false;
+            }
+            $decoded = json_decode($prevRaw, true);
+            if (!is_array($decoded)) {
+                return false;
+            }
+            $prevState = $decoded;
         }
         $prevStatus = (string) ($prevState['systems']['features']['newxp']['status'] ?? '');
         return $prevStatus === 'active' || $prevStatus === 'paused';
@@ -365,7 +368,7 @@ final readonly class MultiplayerSave
         $now = gmdate('Y-m-d H:i:s', $nowTs);
         $ua = (string) ($request->header('user-agent') ?? ($_SERVER['HTTP_USER_AGENT'] ?? ''));
         $incomingBuild = SaveErrors::cleanBuild($save['build'] ?? '');
-        $incomingBytes = strlen(SaveShape::encode($save));
+        $incomingBytes = strlen((string) ($save['entries']['playerState'] ?? ''));
         $writeDiag = null;
         try {
             $out = Ledger::atomically($db, function () use ($db, $table, $user, $version, $writer, $seq, $takeover, $save, $now, $nowTs, $incomingBytes, &$writeDiag): array {
@@ -433,8 +436,20 @@ final readonly class MultiplayerSave
                 $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
                 $decoded = $rawState !== null ? json_decode($rawState, true) : null;
                 $stateArr = is_array($decoded) ? $decoded : null;
+                // Decode stored playerState once inside the FOR UPDATE transaction (shared by regressionReason & isTutorialGraduation).
+                $storedState = null;
+                if ($row !== null && ($row['data'] ?? '') !== '') {
+                    $storedSave = SaveShape::decode((string) $row['data']);
+                    $storedPsRaw = is_string($storedSave?->entries?->playerState ?? null) ? (string) $storedSave->entries->playerState : '';
+                    if ($storedPsRaw !== '') {
+                        $decodedStored = json_decode($storedPsRaw, true);
+                        if (is_array($decodedStored)) {
+                            $storedState = $decodedStored;
+                        }
+                    }
+                }
                 // #1792: refuse wipe/reset saves BEFORE Ledger::write() so neither save nor ledger can be zeroed.
-                $regReason = $row !== null ? self::regressionReason((string) $row['data'], $entries, $stateArr) : null;
+                $regReason = $row !== null ? self::regressionReason((string) $row['data'], $entries, $stateArr, $storedState) : null;
                 if ($regReason !== null) {
                     $writeDiag = [
                         'kind' => 'regression_blocked',
@@ -473,7 +488,7 @@ final readonly class MultiplayerSave
                 $level = self::levelOf($finalEntries, $stateArr);
                 // #2012 (Austin 2026-12-28 Option A): detect first-time tutorial graduation so Global Chat
                 // can welcome the new player once, server-authoritatively and persistently across restarts.
-                $graduated = self::isTutorialGraduation($row, $stateArr);
+                $graduated = self::isTutorialGraduation($row, $stateArr, $storedState);
                 if ($graduated) {
                     $credited = $db->table(Ledger::CREDITED);
                     $graduated = $db->execute("INSERT IGNORE INTO {$credited} (user_id, kind, ref, n, at) VALUES (?, 'global_welcome', 'welcome', 1, ?)", [(int) $user, $now]) > 0;
@@ -576,19 +591,22 @@ final readonly class MultiplayerSave
      *
      * @param array<string, string> $incomingEntries
      */
-    public static function regressionReason(?string $storedRaw, array $incomingEntries, ?array $incomingState = null): ?string
+    public static function regressionReason(?string $storedRaw, array $incomingEntries, ?array $incomingState = null, ?array $storedState = null): ?string
     {
-        if ($storedRaw === null || $storedRaw === '') {
-            return null;
-        }
-        $storedSave = SaveShape::decode($storedRaw);
-        $storedPsRaw = is_string($storedSave?->entries?->playerState ?? null) ? (string) $storedSave->entries->playerState : '';
-        if ($storedPsRaw === '') {
-            return null;
-        }
-        $storedState = json_decode($storedPsRaw, true);
-        if (!is_array($storedState)) {
-            return null;
+        if ($storedState === null) {
+            if ($storedRaw === null || $storedRaw === '') {
+                return null;
+            }
+            $storedSave = SaveShape::decode($storedRaw);
+            $storedPsRaw = is_string($storedSave?->entries?->playerState ?? null) ? (string) $storedSave->entries->playerState : '';
+            if ($storedPsRaw === '') {
+                return null;
+            }
+            $decodedStored = json_decode($storedPsRaw, true);
+            if (!is_array($decodedStored)) {
+                return null;
+            }
+            $storedState = $decodedStored;
         }
         $incomingPsRaw = is_string($incomingEntries['playerState'] ?? null) ? trim($incomingEntries['playerState']) : '';
         if ($incomingPsRaw === '') {

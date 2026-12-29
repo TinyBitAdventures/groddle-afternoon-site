@@ -155,6 +155,7 @@ final readonly class HallSocial
     /** I915: a box keeps a count alone, so only copies as good as new go in: each comes out new (points()). */
     public const TEXT_BOX_TOOL = "Only unused tools can go in a hall's shop boxes.";
     public const TEXT_BOX_POTION = "Only full, unused potions can go in a hall's shop boxes.";
+    public const TEXT_BOX_POWDER = "Only full, unused powders can go in a hall's shop boxes.";
     /** I915: a tool whose uses only the game counts (not in economy.json's points), so the site can't tell a new one. */
     private const BOX_NOT_TOOLS = ['random_kindness', 'potion_chris'];
     public const TEXT_BOX_NO_SALE = "That can't be sold, so it stays out of the shop.";
@@ -1306,7 +1307,10 @@ final readonly class HallSocial
         }
         // The ledger counts the ones in cabinets too; only unused copies currently in the pack can be stocked.
         if ($hasWear && ($have - $used < $n || $packed - $used < $n)) {
-            return $refuse('used', str_starts_with($class, 'potion_') ? self::TEXT_BOX_POTION : self::TEXT_BOX_TOOL);
+            $usedMsg = str_starts_with($class, 'potion_')
+                ? self::TEXT_BOX_POTION
+                : (!str_contains($flags, 't') ? self::TEXT_BOX_POWDER : self::TEXT_BOX_TOOL);
+            return $refuse('used', $usedMsg);
         }
         $items = $state['items'];
         $items[$class] -= $n;
@@ -1775,22 +1779,83 @@ final readonly class HallSocial
         $body = $this->signed($request, self::ROUTE_CABINET);
         $op = $body['op'] ?? null;
         $kind = $body['kind'] ?? null;
-        $class = $body['class'] ?? null;
         $slot = $body['slot'] ?? null;
-        $ints = [];
-        foreach (['actor', 'group', 'n'] as $k) {
-            $ints[$k] = $body[$k] ?? null;
-            if (!is_int($ints[$k]) || $ints[$k] <= 0) {
-                throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
-            }
-        }
-        if (!is_string($op) || preg_match('/^hcab-[0-9a-f]{16}$/', $op) !== 1 || !in_array($kind, ['take', 'put'], true) || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || ($slot !== null && (!is_int($slot) || $slot < 0 || $slot > 255))) {
+        $actor = $body['actor'] ?? null;
+        $group = $body['group'] ?? null;
+        if (!is_string($op) || preg_match('/^hcab-[0-9a-f]{16}$/', $op) !== 1 || !is_int($actor) || $actor <= 0 || !is_int($group) || $group <= 0) {
             throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
         }
         $db = $this->minn->db;
         $ledger = Ledger::fromSeams($this->minn);
-        $out = Ledger::atomically($db, fn () => self::cabinetMove($db, $ledger, Economy::shared(), LedgerStarter::table(), $op, $ints['actor'], $ints['group'], $kind, $slot, $class, $ints['n'], time()));
+        if ($kind === 'move') {
+            $to = $body['to'] ?? null;
+            if (!is_int($slot) || $slot < 0 || $slot > 255 || !is_int($to) || $to < 0 || $to > 255 || $slot === $to) {
+                throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
+            }
+            $out = Ledger::atomically($db, fn () => self::cabinetRearrange($db, $ledger, LedgerStarter::table(), $op, $actor, $group, $slot, $to, time()));
+            return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+        }
+        $class = $body['class'] ?? null;
+        $n = $body['n'] ?? null;
+        if (!in_array($kind, ['take', 'put'], true) || !is_int($n) || $n <= 0 || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || ($slot !== null && (!is_int($slot) || $slot < 0 || $slot > 255))) {
+            throw new RestError('groddle_ledger_invalid', 'Not a move.', 400);
+        }
+        $out = Ledger::atomically($db, fn () => self::cabinetMove($db, $ledger, Economy::shared(), LedgerStarter::table(), $op, $actor, $group, $kind, $slot, $class, $n, time()));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
+    }
+
+    /**
+     * #2079: rearrange or merge two slots inside the group cabinet without changing any item totals.
+     */
+    public static function cabinetRearrange(Db $db, Ledger $ledger, array $pack, string $op, int $actor, int $gid, int $from, int $to, int $now): array
+    {
+        $refuse = static function (string $why, string $text) use ($ledger, $actor, $op, $now): array {
+            $ledger->log($actor, 'refuse', ['hall_cabinet' => $op, 'why' => $why], $now);
+            return ['status' => 'refused', 'why' => $why, 'text' => $text];
+        };
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            return $refuse('gone', self::TEXT_NONE);
+        }
+        $row = self::lock($db, $gid, $hall['job'], $now);
+        $again = self::again($db, $op, $actor, 'cab_move');
+        if ($again !== null) {
+            return $again['status'] === 'settled' ? $again + ['contents' => LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null))] : $refuse('gone', self::TEXT_WRONG);
+        }
+        if (Groups::memberOf($db, $gid, $actor) === null) {
+            return $refuse('member', self::TEXT_MEMBER);
+        }
+        $contents = LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null));
+        if ($from === $to || !array_key_exists($from, $contents) || !array_key_exists($to, $contents) || !is_array($contents[$from])) {
+            return $refuse('slot', self::TEXT_WRONG);
+        }
+        $src = $contents[$from];
+        $dst = $contents[$to];
+        if ($dst === null) {
+            $contents[$to] = $src;
+            $contents[$from] = null;
+        } elseif (is_array($dst) && ($dst['classTsid'] ?? '') === ($src['classTsid'] ?? '')) {
+            $cls = (string) $src['classTsid'];
+            $max = max(1, (int) ($pack['classes'][$cls][0] ?? 1));
+            $space = $max - (int) ($dst['count'] ?? 0);
+            if ($space > 0) {
+                $move = min((int) ($src['count'] ?? 0), $space);
+                $contents[$to]['count'] = (int) $dst['count'] + $move;
+                $left = (int) $src['count'] - $move;
+                $contents[$from] = $left > 0 ? ['classTsid' => $cls, 'count' => $left] : null;
+            } else {
+                $contents[$to] = $src;
+                $contents[$from] = $dst;
+            }
+        } else {
+            $contents[$to] = $src;
+            $contents[$from] = $dst;
+        }
+        $stamp = gmdate('Y-m-d H:i:s', $now);
+        $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET cabinet = ?, updated_at = ? WHERE group_id = ?', [self::encode($contents), $stamp, $gid]);
+        $out = ['status' => 'settled', 'kind' => 'move', 'slot' => $from, 'to' => $to];
+        self::record($db, $op, $gid, $actor, 'cab_move', '', 0, 0, $out, $now);
+        return $out + ['contents' => $contents];
     }
 
     /**
