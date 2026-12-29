@@ -35,6 +35,9 @@
     const bio = document.querySelector('.profile-bio');
     const form = box.querySelector('[data-bio-form]');
     const area = form?.querySelector('textarea');
+    // I806: "In Glitch I was ...", saved with it.
+    const was = form?.querySelector('[name="was"]');
+    const line = document.querySelector('[data-profile-was]');
     const open = box.querySelector('[data-bio-open]');
     const save = box.querySelector('[data-bio-save]');
     const cancel = box.querySelector('[data-bio-cancel]');
@@ -45,6 +48,7 @@
     const max = Number(box.dataset.bioMax) || 500;
     let nonce = box.dataset.bioNonce || '';
     let kept = area.defaultValue;
+    let keptWas = was?.defaultValue || '';
     let busy = false;
 
     const say = (text, bad = false) => {
@@ -81,7 +85,7 @@
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { 'X-WP-Nonce': nonce, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, about }),
+        body: JSON.stringify({ id, about, ...(was ? { was: was.value } : {}) }),
       });
       const data = await r.json().catch(() => null);
       if (r.status === 403 && data?.code === 'rest_cookie_invalid_nonce') {
@@ -92,11 +96,13 @@
       if (!r.ok || typeof data?.about !== 'string') throw new Error(data?.message || SAID.failed);
       const next = r.headers.get('X-WP-Nonce');
       if (next && NONCE.test(next)) nonce = next;
+      keptWas = typeof data.was === 'string' ? data.was : keptWas;
       return data.about;
     }
 
     open.addEventListener('click', () => {
       area.value = kept;
+      if (was) was.value = keptWas;
       say('');
       recount();
       show(true);
@@ -121,6 +127,11 @@
       try {
         kept = await send(area.value);
         draw(bio, kept, box.dataset.bioEmpty || '');
+        const said = line?.querySelector('[data-was-line]');
+        if (said) {
+          said.textContent = said.dataset.wasLine.replace('%s', () => keptWas);
+          line.hidden = !keptWas;
+        }
       } catch (err) {
         // A dropped connection is a TypeError in the browser's own words.
         failed = err instanceof TypeError ? SAID.failed : err?.message || SAID.failed;

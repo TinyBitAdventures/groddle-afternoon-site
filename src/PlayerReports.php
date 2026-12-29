@@ -86,12 +86,23 @@ final readonly class PlayerReports
     #[Route(Method::Post, '/groddle/v1/players/{id:[1-9][0-9]{0,18}}/report', policy: new Policy(Access::SignedIn))]
     public function report(Request $request, string $id): Response
     {
+        return $this->take($request->json(), (int) $id);
+    }
+
+    /** A report the site writes itself, with these words (I806: an old name on a profile that is not true). */
+    public function file(int $reported, string $note): Response
+    {
+        return $this->take(['note' => $note], $reported);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function take(array $body, int $reported): Response
+    {
         $user = $this->minn->user();
         if ($user === null) {
             throw new RestError('groddle_feedback_signed_out', 'Sign in to send us feedback.', 401);
         }
         $db = $this->minn->db;
-        $reported = (int) $id;
         $logins = new Logins($db);
         if ($reported === $user->id || $logins->sameLogin($reported, $user->id)) {
             throw new RestError('groddle_report_self', 'You can\'t report yourself.', 400);
@@ -103,7 +114,6 @@ final readonly class PlayerReports
         $now = time();
         $login = $logins->loginOf($user->id);
         $t = $db->table(self::TABLE);
-        $body = $request->json();
         $category = self::cleanCategory($body['category'] ?? null);
         $urgent = self::isUrgent($category);
         $source = self::cleanSource($body['source'] ?? null);

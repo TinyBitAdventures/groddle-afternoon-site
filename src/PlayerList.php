@@ -13,6 +13,9 @@ use Minn\Html;
  * query parameter (?sort=level&snaps=1&view=street&page=2, ?visit=1) read on the server, so the
  * page works without JavaScript; players/players.js only swaps the list in place.
  *
+ * "Find a player" (I806, ?q=): by the name they have here, or the one they say they had in Glitch
+ * (Profiles::was), which the found cards then show.
+ *
  * What a card shows is what a profile already shows in public (the level, the join date, the
  * public Snaps, the home street picture, the Tower page), plus two things from play: when they last
  * played, in days (PlayTime's last time; Austin approved this sort on 2026-11-25, the total stays
@@ -73,7 +76,7 @@ final class PlayerList
      * player-only sort for anyone else), a filter is on only as "1", the page at least 1.
      *
      * @param array<string, mixed> $query
-     * @return array{sort: string, filters: array<string, bool>, view: string, page: int}
+     * @return array{sort: string, filters: array<string, bool>, view: string, page: int, q: string}
      */
     public static function options(array $query, bool $player = false): array
     {
@@ -87,7 +90,13 @@ final class PlayerList
             $filters[$key] = $filters[$key] || ($query[$old] ?? null) === '1';
         }
         $page = is_string($query['page'] ?? null) && ctype_digit($query['page']) ? max(1, (int) $query['page']) : 1;
-        return ['sort' => $sort, 'filters' => $filters, 'view' => $view, 'page' => $page];
+        return ['sort' => $sort, 'filters' => $filters, 'view' => $view, 'page' => $page, 'q' => self::words($query['q'] ?? null)];
+    }
+
+    /** I806: the name looked for, one line of at most Profiles::WAS_MAX characters ('' for none). */
+    public static function words(mixed $q): string
+    {
+        return is_string($q) && mb_check_encoding($q, 'UTF-8') ? mb_substr(trim((string) preg_replace('/[\s\p{C}]+/u', ' ', $q)), 0, Profiles::WAS_MAX) : '';
     }
 
     /** The sorts offered: every one to a signed-in player, the others to everyone else. @return array<string, string> */
@@ -107,6 +116,9 @@ final class PlayerList
     {
         $o = array_replace($o, ['page' => 1], $change);
         $q = [];
+        if (($o['q'] ?? '') !== '') {
+            $q['q'] = $o['q'];
+        }
         if ($o['sort'] !== array_key_first(self::SORTS)) {
             $q['sort'] = $o['sort'];
         }
@@ -228,6 +240,7 @@ final class PlayerList
             . "<span class=\"player-tile-pic\">{$face}{$dot}</span>"
             . '<span class="player-tile-name">' . Html::esc($c['name']) . '</span>'
             . ($fact === '' ? '' : "<span class=\"player-tile-fact\">{$fact}</span>")
+            . (($c['was'] ?? '') === '' ? '' : '<span class="player-tile-fact">in Glitch: ' . Html::esc($c['was']) . '</span>')
             . $chip . '</a></li>';
     }
 

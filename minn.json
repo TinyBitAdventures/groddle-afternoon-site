@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.114",
+  "version": "0.5.115",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1099,6 +1099,7 @@
       "tower_w smallint(5) unsigned NOT NULL DEFAULT 0",
       "tower_h smallint(5) unsigned NOT NULL DEFAULT 0",
       "tower_name varchar(64) NOT NULL DEFAULT ''",
+      "was_name varchar(32) NOT NULL DEFAULT ''",
       "updated_at datetime NOT NULL",
       "PRIMARY KEY  (user_id)"
     ],

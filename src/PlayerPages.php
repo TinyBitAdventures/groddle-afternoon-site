@@ -240,17 +240,24 @@ final readonly class PlayerPages
         if ($o['filters']['home']) {
             $where[] = 'p.home_at IS NOT NULL';
         }
+        // I806: by the name here, or the one they say they had in Glitch.
+        $find = [];
+        if ($o['q'] !== '') {
+            $like = '%' . addcslashes(mb_strtolower($o['q']), '%_\\') . '%';
+            $where[] = '(c.name_key LIKE ? OR LOWER(p.was_name) LIKE ?)';
+            $find = [$like, $like];
+        }
         $filtered = $where === [] ? '' : ' WHERE ' . implode(' AND ', $where);
         // Everyone listed, those the filters keep and those with a home street, in one pass.
         $match = $where === [] ? '1' : implode(' AND ', $where);
-        $counts = $db->row("SELECT COUNT(*) AS everyone, SUM(CASE WHEN {$match} THEN 1 ELSE 0 END) AS matching, SUM(CASE WHEN p.home_at IS NOT NULL THEN 1 ELSE 0 END) AS streets {$from}");
+        $counts = $db->row("SELECT COUNT(*) AS everyone, SUM(CASE WHEN {$match} THEN 1 ELSE 0 END) AS matching, SUM(CASE WHEN p.home_at IS NOT NULL THEN 1 ELSE 0 END) AS streets {$from}", $find);
         $all = (int) ($counts['everyone'] ?? 0);
         $total = (int) ($counts['matching'] ?? 0);
         $streets = (int) ($counts['streets'] ?? 0);
         $pages = max(1, (int) ceil($total / self::PER_PAGE));
         $o['page'] = min($o['page'], $pages);
         $level = 's.level';
-        $rows = $db->rows("SELECT c.user_id, c.name, c.created_at, p.avatar_at, p.home_at, p.home_w, p.home_h, p.home_small IS NOT NULL AS home_has_small, {$level} AS level, {$snaps} AS snaps, {$hidden} AS hidden, {$played} AS played {$from}{$filtered} ORDER BY " . PlayerList::orderSql($o['sort'], $level, $played) . ' LIMIT ? OFFSET ?', [self::PER_PAGE, ($o['page'] - 1) * self::PER_PAGE]);
+        $rows = $db->rows("SELECT c.user_id, c.name, c.created_at, p.avatar_at, p.home_at, p.home_w, p.home_h, p.home_small IS NOT NULL AS home_has_small, p.was_name, {$level} AS level, {$snaps} AS snaps, {$hidden} AS hidden, {$played} AS played {$from}{$filtered} ORDER BY " . PlayerList::orderSql($o['sort'], $level, $played) . ' LIMIT ? OFFSET ?', [...$find, self::PER_PAGE, ($o['page'] - 1) * self::PER_PAGE]);
         $slugs = Profiles::slugs($db);
         $isOnline = array_fill_keys($online, true);
 
@@ -266,6 +273,7 @@ final readonly class PlayerPages
                 'name' => (string) $row['name'],
                 'slug' => $slugs[$id],
                 'avatar_at' => $text($row['avatar_at'] ?? null),
+                'was' => $o['q'] === '' ? '' : (string) ($row['was_name'] ?? ''),
                 'level' => (int) $row['level'],
                 'joined' => strtotime(((string) $row['created_at']) . ' UTC'),
                 'played' => $row['played'] === null ? null : (int) $row['played'],
@@ -292,6 +300,15 @@ final readonly class PlayerPages
         foreach (['sort' => array_key_first(PlayerList::SORTS), 'view' => array_key_first(PlayerList::VIEWS)] as $key => $default) {
             $form .= $o[$key] === $default ? '' : '<input type="hidden" name="' . $key . '" value="' . Html::attr($o[$key]) . '" />';
         }
+        // Find a player: a form of its own that keeps the rest of what is chosen.
+        $kept = $form;
+        foreach ($o['filters'] as $key => $on) {
+            $kept .= $on ? '<input type="hidden" name="' . $key . '" value="1" />' : '';
+        }
+        $finder = '    <form class="players-find" method="get" action="/players/" role="search" data-players-filters="">' . $kept
+            . '<input type="search" name="q" value="' . Html::attr($o['q']) . '" maxlength="' . Profiles::WAS_MAX . '" autocomplete="off" aria-label="A player\'s name, here or in Glitch" placeholder="A name, here or in Glitch" />'
+            . "<button type=\"submit\">Find a player</button></form>\n";
+        $form .= $o['q'] === '' ? '' : '<input type="hidden" name="q" value="' . Html::attr($o['q']) . '" />';
         foreach (PlayerList::FILTERS as $key => $label) {
             $form .= '<label class="players-filter"><input type="checkbox" name="' . $key . '" value="1"' . ($o['filters'][$key] ? ' checked' : '') . ' /> ' . $label . '</label>';
         }
@@ -304,6 +321,7 @@ final readonly class PlayerPages
             . "  </div>\n</header>\n"
             . "<main class=\"band players\">\n  <div class=\"wrap\" data-players-list=\"\">\n"
             . '    <div class="players-bar"><p class="players-count">' . ($filtered === '' ? $count($all) : number_format($total) . ' of ' . $count($all)) . "</p>{$visit}</div>\n"
+            . $finder
             // I471: the Snaps page's way in (it takes a signed-in player).
             . ($player ? '    <p class="players-snaps-link"><a href="' . SnapsPage::PATH . "\">See everyone's snaps</a></p>\n" : '')
             . '    <nav class="players-sort" aria-label="Sort players">' . implode(' · ', $tabs) . "</nav>\n"
@@ -313,7 +331,7 @@ final readonly class PlayerPages
         if ($items === '') {
             $body .= $filtered === '' || $all === 0
                 ? "    <p class=\"players-empty\">No characters here yet. A character appears once it reaches level " . Profiles::LISTED_LEVEL . ".</p>\n"
-                : '    <p class="players-empty">No characters match. <a href="' . Html::attr(PlayerList::href($o, ['filters' => []])) . "\" data-players-nav=\"\">Show everyone</a></p>\n";
+                : '    <p class="players-empty">No characters match. <a href="' . Html::attr(PlayerList::href($o, ['filters' => [], 'q' => ''])) . "\" data-players-nav=\"\">Show everyone</a></p>\n";
         } elseif ($o['view'] === 'street') {
             $body .= "    <div class=\"hood\" role=\"region\" aria-label=\"Neighbourhood\" tabindex=\"0\">\n      <ol class=\"hood-street\">{$items}\n      </ol>\n    </div>\n"
                 . "    <p class=\"hood-hint\">Scroll along the street and pick a house to visit it.</p>\n";
@@ -697,7 +715,7 @@ final readonly class PlayerPages
     {
         $db = $this->minn->db;
         $character = $db->row('SELECT name, created_at FROM ' . $db->table(Characters::TABLE) . ' WHERE user_id = ?', [$id]);
-        $profile = $db->row('SELECT about, avatar_at, home_at, home_w, home_h, home_small IS NOT NULL AS home_has_small, home_layout, tower_at, tower_w, tower_h, tower_name FROM ' . $db->table(Profiles::TABLE) . ' WHERE user_id = ?', [$id]) ?? [];
+        $profile = $db->row('SELECT about, was_name, avatar_at, home_at, home_w, home_h, home_small IS NOT NULL AS home_has_small, home_layout, tower_at, tower_w, tower_h, tower_name FROM ' . $db->table(Profiles::TABLE) . ' WHERE user_id = ?', [$id]) ?? [];
         $facts = self::shown($db, $id, $this->minn->reader->userId) ?? throw new RouteMiss();
         $own = $this->minn->reader->userId === $id;
         $name = (string) ($character['name'] ?? '');
@@ -730,8 +748,13 @@ final readonly class PlayerPages
         $who['buddy'] = $this->buddyButton($id, $name, $who['base'], $tab, (string) ($request->query('buddy') ?? ''));
         $reader = $this->minn->reader;
         $who['bio'] = $tab === '' && $own && $reader->sessionToken !== ''
-            ? self::bioControl($reader->userId, $id, $name, trim((string) ($profile['about'] ?? '')), Nonce::create($reader->userId, $reader->sessionToken))
+            ? self::bioControl($reader->userId, $id, $name, trim((string) ($profile['about'] ?? '')), Nonce::create($reader->userId, $reader->sessionToken), (string) ($profile['was_name'] ?? ''))
             : '';
+        $who['was'] = $tab !== '' ? '' : self::wasLine([
+            'name' => (string) ($profile['was_name'] ?? ''), 'own' => $own, 'base' => $who['base'],
+            'nonce' => !$own && $reader->userId > 0 && $reader->sessionToken !== '' && $this->isPlayer($reader->userId) ? Nonce::create($reader->userId, $reader->sessionToken) : '',
+            'said' => (string) (is_string($request->query('reported')) ? $request->query('reported') : ''),
+        ]);
         return $who;
     }
 
@@ -802,6 +825,59 @@ final readonly class PlayerPages
         return Response::redirect("{$back}?buddy={$said}", 303);
     }
 
+    /** I806: the old name's words (Austin 2026-12-28: "Their own words. The game cannot check it."). */
+    public const WAS = [
+        'label' => 'In Glitch I was',
+        'placeholder' => 'Your old name, if you had one',
+        'line' => 'In Glitch I was %s',
+        'claim' => 'Their own words. The game cannot check it.',
+        'report' => 'Not true?',
+        'send' => 'Tell the team',
+        'sent' => 'Thank you. The team will look at it.',
+        'failed' => "That didn't send. Try again in a moment.",
+    ];
+
+    /**
+     * "In Glitch I was ..." on a profile (pure, for tests): the player's own claim, marked as one, with a way to tell the
+     * team that it is not true for a signed-in player. Its owner has it always, hidden while empty, for players/bio.js.
+     *
+     * @param array{name: string, own: bool, base: string, nonce: string, said: string} $s
+     */
+    public static function wasLine(array $s): string
+    {
+        if ($s['name'] === '' && !$s['own']) {
+            return '';
+        }
+        $report = '';
+        if (in_array($s['said'], ['sent', 'failed'], true)) {
+            $report = ' <span class="profile-was-said" role="status">' . Html::esc(self::WAS[$s['said']]) . '</span>';
+        } elseif ($s['nonce'] !== '') {
+            $report = '<details class="profile-was-report"><summary>' . self::WAS['report'] . '</summary><form method="post" action="' . Html::attr($s['base'] . 'report-name/') . '">'
+                . '<input type="hidden" name="_wpnonce" value="' . Html::attr($s['nonce']) . '" /><button type="submit">' . self::WAS['send'] . '</button></form></details>';
+        }
+        return '      <div class="profile-was" data-profile-was=""' . ($s['name'] === '' ? ' hidden' : '') . '><strong data-was-line="' . Html::attr(self::WAS['line']) . '">' . Html::esc(sprintf(self::WAS['line'], $s['name'])) . '</strong> <span>' . self::WAS['claim'] . '</span>' . $report . "</div>\n";
+    }
+
+    /** Somebody says an old name is not true (I806): a player report like the game's, then back to the page. */
+    #[Route(Method::Post, '/players/{slug:[a-z0-9][a-z0-9.-]*}/report-name/', policy: new Policy(Access::Public))]
+    public function reportName(Request $request, string $slug): Response
+    {
+        [$id, $canonical] = $this->find($slug) ?? throw new RouteMiss();
+        $reader = $this->minn->reader;
+        $nonce = $request->json()['_wpnonce'] ?? '';
+        $was = (string) ($this->minn->db->value('SELECT was_name FROM ' . $this->minn->db->table(Profiles::TABLE) . ' WHERE user_id = ?', [$id]) ?? '');
+        $said = 'failed';
+        if ($was !== '' && $reader->userId > 0 && is_string($nonce) && $nonce !== '' && $reader->sessionToken !== '' && Nonce::verify($nonce, $reader->userId, $reader->sessionToken) && $this->isPlayer($reader->userId)) {
+            try {
+                (new PlayerReports($this->minn))->file($id, 'The old name on their profile: "In Glitch I was ' . $was . '". The reporter says it is not true.');
+                $said = 'sent';
+            } catch (RestError) {
+                $said = 'failed';
+            }
+        }
+        return Response::redirect("/players/{$canonical}/?reported={$said}", 303);
+    }
+
     /** The line a profile shows with no description. */
     private static function noBio(string $name): string
     {
@@ -813,7 +889,7 @@ final readonly class PlayerPages
      * words of the game's own editor (js/profiles.js PROFILE_COPY). '' for anyone but the character signed
      * in. It needs players/bio.js, which shows it; without JavaScript it stays hidden.
      */
-    public static function bioControl(int $viewer, int $id, string $name, string $about, string $nonce): string
+    public static function bioControl(int $viewer, int $id, string $name, string $about, string $nonce, string $was = ''): string
     {
         if ($viewer <= 0 || $viewer !== $id || $nonce === '') {
             return '';
@@ -824,6 +900,8 @@ final readonly class PlayerPages
             . "        <form class=\"profile-bio-form\" data-bio-form hidden>\n"
             . "          <label for=\"profile-bio-text\">About you</label>\n"
             . '          <textarea id="profile-bio-text" name="about" rows="5" autocomplete="off" placeholder="A few words for other players." aria-describedby="profile-bio-count">' . Html::esc($about) . "</textarea>\n"
+            . '          <label for="profile-was">' . self::WAS['label'] . "</label>\n"
+            . '          <input id="profile-was" name="was" type="text" maxlength="' . Profiles::WAS_MAX . '" autocomplete="off" value="' . Html::attr($was) . '" placeholder="' . self::WAS['placeholder'] . "\" />\n"
             . '          <div class="profile-bio-row"><span class="profile-bio-count" id="profile-bio-count" data-bio-count>' . mb_strlen($about) . " / {$max}</span>"
             . '<button type="submit" class="profile-bio-btn is-save" data-bio-save>Save</button><button type="button" class="profile-bio-btn" data-bio-cancel>Cancel</button></div>' . "\n"
             . "        </form>\n"
@@ -938,6 +1016,7 @@ final readonly class PlayerPages
             . "      <h1>{$nameHtml}</h1>\n"
             . $formerly
             . $testerBadge
+            . ($who['was'] ?? '')
             . '      <ul class="profile-stats">'
             . '<li><strong>' . $facts['level'] . '</strong><span>Level</span></li>'
             . '<li><strong>' . number_format($counts['skills']) . '</strong><span>' . ($counts['skills'] === 1 ? 'Skill' : 'Skills') . '</span></li>'

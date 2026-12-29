@@ -40,7 +40,7 @@
 
   function formUrl(form) {
     const params = new URLSearchParams();
-    for (const [k, v] of new FormData(form)) params.append(k, String(v));
+    for (const [k, v] of new FormData(form)) if (String(v).trim()) params.append(k, String(v).trim());
     const q = params.toString();
     return `/players/${q ? `?${q}` : ''}`;
   }

@@ -52,6 +52,9 @@ final readonly class Profiles
     /** The description's cap in characters (the source keeps no limit for profile-bio; ours). */
     public const ABOUT_MAX = 500;
 
+    /** I806: the longest old name ("In Glitch I was ...", a player's own claim), in characters. */
+    public const WAS_MAX = 32;
+
     /** Seconds between two uploads of the same picture (the game throttles itself; this stops a loop). */
     public const UPLOAD_GAP = 15;
 
@@ -107,7 +110,7 @@ final readonly class Profiles
         return Response::json($this->answer($this->character()));
     }
 
-    /** Saves the description. */
+    /** Saves the description, and with `was` the name they had in Glitch (I806; left as it is when the call does not say). */
     #[Route(Method::Put, '/groddle/v1/profile', policy: new Policy(Access::SignedIn))]
     public function write(Request $request): Response
     {
@@ -119,8 +122,12 @@ final readonly class Profiles
             throw new RestError('groddle_profile_other', 'You are playing another character now. Switch back to this one to change its bio.', 409);
         }
         $about = self::about($body['about'] ?? null);
+        $was = array_key_exists('was', $body) ? self::was($body['was']) : null;
         $this->ensureRow($character['id']);
         $db = $this->minn->db;
+        if ($was !== null) {
+            $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET was_name = ? WHERE user_id = ?', [$was, $character['id']]);
+        }
         $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET about = ?, updated_at = ? WHERE user_id = ?', [$about, gmdate('Y-m-d H:i:s'), $character['id']]);
         return Response::json($this->answer($character));
     }
@@ -243,7 +250,7 @@ final readonly class Profiles
     private function answer(array $character): array
     {
         $db = $this->minn->db;
-        $row = $db->row('SELECT about, avatar_key, avatar_at, home_key, home_at, home_layout_key, home_layout_at, tower_key, tower_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ?', [$character['id']]);
+        $row = $db->row('SELECT about, was_name, avatar_key, avatar_at, home_key, home_at, home_layout_key, home_layout_at, tower_key, tower_at FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ?', [$character['id']]);
         $slug = self::slugs($db)[$character['id']] ?? self::slug($character['name']);
         return [
             'id' => $character['id'],
@@ -251,6 +258,7 @@ final readonly class Profiles
             'url' => '/players/' . $slug . '/',
             'about' => (string) ($row['about'] ?? ''),
             'aboutMax' => self::ABOUT_MAX,
+            'was' => (string) ($row['was_name'] ?? ''),
             'avatar' => self::picture($character['id'], 'avatar', $row['avatar_key'] ?? null, $row['avatar_at'] ?? null),
             'home' => self::picture($character['id'], 'home', $row['home_key'] ?? null, $row['home_at'] ?? null),
             // G1283: the Tower's cutaway (null until one is sent); the field is how the game knows this site takes one.
@@ -281,6 +289,31 @@ final readonly class Profiles
     public static function stamp(string $at): string
     {
         return (string) (int) strtotime($at . ' UTC');
+    }
+
+    /**
+     * The name somebody says they had in Glitch, as kept: one line, at most WAS_MAX characters, letters, numbers, spaces and
+     * the marks names had there; never an address, and a bad word is refused as in any name (WordFilter). '' for none.
+     */
+    public static function was(mixed $value): string
+    {
+        if (!is_string($value) || !mb_check_encoding($value, 'UTF-8')) {
+            throw new RestError('groddle_profile_was', 'The old name is text.', 400);
+        }
+        $name = trim((string) preg_replace('/\s+/u', ' ', $value));
+        if ($name === '') {
+            return '';
+        }
+        if (mb_strlen($name) > self::WAS_MAX) {
+            throw new RestError('groddle_profile_was', 'An old name is at most ' . self::WAS_MAX . ' characters.', 400);
+        }
+        if (preg_match("/^[\p{L}\p{M}\p{N} _.,'!&*+~()-]+$/u", $name) !== 1 || preg_match('/\p{L}|\p{N}/u', $name) !== 1 || preg_match('/www\.|\.(com|net|org|io|gg|me|tv)\b/i', $name) === 1) {
+            throw new RestError('groddle_profile_was', 'An old name has letters, numbers, spaces and simple marks.', 400);
+        }
+        if (WordFilter::has($name)) {
+            throw new RestError('groddle_profile_was', WordFilter::NAME_REFUSED, 400);
+        }
+        return $name;
     }
 
     /** The description as kept: text, line breaks as \n, no control characters, trimmed, at most ABOUT_MAX characters, bad words a grawlix (WordFilter). */
