@@ -22,7 +22,9 @@ use stdClass;
  * take or wear items across every floor of their own house (floors 0, 1 and 2)
  * or, I755, of their own Tower (floors 0 to 8, "place":"tower"); never another
  * player's, never an Apartment, Treehouse or Group Hall. The same take feeds a
- * cook from the Refrigerator on the floor they stand on (I574, kind "cab").
+ * cook from the Refrigerator on the floor they stand on (I574, kind "cab"), and
+ * a make from their display boxes there (I919, kind "sdb" with "unsold": a box
+ * that is for sale is refused, so a make never uses up a shop's stock).
  *
  * Every test is the same in both. What the house's ground floor is alone in the
  * house, every Tower floor is: a place whose Storage Display Boxes sell to
@@ -32,7 +34,7 @@ use stdClass;
  *   GET  groddle/v1/homes/crafty/storage[?place=tower]
  *        200 {"owner":7,"place":"house","floors":2,"version":12,"items":[...]}
  *   POST groddle/v1/homes/crafty/take
- *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5,"place"?:"tower"}
+ *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5,"place"?:"tower","unsold"?:true}
  *        200 {"status":"settled","kind":"...","id":"...","cls":"...","taken":3,"remaining":2,"op"?:"drop-...-t5","item"?:{...}}
  *        | 409 {"status":"refused","why":"gone|stale|place|for_sale|class|rare|...","available"?:2}
  *   POST groddle/v1/homes/crafty/wear
@@ -259,6 +261,7 @@ final readonly class CraftyStorage
             'floor' => $floor,
             'place' => $place,
             'expectedCount' => $expected,
+            'unsold' => ($body['unsold'] ?? false) === true,
         ];
         if ($kind === 'drop') {
             if (!LedgerDrop::opId($id)) {
@@ -639,7 +642,11 @@ final readonly class CraftyStorage
 
         if ($kind === 'sdb' && $open) {
             // Serialize against concurrent LedgerBoxes::buy / setPrice on this SDB.
-            $db->row('SELECT selling, keep_back FROM ' . $db->table(LedgerBoxes::TABLE) . ' WHERE owner_id = ? AND uid = ? FOR UPDATE', [$owner, $uid]);
+            $sale = $db->row('SELECT selling, price, keep_back FROM ' . $db->table(LedgerBoxes::TABLE) . ' WHERE owner_id = ? AND uid = ? FOR UPDATE', [$owner, $uid]);
+            // I919: the site's own word on the sale, read under the lock a buyer takes too.
+            if ($req['unsold'] && $sale !== null && (int) $sale['selling'] === 1 && (int) $sale['price'] > 0) {
+                return ['status' => 'refused', 'why' => 'for_sale', 'available' => 0];
+            }
         }
         if ($open && self::isListed($db, $owner, $uid)) {
             return ['status' => 'refused', 'why' => 'for_sale', 'available' => 0];
