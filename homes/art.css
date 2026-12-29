@@ -1,0 +1,47 @@
+/* The Homes page's own drawing colours (homes.css keeps to the site's tokens): the cards' scenes (src/HomesScenes.php),
+   by day and, in the dark theme, by night, and the hollow Bottletree the Bog apartments are drawn in. */
+
+.homes-page {
+  --art-bark: #3a2c1b; --art-bark-deep: #21180e; --art-bark-rim: #574329;
+  --art-wood: #7a5128; --art-wood-lit: #94652f; --art-wood-dark: #5b3a1c;
+  --art-floor: #3b3c2c;
+  --art-paper: #fbf1d5; --art-ink: #3a2413;
+  --art-lamp: #ffd98a;
+}
+/* Each Firebog hub's mood, as its building has it in the game (js/bog-apartments.js themes). */
+#amerran-villa-apartments { --art-bark: #342a3b; --art-bark-deep: #1d1624; --art-bark-rim: #53455f; --art-wood: #6b4a48; --art-wood-lit: #835d52; --art-wood-dark: #4c3440; --art-floor: #37323d; }
+#oulanka-villa-apartments { --art-bark: #37351a; --art-bark-deep: #1f1e0e; --art-bark-rim: #57532a; --art-wood: #75602a; --art-wood-lit: #8d7630; --art-wood-dark: #55451d; --art-floor: #3a3e22; }
+#coci-villa-apartments { --art-bark: #432817; --art-bark-deep: #28160c; --art-bark-rim: #653f25; --art-wood: #8a4e25; --art-wood-lit: #a5622c; --art-wood-dark: #66371a; --art-floor: #45321f; }
+
+/* The scenes by day. */
+.homes-scene {
+  --sky-top: #bfe0ea; --sky-low: #eaf5e6; --sun: #fff3c4; --far: #a9c3cc; --far-shade: #93b1bd; --snow: #f2f8f8; --water: #8fbccb;
+  --hill-far: #9dbd8b; --hill: #86ad68; --ground: #74a14c; --ground-lit: #86b257; --pine: #4c7a3c; --pine-far: #7ba077; --trunk: #6d4a2c;
+}
+.homes-scene[data-scene="estates"] { --hill-far: #93ae8e; --hill: #81a16d; --ground: #76985a; --ground-lit: #86a765; }
+.homes-scene[data-scene="treehouses"] { --sky-top: #5e8577; --sky-low: #b9cf9f; --moon: #d5dcae; --moon-lit: #f6edcb; --pine-far: #3f6648; --ground: #5e6b2f; --ground-lit: #6d7f35; --trunk: #42331f; }
+.homes-scene[data-scene="towers"] { --sky-top: #a9cfe6; --sky-low: #f3eed6; --cloud: #fbfaf2; }
+.homes-scene[data-scene="bogs"] { --sky-top: #7f9a63; --sky-low: #d9d59d; --streak: #6b8a58; --far: #c9c48a; --far-shade: #b8b178; --hill-far: #a3a067; --ground: #5a432b; --ground-lit: #6a4f32; --pool: #6f9a96; }
+
+.hs-sky-top { stop-color: var(--sky-top); } .hs-sky-low { stop-color: var(--sky-low); }
+.hs-sun { fill: var(--sun); } .hs-moon { fill: var(--moon); opacity: 0.55; } .hs-moon-lit { fill: var(--moon-lit); }
+.hs-cloud { fill: var(--cloud); opacity: 0.85; } .hs-streak { fill: var(--streak); opacity: 0.4; }
+.hs-far { fill: var(--far); } .hs-far-shade { fill: var(--far-shade); } .hs-snow { fill: var(--snow); } .hs-water { fill: var(--water); } .hs-pool { fill: var(--pool); }
+.hs-hill-far { fill: var(--hill-far); } .hs-hill { fill: var(--hill); } .hs-ground { fill: var(--ground); } .hs-ground-lit { fill: var(--ground-lit); }
+.hs-pine { fill: var(--pine); } .hs-pine-far { fill: var(--pine-far); } .hs-trunk { fill: var(--trunk); }
+.hs-road { fill: #a99c86; } .hs-road-line { fill: none; stroke: #efe6cf; stroke-width: 2; stroke-linecap: round; }
+.hs-bark { fill: #5a3e24; } .hs-bark-shade { fill: #432d19; } .hs-bark-crease { fill: none; stroke: #432d19; stroke-width: 2.5; stroke-linecap: round; }
+.hs-leaf { fill: #5f8f3a; } .hs-leaf-dark { fill: #3f6a30; }
+.hs-sign-post { fill: #6b4a2b; } .hs-sign-board { fill: #e6cf9c; } .hs-sign-edge { fill: #c2a36c; }
+.hs-sign text { fill: #4a2f18; font-family: var(--font-title); font-size: 11.5px; font-weight: 800; }
+.hs-dusk { fill: #101a3a; opacity: 0; } .hs-stars { fill: #fdf6d8; opacity: 0; }
+
+/* And by night. */
+:root[data-theme="dark"] .homes-scene { --sky-top: #1b2a4a; --sky-low: #55708a; --sun: #f4ecc8; }
+:root[data-theme="dark"] .homes-scene[data-scene="treehouses"] { --sky-top: #14261f; --sky-low: #4e6b57; }
+:root[data-theme="dark"] .homes-scene[data-scene="bogs"] { --sky-top: #232d22; --sky-low: #6e6d45; }
+:root[data-theme="dark"] .hs-dusk { opacity: 0.4; } :root[data-theme="dark"] .hs-stars { opacity: 0.9; } :root[data-theme="dark"] .hs-cloud { opacity: 0.25; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .homes-scene { --sky-top: #1b2a4a; --sky-low: #55708a; --sun: #f4ecc8; }
+  :root:not([data-theme]) .hs-dusk { opacity: 0.4; } :root:not([data-theme]) .hs-stars { opacity: 0.9; }
+}

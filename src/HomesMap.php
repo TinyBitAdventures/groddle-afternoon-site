@@ -87,8 +87,11 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments; 11: model homes, a home with no price it can be sold at). */
-    public const FORMAT = 11;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments; 11: model homes, a home with no price it can be sold at; 12: a Bottletree building's rooms and way in). */
+    public const FORMAT = 12;
+
+    /** Street px between two doors of a Bottletree building from which they are in rooms of their own (its doors stand 200 to 250 apart). */
+    public const ROOM_GAP = 500;
 
     /** What an area is called by the kind of home it sells. */
     public const AREA_KINDS = [Quarter::KIND_MODEL => 'model', Quarter::KIND_LOT => 'quarter', Quarter::KIND_TREEHOUSE => 'treehouse', Quarter::KIND_APARTMENT => 'tower'];
@@ -296,14 +299,21 @@ final readonly class HomesMap
                     $byFloor[$fl][] = $spot;
                 }
                 ksort($byFloor);
+                $way = self::wayIn($street, $q['lots']);
                 foreach ($byFloor as $fl => $flLots) {
-                    usort($flLots, static fn (array $a, array $b): int => [$a['lot'], $a['x']] <=> [$b['lot'], $b['x']]);
+                    usort($flLots, static fn (array $a, array $b): int => [$a['x'], $a['lot']] <=> [$b['x'], $b['lot']]);
+                    // Which room each door is in, left to right: the hollows of the trunk as the building has them.
+                    $room = 0;
+                    foreach ($flLots as $i => $spot) {
+                        $room += $i > 0 && $spot['x'] - $flLots[$i - 1]['x'] > self::ROOM_GAP ? 1 : 0;
+                        $flLots[$i]['room'] = $room;
+                    }
                     $areas[$id]['parts'][] = [
                         'street' => $tsid,
                         'label' => 'Floor ' . $fl,
                         'order' => $fl,
                         'lots' => $flLots,
-                    ] + (Quarter::soonOf($street) ? ['soon' => true] : []);
+                    ] + ($way !== null && $way['floor'] === $fl ? ['way' => ['sprite' => $way['sprite'], 'to' => $way['to']]] : []) + (Quarter::soonOf($street) ? ['soon' => true] : []);
                 }
                 continue;
             }
@@ -336,6 +346,30 @@ final readonly class HomesMap
     }
 
     /**
+     * A Bottletree building's way in: its door to the street outside, on the floor whose apartments' doors it stands
+     * nearest (by height), with that street's name; null with none. @param array<string, mixed> $street @param list<mixed> $spots
+     *
+     * @return array{floor: int, sprite: string, to: string}|null
+     */
+    private static function wayIn(array $street, array $spots): ?array
+    {
+        foreach (is_array($street['doors'] ?? null) ? $street['doors'] : [] as $door) {
+            $to = is_array($door) && is_array($door['connect'] ?? null) ? ($door['connect']['label'] ?? null) : null;
+            if (!is_string($to) || $to === '' || !is_numeric($door['y'] ?? null) || preg_match(self::SPRITE, (string) ($door['sprite'] ?? '')) !== 1) {
+                continue;
+            }
+            $near = null;
+            foreach ($spots as $spot) {
+                if (is_array($spot) && is_int($spot['lot'] ?? null) && is_numeric($spot['y'] ?? null) && ($near === null || abs($spot['y'] - $door['y']) < $near[0])) {
+                    $near = [abs($spot['y'] - $door['y']), max(1, intdiv($spot['lot'], 100))];
+                }
+            }
+            return $near === null ? null : ['floor' => $near[1], 'sprite' => $door['sprite'], 'to' => $to];
+        }
+        return null;
+    }
+
+    /**
      * The snapshot from the places and the claim rows (claims()): each area and part with its counts,
      * each lot with what the page shows of its claim (null: for sale; a treehouse's: nobody holds it), the claims of the last DAYS
      * days, day by day, and the totals.
@@ -363,7 +397,7 @@ final readonly class HomesMap
             foreach ($area['parts'] as $part) {
                 // Kept for something new: listed, nothing for sale, counted nowhere (the class note).
                 $soon = ($part['soon'] ?? false) === true;
-                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []) + (isset($part['size']) ? ['size' => $part['size']] : []);
+                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []) + (isset($part['size']) ? ['size' => $part['size']] : []) + (isset($part['way']) ? ['way' => $part['way']] : []);
                 foreach ($part['lots'] as $spot) {
                     $r = $byLot[$part['street'] . ':' . $spot['lot']] ?? null;
                     $p['total'] += $soon ? 0 : 1;
@@ -382,7 +416,7 @@ final readonly class HomesMap
                     }
                     // Lane treestyle: a held treehouse shows the style its owner picked (the lot's own with none).
                     $sprite = $r !== null && $area['kind'] === 'treehouse' ? Quarter::treeStyleSprite((string) ($r['tree_style'] ?? '')) : '';
-                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $sprite !== '' ? $sprite : $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim];
+                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $sprite !== '' ? $sprite : $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim] + (isset($spot['room']) ? ['room' => $spot['room']] : []);
                 }
                 $a['claimed'] += $p['claimed'];
                 $a['total'] += $p['total'];

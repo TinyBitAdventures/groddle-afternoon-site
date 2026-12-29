@@ -53,12 +53,27 @@ final readonly class HomesPages
     /** The page's stylesheet, from this repo through the theme folder. */
     public const CSS = '/wp-content/themes/groddle/homes/homes.css';
 
+    /** The colours of the cards' scenes and the hollow Bottletrees. */
+    public const ART_CSS = '/wp-content/themes/groddle/homes/art.css';
+
     public const TITLE = 'Homes';
     public const DESCRIPTION = 'Every Quarter lot, tower apartment and treehouse in Groddle Afternoon multiplayer, claimed or still for sale.';
     public const LEAD = "Every Quarter lot, tower apartment and treehouse in Groddle Afternoon's multiplayer, claimed or still for sale. Each player can have one Quarter lot, one apartment and one treehouse, and two later quests make room for up to three more. Buy them in the game.";
 
-    /** What a model home is, said after LEAD while there are any (ours, Austin 2026-12-26). */
+    /** What a model home is, said over the estates while there are any (ours, Austin 2026-12-26). */
     public const LEAD_MODELS = 'Estates are big houses you furnish yourself: each counts as a house and uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
+
+    /**
+     * The cards on top, one for each kind of home (ours, Austin 2026-12-28): a kind (kindOf) => its name, the words
+     * after its count ("16 of 21 taken") and what it is.
+     */
+    public const KINDS = [
+        'estates' => ['Estates', 'Big houses you furnish yourself.'],
+        'quarters' => ['Quarter houses', 'Your own house on a street of neighbors.'],
+        'towers' => ['Tower apartments', 'A door of your own on a tower floor.'],
+        'treehouses' => ['Treehouses', 'A pod up in the forest, with a yard below.'],
+        'bogs' => ['Bog apartments', 'A room in a hollow Bottletree.'],
+    ];
 
     /** The tag on an area that is not open (HomesMap::withPreview). */
     public const WAITING = 'Not open yet';
@@ -129,7 +144,8 @@ final readonly class HomesPages
         $path = $this->minn->request->path;
         $footer = (string) preg_replace('/<!--.*?-->\s*/s', '', (string) @file_get_contents(dirname(__DIR__) . '/parts/footer.html'));
         $html = self::shell(
-            Extension::head() . '<link rel="stylesheet" href="' . self::esc(AssetKeys::url(self::CSS, dirname(__DIR__), 'homes/homes.css')) . "\" />\n",
+            Extension::head() . '<link rel="stylesheet" href="' . self::esc(AssetKeys::url(self::CSS, dirname(__DIR__), 'homes/homes.css')) . "\" />\n"
+                . '<link rel="stylesheet" href="' . self::esc(AssetKeys::url(self::ART_CSS, dirname(__DIR__), 'homes/art.css')) . "\" />\n",
             SiteNav::nav(SiteNav::links($this->minn, 0), self::PATH, SiteNav::badges($this->minn)),
             $body,
             trim($footer),
@@ -167,7 +183,6 @@ final readonly class HomesPages
             . '    <p class="kicker"><span>Multiplayer</span>' . ($admin ? '<span>For administrators</span>' : '') . "</p>\n"
             . '    <h1>' . self::TITLE . "</h1>\n"
             . '    <p class="lead">' . self::esc(self::LEAD) . "</p>\n"
-            . (isset($snap['models']) ? '    <p class="lead">' . self::esc(self::LEAD_MODELS) . "</p>\n" : '')
             . "  </div>\n</header>\n"
             . "<main class=\"band homes\">\n  <div class=\"wrap\">\n";
         if ($sample !== '') {
@@ -176,7 +191,7 @@ final readonly class HomesPages
         if ($admin) {
             $out .= self::adminPart($snap);
         }
-        $out .= self::summary($snap);
+        $out .= self::summary($snap, $assets);
         $counts = self::counts($snap);
         $show = isset(self::SHOWS[$show]) ? $show : '';
         $out .= self::legend($counts, $show, $admin ? self::ADMIN_PATH : self::PATH);
@@ -184,13 +199,17 @@ final readonly class HomesPages
         if ($show !== '' && $counts[$show] === 0) {
             $out .= '    <p class="homes-empty">' . ($show === 'for-sale' ? 'Every home is taken right now.' : 'Nothing here right now.') . "</p>\n";
         }
-        foreach ($snap['areas'] as $area) {
-            $out .= match ($area['kind']) {
-                'tower' => self::tower($area, $admin, $assets),
-                'treehouse' => self::treehouses($area, $admin, $assets),
-                'model' => self::models($area, $admin, $assets),
-                default => self::quarter($area, $admin, $assets),
-            };
+        foreach (self::byKind($snap['areas']) as $kind => $areas) {
+            $out .= "    <div class=\"homes-group\" data-kind=\"{$kind}\">\n";
+            foreach ($areas as $area) {
+                $out .= match ($area['kind']) {
+                    'tower' => self::tower($area, $admin, $assets),
+                    'treehouse' => self::treehouses($area, $admin, $assets),
+                    'model' => self::models($area, $admin, $assets),
+                    default => self::quarter($area, $admin, $assets),
+                };
+            }
+            $out .= "    </div>\n";
         }
         if ($snap['areas'] === []) {
             $out .= "    <p class=\"homes-empty\">No homes are open yet.</p>\n";
@@ -201,28 +220,83 @@ final readonly class HomesPages
         return $out . "  </div>\n</main>";
     }
 
-    /** The figures on top: lots, apartments and all homes, then each quarter and tower. @param array<string, mixed> $snap */
-    public static function summary(array $snap): string
+    /** Which card an area belongs to (KINDS). @param array<string, mixed> $area */
+    public static function kindOf(array $area): string
     {
-        $lots = $snap['lots'];
-        $apts = $snap['apartments'];
-        $trees = $snap['treehouses'] ?? ['claimed' => 0, 'total' => 0];
-        $models = $snap['models'] ?? ['claimed' => 0, 'total' => 0];
-        $all = ['claimed' => $lots['claimed'] + $apts['claimed'] + $trees['claimed'] + $models['claimed'], 'total' => $lots['total'] + $apts['total'] + $trees['total'] + $models['total']];
-        $figures = [...($models['total'] > 0 ? [['Estates claimed', $models]] : []), ['Quarter lots claimed', $lots], ['Apartments taken', $apts]];
-        if ($trees['total'] > 0) {
-            $figures[] = ['Treehouses held', $trees];
+        return match ($area['kind']) {
+            'model' => 'estates',
+            'treehouse' => 'treehouses',
+            'tower' => ($area['single'] ?? false) === true ? 'bogs' : 'towers',
+            default => 'quarters',
+        };
+    }
+
+    /** The areas by kind, in KINDS' order, without the kinds there are none of. @param list<array<string, mixed>> $areas @return array<string, list<array<string, mixed>>> */
+    public static function byKind(array $areas): array
+    {
+        $by = array_fill_keys(array_keys(self::KINDS), []);
+        foreach ($areas as $area) {
+            $by[self::kindOf($area)][] = $area;
         }
-        $figures[] = ['Homes in all', $all];
-        $out = "    <section class=\"homes-summary\" aria-labelledby=\"homes-full\">\n      <h2 id=\"homes-full\">How full it is</h2>\n      <div class=\"homes-figures\">\n";
-        foreach ($figures as [$label, $n]) {
-            $out .= '        <div class="homes-figure"><p class="homes-figure-n">' . (int) $n['claimed'] . ' <span>of ' . (int) $n['total'] . '</span></p><p class="homes-figure-label">' . self::esc($label) . '</p>' . self::bar((int) $n['claimed'], (int) $n['total']) . "</div>\n";
-        }
-        $out .= "      </div>\n      <ul class=\"homes-places\">\n";
-        foreach ($snap['areas'] as $area) {
-            $out .= '        <li><a href="#' . self::esc($area['id']) . '">' . self::esc($area['name']) . '</a> <span class="homes-count">' . self::of($area) . '</span>' . self::bar((int) $area['claimed'], (int) $area['total']) . "</li>\n";
+        return array_filter($by);
+    }
+
+    /**
+     * The top of the page (Austin 2026-12-28: "The top usage section could use some help"): one line for every home
+     * there is, then a card for each kind with its scene (HomesScenes), how many are for sale and from what price, and
+     * its streets and buildings as links with what is left in each. @param array<string, mixed> $snap
+     */
+    public static function summary(array $snap, string $assets = '/'): string
+    {
+        $by = self::byKind($snap['areas']);
+        $claimed = array_sum(array_column($snap['areas'], 'claimed'));
+        $total = array_sum(array_column($snap['areas'], 'total'));
+        $out = "    <section class=\"homes-summary\" aria-labelledby=\"homes-full\">\n      <h2 id=\"homes-full\">Where there is room</h2>\n"
+            . '      <p class="homes-all"><strong>' . number_format($claimed) . '</strong> of <strong>' . number_format($total) . '</strong> homes are taken. ' . ($total > $claimed ? '<strong>' . number_format($total - $claimed) . '</strong> ' . ($total - $claimed === 1 ? 'is' : 'are') . ' for sale.' : 'None are for sale right now.') . "</p>\n"
+            . '      ' . self::bar($claimed, $total) . "\n      <ul class=\"homes-kinds\">\n";
+        foreach ($by as $kind => $areas) {
+            $out .= self::kindCard($kind, $areas, $assets);
         }
         return $out . "      </ul>\n    </section>\n";
+    }
+
+    /** One kind's card. @param list<array<string, mixed>> $areas */
+    private static function kindCard(string $kind, array $areas, string $assets): string
+    {
+        [$name, $about] = self::KINDS[$kind];
+        $claimed = array_sum(array_column($areas, 'claimed'));
+        $total = array_sum(array_column($areas, 'total'));
+        $left = $total - $claimed;
+        $prices = [];
+        foreach ($areas as $area) {
+            foreach ($area['parts'] as $part) {
+                foreach (($part['soon'] ?? false) === true ? [] : $part['lots'] as $lot) {
+                    if ($lot['claim'] === null && ($lot['price'] ?? 0) > 0) {
+                        $prices[] = (int) $lot['price'];
+                    }
+                }
+            }
+        }
+        $price = $prices === [] ? '' : (min($prices) === max($prices) ? self::price(min($prices)) . ' each' : 'From ' . self::price(min($prices)));
+        $out = "        <li class=\"homes-kind\" data-kind=\"{$kind}\">" . HomesScenes::draw($kind, $assets, $left > 0) . "<div class=\"homes-kind-body\">\n"
+            . "          <div class=\"homes-kind-head\"><h3>{$name}</h3><p class=\"homes-kind-left\">" . ($total === 0 ? self::SOON : ($left > 0 ? '<strong>' . $left . '</strong> for sale' : 'All taken')) . "</p></div>\n"
+            . '          <p class="homes-kind-about">' . self::esc($about) . ($price === '' ? '' : " <span class=\"homes-kind-price\">{$price}.</span>") . "</p>\n"
+            . "          <ul class=\"homes-places\">\n";
+        // One street of blocks (the estates) says its blocks instead of its own name again.
+        $rows = count($areas) === 1 && count($areas[0]['parts']) > 1
+            ? array_map(static fn (array $p): array => [$areas[0]['id'], ($p['size'] ?? '') !== '' ? $p['size'] . ', ' . $p['label'] : $p['label'], (int) $p['claimed'], (int) $p['total']], $areas[0]['parts'])
+            : array_map(static fn (array $a): array => [$a['id'], self::shortName($a['name'], $kind), (int) $a['claimed'], (int) $a['total']], $areas);
+        foreach ($rows as [$id, $label, $c, $t]) {
+            $out .= '            <li' . ($t > 0 && $c >= $t ? ' data-full=""' : '') . '><a href="#' . self::esc($id) . '">' . self::esc($label) . '</a> <span class="homes-count">' . ($t === 0 ? self::SOON : ($c >= $t ? 'All taken' : ($t - $c) . ' for sale')) . '</span>' . self::bar($c, $t) . "</li>\n";
+        }
+        return $out . "          </ul>\n          <p class=\"homes-kind-n\">{$claimed} of {$total} taken</p>\n        </div></li>\n";
+    }
+
+    /** A street's or building's name on its kind's card, without the kind said again: "Doon Way", "Coci Villa". */
+    private static function shortName(string $name, string $kind): string
+    {
+        $short = (string) preg_replace(['treehouses' => '/ Treehouses$/', 'bogs' => '/ Apartments$/', 'quarters' => '/ Quarter$/', 'towers' => '/ Towers$/'][$kind] ?? '/^$/', '', $name);
+        return $short === '' ? $name : $short;
     }
 
     /**
@@ -282,7 +356,7 @@ final readonly class HomesPages
      */
     public static function models(array $area, bool $admin, string $assets): string
     {
-        $out = self::areaHead($area, $admin, 'estates claimed') . "      <div class=\"homes-map\">\n";
+        $out = self::areaHead($area, $admin, 'estates claimed') . '      <p class="homes-about">' . self::esc(self::LEAD_MODELS) . "</p>\n      <div class=\"homes-map\">\n";
         foreach ($area['parts'] as $part) {
             $soon = ($part['soon'] ?? false) === true;
             $out .= '        <div class="homes-block">' . "\n"
@@ -395,11 +469,13 @@ final readonly class HomesPages
     /** A tower: the building, top floor first, each floor's doors taken or free and "5 of 8". @param array<string, mixed> $area */
     public static function tower(array $area, bool $admin, string $assets): string
     {
-        $single = ($area['single'] ?? false) === true;
+        if (($area['single'] ?? false) === true) {
+            return self::bottletree($area, $admin, $assets);
+        }
         $out = self::areaHead($area, $admin, 'apartments taken')
-            . '      <div class="homes-building"' . ($single ? ' data-single=""' : '') . ">\n        <div class=\"homes-roof\" aria-hidden=\"true\"></div>\n        <ol class=\"homes-floors\" reversed>\n";
+            . "      <div class=\"homes-building\">\n        <div class=\"homes-roof\" aria-hidden=\"true\"></div>\n        <ol class=\"homes-floors\" reversed>\n";
         foreach (array_reverse($area['parts']) as $part) {
-            $half = $single ? -1 : intdiv(count($part['lots']), 2);
+            $half = intdiv(count($part['lots']), 2);
             // Kept for something new: "Coming soon" for the count and price, its doors greyed, no bar (it counts nowhere).
             $soon = ($part['soon'] ?? false) === true;
             $out .= '          <li class="homes-floor"' . ($soon ? ' data-soon=""' : ($part['claimed'] >= $part['total'] ? ' data-full=""' : '')) . ">\n"
@@ -411,8 +487,43 @@ final readonly class HomesPages
             }
             $out .= "            </ol>\n" . ($soon ? '' : '            ' . self::bar((int) $part['claimed'], (int) $part['total']) . "\n") . "          </li>\n";
         }
-        $foot = $single ? 'Bottletree entrance' : 'Lobby';
-        return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">{$foot}</p>\n      </div>\n    </section>\n";
+        return $out . "        </ol>\n        <p class=\"homes-lobby\" aria-hidden=\"true\">Lobby</p>\n      </div>\n    </section>\n";
+    }
+
+    /**
+     * A Bottletree building (Austin 2026-12-28: "the dead cells could be removed centered to closer match the real shape
+     * of the bogs"): the hollow trunk with its rooms where the game has them (HomesMap's `room`), each room only as wide
+     * as its doors, and the way in on its own floor with the street it opens on. @param array<string, mixed> $area
+     */
+    public static function bottletree(array $area, bool $admin, string $assets): string
+    {
+        $free = array_filter(array_merge(...array_column($area['parts'], 'lots')), static fn (array $l): bool => $l['claim'] === null);
+        $out = self::areaHead($area, $admin, 'taken', self::floorPrice(['lots' => $free])) . "      <div class=\"homes-bog\">\n        <ol class=\"homes-floors\" reversed>\n";
+        foreach (array_reverse($area['parts']) as $part) {
+            $soon = ($part['soon'] ?? false) === true;
+            $out .= '          <li class="homes-floor"' . ($soon ? ' data-soon=""' : ($part['claimed'] >= $part['total'] ? ' data-full=""' : '')) . ">\n"
+                . '            <p class="homes-floor-name">' . self::esc($part['label']) . ' ' . ($soon ? '<span class="homes-floor-soon">' . self::SOON . '</span>' : '<span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . '</span>') . "</p>\n"
+                . "            <div class=\"homes-rooms\">\n";
+            $rooms = [];
+            foreach ($part['lots'] as $lot) {
+                $rooms[(int) ($lot['room'] ?? 0)][] = $lot;
+            }
+            $way = is_array($part['way'] ?? null) ? $part['way'] : null;
+            foreach (array_values($rooms) as $i => $lots) {
+                $last = $i === count($rooms) - 1 && $way !== null;
+                $out .= '              <div class="homes-room" style="--lots: ' . (count($lots) + ($last ? 2 : 0)) . "\">\n              <ol class=\"homes-doors\">\n";
+                foreach ($lots as $lot) {
+                    $out .= $soon && $lot['claim'] === null ? self::soonDoor($lot, $assets) : self::door($lot, $assets);
+                }
+                $out .= "              </ol>\n";
+                if ($last) {
+                    $out .= '              <p class="homes-way"><img src="' . self::esc($assets . 'assets/decos/groddle/' . $way['sprite'] . '.webp') . '" alt="" loading="lazy" />Way in from ' . self::esc($way['to']) . "</p>\n";
+                }
+                $out .= "              </div>\n";
+            }
+            $out .= "            </div>\n          </li>\n";
+        }
+        return $out . "        </ol>\n      </div>\n    </section>\n";
     }
 
     /**
@@ -468,12 +579,12 @@ final readonly class HomesPages
     }
 
     /** An area's heading, its count and (administrators) its share and note. @param array<string, mixed> $area */
-    private static function areaHead(array $area, bool $admin, string $words): string
+    private static function areaHead(array $area, bool $admin, string $words, string $price = ''): string
     {
         $allSoon = self::allSoon($area);
         $countText = $allSoon ? self::SOON : ((int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words);
         $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : ($area['kind'] === 'model' ? 'quarter homes-models' : 'quarter'))) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
-            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2>' . (($area['waiting'] ?? false) === true ? '<p class="homes-waiting">' . self::WAITING . '</p>' : '') . '<p class="homes-count">' . $countText . '</p>';
+            . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2>' . (($area['waiting'] ?? false) === true ? '<p class="homes-waiting">' . self::WAITING . '</p>' : '') . '<p class="homes-count">' . $countText . $price . '</p>';
         if ($admin) {
             $advice = HomesMap::advice($area);
             $out .= '<p class="homes-advice"' . ($advice['hot'] ? ' data-hot=""' : '') . '><strong>' . HomesMap::percent((int) $area['claimed'], (int) $area['total']) . '% full.</strong> ' . self::esc($advice['text']) . '</p>';
