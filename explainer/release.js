@@ -26,6 +26,9 @@ const OWNER_LABEL = {
   unassigned: 'Unassigned',
 };
 
+/** Answers that make a line ship as text (spike tools/release/whats-new.mjs writtenHighlights). */
+const SENT_BACK = ['again', 'text'];
+
 function init(shell) {
   const els = {
     search: shell.querySelector('[data-rel-search]'),
@@ -244,7 +247,7 @@ function init(shell) {
   /** The draft's picture highlights and full list, as the game's highlights.json and changes.json keep them (I967). */
   function gameLists(d) {
     const { version, date } = gameData(d).releases[0];
-    const pictures = d.draft.lines.flatMap((l, i) => (l.pic ? [{ size: 1, ...l.pic, version, covers: [i] }] : []));
+    const pictures = d.draft.lines.flatMap((l, i) => (l.pic && !SENT_BACK.includes(l.pic.pick) ? [{ size: 1, ...l.pic, version, covers: [i] }] : []));
     return { pictures, changes: d.draft.changes?.length ? [{ version, date, changes: d.draft.changes }] : [] };
   }
 
@@ -307,6 +310,87 @@ function init(shell) {
     return box;
   }
 
+  /** Austin's answer to a picture, saved beside the draft; the previews are drawn again with it. */
+  async function savePick(id, pick, note = '') {
+    setPill('saving', 'Saving...');
+    try {
+      if (!nonce) await freshNonce();
+      const send = () => fetch('/wp-json/groddle/v1/admin/explainer/release/picture', {
+        method: 'POST', credentials: 'same-origin', headers: { 'X-WP-Nonce': nonce, 'Content-Type': 'application/json' }, body: JSON.stringify({ id, pick, note }),
+      });
+      let res = await send();
+      if (res.status === 403) { await freshNonce(); res = await send(); }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.message || `Not saved (${res.status})`);
+      state.data.draft = data.draft;
+      els.preview = null;
+      const top = els.content.scrollTop;
+      renderPane();
+      els.content.scrollTop = top;
+      setPill('saved', 'Saved');
+    } catch (err) {
+      setPill('error', err?.message || 'Not saved');
+    }
+  }
+
+  /** Each highlight line with its picture: keep it, ask for another, or leave the line as text (Austin 2026-12-29). */
+  function renderPictures(d) {
+    const box = el('section', 'exp-rel-pics');
+    const have = d.draft.lines.filter((l) => l.pic).length;
+    const waiting = d.draft.lines.filter((l) => l.pic && !l.pic.pick).length;
+    box.append(
+      el('h3', 'exp-rel-section-title', 'Pictures'),
+      el('p', 'exp-rel-hint', `${have} of ${d.draft.lines.length} lines have one${waiting ? `, ${waiting} for you to look at` : ''}. A line without a picture shows as text, which is fine too.`)
+    );
+    const list = el('div', 'exp-rel-pic-list');
+    for (const line of d.draft.lines) {
+      const { pic } = line;
+      const card = el('article', `exp-rel-pic${pic ? '' : ' is-text'}${SENT_BACK.includes(pic?.pick) ? ' is-back' : ''}`);
+      if (pic) {
+        const img = el('img');
+        img.src = `/play/whats-new/${encodeURIComponent(pic.file)}?at=${pic.sum || Date.now()}`;
+        img.alt = pic.alt || '';
+        img.width = 1080;
+        img.height = 720;
+        card.append(img);
+      }
+      const words = el('div', 'exp-rel-pic-words');
+      words.append(el('strong', '', pic?.name || 'Text only'), el('p', '', line.text));
+      if (!pic && line.shot) words.append(el('p', 'exp-rel-hint', /^better as text/i.test(line.shot) ? line.shot : `Picture idea: ${line.shot}`));
+      if (pic) {
+        const row = el('div', 'exp-rel-pic-picks');
+        const ask = el('form', 'exp-rel-pic-ask');
+        const note = el('input', 'exp-search');
+        note.type = 'text';
+        note.maxLength = 500;
+        note.placeholder = 'What should it show instead?';
+        note.setAttribute('aria-label', 'What should it show instead?');
+        note.value = pic.note || '';
+        const send = el('button', 'exp-btn exp-btn-primary', 'Save');
+        send.type = 'submit';
+        ask.append(note, send);
+        ask.hidden = pic.pick !== 'again';
+        ask.addEventListener('submit', (e) => { e.preventDefault(); savePick(pic.id, 'again', note.value); });
+        for (const [key, label] of [['keep', 'Keep it'], ['again', 'Take another'], ['text', 'Leave as text']]) {
+          const on = pic.pick === key;
+          const btn = el('button', `exp-btn${on ? ' exp-btn-primary' : ''}`, label);
+          btn.type = 'button';
+          btn.setAttribute('aria-pressed', String(on));
+          btn.addEventListener('click', () => {
+            if (key === 'again' && !on) { ask.hidden = false; note.focus(); return; }
+            savePick(pic.id, on ? '' : key);
+          });
+          row.append(btn);
+        }
+        words.append(row, ask);
+      }
+      card.append(words);
+      list.append(card);
+    }
+    box.append(list);
+    return box;
+  }
+
   /** Ready items the draft says nothing about yet: neither in a line nor left out on purpose. */
   function unplacedItems(d) {
     const placed = new Set([...(d.draft?.leftOut || []), ...(d.draft?.lines || []).flatMap((l) => l.covers)]);
@@ -345,7 +429,7 @@ function init(shell) {
       fig.append(cap, gameFrame(kind, d));
       shots.append(fig);
     }
-    sec.append(shots);
+    sec.append(renderPictures(d), shots);
 
     // The game's own rules for the lines (length, count, dashes, ticket numbers).
     const problems = state.rules ? state.rules(gameData(d)).filter((p) => p.startsWith(next)) : [];

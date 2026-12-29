@@ -11,6 +11,7 @@ use Minn\Http\Policy;
 use Minn\Http\Request;
 use Minn\Http\Response;
 use Minn\Http\Route;
+use Minn\RestError;
 use SQLite3;
 
 /**
@@ -27,6 +28,12 @@ use SQLite3;
 final readonly class AdminRelease
 {
     public const ADMIN = 'manage_options';
+    private const DRAFT = '/research/release/whats-new-next.json';
+    /** Austin's answers to the draft's pictures, beside the draft (spike tools/release/whats-new.mjs pickOf reads them). */
+    private const PICKS = '/research/release/picture-picks.json';
+    /** keep it, take another, or leave the line as text; '' takes an answer back. */
+    private const PICK = ['keep', 'again', 'text', ''];
+    private const NOTE_MAX = 500;
 
     public function __construct(private Seams $minn)
     {
@@ -62,21 +69,25 @@ final readonly class AdminRelease
      * A line's `pic` is its picture highlight, and `changes` the release's full list (I967, spike
      * js/whats-new-days.js); both are as written, the game's own rules check them in the preview.
      *
-     * @return array{updatedAt:string,lines:list<array{text:string,covers:list<string>,pic:?array}>,changes:list<array{0:string,1:string,2:string}>,leftOut:list<string>}|null
+     * A `pic` also carries Austin's answer to it (`pick`, `note`) while its file is the one he answered, and a line
+     * without one what to show in it (`shot`, a suggestion of /groddle-check).
+     *
+     * @return array{updatedAt:string,lines:list<array{text:string,covers:list<string>,shot:string,pic:?array}>,changes:list<array{0:string,1:string,2:string}>,leftOut:list<string>}|null
      */
     private static function readDraft(string $next): ?array
     {
-        $path = dirname(__DIR__, 2) . '/research/release/whats-new-next.json';
+        $path = dirname(__DIR__, 2) . self::DRAFT;
         $raw = is_file($path) && is_readable($path) ? file_get_contents($path) : false;
         $data = is_string($raw) ? json_decode($raw, true) : null;
         if (!is_array($data) || ($data['version'] ?? '') !== $next || !is_array($data['lines'] ?? null)) {
             return null;
         }
         $ids = static fn (mixed $v): array => is_array($v) ? array_values(array_filter($v, 'is_string')) : [];
+        $picks = self::readPicks($next);
         $lines = [];
         foreach ($data['lines'] as $line) {
             if (is_array($line) && is_string($line['text'] ?? null) && trim($line['text']) !== '') {
-                $lines[] = ['text' => trim($line['text']), 'covers' => $ids($line['covers'] ?? null), 'pic' => is_array($line['pic'] ?? null) ? $line['pic'] : null];
+                $lines[] = ['text' => trim($line['text']), 'covers' => $ids($line['covers'] ?? null), 'shot' => is_string($line['shot'] ?? null) ? trim($line['shot']) : '', 'pic' => is_array($line['pic'] ?? null) ? self::withPick($line['pic'], $picks) : null];
             }
         }
         $changes = [];
@@ -86,6 +97,71 @@ final readonly class AdminRelease
             }
         }
         return ['updatedAt' => (string) ($data['updatedAt'] ?? ''), 'lines' => $lines, 'changes' => $changes, 'leftOut' => $ids($data['leftOut'] ?? null)];
+    }
+
+    /** @return array<string, array{pick:string,note:string,sum:string,at:string}> The answers for `$next`'s pictures, by picture id. */
+    private static function readPicks(string $next): array
+    {
+        $path = dirname(__DIR__, 2) . self::PICKS;
+        $raw = is_file($path) ? file_get_contents($path) : false;
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($data) && ($data['version'] ?? '') === $next && is_array($data['picks'] ?? null) ? $data['picks'] : [];
+    }
+
+    /** The first 12 of a picture's sha256, '' when there is no such file. */
+    private static function pictureSum(mixed $file): string
+    {
+        if (!is_string($file) || preg_match('/^[\w-]+\.webp$/', $file) !== 1) {
+            return '';
+        }
+        $path = dirname(__DIR__, 2) . '/spike/public/play/whats-new/' . $file;
+        return is_file($path) ? substr((string) hash_file('sha256', $path), 0, 12) : '';
+    }
+
+    /**
+     * @param array<string, mixed> $pic
+     * @param array<string, mixed> $picks
+     * @return array<string, mixed>
+     */
+    private static function withPick(array $pic, array $picks): array
+    {
+        $said = $picks[(string) ($pic['id'] ?? '')] ?? null;
+        $sum = self::pictureSum($pic['file'] ?? null);
+        $fits = is_array($said) && $sum !== '' && ($said['sum'] ?? '') === $sum;
+        return [...$pic, 'sum' => $sum, 'pick' => $fits ? (string) $said['pick'] : '', 'note' => $fits ? (string) ($said['note'] ?? '') : ''];
+    }
+
+    /** Austin's answer to one of the draft's pictures. Local only, like the draft itself. */
+    #[Route(Method::Post, '/groddle/v1/admin/explainer/release/picture', policy: new Policy(Access::Cap, self::ADMIN))]
+    public function pickPicture(Request $request): Response
+    {
+        $next = self::nextVersion($this->readWhatsNew()[0]['version'] ?? null);
+        $draft = self::readDraft($next);
+        if (self::ledgerPath() === null || $draft === null) {
+            throw new RestError('groddle_release_no_draft', 'There is no draft for the next release here.', 404);
+        }
+        $body = $request->json();
+        $id = is_array($body) && is_string($body['id'] ?? null) ? $body['id'] : '';
+        $pick = is_array($body) && is_string($body['pick'] ?? null) ? $body['pick'] : null;
+        $note = is_array($body) && is_string($body['note'] ?? null) ? mb_substr(trim($body['note']), 0, self::NOTE_MAX) : '';
+        $pics = array_values(array_filter(array_column($draft['lines'], 'pic'), static fn (?array $p): bool => $p !== null && ($p['id'] ?? null) === $id));
+        if ($pics === [] || ($pics[0]['sum'] ?? '') === '') {
+            throw new RestError('groddle_release_no_picture', 'The draft has no such picture now. Refresh the page.', 404);
+        }
+        if (!in_array($pick, self::PICK, true)) {
+            throw new RestError('groddle_release_bad_pick', 'Pick keep, again or text.', 400);
+        }
+        $picks = self::readPicks($next);
+        unset($picks[$id]);
+        if ($pick !== '') {
+            $picks[$id] = ['pick' => $pick, 'note' => $pick === 'again' ? $note : '', 'sum' => $pics[0]['sum'], 'at' => gmdate('Y-m-d\TH:i:s\Z')];
+        }
+        $path = dirname(__DIR__, 2) . self::PICKS;
+        $json = json_encode(['version' => $next, 'picks' => (object) $picks], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ($json === false || file_put_contents("$path.tmp", $json . "\n", LOCK_EX) === false || !rename("$path.tmp", $path)) {
+            throw new RestError('groddle_release_not_saved', 'The answer could not be saved.', 500);
+        }
+        return Response::json(['draft' => self::readDraft($next)])->withHeader('Cache-Control', 'no-store');
     }
 
     /** Open ledger.sqlite strictly read-only, or null if unavailable. */

@@ -435,6 +435,22 @@ a.exp-chip:hover { text-decoration: underline; }
   .exp-rel-shots { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* The highlights' pictures, to keep, take again or leave out */
+.exp-rel-pics { display: flex; flex-direction: column; gap: 6px; }
+.exp-rel-pics > * { margin: 0; }
+.exp-rel-pic-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 6px; }
+.exp-rel-pic { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--bg); }
+.exp-rel-pic img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
+.exp-rel-pic.is-back img { opacity: 0.4; }
+.exp-rel-pic.is-text { border-style: dashed; background: transparent; }
+.exp-rel-pic-words { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; font-size: 13.5px; line-height: 1.45; }
+.exp-rel-pic-words p { margin: 0; }
+.exp-rel-pic-words strong { font-size: 15px; font-weight: 900; }
+.exp-rel-pic-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; }
+.exp-rel-pic-ask { display: flex; gap: 6px; }
+.exp-rel-pic-ask[hidden] { display: none; }
+.exp-rel-pic-ask input { flex: 1; min-width: 0; }
+
 /* Ideas: rail facets */
 .exp-idea-facets { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 10px 14px; }
 .exp-facet-title { margin: 12px 4px 4px; font-size: 11.5px; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
