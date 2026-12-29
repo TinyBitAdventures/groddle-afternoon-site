@@ -478,8 +478,16 @@
       "closed_at datetime NULL",
       "closed_by bigint(20) unsigned NULL",
       "created_at datetime NOT NULL",
+      "multi tinyint(1) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (id)",
       "KEY group_created (group_id,created_at)"
+    ],
+    "groddle_hall_motion_picks": [
+      "motion_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "choice tinyint(3) unsigned NOT NULL",
+      "voted_at datetime NOT NULL",
+      "PRIMARY KEY  (motion_id,user_id,choice)"
     ],
     "groddle_hall_motion_votes": [
       "motion_id bigint(20) unsigned NOT NULL",

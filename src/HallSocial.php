@@ -81,6 +81,8 @@ final readonly class HallSocial
     public const NOTES_TABLE = 'groddle_hall_notes';
     public const MOTIONS_TABLE = 'groddle_hall_motions';
     public const MOTION_VOTES_TABLE = 'groddle_hall_motion_votes';
+    /** I886: the picks of a vote where members may pick more than one, a row for each (every other vote keeps one row a member above). */
+    public const MOTION_PICKS_TABLE = 'groddle_hall_motion_picks';
 
     /** #1357: Member Notes on the Group Hall Bulletin Board. */
     public const NOTES_MAX = 20;
@@ -189,6 +191,9 @@ final readonly class HallSocial
     public const TEXT_MOTION_MISSING = 'That motion is no longer on the board.';
     public const TEXT_MOTION_CLOSED = 'Voting on that motion has already closed.';
     public const TEXT_MOTION_CHOICE = 'Pick one of the listed choices to cast your vote.';
+    /** I886 */
+    public const TEXT_MOTION_MULTI = 'Only the member who started this vote or a group officer can change how many can be picked.';
+    public const TEXT_MOTION_MULTI_FIXED = 'Someone has voted already, so how many can be picked stays as it is.';
     public const TEXT_MOTION_CLOSE = "Only the motion's proposer or a group officer can close this vote.";
     public const TEXT_MOTION_DELETE = "Only the motion's proposer or a group officer can delete this motion.";
 
@@ -1562,6 +1567,7 @@ final readonly class HallSocial
         $motionsTable = $db->table(self::MOTIONS_TABLE);
         $votesTable = $db->table(self::MOTION_VOTES_TABLE);
         $db->execute("DELETE FROM {$votesTable} WHERE motion_id IN (SELECT id FROM {$motionsTable} WHERE group_id = ?)", [$gid]);
+        $db->execute('DELETE FROM ' . $db->table(self::MOTION_PICKS_TABLE) . " WHERE motion_id IN (SELECT id FROM {$motionsTable} WHERE group_id = ?)", [$gid]);
         $db->execute("DELETE FROM {$motionsTable} WHERE group_id = ?", [$gid]);
         if ($bank > 0) {
             $db->execute("UPDATE {$extras} SET balance = 0, updated_at = ? WHERE group_id = ?", [$stamp, $gid]);
@@ -2624,8 +2630,9 @@ final readonly class HallSocial
             throw new RestError('groddle_hall_motion_options', self::TEXT_MOTION_OPTIONS, 400);
         }
         $hours = self::cleanMotionDuration($req['durationHours'] ?? ($req['duration'] ?? 0));
+        $multi = ($req['multi'] ?? null) === true;
         $now = time();
-        $out = Ledger::atomically($db, static function () use ($db, $gid, $hall, $me, $title, $body, $options, $hours, $now): array {
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $hall, $me, $title, $body, $options, $hours, $multi, $now): array {
             self::lock($db, $gid, $hall['job'], $now);
             if (self::hallOf($db, $gid) === null) {
                 throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
@@ -2647,8 +2654,8 @@ final readonly class HallSocial
             }
             $closesAt = $hours > 0 ? gmdate('Y-m-d H:i:s', $now + $hours * 3600) : null;
             $db->execute(
-                "INSERT INTO {$table} (group_id, author_id, title, body, options_json, status, closes_at, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)",
-                [$gid, $me, $title, $body, self::encode($options), $closesAt, $stamp]
+                "INSERT INTO {$table} (group_id, author_id, title, body, options_json, status, closes_at, created_at, multi) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+                [$gid, $me, $title, $body, self::encode($options), $closesAt, $stamp, $multi ? 1 : 0]
             );
             $motionId = (int) $db->value('SELECT LAST_INSERT_ID()');
             $payload = self::motionsPayload($db, $gid, $me, $isLead, $now);
@@ -2692,12 +2699,18 @@ final readonly class HallSocial
         if (!is_int($choice) || $choice < 0) {
             throw new RestError('groddle_hall_motion_choice', self::TEXT_MOTION_CHOICE, 400);
         }
+        // I886: `on` ticks or unticks one line of a vote that takes several. An older game sends none, and its one
+        // pick is then the member's only pick, as its board shows.
+        $on = $request->json()['on'] ?? null;
+        if ($on !== null && !is_bool($on)) {
+            throw new RestError('groddle_hall_motion_choice', self::TEXT_MOTION_CHOICE, 400);
+        }
         $isLead = $place['role'] !== 'member';
         $now = time();
-        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $choice, $isLead, $now): array {
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $choice, $on, $isLead, $now): array {
             $table = $db->table(self::MOTIONS_TABLE);
             $votesTable = $db->table(self::MOTION_VOTES_TABLE);
-            $row = $db->row("SELECT id, status, options_json, closes_at FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
+            $row = $db->row("SELECT id, status, options_json, closes_at, multi FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
             if ($row === null) {
                 throw new RestError('groddle_hall_motion_missing', self::TEXT_MOTION_MISSING, 404);
             }
@@ -2711,10 +2724,22 @@ final readonly class HallSocial
                 throw new RestError('groddle_hall_motion_choice', self::TEXT_MOTION_CHOICE, 400);
             }
             $stamp = gmdate('Y-m-d H:i:s', $now);
-            $db->execute(
-                "INSERT INTO {$votesTable} (motion_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE choice = VALUES(choice), voted_at = VALUES(voted_at)",
-                [$mid, $me, $choice, $stamp]
-            );
+            if ((int) $row['multi'] === 1) {
+                $picks = $db->table(self::MOTION_PICKS_TABLE);
+                if ($on === null) {
+                    $db->execute("DELETE FROM {$picks} WHERE motion_id = ? AND user_id = ? AND choice <> ?", [$mid, $me, $choice]);
+                }
+                if ($on === false) {
+                    $db->execute("DELETE FROM {$picks} WHERE motion_id = ? AND user_id = ? AND choice = ?", [$mid, $me, $choice]);
+                } else {
+                    $db->execute("INSERT IGNORE INTO {$picks} (motion_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?)", [$mid, $me, $choice, $stamp]);
+                }
+            } else {
+                $db->execute(
+                    "INSERT INTO {$votesTable} (motion_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE choice = VALUES(choice), voted_at = VALUES(voted_at)",
+                    [$mid, $me, $choice, $stamp]
+                );
+            }
             $payload = self::motionsPayload($db, $gid, $me, $isLead, $now);
             $updated = null;
             foreach ($payload['motions'] as $m) {
@@ -2724,6 +2749,61 @@ final readonly class HallSocial
                 }
             }
             return ['motion' => $updated] + $payload;
+        });
+        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        return Response::json($out, 200);
+    }
+
+    /** I886: whether members may pick more than one, changed by who started the vote or an officer until the first vote is in. */
+    #[Route(Method::Post, '/groddle/v1/halls/{id:\d+}/motions/{motionId:\d+}/multi', policy: new Policy(Access::SignedIn))]
+    public function multiMotionRoute(Request $request, string $id, string $motionId): Response
+    {
+        HallFeatures::guard();
+        $gid = (int) $id;
+        $mid = (int) $motionId;
+        $me = $this->me();
+        Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
+        $hall = self::hallOf($db, $gid);
+        if ($hall === null) {
+            throw new RestError('groddle_hall_none', self::TEXT_NONE, 404);
+        }
+        $place = Groups::memberOf($db, $gid, $me);
+        if ($place === null) {
+            throw new RestError('groddle_hall_motion_member', self::TEXT_MOTION_MEMBER, 403);
+        }
+        $multi = $request->json()['multi'] ?? null;
+        if (!is_bool($multi)) {
+            throw new RestError('groddle_hall_motion_choice', self::TEXT_WRONG, 400);
+        }
+        $isLead = $place['role'] !== 'member';
+        $now = time();
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $multi, $isLead, $now): array {
+            $table = $db->table(self::MOTIONS_TABLE);
+            // The motion's row lock: a vote takes it too, so none slips in beside the change.
+            $row = $db->row("SELECT author_id, status, closes_at, multi FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
+            if ($row === null) {
+                throw new RestError('groddle_hall_motion_missing', self::TEXT_MOTION_MISSING, 404);
+            }
+            if ((int) $row['author_id'] !== $me && !$isLead) {
+                throw new RestError('groddle_hall_motion_multi', self::TEXT_MOTION_MULTI, 403);
+            }
+            $closesUnix = self::unix($row['closes_at'] ?? null);
+            if ((string) $row['status'] !== 'open' || ($closesUnix !== null && $closesUnix <= $now)) {
+                throw new RestError('groddle_hall_motion_closed', self::TEXT_MOTION_CLOSED, 409);
+            }
+            if (((int) $row['multi'] === 1) !== $multi) {
+                foreach ([self::MOTION_VOTES_TABLE, self::MOTION_PICKS_TABLE] as $votes) {
+                    if ($db->value('SELECT 1 FROM ' . $db->table($votes) . ' WHERE motion_id = ? LIMIT 1 FOR UPDATE', [$mid]) !== null) {
+                        throw new RestError('groddle_hall_motion_multi_fixed', self::TEXT_MOTION_MULTI_FIXED, 409);
+                    }
+                }
+                $db->execute("UPDATE {$table} SET multi = ? WHERE id = ? AND group_id = ?", [$multi ? 1 : 0, $mid, $gid]);
+            }
+            return self::motionsPayload($db, $gid, $me, $isLead, $now);
         });
         $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
         return Response::json($out, 200);
@@ -2816,6 +2896,7 @@ final readonly class HallSocial
                 throw new RestError('groddle_hall_motion_delete', self::TEXT_MOTION_DELETE, 403);
             }
             $db->execute("DELETE FROM {$votesTable} WHERE motion_id = ?", [$mid]);
+            $db->execute('DELETE FROM ' . $db->table(self::MOTION_PICKS_TABLE) . ' WHERE motion_id = ?', [$mid]);
             $db->execute("DELETE FROM {$table} WHERE id = ? AND group_id = ?", [$mid, $gid]);
             return ['deleted' => $mid] + self::motionsPayload($db, $gid, $me, $isLead, $now);
         });
@@ -2830,7 +2911,7 @@ final readonly class HallSocial
         $votesTable = $db->table(self::MOTION_VOTES_TABLE);
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $rows = $db->rows(
-            "SELECT id, author_id, title, body, options_json, status, closes_at, closed_at, closed_by, created_at FROM {$table} WHERE group_id = ? ORDER BY (CASE WHEN status = 'open' AND (closes_at IS NULL OR closes_at > ?) THEN 0 ELSE 1 END) ASC, created_at DESC, id DESC LIMIT " . self::MOTIONS_MAX,
+            "SELECT id, author_id, title, body, options_json, status, closes_at, closed_at, closed_by, created_at, multi FROM {$table} WHERE group_id = ? ORDER BY (CASE WHEN status = 'open' AND (closes_at IS NULL OR closes_at > ?) THEN 0 ELSE 1 END) ASC, created_at DESC, id DESC LIMIT " . self::MOTIONS_MAX,
             [$gid, $stamp]
         );
         $mids = [];
@@ -2846,6 +2927,10 @@ final readonly class HallSocial
         }
         $counts = [];
         $mine = [];
+        // I886: a vote that takes several keeps its picks apart: how many chose each line, who voted at all, and mine.
+        $multis = array_values(array_map(static fn (array $r): int => (int) $r['id'], array_filter($rows, static fn (array $r): bool => (int) $r['multi'] === 1)));
+        $voters = [];
+        $picked = [];
         if ($mids !== []) {
             $ph = implode(',', array_fill(0, count($mids), '?'));
             foreach ($db->rows("SELECT motion_id, choice, COUNT(*) AS n FROM {$votesTable} WHERE motion_id IN ({$ph}) GROUP BY motion_id, choice", $mids) as $vc) {
@@ -2853,6 +2938,24 @@ final readonly class HallSocial
             }
             foreach ($db->rows("SELECT motion_id, choice FROM {$votesTable} WHERE user_id = ? AND motion_id IN ({$ph})", [$me, ...$mids]) as $mv) {
                 $mine[(int) $mv['motion_id']] = (int) $mv['choice'];
+            }
+        }
+        if ($multis !== []) {
+            $picksTable = $db->table(self::MOTION_PICKS_TABLE);
+            $ph = implode(',', array_fill(0, count($multis), '?'));
+            foreach ($multis as $mid) {
+                $counts[$mid] = [];
+                unset($mine[$mid]);
+            }
+            foreach ($db->rows("SELECT motion_id, choice, COUNT(*) AS n FROM {$picksTable} WHERE motion_id IN ({$ph}) GROUP BY motion_id, choice", $multis) as $p) {
+                $counts[(int) $p['motion_id']][(int) $p['choice']] = (int) $p['n'];
+            }
+            foreach ($db->rows("SELECT motion_id, COUNT(DISTINCT user_id) AS n FROM {$picksTable} WHERE motion_id IN ({$ph}) GROUP BY motion_id", $multis) as $p) {
+                $voters[(int) $p['motion_id']] = (int) $p['n'];
+            }
+            foreach ($db->rows("SELECT motion_id, choice FROM {$picksTable} WHERE user_id = ? AND motion_id IN ({$ph}) ORDER BY choice", [$me, ...$multis]) as $p) {
+                $picked[(int) $p['motion_id']][] = (int) $p['choice'];
+                $mine[(int) $p['motion_id']] ??= (int) $p['choice']; // an older game shows one
             }
         }
         $userIds = array_values(array_unique($userIds));
@@ -2901,6 +3004,10 @@ final readonly class HallSocial
                 'closedBy' => $closedById > 0 ? ['id' => $closedById, 'name' => $names[$closedById] ?? Groups::UNNAMED_PLAYER] : null,
                 'canClose' => $isOpen && ($aid === $me || $isLead),
                 'canDelete' => $aid === $me || $isLead,
+                'multi' => (int) $r['multi'] === 1,
+                'voters' => (int) $r['multi'] === 1 ? ($voters[$mid] ?? 0) : $totalVotes,
+                'myVotes' => (int) $r['multi'] === 1 ? ($picked[$mid] ?? []) : ($myVote !== null ? [$myVote] : []),
+                'canSetMulti' => $isOpen && $totalVotes === 0 && ($aid === $me || $isLead),
             ];
         }
         return [
@@ -2913,6 +3020,7 @@ final readonly class HallSocial
             'maxOptionChars' => self::MOTION_OPTION_MAX_CHARS,
             'maxOptions' => self::MOTION_OPTIONS_MAX,
             'canPropose' => true,
+            'canMulti' => true,
         ];
     }
 
