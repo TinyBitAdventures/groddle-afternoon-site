@@ -683,35 +683,37 @@ final readonly class HomeMachines
         if ($place === 'mr:meadow') {
             return [
                 ['id' => 'rm-IA56S8OHNQ52CNI', 'class' => 'blockmaker', 'rx' => -494],
-                ['id' => 'rm-IDOM9CJS0UJ2SQ6', 'class' => 'blockmaker', 'rx' => -247],
-                ['id' => 'rm-IDOOVGC4SRJ2PBN', 'class' => 'fuelmaker', 'rx' => -39],
-                ['id' => 'rm-IA5RL1JTRQS2J4J', 'class' => 'woodworker', 'rx' => 169],
-                ['id' => 'rm-IA5A0MC9AHV27GT', 'class' => 'metalmaker', 'rx' => 496],
+                ['id' => 'rm-IA5RL1JTRQS2J4J', 'class' => 'woodworker', 'rx' => -247],
+                ['id' => 'rm-IA5A0MC9AHV27GT', 'class' => 'metalmaker', 'rx' => -39],
+                ['id' => 'rm-IDOOVGC4SRJ2PBN', 'class' => 'fuelmaker', 'rx' => 169],
+                ['id' => 'rm-IDOM9CJS0UJ2SQ6', 'class' => 'blockmaker', 'rx' => 496],
             ];
         }
         if ($place === 'mr:besara') {
             return [
                 ['id' => 'rm-IHV17TANAHV25N4', 'class' => 'fuelmaker', 'rx' => -490],
                 ['id' => 'rm-IA9LA103LQA2J8U', 'class' => 'blockmaker', 'rx' => -249],
-                ['id' => 'rm-IHV10AAIAHV2S0H', 'class' => 'metalmaker', 'rx' => -29],
-                ['id' => 'rm-IHV13PMKAHV2IEG', 'class' => 'woodworker', 'rx' => 194],
+                ['id' => 'rm-IHV13PMKAHV2IEG', 'class' => 'woodworker', 'rx' => -29],
+                ['id' => 'rm-IHV10AAIAHV2S0H', 'class' => 'metalmaker', 'rx' => 194],
             ];
         }
         if ($place === 'mr:forest') {
             return [
                 ['id' => 'rm-forest-0', 'class' => 'fuelmaker', 'rx' => -486],
-                ['id' => 'rm-forest-1', 'class' => 'blockmaker', 'rx' => -29],
-                ['id' => 'rm-forest-2', 'class' => 'fuelmaker', 'rx' => 496],
+                ['id' => 'rm-forest-1', 'class' => 'metalmaker', 'rx' => -247],
+                ['id' => 'rm-forest-2', 'class' => 'blockmaker', 'rx' => -29],
+                ['id' => 'rm-forest-3', 'class' => 'woodworker', 'rx' => 185],
+                ['id' => 'rm-forest-4', 'class' => 'fuelmaker', 'rx' => 496],
             ];
         }
         $job = self::hallRoomJob($place);
         if ($job !== '') {
             return [
                 ['id' => "rm-hall{$job}-0", 'class' => 'blockmaker', 'rx' => -494],
-                ['id' => "rm-hall{$job}-1", 'class' => 'blockmaker', 'rx' => -247],
-                ['id' => "rm-hall{$job}-2", 'class' => 'fuelmaker', 'rx' => -39],
-                ['id' => "rm-hall{$job}-3", 'class' => 'woodworker', 'rx' => 169],
-                ['id' => "rm-hall{$job}-4", 'class' => 'metalmaker', 'rx' => 496],
+                ['id' => "rm-hall{$job}-1", 'class' => 'woodworker', 'rx' => -247],
+                ['id' => "rm-hall{$job}-2", 'class' => 'metalmaker', 'rx' => -39],
+                ['id' => "rm-hall{$job}-3", 'class' => 'fuelmaker', 'rx' => 169],
+                ['id' => "rm-hall{$job}-4", 'class' => 'blockmaker', 'rx' => 496],
             ];
         }
         return [];
