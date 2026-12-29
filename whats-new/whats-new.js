@@ -41,10 +41,12 @@
   const step = (n, q) => (!n ? 0 : 1 + q.filter((x) => n > x).length);
   const LAST = VS[0].d, FIRST = VS.at(-1).d, MONTHS = [...new Set(VS.map((x) => x.d.slice(0, 7)))].sort();
 
-  // The last version whose notes this browser read in the game (its js/whats-new.js writes it; read only here).
+  // The last version whose notes this browser read in the game (its js/whats-new.js writes it),
+  // then the newest: being here is reading, so the menu's dot and the game's line go (site/theme.js).
   let read = '';
   try { read = JSON.parse(localStorage.getItem('groddle-whats-new-read') || 'null')?.version || ''; } catch { /* no storage: no button */ }
   if (!/^v\d+\.\d+\.\d+$/.test(read) || newer(VS[0].v, read) <= 0) read = '';
+  try { localStorage.setItem('groddle-whats-new-read', JSON.stringify({ version: VS[0].v, at: Date.now() })); } catch { /* no storage */ }
 
   let q = '', area = '', kind = '', sel = { from: LAST, to: LAST }, extra = 0, touched = false, mode = 'day', ver = VS[0].v, stops = [];
   const calm = matchMedia('(prefers-reduced-motion: reduce)'), cal = $('#cal'), what = $('#what'), feed = $('#feed');

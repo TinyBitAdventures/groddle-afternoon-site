@@ -24,7 +24,9 @@ use Minn\Html;
  * order. Without a url its label is a heading: the panel then lays its
  * submenus out as headed groups side by side (a heading with a url there is
  * a link), and its own plain links make the footer row (Austin 2026-11-05,
- * the Encyclopedia's Things, World and Doing). A submenu of plain links
+ * the Encyclopedia's Things, World and Doing). A plain link there with a
+ * description leads the panel as a larger row instead (Austin 2026-12-29,
+ * The Game's What's New, Guide and Encyclopedia). A submenu of plain links
  * only keeps its one list. The link
  * whose section holds the path being read is marked aria-current, as the
  * built pages mark theirs; a link in SECTIONS, or a submenu through its
@@ -177,7 +179,7 @@ final class SiteNav
         return $out;
     }
 
-    /** @return array{0: string, 1: string, 2: string}|null A link, or with $needsUrl false a group's heading (its url may be ''). */
+    /** @return array{0: string, 1: string, 2: string}|null A link, or with $needsUrl false a group's heading (its url may be ''); its description as 'd' when it has one. */
     private static function link(Block $block, bool $needsUrl = true): ?array
     {
         if ($block->name !== 'core/navigation-link' && $block->name !== 'core/navigation-submenu') {
@@ -185,7 +187,11 @@ final class SiteNav
         }
         $label = trim(html_entity_decode(strip_tags((string) $block->attr('label', '')), ENT_QUOTES | ENT_HTML5));
         $href = trim((string) $block->attr('url', ''));
-        return $label === '' || ($href === '' && $needsUrl) ? null : [$label, $href, trim((string) $block->attr('className', ''))];
+        if ($label === '' || ($href === '' && $needsUrl)) {
+            return null;
+        }
+        $about = trim(html_entity_decode(strip_tags((string) $block->attr('description', '')), ENT_QUOTES | ENT_HTML5));
+        return [$label, $href, trim((string) $block->attr('className', '')), ...($about === '' ? [] : ['d' => $about])];
     }
 
     /**
@@ -291,7 +297,8 @@ final class SiteNav
      * heading (a submenu without a url): the groups side by side
      * (.site-nav-groups; site-nav.css stacks them on a phone), each a
      * labelled group under its heading, then the panel's own links in the
-     * footer row (.site-nav-panel-foot). $child counts the links in
+     * footer row (.site-nav-panel-foot). Its own links with a description come
+     * first, as larger rows (.site-nav-lead). $child counts the links in
      * panelLinks() order.
      *
      * @param list<array{0: string, 1: string, 2: string, 3?: list<array{0: string, 1: string, 2: string}>}> $children
@@ -302,10 +309,11 @@ final class SiteNav
         $mark = static function () use (&$k, $child): bool {
             return $k++ === $child;
         };
-        $loose = static function () use ($children, $mark): string {
+        $columns = self::columns($children);
+        $loose = static function () use ($children, $mark, $columns): string {
             $out = '';
             foreach ($children as $c) {
-                if (!isset($c[3])) {
+                if (!isset($c[3]) && !($columns && self::isLead($c))) {
                     $out .= self::anchor($c[0], $c[1], $c[2], $mark());
                 }
             }
@@ -314,7 +322,7 @@ final class SiteNav
         if (!self::grouped($children)) {
             return '<div class="site-nav-panel" id="' . $id . '" hidden>' . $loose() . '</div>';
         }
-        if (!self::columns($children)) {
+        if (!$columns) {
             $list = '';
             foreach ($children as $c) {
                 $list .= '<li>' . self::anchor($c[0], $c[1], $c[2], $mark());
@@ -328,6 +336,12 @@ final class SiteNav
                 $list .= '</li>';
             }
             return '<div class="site-nav-panel site-nav-panel-nest" id="' . $id . '" hidden><ul class="site-nav-list">' . $list . '</ul></div>';
+        }
+        $lead = '';
+        foreach ($children as $c) {
+            if (self::isLead($c)) {
+                $lead .= self::anchor($c[0], $c[1], $c[2], $mark(), $c['d']);
+            }
         }
         $groups = '';
         $g = 0;
@@ -345,8 +359,15 @@ final class SiteNav
             $groups .= '</div>';
         }
         $foot = $loose();
-        return '<div class="site-nav-panel site-nav-panel-groups" id="' . $id . '" hidden><div class="site-nav-groups">' . $groups . '</div>'
+        return '<div class="site-nav-panel site-nav-panel-groups' . ($lead === '' ? '' : ' site-nav-panel-lead') . '" id="' . $id . '" hidden>'
+            . ($lead === '' ? '' : '<div class="site-nav-lead">' . $lead . '</div>') . '<div class="site-nav-groups">' . $groups . '</div>'
             . ($foot === '' ? '' : '<div class="site-nav-panel-foot">' . $foot . '</div>') . '</div>';
+    }
+
+    /** @param array<int|string, mixed> $c Whether a panel of columns draws this plain link as a larger row before them. */
+    private static function isLead(array $c): bool
+    {
+        return !isset($c[3]) && isset($c['d']);
     }
 
     /** @param list<array<int, mixed>> $children Whether a panel holds a submenu. */
@@ -373,7 +394,8 @@ final class SiteNav
 
     /**
      * A panel's links in the order it draws them: a plain panel's list, a
-     * nested one's links each followed by the links beneath it, or each
+     * nested one's links each followed by the links beneath it, or the larger
+     * rows and each
      * group's heading link (when it has a url) and links, then the footer
      * row's.
      *
@@ -393,6 +415,11 @@ final class SiteNav
             return $out;
         }
         foreach ($children as $c) {
+            if (self::isLead($c)) {
+                $out[] = $c;
+            }
+        }
+        foreach ($children as $c) {
             if (isset($c[3])) {
                 if ($c[1] !== '') {
                     $out[] = [$c[0], $c[1], ''];
@@ -401,7 +428,7 @@ final class SiteNav
             }
         }
         foreach ($children as $c) {
-            if (!isset($c[3])) {
+            if (!isset($c[3]) && !self::isLead($c)) {
                 $out[] = $c;
             }
         }
@@ -414,9 +441,9 @@ final class SiteNav
         return '<span class="site-nav-badge"><span class="visually-hidden">, </span>' . ($n > 9 ? '9+' : $n) . '<span class="visually-hidden"> new</span></span>';
     }
 
-    private static function anchor(string $label, string $href, string $class, bool $current): string
+    private static function anchor(string $label, string $href, string $class, bool $current, string $about = ''): string
     {
-        return '<a' . ($class === '' ? '' : ' class="' . Html::attr($class) . '"') . ' href="' . Html::attr($href) . '"' . ($current ? ' aria-current="page"' : '') . '>' . Html::esc($label) . '</a>';
+        return '<a' . ($class === '' ? '' : ' class="' . Html::attr($class) . '"') . ' href="' . Html::attr($href) . '"' . ($current ? ' aria-current="page"' : '') . '>' . Html::esc($label) . ($about === '' ? '' : ' <small>' . Html::esc($about) . '</small>') . '</a>';
     }
 
     /**
