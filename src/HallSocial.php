@@ -238,18 +238,21 @@ final readonly class HallSocial
     public const STORED_MAX = 999;
 
     /**
-     * Lane hallfixtures: the Hall Room's two fixtures a decorator drags along its back wall, and the most
+     * Lane hallfixtures: the Hall Room's fixtures a decorator drags along the room (#1989: the guestbook too), and the most
      * their x (room px) may be: a room of twenty wall segments (the game's js/group-hall-social.js
      * HALL_FIXTURE_IDS, HALL_FIXTURE_X_MAX).
      */
-    public const FIXTURES = ['vault', 'cabinet'];
+    public const FIXTURES = ['vault', 'cabinet', 'guestbook'];
     public const FIXTURE_X_MAX = 3000;
 
     /**
-     * #1595: the depths they may stand at, back to front, kept as `vaultPlat` / `cabinetPlat` beside their x
+     * #1595: the depths they may stand at, back to front, kept as `vaultPlat` and so on beside their x
      * (none: the back wall; the game's HALL_FIXTURE_PLATS).
      */
     public const FIXTURE_PLATS = ['bookshelf', 'chair', 'front'];
+
+    /** #1989: the fixtures that turn the other way, kept as `guestbookFlip: true` (the game's HALL_FIXTURE_FLIPS). */
+    public const FIXTURE_FLIPS = ['guestbook'];
 
     public function __construct(private Seams $minn)
     {
@@ -810,8 +813,8 @@ final readonly class HallSocial
      * A layout as sent: an object with a list of at most DECOR_MAX_PIECES pieces, and the hall's
      * own storage as a house room keeps it (storage {class: n}, each 0 to STORED_MAX, at most
      * DECOR_MAX_PIECES classes; styles {class: style}, the same classes' upgraded styles), and where
-     * the Hall Room's vault and cabinet stand (fixtures {vault, cabinet}: x 0 to FIXTURE_X_MAX; #1595: and
-     * {vaultPlat, cabinetPlat}: one of FIXTURE_PLATS).
+     * the Hall Room's vault, cabinet and guestbook stand (fixtures {vault, cabinet, guestbook}: x 0 to FIXTURE_X_MAX;
+     * #1595: and {vaultPlat, ...}: one of FIXTURE_PLATS; #1989: and {guestbookFlip}: true).
      */
     public static function cleanDecor(mixed $raw): array
     {
@@ -849,7 +852,7 @@ final readonly class HallSocial
                 throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
             }
         }
-        // Lane hallfixtures: where the vault and the cabinet stand ({vault, cabinet}: whole room px), or none.
+        // Lane hallfixtures: where the vault, the cabinet and the guestbook stand (whole room px), or none.
         $fixtures = $raw['fixtures'] ?? [];
         if ($fixtures === null) {
             $fixtures = [];
@@ -863,6 +866,15 @@ final readonly class HallSocial
                     throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
                 }
                 if ($x === 'bookshelf') {
+                    unset($fixtures[$id]);
+                }
+                continue;
+            }
+            if (is_string($id) && str_ends_with($id, 'Flip') && in_array(substr($id, 0, -4), self::FIXTURE_FLIPS, true)) {
+                if (!is_bool($x)) {
+                    throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                }
+                if (!$x) {
                     unset($fixtures[$id]);
                 }
                 continue;
