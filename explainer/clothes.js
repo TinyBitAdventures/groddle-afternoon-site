@@ -173,7 +173,7 @@ function init(shell) {
     const box = el('section', 'exp-made-draft');
     const held = heldOf(r.lines).find((v) => v.name === draft.name);
     const head = el('h4', '', `${held ? 'Update to' : 'New draft:'} ${draft.name}`);
-    if (held) head.append(' ', el('span', 'exp-chip exp-made-has', `${r.character || 'The player'} already has this`));
+    if (held) head.append(' ', el('span', 'exp-chip exp-made-has', `${r.character || 'The player'} has an older version`));
     box.append(head);
     const row = poses(draft.pics, draft.name);
     if (row) box.append(row);
