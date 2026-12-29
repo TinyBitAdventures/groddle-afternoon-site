@@ -20,7 +20,9 @@ use Minn\Http\Route;
  *   ?month=2026-11       that month; ?month=all everything since the start
  *
  * The data is data/numbers.json: totals by UTC day, whole days only, written from live by a read-only count outside this
- * repo. Nothing in it is about one player: no name, id or time of day. The server draws the headline, the tiles and the
+ * repo (research/social/numbers.mjs). A daily job uploads a fresher copy beside the built game (numbers.json in the static
+ * root's folder, ~/web on Kinsta; Austin 2026-12-29: "Daily upload"), which a release never touches: the page reads
+ * whichever of the two counts more days. Nothing in it is about one player: no name, id or time of day. The server draws the headline, the tiles and the
  * month by month table, so the page reads without JavaScript; numbers/numbers.js draws the chart from the same data and
  * lets a reader pick a tile, a month or a day, or play the days through.
  */
@@ -72,7 +74,7 @@ final readonly class NumbersPage
     public function page(Request $request): Response
     {
         $theme = dirname(__DIR__);
-        $data = self::data($theme . '/data/numbers.json');
+        $data = self::newest([$theme . '/data/numbers.json', dirname(StaticRoot::fromSite($this->minn)->dir) . '/numbers.json']);
         $footer = (string) preg_replace('/<!--.*?-->\s*/s', '', (string) @file_get_contents($theme . '/parts/footer.html'));
         $asset = static fn (string $file): string => self::esc(AssetKeys::url(self::URL . $file, $theme, 'numbers/' . $file));
         $html = "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<meta charset=\"UTF-8\" />\n"
@@ -97,6 +99,26 @@ final readonly class NumbersPage
     public static function data(string $file): array
     {
         return json_decode((string) file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
+    }
+
+    /** Of these data files, the one that counts up to the latest day (the first on a tie); a missing or broken one is passed over. */
+    public static function newest(array $files): array
+    {
+        $best = null;
+        foreach ($files as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            try {
+                $data = self::data($file);
+            } catch (\JsonException) {
+                continue;
+            }
+            if (is_string($data['to'] ?? null) && isset($data['counts']['players']) && ($best === null || strcmp($data['to'], $best['to']) > 0)) {
+                $best = $data;
+            }
+        }
+        return $best ?? self::data($files[0]);
     }
 
     /** The months counted, oldest first: 'YYYY-MM' => [first day's index, last day's index]. @return array<string, array{int, int}> */
