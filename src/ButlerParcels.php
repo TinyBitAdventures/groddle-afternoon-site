@@ -44,6 +44,11 @@ use Minn\RestError;
  *        200 {"status":"taken","id":op,"credit":"<op>-in"|null,"item":{"c":…,"n":…}|null}
  *        | 200 {"status":"done",…} (taken before)
  *
+ *   GET  groddle/v1/butler/given?since=ms   I861: the homes whose Butler the signed-in player has left a package with
+ *        since then (a gift Feat's start), each once, newest first: 200 {"given":[{"id":9,"name":"Bo"|null,"at":ms}]}.
+ *        Only the player's own packages, never what a Butler holds; the name is null for an owner who hides theirs on
+ *        any of their places, as a visit through one sends none.
+ *
  *   Taking is recorded as a settled credit with nobody (a: the owner, got
  *   the package; the id <op>-in), applied by the owner's save as a trade is
  *   (the trade slice's applied list; a load applies it to the stored save).
@@ -90,6 +95,10 @@ final readonly class ButlerParcels
 
     /** bag_butler.js:3762, 5850: input_max_chars and the slice. */
     public const MESSAGE_MAX = 431;
+
+    /** I861: how far back `given` looks at most (a Feat runs a day), and the most homes it names. */
+    public const GIVEN_MS = 48 * 3_600_000;
+    public const GIVEN_MAX = 200;
 
     /** The most of one class in a package (a stack). */
     public const COUNT_MAX = 9999;
@@ -322,6 +331,24 @@ final readonly class ButlerParcels
     }
 
     /** giveStack / the message read: the owner takes one parcel; a package comes into their ledger. */
+    /** I861: whose Butler I have left a package with since then. */
+    #[Route(Method::Get, '/groddle/v1/butler/given', policy: new Policy(Access::SignedIn))]
+    public function given(Request $request): Response
+    {
+        $db = $this->minn->db;
+        $asked = $request->query('since');
+        $since = max(is_string($asked) && preg_match('/^\d{1,14}$/', $asked) === 1 ? (int) $asked : 0, time() * 1000 - self::GIVEN_MS);
+        $rows = $db->rows('SELECT owner_id, MIN(at_ms) AS first_ms FROM ' . $db->table(self::TABLE) . " WHERE from_id = ? AND class_tsid <> '' AND at_ms >= ? GROUP BY owner_id ORDER BY first_ms DESC, owner_id LIMIT " . self::GIVEN_MAX, [$this->minn->reader->userId, $since]);
+        $ids = array_map(static fn (array $r): int => (int) $r['owner_id'], $rows);
+        $names = (new Characters($db))->namesOf($ids);
+        $hidden = $ids === [] ? [] : array_column($db->rows('SELECT DISTINCT user_id FROM ' . $db->table(Quarter::TABLE) . ' WHERE show_name = 0 AND user_id IN (?)', [$ids]), 'user_id', 'user_id');
+        return Response::json(['given' => array_map(static fn (array $r): array => [
+            'id' => (int) $r['owner_id'],
+            'name' => isset($hidden[$r['owner_id']]) ? null : ($names[(int) $r['owner_id']] ?? null),
+            'at' => (int) $r['first_ms'],
+        ], $rows)]);
+    }
+
     #[Route(Method::Post, '/groddle/v1/butler/{id:butler-[0-9a-f]+}/take', policy: new Policy(Access::SignedIn))]
     public function takeOne(Request $request, string $id): Response
     {
