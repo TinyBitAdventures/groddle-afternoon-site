@@ -128,7 +128,7 @@ final readonly class BoxSellers
             // A floor the Tower has now (the game's home-tower slice: built, floors).
             $tower = $states[$owner]->systems->features->{'home-tower'} ?? null;
             $at = LedgerBoxes::place($uid);
-            if (($tower->built ?? false) !== true || $at['tower'] >= (int) ($tower->floors ?? 0)) {
+            if (($tower->built ?? false) !== true || $at['tower'] === null || $at['tower'] >= (int) ($tower->floors ?? 0)) {
                 continue;
             }
             // #1528: what is for sale, the owner's Keep back left out (all of it kept: not a seller).

@@ -1083,7 +1083,7 @@ final readonly class LedgerBoxes
     private static function roomHeld(Db $db, int $owner, int $uid): bool
     {
         $home = HomeKinds::readBox($uid);
-        return $home === null || $home['room'] === 0 || Quarter::holdsRoom($db, $owner, $home['kind'], $home['room']);
+        return $home === null || $home['kind'] === HomeKinds::HOUSE || ($home['kind'] !== '' && Quarter::holdsRoom($db, $owner, $home['kind'], $home['room']));
     }
 
     /** Whether a cabinet's move at $at (UTC, as stored) was in a home given up since, whose number the owner's next home of the kind has. */

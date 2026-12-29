@@ -243,6 +243,8 @@ final readonly class Quarter
     public const MIGRATED_SLOTS = 'groddle_quarter_abode_slots';
     /** Set once migrateRooms() has numbered the apartments and treehouses held before each had a room of its own (#1746). */
     public const MIGRATED_ROOMS = 'groddle_quarter_rooms';
+    /** Set once migrateLotRooms() has numbered extra Quarter lots held before each had a room of its own (#2071). */
+    public const MIGRATED_LOT_ROOMS = 'groddle_quarter_lot_rooms';
     public const TEXT_CURRANTS = 'Not enough currants!'; // inc_pols.js:83 (pols_buyHouse)
     public const TEXT_LOT = 'There is no lot like that here.'; // ours
     public const TEXT_SHAPE = "The rooms there are a different shape, so your things couldn't stay where they are."; // ours (js/home-move.js)
@@ -426,10 +428,7 @@ final readonly class Quarter
             throw new RestError('groddle_invalid', self::TEXT_LOOK, 422, ['fields' => ['treeStyle' => self::TEXT_LOOK]]);
         }
         $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house'], 'tree_style' => self::treeStyle($row['tree_style'] ?? '')];
-        // One house style on the home street and lots alike: turning home_house on for one Quarter lot clears it on any other Quarter lot held.
-        if ($kind === self::KIND_LOT && $next['home_house'] === 1) {
-            $db->execute("UPDATE {$t} SET home_house = 0 WHERE user_id = ? AND kind = ? AND NOT (street = ? AND lot = ?)", [$me, $kind, $rowStreet, $rowLot]);
-        }
+        // #2071: each Quarter lot has its own room and its own house exterior (`home_house`), so changing one lot never alters another.
         $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ?, tree_style = ? WHERE user_id = ? AND street = ? AND lot = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $next['tree_style'], $me, $rowStreet, $rowLot]);
         if ($next['show_name'] !== (int) $row['show_name']) {
             // The realtime server tells the block who holds each lot: it stops (or starts) naming this one now, not at the next claim.
@@ -486,9 +485,10 @@ final readonly class Quarter
             }
             $state = Neighbours::state($db, $id);
             $showName = (int) ($r['show_name'] ?? 1) !== 0;
-            // A model home stands as the lot's own house, never its owner's: the front says so to a game that would draw theirs.
-            $front = self::front((int) $r['lot'], $id, $names[$id], $kind === self::KIND_MODEL ? null : Neighbours::homeHouse($state), Neighbours::homeStyle($state), $kind === self::KIND_MODEL || ((int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT), $showName, (string) ($r['lot_name'] ?? ''));
-            $front = self::nameShownTo($db, $id, $me, $kind, $showName, (int) $r['room']) ? $front : self::withoutName($front, $street);
+            $room = (int) ($r['room'] ?? 0);
+            // A model home stands as the lot's own house, never its owner's; a Quarter lot past room 0 reads its own room's house (#2071).
+            $front = self::front((int) $r['lot'], $id, $names[$id], $kind === self::KIND_MODEL ? null : Neighbours::homeHouse($state, $kind === self::KIND_LOT ? $room : 0), Neighbours::homeStyle($state, $kind === self::KIND_LOT ? $room : 0), $kind === self::KIND_MODEL || ((int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT), $showName, (string) ($r['lot_name'] ?? ''));
+            $front = self::nameShownTo($db, $id, $me, $kind, $showName, $room) ? $front : self::withoutName($front, $street);
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
             $front['owner'] = TesterLab::markPlaque($front['owner'], isset($architects[$id]));
             // Lane treestyle: the style a treehouse's owner picked, told to everyone on the block (its look is public).
@@ -496,10 +496,10 @@ final readonly class Quarter
             if ($treeStyle !== '') {
                 $front['treeStyle'] = $treeStyle;
             }
-            // Which of its owner's homes of the kind is behind this door (#1746); none said for the first.
-            $front += self::roomOut((int) $r['room']);
+            // Which of its owner's homes of the kind is behind this door (#1746, #2071); none said for the first.
+            $front += self::roomOut($room);
             // The game's I417: a lamp is on inside, so its windows glow at night. One word, nothing of the rooms.
-            if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_LOT ? null : (int) $r['room'], $kind)) {
+            if ($kind !== self::KIND_APARTMENT && Neighbours::lampOn($state, $kind === self::KIND_LOT && $room === 0 ? null : $room, $kind)) {
                 $front['lampOn'] = true;
             }
             // I704: the Garden Gnome by an apartment's or treehouse's door, with what it says to this player (DoorGnomes).
@@ -607,13 +607,13 @@ final readonly class Quarter
      */
     public static function lotFor(Db $db, int $owner, int $me): ?array
     {
-        return self::placeFor($db, $owner, $me, self::KIND_LOT);
+        return self::placeFor($db, $owner, $me, self::KIND_LOT, 0);
     }
 
     /** @return array{street: string, lot: int}|null */
-    private static function placeFor(Db $db, int $owner, int $me, string $kind): ?array
+    private static function placeFor(Db $db, int $owner, int $me, string $kind, ?int $room = null): ?array
     {
-        $row = self::heldRow($db, $owner, $kind);
+        $row = self::heldRow($db, $owner, $kind, $room);
         if ($row === null || (($me <= 0 || $owner !== $me) && !self::showsName($db, $owner, $kind, $row['room'] ?? 0))) {
             return null;
         }
@@ -686,7 +686,7 @@ final readonly class Quarter
             return null;
         }
         $db = $minn->db;
-        $row = $db->row('SELECT street, lot, show_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? AND home_house = 1 ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1', [$owner, self::KIND_LOT]);
+        $row = $db->row('SELECT street, lot, show_name, home_house FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ? AND room = 0 AND home_house = 1 ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1', [$owner, self::KIND_LOT]);
         if ($row === null || (int) $row['home_house'] !== 1) {
             return null;
         }
@@ -743,17 +743,23 @@ final readonly class Quarter
     public static function roomsOf(Seams $minn, int $owner): array
     {
         $out = [];
-        foreach ($minn->db->rows('SELECT street, lot, kind, room, show_name, tree_style FROM ' . $minn->db->table(self::TABLE) . ' WHERE user_id = ? AND room > 0 ORDER BY kind, room', [$owner]) as $r) {
+        foreach ($minn->db->rows('SELECT street, lot, kind, room, show_name, tree_style, home_house, lot_name FROM ' . $minn->db->table(self::TABLE) . ' WHERE user_id = ? AND room > 0 ORDER BY kind, room', [$owner]) as $r) {
             $kind = (string) $r['kind'];
             $at = Neighbours::placeName($kind, (int) $r['room']);
             if ($at === '') {
-                continue; // a Quarter lot leads to the house; a kind that is none here
+                continue;
             }
             $one = ['at' => $at, 'kind' => $kind, 'room' => (int) $r['room'], 'street' => (string) $r['street'], 'lot' => (int) $r['lot']];
             if ($kind === self::KIND_TREEHOUSE) {
                 $one['style'] = self::treeStyleAt($minn, $one['street'], $one['lot'], self::treeStyle($r['tree_style'] ?? ''));
             } elseif ($kind === self::KIND_MODEL) {
                 $one['layout'] = self::layoutOf(self::streetAt($minn, $one['street']));
+            } elseif ($kind === self::KIND_LOT) {
+                $one['homeHouse'] = (int) ($r['home_house'] ?? 0) === 1;
+                $lotName = self::cleanLotName((string) ($r['lot_name'] ?? ''));
+                if ($lotName !== '') {
+                    $one['lotName'] = $lotName;
+                }
             }
             $out[] = $one + ['showName' => (int) $r['show_name'] !== 0];
         }
@@ -801,22 +807,22 @@ final readonly class Quarter
     }
 
     /**
-     * PURE (#1746): the room number a new home of $kind takes: the smallest none of the player's homes of that kind has,
-     * from the kind's first (0; a model home's 1). A Quarter lot's is always 0. Null when every number is taken (never,
-     * with six homes at most), and for a kind that is none here.
+     * PURE (#1746, #2071): the room number a new home of $kind takes: the smallest none of the player's homes of that
+     * kind has, from the kind's first (0; a model home's 1; a Quarter lot uses 0 for the starter house's lot and 1..99
+     * for additional independent houses). Null when every number is taken, or for an unknown kind.
      *
      * @param list<array<string, mixed>> $rows the player's homes (kind, room)
      */
     public static function roomFor(array $rows, string $kind): ?int
     {
-        if ($kind === self::KIND_LOT) {
-            return 0;
-        }
         $taken = [];
         foreach ($rows as $r) {
             if ((string) ($r['kind'] ?? '') === $kind) {
                 $taken[(int) ($r['room'] ?? 0)] = true;
             }
+        }
+        if ($kind === self::KIND_LOT && !isset($taken[0])) {
+            return 0;
         }
         for ($n = 0; $n <= HomeKinds::roomMax(); $n++) {
             if (HomeKinds::isRoom($kind, $n) && !isset($taken[$n])) {
@@ -827,9 +833,9 @@ final readonly class Quarter
     }
 
     /**
-     * PURE (#1746): the room numbers homes held before get: a player's homes of one kind, first claimed first (then by
-     * street and lot), are 0, 1, 2 ... A kind whose homes already have a number each is left alone, so running it
-     * again, or beside a claim, moves nobody's room. Lots keep 0.
+     * PURE (#1746, #2071): the room numbers homes held before get: a player's homes of one kind, first claimed first
+     * (then by street and lot), are 0, 1, 2 ... A kind whose homes already have a number each is left alone, so running
+     * it again, or beside a claim, moves nobody's room.
      *
      * @param list<array<string, mixed>> $rows user_id, kind, street, lot, claimed_at, room
      * @return list<array{street: string, lot: int, room: int}> only the rows whose number changes
@@ -838,7 +844,7 @@ final readonly class Quarter
     {
         $groups = [];
         foreach ($rows as $r) {
-            if (in_array($r['kind'] ?? '', [self::KIND_APARTMENT, self::KIND_TREEHOUSE], true)) {
+            if (in_array($r['kind'] ?? '', [self::KIND_LOT, self::KIND_APARTMENT, self::KIND_TREEHOUSE], true)) {
                 $groups[(int) $r['user_id'] . ':' . $r['kind']][] = $r;
             }
         }
@@ -951,19 +957,31 @@ final readonly class Quarter
     public static function slotSummary(array $rows, int $bonusUnlocked = 0, ?array $unlockedTiers = null): array
     {
         $lotRows = 0;
+        $hasLot0 = false;
+        $extraLots = 0;
+        $sawLotRoom = false;
         $modelRows = 0;
         $counts = [self::KIND_LOT => 0, self::KIND_APARTMENT => 0, self::KIND_TREEHOUSE => 0];
         foreach ($rows as $r) {
             $kind = is_array($r) ? (string) ($r['kind'] ?? self::KIND_LOT) : (string) $r;
             if ($kind === self::KIND_LOT) {
                 $lotRows++;
+                if (is_array($r) && array_key_exists('room', $r)) {
+                    $sawLotRoom = true;
+                    if ((int) $r['room'] > 0) {
+                        $extraLots++;
+                    } else {
+                        $hasLot0 = true;
+                    }
+                }
             } elseif ($kind === self::KIND_MODEL) {
                 $modelRows++;
             } elseif ($kind === self::KIND_APARTMENT || $kind === self::KIND_TREEHOUSE) {
                 $counts[$kind]++;
             }
         }
-        $counts[self::KIND_LOT] = max(1, $lotRows) + $modelRows;
+        // #2071: starter house (off-Quarter or lot room 0) is always 1 house; each room > 0 Quarter lot and each estate adds +1 house.
+        $counts[self::KIND_LOT] = ($sawLotRoom ? 1 + $extraLots : max(1, $lotRows)) + $modelRows;
         $bonusUnlocked = max(0, $bonusUnlocked);
         $bonusUsed = 0;
         foreach ($counts as $c) {
@@ -973,7 +991,7 @@ final readonly class Quarter
         }
         $bonusRemaining = max(0, $bonusUnlocked - $bonusUsed);
         $canClaim = [
-            self::KIND_LOT => $lotRows === 0 || $bonusRemaining > 0,
+            self::KIND_LOT => ($sawLotRoom ? !$hasLot0 : $lotRows === 0) || $bonusRemaining > 0,
             self::KIND_APARTMENT => $counts[self::KIND_APARTMENT] === 0 || $bonusRemaining > 0,
             self::KIND_TREEHOUSE => $counts[self::KIND_TREEHOUSE] === 0 || $bonusRemaining > 0,
             self::KIND_MODEL => $bonusRemaining > 0,
@@ -1269,7 +1287,7 @@ final readonly class Quarter
         if ($me <= 0 || $owner <= 0) {
             return false;
         }
-        $place = $kind === self::KIND_LOT ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $room);
+        $place = $kind === self::KIND_LOT && $room === 0 ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $room);
         if (Neighbours::keyIn($db, $owner, $me, $place)) {
             return true;
         }
@@ -1732,7 +1750,9 @@ final readonly class Quarter
         foreach (HomeTending::yardsOf($kind, $room) as $yard) {
             $db->execute('DELETE FROM ' . $db->table(HomeTending::TABLE) . ' WHERE owner_id = ? AND yard = ?', [$id, $yard]);
         }
-        $db->execute('DELETE FROM ' . $db->table(HomeYard::TABLE) . ' WHERE owner_id = ? AND target LIKE ?', [$id, HomeKinds::things($kind, $room) . '%']);
+        $prefix = HomeKinds::things($kind, $room) . '%';
+        $db->execute('DELETE FROM ' . $db->table(HomeYard::TABLE) . ' WHERE owner_id = ? AND target LIKE ?', [$id, $prefix]);
+        $db->execute('DELETE FROM ' . $db->table(HomeYard::STOCK) . ' WHERE owner_id = ? AND target LIKE ?', [$id, $prefix]);
     }
 
     /**
@@ -1979,21 +1999,41 @@ final readonly class Quarter
      */
     private function migrateRooms(): void
     {
-        if ((string) ($this->minn->site->option(self::MIGRATED_ROOMS) ?? '') === '1') {
+        if ((string) ($this->minn->site->option(self::MIGRATED_ROOMS) ?? '') !== '1') {
+            $db = $this->minn->db;
+            $t = $db->table(self::TABLE);
+            if ((int) $db->value('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, 'room']) === 0) {
+                return; // the declaration is not applied yet: the next request
+            }
+            Ledger::atomically($db, static function () use ($db, $t): void {
+                $rows = $db->rows("SELECT street, lot, user_id, kind, claimed_at, room FROM {$t} WHERE kind IN (?) ORDER BY street, lot FOR UPDATE", [[self::KIND_APARTMENT, self::KIND_TREEHOUSE]]);
+                foreach (self::roomPlan($rows) as $r) {
+                    $db->execute("UPDATE {$t} SET room = ? WHERE street = ? AND lot = ?", [$r['room'], $r['street'], $r['lot']]);
+                }
+            });
+            $this->minn->site->setOption(self::MIGRATED_ROOMS, '1');
+        }
+        $this->migrateLotRooms();
+    }
+
+    /** #2071: number any duplicate Quarter lots held before extra Quarter lots got independent rooms (0, 1, 2...). */
+    private function migrateLotRooms(): void
+    {
+        if ((string) ($this->minn->site->option(self::MIGRATED_LOT_ROOMS) ?? '') === '1') {
             return;
         }
         $db = $this->minn->db;
         $t = $db->table(self::TABLE);
         if ((int) $db->value('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [$t, 'room']) === 0) {
-            return; // the declaration is not applied yet: the next request
+            return;
         }
         Ledger::atomically($db, static function () use ($db, $t): void {
-            $rows = $db->rows("SELECT street, lot, user_id, kind, claimed_at, room FROM {$t} WHERE kind IN (?) ORDER BY street, lot FOR UPDATE", [[self::KIND_APARTMENT, self::KIND_TREEHOUSE]]);
+            $rows = $db->rows("SELECT street, lot, user_id, kind, claimed_at, room FROM {$t} WHERE kind = ? ORDER BY street, lot FOR UPDATE", [self::KIND_LOT]);
             foreach (self::roomPlan($rows) as $r) {
                 $db->execute("UPDATE {$t} SET room = ? WHERE street = ? AND lot = ?", [$r['room'], $r['street'], $r['lot']]);
             }
         });
-        $this->minn->site->setOption(self::MIGRATED_ROOMS, '1');
+        $this->minn->site->setOption(self::MIGRATED_LOT_ROOMS, '1');
     }
 
     /**

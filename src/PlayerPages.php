@@ -1123,8 +1123,9 @@ final readonly class PlayerPages
         foreach ($homes as $i => $home) {
             // A lot draws its owner's own house (the Homes page's rule) unless their house style is the lot's own.
             if ($home['kind'] === Quarter::KIND_LOT && !$home['homeHouse']) {
+                $room = (int) ($home['room'] ?? 0);
                 $state = Neighbours::storedState($db, $id);
-                $norm = HouseArt::normalize(Neighbours::homeHouse($state), Neighbours::homeStyle($state));
+                $norm = HouseArt::normalize(Neighbours::homeHouse($state, $room), Neighbours::homeStyle($state, $room));
                 $homes[$i]['pic'] = $norm !== null ? HouseArt::picture($norm) : null;
             }
         }

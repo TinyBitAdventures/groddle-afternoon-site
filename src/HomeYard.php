@@ -165,7 +165,7 @@ final readonly class HomeYard
     public const TARGET_MAX = 32;
     public const TEXT_NOT_INSIDE = "You can't see into their back yard from here."; // the remake's line (G1018)
     /** #1258: the same for the treehouse and the apartment. */
-    public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here.", 'model' => "You can't see into their estate from here."];
+    public const TEXT_NOT_INSIDE_PLACE = ['treehouse' => "You can't see into their treehouse from here.", 'apartment' => "You can't see into their apartment from here.", 'model' => "You can't see into their estate from here.", 'lot' => "You can't see into their house from here."];
     /** The game's js/animal-husbandry.js MAGIC_STICKS. */
     public const MAGIC_STICKS = ['magic_pig_stick', 'magic_chicken_stick', 'magic_butterfly_stick'];
     /** The game's js/animal-husbandry.js REMOTE_MACHINES: what Remote Herdkeeping sets down at home (the street, the house, its back yard). */
@@ -285,9 +285,9 @@ final readonly class HomeYard
             return Response::json(['status' => 'refused', 'why' => 'blocked', 'text' => self::TEXT_BLOCKED], 409);
         }
         $db = $this->minn->db;
-        // #1746: a room past the first is a place only while its owner holds that home.
+        // #1746 / #2071: any roomed home (apartment, treehouse, model, extra Quarter lot) is a place only while its owner holds that room.
         $home = HomeKinds::ofThing($id);
-        if ($home !== null && $home['room'] > 0 && !Quarter::holdsRoom($db, $owner, $home['kind'], $home['room'])) {
+        if ($home !== null && $home['kind'] !== HomeKinds::HOUSE && !Quarter::holdsRoom($db, $owner, $home['kind'], $home['room'])) {
             return Response::json(['status' => 'refused', 'why' => 'gone', 'text' => self::TEXT_GONE], 409);
         }
         $rules = self::rules();
@@ -660,7 +660,7 @@ final readonly class HomeYard
     }
 
     /** #1851: whether an apartment cellar or treehouse yard holds live rocks or resource nodes. */
-    public static function hasRoomStock(?object $saved, int $n = 0, string $kind = HomeKinds::TREEHOUSE, bool $bog = false): bool
+    public static function hasRoomStock(?object $saved, int $n = 0, string $kind = 'treehouse', bool $bog = false): bool
     {
         $state = self::placeState($saved, HomeKinds::placeOf($kind, $n), $bog);
         if ($state === null) {
@@ -956,8 +956,9 @@ final readonly class HomeYard
             return ['why' => 'gone', 'text' => self::TEXT_GONE];
         }
         $stage = (string) ($plot->stage ?? 'dirty');
-        // #1820, W148: a treehouse's, an apartment's and a model home's Patches are their owner's to dig, tend and plant (placeState's `place`; the street's has none).
-        if ($kind === 'plot' && self::homeAt((string) ($state?->place ?? '')) !== null && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
+        // #1820, W148: a treehouse's, an apartment's and a model home's Patches are their owner's to dig, tend and plant; a Quarter lot house back yard (`lot:n`) matches the starter back yard.
+        $homeAt = self::homeAt((string) ($state?->place ?? ''));
+        if ($kind === 'plot' && $homeAt !== null && $homeAt['kind'] !== HomeKinds::LOT && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
             return ['why' => 'owner', 'text' => self::TEXT_BLOCKED];
         }
         if ($kind === 'plot') {

@@ -96,7 +96,7 @@ final readonly class HomeTending
     public const ACTS = ['water', 'plant', 'clear', 'harvest', 'guano'];
 
     /** Where a home's saved room keeps each yard (HomeKinds' yards: homes.apartment.balcony, homes.modelRooms.1.yard). */
-    private const YARD_KEYS = ['balcony' => 'balcony', 'bog_cellar' => 'bogCellar', 'tree' => 'yard', 'model' => 'yard'];
+    private const YARD_KEYS = ['balcony' => 'balcony', 'bog_cellar' => 'bogCellar', 'tree' => 'yard', 'model' => 'yard', 'lot' => 'yard'];
 
     public const TEXT_NO_KEY = 'Only a key-holder can tend these gardens.';
     /** GardenView.as 484: someone else's crop in its planter's first minute. */
@@ -310,7 +310,7 @@ final readonly class HomeTending
     private static function yardHeld(Db $db, int $owner, string $yard): bool
     {
         $at = HomeKinds::readYard($yard);
-        return $at === null || $at['room'] === 0 || Quarter::holdsRoom($db, $owner, $at['kind'], $at['room']);
+        return $at === null || $at['kind'] === HomeKinds::HOUSE || Quarter::holdsRoom($db, $owner, $at['kind'], $at['room']);
     }
 
     /** A visit's homes slice with the waiting acts on its gardens (display: a copy, the save is untouched). */
@@ -447,7 +447,7 @@ final readonly class HomeTending
         return match (explode(':', $yard)[0]) {
             'street' => true,
             'balcony', 'bog_cellar' => $aptKey,
-            'back', 'tree', 'model' => $key,
+            'back', 'tree', 'model', 'lot' => $key,
             default => false,
         };
     }

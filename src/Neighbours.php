@@ -135,6 +135,8 @@ final readonly class Neighbours
     public const PLACE_TREEHOUSE = 'treehouse';
     /** Ours: a model home, which always has a number: "model:1" (HomeKinds). */
     public const PLACE_MODEL = 'model';
+    /** #2071: an extra Quarter lot house past the starter house, numbered from 1: "lot:1" (HomeKinds). */
+    public const PLACE_LOT = 'lot';
 
     public const KEYS = 'groddle_house_keys';
 
@@ -506,7 +508,7 @@ final readonly class Neighbours
             self::PLACE_APARTMENT => new RestError('groddle_key_no_apartment', self::TEXT_KEY_NO_APARTMENT, 400),
             self::PLACE_TREEHOUSE => new RestError('groddle_key_no_treehouse', self::TEXT_KEY_NO_TREEHOUSE, 400),
             self::PLACE_MODEL => new RestError('groddle_key_no_model', self::TEXT_KEY_NO_MODEL, 400),
-            self::PLACE_HOUSE => new RestError('groddle_key_no_house', self::TEXT_KEY_NO_HOUSE, 400),
+            self::PLACE_LOT, self::PLACE_HOUSE => new RestError('groddle_key_no_house', self::TEXT_KEY_NO_HOUSE, 400),
             default => new RestError('groddle_key_place', PlaceAccess::TEXT_NO_PLACE, 404),
         };
     }
@@ -747,10 +749,12 @@ final readonly class Neighbours
         }
         // #1746: the apartments and treehouses past the first of each, only those this visitor may enter.
         $others = array_column($held, 'kind');
-        if ($aptRow === null && in_array(self::PLACE_APARTMENT, $others, true)) {
-            // The first apartment given up while another is held: no room anyone can stand in, as above.
-            $apartment = false;
-            if (is_object($homes)) {
+        if ($aptRow === null) {
+            // Room 0 apartment given up (or never held): no room anyone can stand in, as above.
+            if (in_array(self::PLACE_APARTMENT, $others, true)) {
+                $apartment = false;
+            }
+            if (is_object($homes) && property_exists($homes, 'apartment')) {
                 $homes = clone $homes;
                 unset($homes->apartment);
             }
@@ -1224,11 +1228,11 @@ final readonly class Neighbours
         $out = array_fill_keys($ids, [self::PLACE_HOUSE => ['place' => self::PLACE_HOUSE]]);
         $rows = $ids === [] ? [] : $db->rows('SELECT user_id, street, lot, kind, room, show_name, home_house FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id IN (?) ORDER BY kind, room, claimed_at, street, lot', [$ids]);
         foreach ($rows as $r) {
-            $lot = $r['kind'] === Quarter::KIND_LOT;
-            $place = $lot ? self::PLACE_HOUSE : self::placeName((string) $r['kind'], (int) $r['room']);
+            $lot0 = $r['kind'] === Quarter::KIND_LOT && (int) $r['room'] === 0;
+            $place = $lot0 ? self::PLACE_HOUSE : self::placeName((string) $r['kind'], (int) $r['room']);
             $at = &$out[(int) $r['user_id']][$place];
-            // The house's own lot (Quarter::lotHouse): the first with home_house.
-            if (self::placeParts($place) !== null && (!$lot || ((int) $r['home_house'] === 1 && !isset($at['street'])))) {
+            // The house's own lot (Quarter::lotHouse): room 0 with home_house; room > 0 lots get their own address entry (#2071).
+            if (self::placeParts($place) !== null && (!$lot0 || ((int) $r['home_house'] === 1 && !isset($at['street'])))) {
                 $at = ['place' => $place, 'street' => (string) $r['street'], 'lot' => (int) $r['lot'], 'hidden' => (int) $r['show_name'] === 0];
             }
             unset($at);
@@ -1422,23 +1426,31 @@ final readonly class Neighbours
     }
 
     /** systems.home.style, one of the three. */
-    public static function homeStyle(?object $state): string
+    public static function homeStyle(?object $state, int $room = 0): string
     {
+        if ($room > 0) {
+            $slice = self::savedRoom(self::feature($state, 'homes'), self::PLACE_LOT, $room);
+            $style = $slice?->style ?? null;
+            if (in_array($style, ['meadow', 'firebog', 'uralia'], true)) {
+                return $style;
+            }
+        }
         $style = $state?->systems?->home?->style ?? 'meadow';
         return in_array($style, ['meadow', 'firebog', 'uralia'], true) ? $style : 'meadow';
     }
 
     /**
-     * G796: systems.home.house, the furniture_chassis on the home street as the owner customized
-     * it ({ chassis, config: { part: choice }, facingRight }), checked for shape only: the game
-     * normalizes it against its own art (js/home-house.js normalizeHouse). Null when the save has
-     * none (a save from before the ten houses: the game shows the house its style moved to).
+     * G796: systems.home.house (or homes.lotRooms.<room>.house for extra Quarter lots, #2071), the furniture_chassis
+     * as the owner customized it ({ chassis, config: { part: choice }, facingRight }), checked for shape only: the game
+     * normalizes it against its own art (js/home-house.js normalizeHouse). Null when the save has none.
      *
      * @return array{chassis: string, config: object, facingRight: bool}|null
      */
-    public static function homeHouse(?object $state): ?array
+    public static function homeHouse(?object $state, int $room = 0): ?array
     {
-        $house = $state?->systems?->home?->house ?? null;
+        $house = $room > 0
+            ? (self::savedRoom(self::feature($state, 'homes'), self::PLACE_LOT, $room)?->house ?? null)
+            : ($state?->systems?->home?->house ?? null);
         if (!is_object($house) || !is_string($house->chassis ?? null) || preg_match('/^[a-z]{1,24}$/', $house->chassis) !== 1) {
             return null;
         }

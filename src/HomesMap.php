@@ -164,7 +164,7 @@ final readonly class HomesMap
         $l = $db->table(Logins::TABLE);
         $barred = AdminConsole::bannedSql($db, 'q.user_id');
         $rows = $db->rows(
-            "SELECT q.street, q.lot, q.kind, q.user_id, q.claimed_at, q.home_house, q.show_name, q.lot_name, q.tree_style, c.name, {$barred} AS barred,"
+            "SELECT q.street, q.lot, q.kind, q.room, q.user_id, q.claimed_at, q.home_house, q.show_name, q.lot_name, q.tree_style, c.name, {$barred} AS barred,"
             . ' (s.level >= ' . Profiles::LISTED_LEVEL . " AND l.retired_at IS NULL AND NOT {$barred}) AS listed"
             . " FROM {$q} q LEFT JOIN {$c} c ON c.user_id = q.user_id LEFT JOIN {$s} s ON s.user_id = q.user_id LEFT JOIN {$l} l ON l.user_id = q.user_id"
             . ' ORDER BY q.street, q.lot LIMIT ' . Quarter::ROWS_MAX
@@ -182,9 +182,10 @@ final readonly class HomesMap
             $house = null;
             $style = 'meadow';
             if ((int) ($r['listed'] ?? 0) === 1 && (int) ($r['show_name'] ?? 0) === 1 && (int) ($r['home_house'] ?? 0) !== 1 && (string) ($r['name'] ?? '') !== '' && (string) ($r['kind'] ?? Quarter::KIND_LOT) === Quarter::KIND_LOT) {
+                $room = (int) ($r['room'] ?? 0);
                 $state = Neighbours::storedState($db, (int) $r['user_id']);
-                $house = Neighbours::homeHouse($state);
-                $style = Neighbours::homeStyle($state);
+                $house = Neighbours::homeHouse($state, $room);
+                $style = Neighbours::homeStyle($state, $room);
             }
             $out[] = [
                 'street' => (string) $r['street'],

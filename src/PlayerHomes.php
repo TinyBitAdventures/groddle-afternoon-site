@@ -50,7 +50,7 @@ final class PlayerHomes
      */
     public static function claims(Db $db, int $id): array
     {
-        return $db->rows('SELECT street, lot, kind, show_name, home_house, lot_name FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? ORDER BY kind, street, lot', [$id]);
+        return $db->rows('SELECT street, lot, kind, room, show_name, home_house, lot_name FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? ORDER BY kind, room, street, lot', [$id]);
     }
 
     /**
@@ -100,6 +100,7 @@ final class PlayerHomes
                     'sprite' => (string) ($spot['sprite'] ?? ''),
                     'lotName' => $kind === Quarter::KIND_LOT ? Quarter::cleanLotName((string) ($r['lot_name'] ?? '')) : '',
                     'homeHouse' => (int) ($r['home_house'] ?? 0) === 1,
+                    'room' => (int) ($r['room'] ?? 0),
                     'hidden' => $hidden,
                 ],
             ];
