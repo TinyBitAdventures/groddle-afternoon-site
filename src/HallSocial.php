@@ -150,7 +150,11 @@ final readonly class HallSocial
     public const TEXT_OPEN_ROLE = "Only the group's administrator and officers can open the hall.";
     public const TEXT_NO_BOX = 'There is no such box.';
     public const TEXT_OTHER = 'That box holds something else.';
-    public const TEXT_BOX_TOOL = "Tools can't go in the hall's boxes.";
+    /** I915: a box keeps a count alone, so only copies as good as new go in: each comes out new (points()). */
+    public const TEXT_BOX_TOOL = "Only unused tools can go in a hall's shop boxes.";
+    public const TEXT_BOX_POTION = "Only full, unused potions can go in a hall's shop boxes.";
+    /** I915: a tool whose uses only the game counts (not in economy.json's points), so the site can't tell a new one. */
+    private const BOX_NOT_TOOLS = ['random_kindness'];
     public const TEXT_BOX_NO_SALE = "That can't be sold, so it stays out of the shop.";
     public const TEXT_BOX_EMPTY = 'That box is empty.';
     public const TEXT_BOX_FULL = 'That box is full.';
@@ -1252,9 +1256,11 @@ final readonly class HallSocial
         $refuse = static fn (string $why, string $text): array => ['status' => 'refused', 'why' => $why, 'text' => $text, 'job' => $hall['job']];
         $flags = (string) ($pack['classes'][$class][1] ?? '');
         $shopTagged = $economy->tagKind($class) === 'giant';
-        // #2015 (Austin 2026-12-28 Option A): brand-new full-condition wear tools (flag 't') may be
-        // stocked in Group Hall Shop Boxes (cabinet() still keeps tools out). Non-tradeable, tagged
-        // (except giant-tagged potions), furniture/storage/bag/no-vendor classes stay refused.
+        // #2015, I915: unused tools (flag 't') go in, sold or given away (cabinetMove still keeps tools out).
+        // What holds something of its own (a Still, a Firefly Jar, an Emotional Bear) never does.
+        if (str_contains($flags, 't') && $economy->tradeable($class) && (isset(LedgerGift::NEW_EMPTY[$class]) || in_array($class, self::BOX_NOT_TOOLS, true) || !CopyTags::countable($economy, $class))) {
+            return $refuse('tool', self::TEXT_BOX_TOOL);
+        }
         if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false || (!$shopTagged && !CopyTags::countable($economy, $class))) {
             return $refuse('cant', LedgerBoxes::TEXT_CANT);
         }
@@ -1281,16 +1287,22 @@ final readonly class HallSocial
         if ($n <= 0) {
             return $refuse('full', self::TEXT_BOX_FULL);
         }
+        // The save before the ledger, the order a save write takes them.
+        $used = $economy->points($class) > 0 ? self::usedCopies($db, $ledger, $economy, $me, $class, $now) : 0;
         $state = $ledger->lock($me, $now);
-        if ((int) ($state['items'][$class] ?? 0) < $n) {
+        $have = (int) ($state['items'][$class] ?? 0);
+        if ($have < $n) {
             return $refuse('short', self::TEXT_SHORT);
+        }
+        if ($have - $used < $n) {
+            return $refuse('used', str_starts_with($class, 'potion_') ? self::TEXT_BOX_POTION : self::TEXT_BOX_TOOL);
         }
         $items = $state['items'];
         $items[$class] -= $n;
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $inTags = $shopTagged ? self::cleanStockTags($economy, $class, $n, $tags, $now) : [];
         $nextTags = $shopTagged ? array_merge($stock > 0 ? self::decodeBoxTags($box['tags'] ?? null, $stock) : [], $inTags) : [];
-        $gaveGoods = self::hasBoxTags($inTags) ? self::boxCopyGoods($class, $inTags) : LedgerBoxes::goods([$class => $n], 0);
+        $gaveGoods = self::hasBoxTags($inTags) ? self::boxCopyGoods($class, $inTags) : self::boxGoods($class, $n);
         LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
         LedgerBoxes::trade($db, $op, $me, $gaveGoods, LedgerBoxes::goods([], 0), $stamp);
         $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, stocked_by = ?, tags = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$class, $stock + $n, $me, self::encodeBoxTags($nextTags), $stamp, $gid, $uid]);
@@ -1336,7 +1348,7 @@ final readonly class HallSocial
         $items[$class] = ($items[$class] ?? 0) + $n;
         $stamp = gmdate('Y-m-d H:i:s', $now);
         LedgerBoxes::move($db, $me, $state['currants'] + $paid, $items, $state['items'], $now);
-        $gotGoods = $hasTags ? self::boxCopyGoods($class, $takenTags, $paid) : LedgerBoxes::goods([$class => $n], $paid);
+        $gotGoods = $hasTags ? self::boxCopyGoods($class, $takenTags, $paid) : self::boxGoods($class, $n, $paid);
         LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), $gotGoods, $stamp);
         $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income - ?, tags = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $paid, self::encodeBoxTags($leftTags), $stamp, $gid, $uid]);
         self::freeIfDone($db, $gid, $uid, $stamp);
@@ -1925,7 +1937,7 @@ final readonly class HallSocial
         $items[$class] = ($items[$class] ?? 0) + $n;
         $stamp = gmdate('Y-m-d H:i:s', $now);
         LedgerBoxes::move($db, $buyer, $state['currants'] - $total, $items, $state['items'], $now);
-        $gotGoods = $hasTags ? self::boxCopyGoods($class, $soldTags) : LedgerBoxes::goods([$class => $n], 0);
+        $gotGoods = $hasTags ? self::boxCopyGoods($class, $soldTags) : self::boxGoods($class, $n);
         LedgerBoxes::trade($db, $op, $buyer, LedgerBoxes::goods([], $total), $gotGoods, $stamp);
         // Stage 3 (HallExtras): a box its stocker set to pay the group's bank puts the takings there.
         $banked = HallExtras::shopTakings($db, $gid, (int) $box['stocked_by'], (string) ($box['pays_to'] ?? 'stocker'), $total, $economy->label($class, $n), $now);
@@ -1998,7 +2010,7 @@ final readonly class HallSocial
         $items[$class] = ($items[$class] ?? 0) + $n;
         $stamp = gmdate('Y-m-d H:i:s', $now);
         LedgerBoxes::move($db, $taker, $state['currants'], $items, $state['items'], $now);
-        $gotGoods = $hasTags ? self::boxCopyGoods($class, $givenTags) : LedgerBoxes::goods([$class => $n], 0);
+        $gotGoods = $hasTags ? self::boxCopyGoods($class, $givenTags) : self::boxGoods($class, $n);
         LedgerBoxes::trade($db, $op, $taker, LedgerBoxes::goods([], 0), $gotGoods, $stamp);
         $db->execute("INSERT INTO {$f} (group_id, uid, user_id, day, n) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE n = n + ?", [$gid, $uid, $taker, $day, $n, $n]);
         $db->execute("DELETE FROM {$f} WHERE group_id = ? AND day < ?", [$gid, gmdate('Y-m-d', $now - self::FREE_KEEP_DAYS * 86400)]);
@@ -2223,11 +2235,52 @@ final readonly class HallSocial
     /** #1957: trade goods carrying each tagged copy as a 1-count entry with `t` (mirrors LedgerBoxes::copyGoods). */
     private static function boxCopyGoods(string $class, array $tags, int $currants = 0): string
     {
+        $full = Economy::shared()->points($class);
         $list = [];
         foreach (array_values($tags) as $t) {
-            $list[] = ['c' => $class, 'n' => 1] + ($t !== null ? ['t' => $t] : []);
+            $list[] = ['c' => $class, 'n' => 1] + ($full > 0 ? ['r' => $full] : []) + ($t !== null ? ['t' => $t] : []);
         }
         return self::encode(['items' => $list, 'currants' => $currants]);
+    }
+
+    /**
+     * I915: $n of a class into or out of a box. Tools and bottles say they are full, so a save that takes the
+     * move in later (LedgerCopies) loses an unused one, never a worn one, and gains one with all its wear.
+     */
+    private static function boxGoods(string $class, int $n, int $currants = 0): string
+    {
+        $full = Economy::shared()->points($class);
+        return $full > 0
+            ? self::encode(['items' => [['c' => $class, 'n' => $n, 'r' => $full]], 'currants' => $currants])
+            : LedgerBoxes::goods([$class => $n], $currants);
+    }
+
+    /**
+     * I915: how many copies of a class the player's save says are not as good as new, with the settled moves it
+     * has not taken in yet. The game saves before it stocks, so a tool just used or mended is seen as it is.
+     */
+    private static function usedCopies(Db $db, Ledger $ledger, Economy $economy, int $user, string $class, int $now): int
+    {
+        $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ? FOR UPDATE', [$user]);
+        $save = is_string($stored) ? json_decode($stored, true) : null;
+        if (!is_array($save['entries'] ?? null)) {
+            return 0;
+        }
+        $entries = $ledger->ahead($user, $save['entries'], $class, $now);
+        $state = is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState'], true) : null;
+        $row = $state['systems']['tools']['condition'][$class] ?? null;
+        if (!is_array($row)) {
+            return 0;
+        }
+        // An older save's one value is the first copy's (js/tools.js normalizeToolConditionState).
+        $copies = match (true) {
+            is_array($row['copies'] ?? null) => array_values($row['copies']),
+            ($row['broken'] ?? false) === true => [0],
+            default => [$row['remaining'] ?? null],
+        };
+        $copies = array_slice($copies, 0, LedgerMath::count($state['inventory'][$class] ?? 0));
+        $full = $economy->points($class);
+        return count(array_filter($copies, static fn (mixed $r): bool => is_numeric($r) && $r < $full));
     }
 
     /**

@@ -684,6 +684,20 @@ final readonly class Ledger
     }
 
     /**
+     * I915: a stored save as it will be once it has taken in the settled moves of one class it has not applied
+     * yet. Only looked at: nothing is stored, and the moves stay pending for the save's own catch up.
+     */
+    public function ahead(int $user, array $entries, string $class, int $now): array
+    {
+        foreach ($this->pending($user, LedgerMath::applied($entries), $now) as $p) {
+            if (isset($p['gave']['items'][$class]) || isset($p['got']['items'][$class])) {
+                $entries = $this->applyOne($entries, $user, $p);
+            }
+        }
+        return $entries;
+    }
+
+    /**
      * A load that applied more trades than the trade slice's list keeps (a sold home's floor, weeks of box sales): the page
      * is given every one of them in `stamp`, which it lists until its first write lands and knows for ten minutes after
      * (features/trade-feature.js stampKnown), so one the realtime server still tells of (a refund, a sale) is not applied again.
