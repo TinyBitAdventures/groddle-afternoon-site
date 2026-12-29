@@ -1293,13 +1293,14 @@ final readonly class HallSocial
             return $refuse('full', self::TEXT_BOX_FULL);
         }
         // The save before the ledger, the order a save write takes them.
-        $used = $economy->points($class) > 0 ? self::usedCopies($db, $ledger, $economy, $me, $class, $now) : 0;
+        [$used, $packed] = $economy->points($class) > 0 ? self::usedCopies($db, $ledger, $economy, $me, $class, $now) : [0, 0];
         $state = $ledger->lock($me, $now);
         $have = (int) ($state['items'][$class] ?? 0);
         if ($have < $n) {
             return $refuse('short', self::TEXT_SHORT);
         }
-        if ($have - $used < $n) {
+        // The ledger counts the ones in cabinets too; only the pack's own can be stocked.
+        if ($have - $used < $n || ($used > 0 && $packed - $used < $n)) {
             return $refuse('used', str_starts_with($class, 'potion_') ? self::TEXT_BOX_POTION : self::TEXT_BOX_TOOL);
         }
         $items = $state['items'];
@@ -2262,21 +2263,22 @@ final readonly class HallSocial
     }
 
     /**
-     * I915: how many copies of a class the player's save says are not as good as new, with the settled moves it
-     * has not taken in yet. The game saves before it stocks, so a tool just used or mended is seen as it is.
+     * I915: how many copies of a class the player's save says are not as good as new, and how many are in the
+     * pack, with the settled moves it has not taken in yet. The game saves before it stocks, so a tool just used or mended is seen as it is.
      */
-    private static function usedCopies(Db $db, Ledger $ledger, Economy $economy, int $user, string $class, int $now): int
+    private static function usedCopies(Db $db, Ledger $ledger, Economy $economy, int $user, string $class, int $now): array
     {
         $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ? FOR UPDATE', [$user]);
         $save = is_string($stored) ? json_decode($stored, true) : null;
         if (!is_array($save['entries'] ?? null)) {
-            return 0;
+            return [0, 0];
         }
         $entries = $ledger->ahead($user, $save['entries'], $class, $now);
         $state = is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState'], true) : null;
         $row = $state['systems']['tools']['condition'][$class] ?? null;
+        $packed = LedgerMath::count($state['inventory'][$class] ?? 0);
         if (!is_array($row)) {
-            return 0;
+            return [0, $packed];
         }
         // An older save's one value is the first copy's (js/tools.js normalizeToolConditionState).
         $copies = match (true) {
@@ -2284,9 +2286,9 @@ final readonly class HallSocial
             ($row['broken'] ?? false) === true => [0],
             default => [$row['remaining'] ?? null],
         };
-        $copies = array_slice($copies, 0, LedgerMath::count($state['inventory'][$class] ?? 0));
+        $copies = array_slice($copies, 0, $packed);
         $full = $economy->points($class);
-        return count(array_filter($copies, static fn (mixed $r): bool => is_numeric($r) && $r < $full));
+        return [count(array_filter($copies, static fn (mixed $r): bool => is_numeric($r) && $r < $full)), $packed];
     }
 
     /**
@@ -2781,7 +2783,9 @@ final readonly class HallSocial
         }
         $isLead = $place['role'] !== 'member';
         $now = time();
-        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $multi, $isLead, $now): array {
+        $changed = false;
+        $out = Ledger::atomically($db, static function () use ($db, $gid, $mid, $me, $multi, $isLead, $now, &$changed): array {
+            $changed = false;
             $table = $db->table(self::MOTIONS_TABLE);
             // The motion's row lock: a vote takes it too, so none slips in beside the change.
             $row = $db->row("SELECT author_id, status, closes_at, multi FROM {$table} WHERE id = ? AND group_id = ? FOR UPDATE", [$mid, $gid]);
@@ -2802,10 +2806,13 @@ final readonly class HallSocial
                     }
                 }
                 $db->execute("UPDATE {$table} SET multi = ? WHERE id = ? AND group_id = ?", [$multi ? 1 : 0, $mid, $gid]);
+                $changed = true;
             }
             return self::motionsPayload($db, $gid, $me, $isLead, $now);
         });
-        $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        if ($changed) {
+            $this->tell('hall_note', ['group' => $gid, 'job' => $hall['job'], 'kind' => 'board_motions']);
+        }
         return Response::json($out, 200);
     }
 

@@ -330,7 +330,6 @@ final readonly class ButlerParcels
         return Response::json(['parcels' => $out]);
     }
 
-    /** giveStack / the message read: the owner takes one parcel; a package comes into their ledger. */
     /** I861: whose Butler I have left a package with since then. */
     #[Route(Method::Get, '/groddle/v1/butler/given', policy: new Policy(Access::SignedIn))]
     public function given(Request $request): Response
@@ -349,6 +348,7 @@ final readonly class ButlerParcels
         ], $rows)]);
     }
 
+    /** giveStack / the message read: the owner takes one parcel; a package comes into their ledger. */
     #[Route(Method::Post, '/groddle/v1/butler/{id:butler-[0-9a-f]+}/take', policy: new Policy(Access::SignedIn))]
     public function takeOne(Request $request, string $id): Response
     {
