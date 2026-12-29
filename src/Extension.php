@@ -93,6 +93,8 @@ final class Extension implements MinnExtension
         $minn->routes(new PlayerPages($minn, $root));
         // The Homes page (/homes/): every Quarter lot and tower apartment as a map, and /homes/admin/ for administrators (HomesMap).
         $minn->routes(new HomesPages($minn, $root));
+        // The numbers page (/numbers/): the month card's players and totals, for any month and day (data/numbers.json).
+        $minn->routes(new NumbersPage($minn));
         // Support (/chat/support/): a player's own bug reports in the Community app, before the boards so a report's address is never a board's.
         $minn->routes(new SupportPages($minn));
         // The Idea List (/chat/idea-list/): every idea from players' reports and where it stands, before the boards too; its publish route is IdeaList in $rest below.
