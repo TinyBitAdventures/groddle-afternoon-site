@@ -40,7 +40,7 @@ body.explainer-page {
 .exp-shell [hidden] { display: none !important; }
 :where(.exp-shell) :where(button, input, select, textarea) { font: inherit; color: inherit; }
 /* One typeface: the Notes pages' serif display face falls back to Times on Linux and clashes with the rail. */
-.exp-shell :is(h1, h2, h3, h4) { font-family: inherit; }
+.exp-shell :is(h1, h2, h3, h4, h5) { font-family: inherit; }
 .exp-shell :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Left Rail */
@@ -534,7 +534,8 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-made-ask + .exp-made-ask { margin-top: 10px; }
 .exp-made-draft { display: flex; flex-direction: column; gap: 12px; }
 .exp-made-draft + .exp-made-draft { padding-top: 16px; border-top: 1px solid var(--row-line); }
-.exp-made-draft h4, .exp-made-now h4 { margin: 0; font-size: 15.5px; font-weight: 900; }
+.exp-made-draft h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 15.5px; font-weight: 900; }
+.exp-made-has { background: var(--moss-soft); color: var(--moss); }
 .exp-made-draft p { margin: 0; font-size: 14.5px; color: var(--lead); max-width: 80ch; white-space: pre-line; }
 .exp-made-late { font-weight: 800; }
 .exp-made-acts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -544,7 +545,7 @@ a.exp-chip:hover { text-decoration: underline; }
 .exp-pose img { display: block; width: 100%; height: auto; }
 .exp-poses.is-small { grid-template-columns: repeat(4, minmax(0, 132px)); gap: 8px; }
 .exp-made-now { display: flex; flex-direction: column; gap: 8px; }
-.exp-made-now h4 { font-size: 13.5px; color: var(--muted); }
+.exp-made-now h5 { margin: 0; font-size: 13.5px; font-weight: 900; color: var(--muted); }
 .exp-made .exp-textarea { min-height: 0; }
 .exp-made-log { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .exp-made-log li { font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }

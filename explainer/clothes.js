@@ -37,6 +37,8 @@ export function latestAsk(lines) {
 export const wroteSince = (lines, draft) => (lines || []).some((l) => (l.kind === 'ask' || l.kind === 'note') && String(l.at) > String(draft.at));
 /** PURE: the versions sent, newest first, numbered as the player sees them. */
 export const versionsOf = (lines) => (lines || []).filter((l) => l.kind === 'piece').map((l, i) => ({ ...l, n: i + 1 })).reverse();
+/** PURE: what the player already has, the newest of each name, newest first. */
+export const heldOf = (lines) => versionsOf(lines).filter((v, i, all) => all.findIndex((x) => x.name === v.name) === i);
 
 function init(shell) {
   const find = (s) => shell.querySelector(s);
@@ -159,9 +161,20 @@ function init(shell) {
     return box;
   }
 
+  /** One version the player has, small, under the words for it. */
+  function nowBlock(into, v, words) {
+    const row = poses(v.pics, v.name, true);
+    const now = el('section', 'exp-made-now');
+    now.append(el('h5', '', words), ...(row ? [row] : []));
+    into.append(now);
+  }
+
   function draftBlock(r, draft) {
     const box = el('section', 'exp-made-draft');
-    box.append(el('h4', '', `New draft: ${draft.name}`));
+    const held = heldOf(r.lines).find((v) => v.name === draft.name);
+    const head = el('h4', '', `${held ? 'Update to' : 'New draft:'} ${draft.name}`);
+    if (held) head.append(' ', el('span', 'exp-chip exp-made-has', `${r.character || 'The player'} already has this`));
+    box.append(head);
     const row = poses(draft.pics, draft.name);
     if (row) box.append(row);
     if (draft.changed) box.append(el('p', '', draft.changed));
@@ -180,6 +193,7 @@ function init(shell) {
     box.append(acts);
     if (draft.state === 'change' || draft.ask) box.append(field(draft, 'ask', 'What to change', 'Slimmer belt, a rounder duck...', 3));
     if (draft.state !== 'change') box.append(field(draft, 'note', `The note ${r.character || 'the player'} gets with it`, 'A line or two from you', 3));
+    if (held) nowBlock(box, held, `The one ${r.character || 'the player'} has now`);
     return box;
   }
 
@@ -193,6 +207,8 @@ function init(shell) {
     const chips = el('div', 'exp-card-chips');
     chips.append(el('span', `exp-chip exp-made-stage is-${r.stage}`, r.state === 'declined' ? 'Declined' : r.state === 'kept' ? 'They kept it' : STAGES[r.stage]));
     if (r.gift) chips.append(el('span', 'exp-chip', 'A set you gave'));
+    const has = heldOf(r.lines).length;
+    if (has) chips.append(el('span', 'exp-chip exp-made-has', `${r.character || 'The player'} has ${r.gift && has > 1 ? `all ${has}` : `version ${versionsOf(r.lines)[0].n}`}`));
     chips.append(el('span', 'exp-chip', `Asked ${when(r.lines[0]?.at)}`));
     if (!r.gift && ['waiting', 'ready'].includes(r.state)) chips.append(el('span', 'exp-chip', `${r.notesLeft} ${r.notesLeft === 1 ? 'change' : 'changes'} left`));
     group.append(line, chips);
@@ -204,14 +220,11 @@ function init(shell) {
     for (const d of r.drafts) c.append(draftBlock(r, d));
     if (r.stage === 'draw') c.append(el('p', 'exp-round-summary', 'No drawing yet. Ask Claude to draw what is waiting.'));
 
-    const versions = versionsOf(r.lines);
-    const shown = r.gift ? versions : versions.slice(0, 1);
-    for (const v of shown) {
-      const row = poses(v.pics, v.name, true);
-      if (!row) continue;
-      const now = el('section', 'exp-made-now');
-      now.append(el('h4', '', `${r.state === 'kept' && r.kept === v.id ? 'The one they kept' : 'What they have now'}: ${v.name}, version ${v.n}`), row);
-      c.append(now);
+    // The rest of what they have; one a draft would update is under that draft.
+    const held = heldOf(r.lines);
+    for (const v of r.gift ? held : held.slice(0, 1)) {
+      if (r.drafts.some((d) => d.name === v.name)) continue;
+      nowBlock(c, v, r.state === 'kept' && r.kept === v.id ? `The one they kept: ${v.name}` : `${r.character || 'The player'} already has this: ${v.name}`);
     }
 
     const more = el('details', 'exp-idea-more');
@@ -258,7 +271,7 @@ function init(shell) {
     const draw = count((r) => r.stage === 'draw');
     const send = all.reduce((n, r) => n + r.drafts.filter((d) => d.state === 'send').length, 0);
     box.append(el('h2', 'exp-round-title', state.stage ? STAGES[state.stage] : 'Made for you'),
-      el('p', 'exp-round-summary', state.here ? [`${look} ${look === 1 ? 'draft' : 'drafts'} to look at`, draw ? `${draw} waiting for a drawing` : '', send ? `${send} marked to send` : ''].filter(Boolean).join(' · ') : 'The queue is kept on the team\'s own machine.'));
+      el('p', 'exp-round-summary', state.here ? [look ? `${look} ${look === 1 ? 'draft' : 'drafts'} to look at` : 'No drafts to look at', draw ? `${draw} waiting for a drawing` : '', send ? `${send} marked to send` : ''].filter(Boolean).join(' · ') : 'The queue is kept on the team\'s own machine.'));
     const badge = find('.exp-mode.is-active .exp-mode-badge');
     if (badge) { badge.textContent = look; badge.hidden = !look; }
     const controls = el('div', 'exp-round-controls');
