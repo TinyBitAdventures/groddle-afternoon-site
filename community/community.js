@@ -845,6 +845,6 @@ if (main?.matches('.cx[data-signed="1"]')) {
   navReady.then(() => import(`./notifications.js${v}`))
     .then((n) => n.startNotifications({ call, nav }))
     .catch((e) => { console.warn('notifications', e); return null; })
-    .then((notif) => import(`./chat-app.js${v}`).then((m) => m.start({ main, call, say, SAID, openPicker, live, lineReact, topicNow, notif, nav })))
+    .then((notif) => import(`./chat-app.js${v}`).then((m) => m.start({ main, call, say, SAID, openPicker, live, lineReact, topicNow, notif, nav, grow, touchKeys })))
     .catch((e) => console.warn('chat app', e));
 }

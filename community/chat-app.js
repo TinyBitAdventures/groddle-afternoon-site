@@ -42,9 +42,10 @@
  */
 // The page's key on this one too: a bare path sits in a browser's cache for a year and goes out of step with the rest.
 const { MUTED_KEY, chatsWithMute, convPath, editableKey, groupOf, isQuiet, lineHash, ownDeleteOpen, readMuted, webChannel } = await import(`./chat-pure.js${new URL(import.meta.url).search}`);
+const { bindChatBox, chatLines } = await import(`./chat-box.js${new URL(import.meta.url).search}`);
 
 // community.js hands over its helpers (start()): one copy of them and of its state.
-let main; let call; let say; let SAID; let openPicker; let live; let lineReact; let topicNow; let notif; let nav;
+let main; let call; let say; let SAID; let openPicker; let live; let lineReact; let topicNow; let notif; let nav; let grow; let touchKeys;
 
 const POLL_MS = 3000;
 const WATCH_MS = 30 * 60 * 1000;
@@ -327,8 +328,9 @@ function lineNode(c, l, { inThread = false } = {}) {
   else who.append(el('button', { type: 'button', class: 'cchan-who', 'aria-haspopup': 'menu' }, l.name));
   li.append(who);
   if (l.web) li.append(el('span', { class: 'cchan-web', title: 'Said on the website' }, '(web)'));
+  // Several lines start under the name, so they stand together (I899).
   li.append(document.createTextNode(' '));
-  const t = el('span', { class: 'cchan-text' });
+  const t = el('span', { class: String(l.text).includes('\n') ? 'cchan-text has-lines' : 'cchan-text' });
   words(t, l.text);
   li.append(t);
   if ((c.kind === 'chan' || c.kind === 'im') && l.edited > 0) {
@@ -438,7 +440,7 @@ function convSection(c) {
   const form = el('form', { class: 'cx-compose cchan-say', 'data-chan-say': '' });
   const row = el('div', { class: 'cx-say' });
   row.append(el('label', { class: 'visually-hidden', for: 'cchan-text' }, c.kind === 'chan' ? `Chat in ${c.label}` : `Message ${c.label}`));
-  row.append(el('input', { class: 'cinput cx-field', id: 'cchan-text', name: 'text', type: 'text', maxlength: '1000', autocomplete: 'off', placeholder: c.kind === 'chan' ? `Chat in ${c.label}` : `Message ${c.label}` }));
+  row.append(el('textarea', { class: 'cinput cx-field', id: 'cchan-text', name: 'text', rows: '1', maxlength: '1000', autocomplete: 'off', placeholder: c.kind === 'chan' ? `Chat in ${c.label}` : `Message ${c.label}` }));
   const send = el('button', { class: 'cx-send', type: 'submit', 'aria-label': 'Send', title: 'Send' });
   send.innerHTML = ICON.send;
   row.append(send);
@@ -708,7 +710,8 @@ function openLineEdit(li) {
   const line = isThreadReply ? thread.lines.find((x) => x.id === lid) : findLine(c, lid);
   if (!line || line.from !== ME) return;
   const form = el('form', { class: 'cx-edit-form', 'data-cx-edit-form': String(lid) });
-  const field = el('input', { class: 'cinput cx-edit-field', type: 'text', maxlength: '1000', value: line.text, 'aria-label': 'Edit message' });
+  const field = el('textarea', { class: 'cinput cx-edit-field', rows: '1', maxlength: '1000', 'aria-label': 'Edit message' });
+  field.value = line.text;
   const save = el('button', { type: 'submit', class: 'cx-chip cx-edit-save' }, 'Save');
   const cancel = el('button', { type: 'button', class: 'cx-chip cx-edit-cancel' }, 'Cancel');
   const close = () => {
@@ -725,7 +728,7 @@ function openLineEdit(li) {
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const next = field.value.replace(/\s+/g, ' ').trim();
+    const next = chatLines(field.value);
     if (!next) {
       flash('Write something first.');
       return;
@@ -756,6 +759,7 @@ function openLineEdit(li) {
   form.append(field, save, cancel);
   li.classList.add('is-editing');
   li.append(form);
+  bindChatBox(field, { form, grow, touch: touchKeys(), before: save });
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
 }
@@ -935,7 +939,8 @@ function wireConv(c) {
   const sec = pane.querySelector(`[data-cx-conv="${CSS.escape(c.key)}"]`);
   if (!sec) return;
   const form = $('[data-chan-say]', sec);
-  const field = $('input', form);
+  const field = $('#cchan-text', form);
+  const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: $('button[type="submit"]', form) });
   const note = $('[data-chan-said]', sec);
   $('[data-chan-more]', sec).addEventListener('click', () => earlier(c));
   const log = $('[data-cx-log]', sec);
@@ -955,6 +960,7 @@ function wireConv(c) {
       return;
     }
     field.value = '';
+    fit();
     say(note, '');
     if (c.kind === 'chan' && r.data?.line) {
       keep(c, [r.data.line]);
@@ -1042,7 +1048,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
   const form = el('form', { class: 'cx-compose' });
   const row = el('div', { class: 'cx-say' });
   row.append(el('label', { class: 'visually-hidden', for: 'cx-thread-text' }, 'Reply in thread'));
-  const field = el('input', { class: 'cinput cx-field', id: 'cx-thread-text', type: 'text', maxlength: '1000', autocomplete: 'off', placeholder: 'Reply in thread' });
+  const field = el('textarea', { class: 'cinput cx-field', id: 'cx-thread-text', rows: '1', maxlength: '1000', autocomplete: 'off', placeholder: 'Reply in thread' });
   const sendBtn = el('button', { class: 'cx-send', type: 'submit', 'aria-label': 'Send reply', title: 'Send reply' });
   sendBtn.innerHTML = ICON.send;
   row.append(field, sendBtn);
@@ -1050,6 +1056,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
   form.append(row, note);
   threadBox.replaceChildren(head, log, form);
   threadBox.dataset.cxThreadFor = `${key}#${parentId}`;
+  const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: sendBtn });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = field.value.trim();
@@ -1064,6 +1071,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
       return;
     }
     field.value = '';
+    fit();
     say(note, '');
     if (c.kind === 'chan' && r.data?.line) addReply(c, parentId, r.data.line);
     else if (!live.on) loadThread(c, parentId);
@@ -1625,7 +1633,7 @@ function boardNews() {
 // —— Wiring ——
 
 export function start(helpers) {
-  ({ main, call, say, SAID, openPicker, live, lineReact, topicNow, notif, nav } = helpers);
+  ({ main, call, say, SAID, openPicker, live, lineReact, topicNow, notif, nav, grow, touchKeys } = helpers);
   ME = Number(main.dataset.me) || 0;
   try { muted = readMuted(localStorage.getItem(MUTED_KEY)); } catch { muted = new Set(); }
   pane = $('[data-cx-pane]', main);

@@ -82,7 +82,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-39';
+    public const ASSET_KEY = 'community-40';
 
     /** The words the pages share. */
     public const COPY = [
@@ -442,7 +442,7 @@ final readonly class CommunityPages
             . '<ol class="cchan-lines" data-chan-lines role="log" aria-live="polite">' . $items . '</ol>'
             . '<p class="cchan-empty cmuted" data-chan-empty' . ($lines === [] ? '' : ' hidden') . '>Nobody has said anything here yet.</p>'
             . '</div>'
-            . '<form class="cx-compose cchan-say" data-chan-say><div class="cx-say"><label class="visually-hidden" for="cchan-text">Say something</label><input class="cinput cx-field" id="cchan-text" name="text" type="text" maxlength="' . ChatHistory::TEXT_MAX . '" autocomplete="off" placeholder="Chat in ' . Html::attr($label) . '" />'
+            . '<form class="cx-compose cchan-say" data-chan-say><div class="cx-say"><label class="visually-hidden" for="cchan-text">Say something</label><textarea class="cinput cx-field" id="cchan-text" name="text" rows="1" maxlength="' . ChatHistory::TEXT_MAX . '" autocomplete="off" placeholder="Chat in ' . Html::attr($label) . '"></textarea>'
             . '<button class="cx-send" type="submit" aria-label="Send" title="Send">' . self::ICON_SEND . '</button></div>'
             . '<p class="chint">' . Html::esc(self::COPY[$isGroup ? 'groupHint' : 'channelsHint']) . '</p><p class="csaid" role="status" aria-live="polite" data-chan-said></p></form>'
             . '</section>';
@@ -470,7 +470,7 @@ final readonly class CommunityPages
         return '<li class="cchan-line' . ((int) $l['id'] === $me ? ' is-mine' : '') . '" data-lid="' . (int) $l['lid'] . '">'
             . '<time datetime="' . gmdate('Y-m-d\TH:i:s\Z', $at) . '" title="' . Html::attr(gmdate('M j, Y H:i', $at) . ' UTC') . '">' . gmdate('H:i', $at) . '</time> '
             . '<b class="cchan-name">' . Html::esc((string) $l['name']) . '</b>' . ($l['web'] ? '<span class="cchan-web" title="Said on the website">web</span>' : '') . ' '
-            . '<span class="cchan-text">' . CommunityText::lineHtml((string) $l['text'], $hosts) . '</span>'
+            . '<span class="cchan-text' . (str_contains((string) $l['text'], "\n") ? ' has-lines' : '') . '">' . CommunityText::lineHtml((string) $l['text'], $hosts) . '</span>'
             . $editedHtml
             . ($chips === '' ? '' : '<span class="cchan-chips">' . $chips . '</span>')
             . ($threads && isset($l['th']) ? '<a class="cx-replies" href="?c=' . Html::attr((string) ($l['key'] ?? '')) . '#t' . (int) $l['lid'] . '" data-cx-replies="' . (int) $l['lid'] . '">' . Html::esc(CommunityText::count((int) $l['th']['n'], 'reply', 'replies')) . ' · ' . Html::esc((string) $l['th']['last']['name']) . '</a>' : '')

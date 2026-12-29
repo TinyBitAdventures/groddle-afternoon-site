@@ -114,6 +114,9 @@ final readonly class ChatHistory
     /** Entries one ingest takes (the server sends at most 200). */
     public const INGEST_MAX = 500;
     public const TEXT_MAX = 1000;
+
+    /** The most lines a message keeps (cleanLines; the server's chat_lines.go maxChatLines). */
+    public const LINES_MAX = 8;
     /** Edit rate limit per player per minute (aligned with chat/IM burst rates). */
     public const EDIT_LIMIT = 12;
     public const EDIT_WINDOW = 60;
@@ -682,7 +685,7 @@ final readonly class ChatHistory
             throw new RestError('groddle_chat_closed', $key === 'trade' ? 'The Trade Channel needs the Trade Channelling upgrade.' : 'That chat is not open to you.', 403);
         }
         $text = $request->json()['text'] ?? '';
-        $text = is_string($text) ? trim((string) preg_replace('/\s+/u', ' ', $text)) : '';
+        $text = is_string($text) ? self::cleanLines($text) : '';
         if ($text === '') {
             throw new RestError('groddle_chat_blank', 'Write something first.', 400);
         }
@@ -764,7 +767,7 @@ final readonly class ChatHistory
             throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
         }
         $body = $request->json();
-        $text = is_string($body['text'] ?? null) ? trim((string) preg_replace('/\s+/u', ' ', $body['text'])) : '';
+        $text = is_string($body['text'] ?? null) ? self::cleanLines($body['text']) : '';
         if ($text === '') {
             throw new RestError('groddle_chat_blank', 'Write something first.', 400);
         }
@@ -861,7 +864,7 @@ final readonly class ChatHistory
                     $k = ((int) $rv['line_id']) . ':' . ((int) $rv['line_at_ms']);
                     $revMap[$k][] = [
                         'at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(max(0, (int) $rv['written_ms']), 1000)),
-                        'text' => BugReports::clean((string) $rv['text'], self::TEXT_MAX, false),
+                        'text' => BugReports::clean((string) $rv['text'], self::TEXT_MAX, true),
                     ];
                 }
             }
@@ -878,7 +881,7 @@ final readonly class ChatHistory
                 'where' => $where,
                 'id' => $from,
                 'name' => BugReports::clean((string) ($names[$from] ?? "#{$from}"), 64, false),
-                'text' => BugReports::clean((string) $r['text'], self::TEXT_MAX, false),
+                'text' => BugReports::clean((string) $r['text'], self::TEXT_MAX, true),
                 'shown' => '',
                 'deleted' => ((int) ($r['deleted_ms'] ?? 0)) > 0,
                 'reported' => $from === $reportedId,
@@ -924,7 +927,7 @@ final readonly class ChatHistory
                 foreach ($db->rows("SELECT lid, text, written_ms FROM {$revTable} WHERE lid IN ({$in}) ORDER BY id ASC") as $rv) {
                     $revMap[(int) $rv['lid']][] = [
                         'at' => gmdate('Y-m-d\TH:i:s\Z', intdiv(max(0, (int) $rv['written_ms']), 1000)),
-                        'text' => BugReports::clean((string) $rv['text'], self::TEXT_MAX, false),
+                        'text' => BugReports::clean((string) $rv['text'], self::TEXT_MAX, true),
                     ];
                 }
             }
@@ -940,7 +943,7 @@ final readonly class ChatHistory
                 'where' => $room,
                 'id' => $from,
                 'name' => BugReports::clean((string) ($names[$from] ?? "#{$from}"), 64, false),
-                'text' => BugReports::clean((string) $r['text'], self::TEXT_MAX, false),
+                'text' => BugReports::clean((string) $r['text'], self::TEXT_MAX, true),
                 'shown' => '',
                 'deleted' => ((int) ($r['deleted_ms'] ?? 0)) > 0,
                 'reported' => $from === $reportedId,
@@ -1087,7 +1090,7 @@ final readonly class ChatHistory
         }
         $throttle->hit('u' . $me);
         $raw = $request->json()['text'] ?? '';
-        $clean = is_string($raw) ? trim((string) preg_replace('/\s+/u', ' ', $raw)) : '';
+        $clean = is_string($raw) ? self::cleanLines($raw) : '';
         if ($clean === '') {
             throw new RestError('groddle_chat_blank', 'Write something first.', 400);
         }
@@ -1577,6 +1580,26 @@ final readonly class ChatHistory
         return self::private(Response::json(['lines' => array_map(static fn (array $r): array => self::imOut($r, $names), $rows), 'blocked' => false]));
     }
 
+    /**
+     * A message as it is said (I899): its line breaks kept, each line trimmed, no empty ones, the words past the
+     * last of LINES_MAX lines joined to it. The realtime server decides (chat_lines.go); the game's js/chat-lines.js
+     * is the third copy, and all three pass tests/fixtures/chat-lines.json.
+     */
+    public static function cleanLines(string $s): string
+    {
+        $lines = [];
+        foreach (preg_split('/[\n-\r\x{85}\x{2028}\x{2029}]+/u', mb_scrub($s, 'UTF-8')) ?: [] as $line) {
+            $line = trim((string) preg_replace('/\s+/u', ' ', $line));
+            if ($line !== '') {
+                $lines[] = $line;
+            }
+        }
+        if (count($lines) > self::LINES_MAX) {
+            $lines[self::LINES_MAX - 1] = implode(' ', array_splice($lines, self::LINES_MAX - 1));
+        }
+        return implode("\n", $lines);
+    }
+
     /** Strips tags up to 4 passes the same way im.go stripMarkup does; "<3" and ">:)" stay. */
     private static function stripImMarkup(string $s): string
     {
@@ -1669,7 +1692,7 @@ final readonly class ChatHistory
         $throttle->hit('u' . $me);
         $body = $request->json();
         $raw = is_string($body['text'] ?? null) ? $body['text'] : '';
-        $clean = trim((string) preg_replace('/\s+/u', ' ', self::stripImMarkup(trim((string) preg_replace('/\s+/u', ' ', $raw)))));
+        $clean = self::cleanLines(self::stripImMarkup(self::cleanLines($raw)));
         if ($clean === '') {
             throw new RestError('groddle_chat_blank', 'Write something first.', 400);
         }
