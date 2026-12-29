@@ -867,7 +867,7 @@ final readonly class PlayerPages
         $nonce = $request->json()['_wpnonce'] ?? '';
         $was = (string) ($this->minn->db->value('SELECT was_name FROM ' . $this->minn->db->table(Profiles::TABLE) . ' WHERE user_id = ?', [$id]) ?? '');
         $said = 'failed';
-        if ($was !== '' && $reader->userId > 0 && is_string($nonce) && $nonce !== '' && $reader->sessionToken !== '' && Nonce::verify($nonce, $reader->userId, $reader->sessionToken) && $this->isPlayer($reader->userId)) {
+        if ($was !== '' && $reader->userId > 0 && is_string($nonce) && $nonce !== '' && $reader->sessionToken !== '' && Nonce::verify($nonce, $reader->userId, $reader->sessionToken) && $this->isPlayer($reader->userId) && AdminConsole::banned($this->minn->db, $reader->userId) === null) {
             try {
                 (new PlayerReports($this->minn))->file($id, 'The old name on their profile: "In Glitch I was ' . $was . '". The reporter says it is not true.');
                 $said = 'sent';

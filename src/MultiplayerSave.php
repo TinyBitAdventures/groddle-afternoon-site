@@ -472,8 +472,12 @@ final readonly class MultiplayerSave
                 $json = SaveShape::encode(['entries' => $finalEntries] + $save);
                 $level = self::levelOf($finalEntries, $stateArr);
                 // #2012 (Austin 2026-12-28 Option A): detect first-time tutorial graduation so Global Chat
-                // can welcome the new player once, server-authoritatively.
+                // can welcome the new player once, server-authoritatively and persistently across restarts.
                 $graduated = self::isTutorialGraduation($row, $stateArr);
+                if ($graduated) {
+                    $credited = $db->table(Ledger::CREDITED);
+                    $graduated = $db->execute("INSERT IGNORE INTO {$credited} (user_id, kind, ref, n, at) VALUES (?, 'global_welcome', 'welcome', 1, ?)", [(int) $user, $now]) > 0;
+                }
                 if ($row !== null) {
                     self::maybeSnapshot($db, (int) $user, $row, $level, strlen($json), $nowTs);
                 }

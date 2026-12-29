@@ -156,7 +156,7 @@ final readonly class HallSocial
     public const TEXT_BOX_TOOL = "Only unused tools can go in a hall's shop boxes.";
     public const TEXT_BOX_POTION = "Only full, unused potions can go in a hall's shop boxes.";
     /** I915: a tool whose uses only the game counts (not in economy.json's points), so the site can't tell a new one. */
-    private const BOX_NOT_TOOLS = ['random_kindness'];
+    private const BOX_NOT_TOOLS = ['random_kindness', 'potion_chris'];
     public const TEXT_BOX_NO_SALE = "That can't be sold, so it stays out of the shop.";
     public const TEXT_BOX_EMPTY = 'That box is empty.';
     public const TEXT_BOX_FULL = 'That box is full.';
@@ -1262,8 +1262,12 @@ final readonly class HallSocial
         $flags = (string) ($pack['classes'][$class][1] ?? '');
         $shopTagged = $economy->tagKind($class) === 'giant';
         // #2015, I915: unused tools (flag 't') go in, sold or given away (cabinetMove still keeps tools out).
-        // What holds something of its own (a Still, a Firefly Jar, an Emotional Bear) never does.
-        if (str_contains($flags, 't') && $economy->tradeable($class) && (isset(LedgerGift::NEW_EMPTY[$class]) || in_array($class, self::BOX_NOT_TOOLS, true) || !CopyTags::countable($economy, $class))) {
+        // What holds something of its own (a Still, a Firefly Jar, an Emotional Bear) or tracks charges outside
+        // economy.json (Random Kindness, Door Drink / potion_chris) never does.
+        if (in_array($class, self::BOX_NOT_TOOLS, true)) {
+            return $refuse('tool', str_starts_with($class, 'potion_') ? self::TEXT_BOX_POTION : self::TEXT_BOX_TOOL);
+        }
+        if (str_contains($flags, 't') && $economy->tradeable($class) && (isset(LedgerGift::NEW_EMPTY[$class]) || !CopyTags::countable($economy, $class))) {
             return $refuse('tool', self::TEXT_BOX_TOOL);
         }
         if (!$economy->tradeable($class) || $class === 'contraband' || !isset($pack['classes'][$class]) || strpbrk($flags, 'xen') !== false || (!$shopTagged && !CopyTags::countable($economy, $class))) {
@@ -1293,14 +1297,15 @@ final readonly class HallSocial
             return $refuse('full', self::TEXT_BOX_FULL);
         }
         // The save before the ledger, the order a save write takes them.
-        [$used, $packed] = $economy->points($class) > 0 ? self::usedCopies($db, $ledger, $economy, $me, $class, $now) : [0, 0];
+        $hasWear = $economy->points($class) > 0;
+        [$used, $packed] = $hasWear ? self::usedCopies($db, $ledger, $economy, $me, $class, $now) : [0, 0];
         $state = $ledger->lock($me, $now);
         $have = (int) ($state['items'][$class] ?? 0);
         if ($have < $n) {
             return $refuse('short', self::TEXT_SHORT);
         }
-        // The ledger counts the ones in cabinets too; only the pack's own can be stocked.
-        if ($have - $used < $n || ($used > 0 && $packed - $used < $n)) {
+        // The ledger counts the ones in cabinets too; only unused copies currently in the pack can be stocked.
+        if ($hasWear && ($have - $used < $n || $packed - $used < $n)) {
             return $refuse('used', str_starts_with($class, 'potion_') ? self::TEXT_BOX_POTION : self::TEXT_BOX_TOOL);
         }
         $items = $state['items'];
@@ -2277,18 +2282,39 @@ final readonly class HallSocial
         $state = is_string($entries['playerState'] ?? null) ? json_decode($entries['playerState'], true) : null;
         $row = $state['systems']['tools']['condition'][$class] ?? null;
         $packed = LedgerMath::count($state['inventory'][$class] ?? 0);
-        if (!is_array($row)) {
-            return [0, $packed];
-        }
-        // An older save's one value is the first copy's (js/tools.js normalizeToolConditionState).
-        $copies = match (true) {
-            is_array($row['copies'] ?? null) => array_values($row['copies']),
-            ($row['broken'] ?? false) === true => [0],
-            default => [$row['remaining'] ?? null],
-        };
-        $copies = array_slice($copies, 0, $packed);
         $full = $economy->points($class);
-        return [count(array_filter($copies, static fn (mixed $r): bool => is_numeric($r) && $r < $full)), $packed];
+        $copies = [];
+        if (is_array($row)) {
+            // An older save's one value is the first copy's (js/tools.js normalizeToolConditionState).
+            $copies = match (true) {
+                is_array($row['copies'] ?? null) => array_values($row['copies']),
+                ($row['broken'] ?? false) === true => [0],
+                default => [$row['remaining'] ?? null],
+            };
+        }
+        $copies = array_pad(array_slice($copies, 0, $packed), $packed, $full);
+        $extraUsed = 0;
+        // Include server-tracked partial uses (LedgerUse) that have not been flushed back into MultiplayerSave yet.
+        if (isset(LedgerUse::CLASSES[$class])) {
+            $c = $db->table(Ledger::CREDITED);
+            $rows = $db->rows("SELECT ref, n FROM {$c} WHERE user_id = ? AND kind = ? AND (ref = ? OR ref LIKE ?)", [$user, LedgerUse::KIND, $class, $class . '#%']);
+            foreach ($rows as $r) {
+                $ref = (string) ($r['ref'] ?? '');
+                $idx = $ref === $class ? 0 : (str_starts_with($ref, $class . '#') ? (int) substr($ref, strlen($class) + 1) : -1);
+                $left = (int) ($r['n'] ?? $full);
+                if ($idx < 0 || $left >= $full) {
+                    continue;
+                }
+                if ($idx < $packed) {
+                    $cur = $copies[$idx];
+                    $copies[$idx] = is_numeric($cur) ? min((float) $cur, (float) $left) : $left;
+                } else {
+                    $extraUsed++;
+                }
+            }
+        }
+        $used = count(array_filter($copies, static fn (mixed $r): bool => is_numeric($r) && $r < $full)) + $extraUsed;
+        return [$used, $packed];
     }
 
     /**
