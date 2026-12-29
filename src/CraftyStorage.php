@@ -26,6 +26,11 @@ use stdClass;
  * a make from their display boxes there (I919, kind "sdb" with "unsold": a box
  * that is for sale is refused, so a make never uses up a shop's stock).
  *
+ * I919: that same take, and it alone, also reaches a display box in another home of the owner's (roomOf): "place"
+ * is that home's name (HomeKinds::placeOf: "apartment", "treehouse:1", "model:1"), its floor 0. Nobody buys from a
+ * box there and no key opens one, so the stored save is all there is to count; it is read under the save's lock,
+ * and a home the owner does not hold gives nothing. The bot's list and its other kinds stay the house's and Tower's.
+ *
  * Every test is the same in both. What the house's ground floor is alone in the
  * house, every Tower floor is: a place whose Storage Display Boxes sell to
  * visitors and may have purchases or moves this save has not applied yet
@@ -34,7 +39,7 @@ use stdClass;
  *   GET  groddle/v1/homes/crafty/storage[?place=tower]
  *        200 {"owner":7,"place":"house","floors":2,"version":12,"items":[...]}
  *   POST groddle/v1/homes/crafty/take
- *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5,"place"?:"tower","unsold"?:true}
+ *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5,"place"?:"tower"|"model:1","unsold"?:true}
  *        200 {"status":"settled","kind":"...","id":"...","cls":"...","taken":3,"remaining":2,"op"?:"drop-...-t5","item"?:{...}}
  *        | 409 {"status":"refused","why":"gone|stale|place|for_sale|class|rare|...","available"?:2}
  *   POST groddle/v1/homes/crafty/wear
@@ -87,21 +92,35 @@ final readonly class CraftyStorage
         };
     }
 
+    /** I919: the home with rooms of its own a place names ("apartment", "model:1"), null for the house, the Tower and anything else. @return array{kind: string, room: int}|null */
+    public static function roomOf(mixed $place): ?array
+    {
+        $home = HomeKinds::read($place);
+        return $home !== null && HomeKinds::row($home['kind'])['rooms'] ? $home : null;
+    }
+
     /** The most floors a building has. */
     public static function maxFloors(string $place): int
     {
+        if (self::roomOf($place) !== null) {
+            return 1;
+        }
         return $place === self::TOWER ? LedgerBoxes::TOWER_FLOORS : self::MAX_FLOORS;
     }
 
     /** Whether others may have bought or moved things there that the save has not applied: the house's ground floor, any Tower floor. */
     public static function openFloor(string $place, int $floor): bool
     {
-        return $place === self::TOWER || $floor === 0;
+        return $place === self::TOWER || ($floor === 0 && self::roomOf($place) === null);
     }
 
     /** The uid LedgerBoxes and LedgerFurniture know a piece on an open floor by. */
     public static function siteUid(string $place, int $floor, int $pid): int
     {
+        $home = self::roomOf($place);
+        if ($home !== null) {
+            return HomeKinds::boxOf($home['kind'], $home['room'], $pid);
+        }
         return $place === self::TOWER ? LedgerBoxes::towerUid($floor, $pid) : $pid;
     }
 
@@ -170,9 +189,12 @@ final readonly class CraftyStorage
         return null;
     }
 
-    /** Number of floors in the owner's house (0 when they have no home, else 1..3), or in their Tower (0 until it is built, else 2..9; not the one going up). */
+    /** Number of floors in the owner's house (0 when they have no home, else 1..3), or in their Tower (0 until it is built, else 2..9; not the one going up). Another home of theirs is one, once it has been used. */
     public static function floorCount(?object $state, string $place = self::HOUSE): int
     {
+        if (self::roomOf($place) !== null) {
+            return self::floorDecor($state, 0, $place) !== null ? 1 : 0;
+        }
         if (!Neighbours::hasHome($state)) {
             return 0;
         }
@@ -188,12 +210,17 @@ final readonly class CraftyStorage
         return 1 + $extra;
     }
 
-    /** The decor object for house floor 0, 1 or 2, or for a Tower floor (homes.towerDecor), or null. */
+    /** The decor object for house floor 0, 1 or 2, for a Tower floor (homes.towerDecor) or for another home (HomeKinds::savedRoom), or null. */
     public static function floorDecor(?object $state, int $floor, string $place = self::HOUSE): ?stdClass
     {
         $homes = $state?->systems?->features?->homes ?? null;
         if (!$homes instanceof stdClass || $floor < 0 || $floor >= self::maxFloors($place)) {
             return null;
+        }
+        $home = self::roomOf($place);
+        if ($home !== null) {
+            $row = HomeKinds::savedRoom($homes, $home['kind'], $home['room']);
+            return $row instanceof stdClass ? $row : null;
         }
         if ($place === self::TOWER) {
             $row = is_array($homes->towerDecor ?? null) ? ($homes->towerDecor[$floor] ?? null) : null;
@@ -207,9 +234,12 @@ final readonly class CraftyStorage
         return $row instanceof stdClass ? $row : null;
     }
 
-    /** Floor suffix matching craftybot-feature.js floorTag: '' for 0, '@1' or '@2' for upper floors, '@t0' to '@t8' for the Tower's. */
+    /** Floor suffix matching craftybot-feature.js floorTag: '' for 0, '@1' or '@2' for upper floors, '@t0' to '@t8' for the Tower's, '@model:1' for another home. */
     public static function floorTag(int $floor, string $place = self::HOUSE): string
     {
+        if (self::roomOf($place) !== null) {
+            return '@' . $place;
+        }
         if ($place === self::TOWER) {
             return '@t' . $floor;
         }
@@ -236,7 +266,12 @@ final readonly class CraftyStorage
         $cls = $body['cls'] ?? null;
         $n = $body['n'] ?? null;
         $floor = $body['floor'] ?? 0;
+        $unsold = ($body['unsold'] ?? false) === true;
         $place = self::placeOf($body['place'] ?? null);
+        // I919: a make's take from a display box may name any home of the owner's.
+        if ($place === null && $kind === 'sdb' && $unsold && self::roomOf($body['place']) !== null) {
+            $place = $body['place'];
+        }
         if ($place === null) {
             return null;
         }
@@ -261,7 +296,7 @@ final readonly class CraftyStorage
             'floor' => $floor,
             'place' => $place,
             'expectedCount' => $expected,
-            'unsold' => ($body['unsold'] ?? false) === true,
+            'unsold' => $unsold,
         ];
         if ($kind === 'drop') {
             if (!LedgerDrop::opId($id)) {
@@ -639,6 +674,10 @@ final readonly class CraftyStorage
         $place = (string) $req['place'];
         $open = self::openFloor($place, $floor);
         $uid = self::siteUid($place, $floor, $pid);
+        $home = self::roomOf($place);
+        if ($home !== null && !Quarter::holdsRoom($db, $owner, $home['kind'], $home['room'])) {
+            return ['status' => 'refused', 'why' => 'place', 'available' => 0];
+        }
 
         if ($kind === 'sdb' && $open) {
             // Serialize against concurrent LedgerBoxes::buy / setPrice on this SDB.
@@ -672,6 +711,10 @@ final readonly class CraftyStorage
         if ($kind === 'sdb') {
             if ((string) ($piece->classTsid ?? '') !== LedgerBoxes::SDB || !($piece->display ?? null) instanceof stdClass || (string) ($piece->display->classTsid ?? '') !== $cls) {
                 return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            // Where nobody can buy, a price is on the box's own row alone (js/home-storage.js sdbSelling).
+            if ($req['unsold'] && !$open && ($piece->selling ?? false) === true && (int) ($piece->price ?? 0) > 0 && $economy->tradeable($cls)) {
+                return ['status' => 'refused', 'why' => 'for_sale', 'available' => 0];
             }
             $box = self::sdbAvailable($db, $owner, $state, $piece, $open, $uid, $cls, $economy, $hasLedger);
             $available = $box['count'];
