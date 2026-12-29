@@ -2046,7 +2046,18 @@ final readonly class Quarter
         if (preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_file($file)) {
             return null;
         }
-        return json_decode((string) file_get_contents($file), true);
+        $json = json_decode((string) file_get_contents($file), true);
+        return self::waits($json) && !HomesMap::isLocalSite($minn) ? null : $json;
+    }
+
+    /**
+     * PURE: whether a street's homes wait to open (I875, the Bottletree homes off Mucid Memes; Austin 2026-12-29: "keep in
+     * development only"). Such a street is no street here (streetAt: nothing to see, buy, sell or move to) and on no page
+     * (HomesMap::placesFrom), except on the development site itself, whatever files the game was sent with.
+     */
+    public static function waits(mixed $street): bool
+    {
+        return is_array($street) && is_array($street['quarter'] ?? null) && ($street['quarter']['waiting'] ?? false) === true;
     }
 
     private function signed(Request $request, string $route): void

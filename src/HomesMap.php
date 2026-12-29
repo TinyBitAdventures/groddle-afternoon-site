@@ -215,16 +215,17 @@ final readonly class HomesMap
     /** @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>} */
     private function readPlaces(): array
     {
-        return self::placesAt($this->root->dir);
+        return self::placesAt($this->root->dir, self::isLocalSite($this->minn));
     }
 
     /**
      * The homes the built game at $dir has (its street index and street JSON), as placesFrom reads them; also for
-     * one-time scripts with no page (bin/apartment-soon-move.php).
+     * one-time scripts with no page (bin/apartment-soon-move.php). $waiting: with the streets that wait to open
+     * (Quarter::waits), for the development site only.
      *
      * @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>}
      */
-    public static function placesAt(string $dir): array
+    public static function placesAt(string $dir, bool $waiting = false): array
     {
         $index = json_decode((string) @file_get_contents($dir . '/assets/streets/index.json'), true);
         $load = static function (string $file) use ($dir): mixed {
@@ -233,20 +234,21 @@ final readonly class HomesMap
             }
             return json_decode((string) file_get_contents($dir . '/' . $file), true);
         };
-        return self::placesFrom(is_array($index['streets'] ?? null) ? $index['streets'] : [], $load);
+        return self::placesFrom(is_array($index['streets'] ?? null) ? $index['streets'] : [], $load, $waiting);
     }
 
     // —— Rules (pure: tests run them through php -r) ——
 
     /**
      * The Quarter's blocks and the reopened towers' floors from the street index (tsid => row with
-     * label and file) and a loader of street files; towers with floors but no lots are `unopened`.
+     * label and file) and a loader of street files; towers with floors but no lots are `unopened`. A street that waits to
+     * open is left out unless $waiting.
      *
      * @param array<string, mixed> $index
      * @param callable(string): mixed $load
      * @return array{areas: list<array<string, mixed>>, unopened: list<array{name: string, floors: int}>}
      */
-    public static function placesFrom(array $index, callable $load): array
+    public static function placesFrom(array $index, callable $load, bool $waiting = false): array
     {
         $areas = [];
         $closed = [];
@@ -261,6 +263,9 @@ final readonly class HomesMap
             }
             $tower = $matched && ($m[3] ?? '') !== '';
             $street = is_string($row['file'] ?? null) ? $load($row['file']) : null;
+            if (!$waiting && Quarter::waits($street)) {
+                continue;
+            }
             $q = is_array($street) && is_array($street['quarter'] ?? null) ? $street['quarter'] : null;
             $kind = Quarter::kindOf($street);
             if ($q !== null && $kind === null) {
@@ -310,7 +315,8 @@ final readonly class HomesMap
                     }
                     $areas[$id]['parts'][] = [
                         'street' => $tsid,
-                        'label' => 'Floor ' . $fl,
+                        // A street of Bottletrees is numbered as a quarter's blocks are (1108: the 1100 block).
+                        'label' => ($q['outdoors'] ?? false) === true ? $fl . '00 block' : 'Floor ' . $fl,
                         'order' => $fl,
                         'lots' => $flLots,
                     ] + ($way !== null && $way['floor'] === $fl ? ['way' => ['sprite' => $way['sprite'], 'to' => $way['to']]] : []) + (Quarter::soonOf($street) ? ['soon' => true] : []);
@@ -449,14 +455,19 @@ final readonly class HomesMap
     public function withPreview(array $snap, string $host): array
     {
         $dir = (string) ($this->minn->site->option(self::PREVIEW_OPTION) ?? '');
-        $home = (string) parse_url((string) ($this->minn->site->option('home') ?? ''), PHP_URL_HOST);
-        if ($dir === '' || !self::isLocal($host) || !self::isLocal($home) || !is_file($dir . '/index.json')) {
+        if ($dir === '' || !self::isLocal($host) || !self::isLocalSite($this->minn) || !is_file($dir . '/index.json')) {
             return $snap;
         }
         $read = static fn (string $file): array => (array) json_decode((string) @file_get_contents($file), true);
         $new = array_diff_key((array) ($read($dir . '/index.json')['streets'] ?? []), (array) ($read($this->root->dir . '/assets/streets/index.json')['streets'] ?? []));
-        $places = self::placesFrom($new, static fn (string $file): ?array => preg_match('#^assets/streets/([A-Z0-9]{8,20}\.json)$#', $file, $m) === 1 ? $read($dir . '/' . $m[1]) : null);
+        $places = self::placesFrom($new, static fn (string $file): ?array => preg_match('#^assets/streets/([A-Z0-9]{8,20}\.json)$#', $file, $m) === 1 ? $read($dir . '/' . $m[1]) : null, true);
         return self::merged($snap, self::build($places, [], (int) $snap['at']));
+    }
+
+    /** Whether this site is one on this machine or Austin's own network, by its own address: what a street that waits to open is shown on. */
+    public static function isLocalSite(Seams $minn): bool
+    {
+        return self::isLocal((string) parse_url((string) ($minn->site->option('home') ?? ''), PHP_URL_HOST));
     }
 
     /** PURE: a host name (its port left off) of a site on this machine or Austin's own network. */
