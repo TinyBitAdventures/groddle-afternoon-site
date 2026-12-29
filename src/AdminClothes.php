@@ -37,7 +37,7 @@ final readonly class AdminClothes
     /** Under the site's uploads: draft-<id>-<pose>.webp, and piece-<line>-<pose>.webp for what was sent. */
     public const PICTURES = 'clothes';
     public const POSES = ['stand', 'walk', 'jump', 'back'];
-    /** What Austin may set; `sent` and `replaced` (by a newer draft of the same name) are ours. */
+    /** What Austin may set; `sent`, `replaced` (by a newer draft of the same name) and `dropped` are ours. */
     public const PICKS = ['new', 'send', 'change'];
     private const LIVE = 'https://groddleafternoon.com';
     private const BASE = '/groddle/v1/admin/explainer/clothes';

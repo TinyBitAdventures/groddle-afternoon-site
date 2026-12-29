@@ -28,6 +28,7 @@
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-draft id=<request> file=/a.svg name="..." changed="what changed, to Austin" note="to the player" pics=/dir/<name>
  *       (a draft for Austin to look at; pics: <name>-stand.webp, -walk, -jump, -back. A draft of the same name replaces the last.)
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-pics piece=<line id> pics=/dir/<name>   (pictures of a version already sent)
+ *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-drop draft=<id>[,<id>]   (takes open drafts out of the queue; the player sees nothing)
  *   wp eval-file wp-content/themes/groddle/bin/explainer.php clothes-send [draft=<id>] [go=1] [force=1]
  *       (writes to LIVE, and the player sees it at once: only when Austin says to. Sends the drafts he marked; without go=1 it only lists them.)
  */
@@ -372,6 +373,16 @@ if (str_starts_with($cmd, 'clothes-')) {
     }
     if ($cmd === 'clothes-pics') {
         $say(['ok' => true, 'pictures' => $pictures($opts['pics'] ?? '', 'piece-' . (int) ($opts['piece'] ?? 0))]);
+        return;
+    }
+    if ($cmd === 'clothes-drop') {
+        $dropped = [];
+        foreach (array_filter(array_map('intval', explode(',', $opts['draft'] ?? ''))) as $id) {
+            if ($db->execute("UPDATE {$drafts} SET state = 'dropped', updated_at = ? WHERE id = ? AND state IN ('new', 'send', 'change')", [gmdate('Y-m-d H:i:s'), $id]) === 1) {
+                $dropped[] = $id;
+            }
+        }
+        $say(['ok' => true, 'dropped' => $dropped]);
         return;
     }
     if ($cmd === 'clothes-send') {
