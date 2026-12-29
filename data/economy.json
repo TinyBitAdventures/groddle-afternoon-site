@@ -127,7 +127,7 @@
 "blockmaker_plates":{"v":1125,"sv":1032,"n":"Blockmaker Plates","p":"Blockmaker Plates"},
 "blue_bubble":{"v":5,"sv":4,"n":"Blue Bubble","p":"Blue Bubbles"},
 "board":{"v":27,"sv":25,"n":"Board","p":"Boards"},
-"bog_sac_powder":{"v":450,"sv":413,"n":"Bog Sac Powder","p":"Bog Sac Powders"},
+"bog_sac_powder":{"v":450,"sv":413,"n":"Bog Sac Powder","p":"Bog Sac Powders","pts":5},
 "book":{"v":4,"sv":0,"n":"Book","p":"Books","tag":"book"},
 "boot":{"v":1,"sv":1,"n":"Boot","p":"Boots"},
 "broccoli":{"v":5,"sv":4,"n":"Broccoli","p":"Broccoli"},
