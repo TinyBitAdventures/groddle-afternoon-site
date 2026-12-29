@@ -298,8 +298,8 @@ final readonly class HallSocial
             'rev' => (int) ($row['rev'] ?? 0),
             // I660: this site moves a piece put away in one room into the other (the decor route's `take`).
             'share' => $decorate,
-            // The Library's reading room (members only: an open house does not open it).
-            'library' => $member ? ['decor' => self::decorOf($row, 'library'), 'rev' => (int) ($row['library_rev'] ?? 0)] : null,
+            // The Library's reading room: members, or read-only visitors during an open house (Austin 2026-12-28 Option A).
+            'library' => $member || $open !== null ? ['decor' => self::decorOf($row, 'library'), 'rev' => (int) ($row['library_rev'] ?? 0)] : null,
             'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
             'boxes' => self::boxes($db, $gid, $me),
             // I447: this site takes a box's `free`: the most a day its stocker may allow each player.

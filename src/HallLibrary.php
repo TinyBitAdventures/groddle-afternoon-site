@@ -143,10 +143,13 @@ final readonly class HallLibrary
     public function library(Request $request, string $job): Response
     {
         HallFeatures::guard();
-        $hall = $this->memberHall($job);
+        $hall = $this->readableHall($job);
+        $member = $hall['member'];
         $db = $this->minn->db;
         $rows = $db->rows('SELECT book_key, title, authors, page_count, pages, poster_id, shelved_at, cover, bay FROM ' . $db->table(self::BOOKS) . " WHERE group_id = ? AND job_id = ? AND status = 'shelved' ORDER BY shelved_at DESC, book_key ASC LIMIT " . (self::CAPACITY * self::BAYS), [$hall['group'], $job]);
-        $log = $db->rows('SELECT what, book_key, title, user_id, at FROM ' . $db->table(self::LOG) . ' WHERE group_id = ? AND job_id = ? ORDER BY at DESC, id DESC LIMIT ' . self::LOG_SHOWN, [$hall['group'], $job]);
+        $log = $member
+            ? $db->rows('SELECT what, book_key, title, user_id, at FROM ' . $db->table(self::LOG) . ' WHERE group_id = ? AND job_id = ? ORDER BY at DESC, id DESC LIMIT ' . self::LOG_SHOWN, [$hall['group'], $job])
+            : [];
         $ids = [];
         foreach ($rows as $r) {
             $ids = [...$ids, (int) $r['poster_id'], ...self::authorIds((string) $r['authors'])];
@@ -159,9 +162,10 @@ final readonly class HallLibrary
         return Response::json([
             'job' => $job,
             'group' => ['id' => $hall['group'], 'name' => $hall['name']],
+            'member' => $member,
             'admin' => $hall['admin'],
             // The administrator and officers name the Library's bays (Groups' roles).
-            'officer' => $hall['role'] !== 'member',
+            'officer' => $member && $hall['role'] !== 'member',
             'capacity' => self::CAPACITY,
             'bays' => self::bays($db, $hall['group'], $job, $rows),
             'books' => array_map(static fn (array $r): array => self::card($r, $names, $withText), $rows),
@@ -184,8 +188,9 @@ final readonly class HallLibrary
             throw new RestError('groddle_hall_book_missing', 'That book is not in any bookcase.', 404);
         }
         $me = $this->me();
-        // Its group's members read it, and whoever has it out.
-        if ((int) $row['taker_id'] !== $me || $row['status'] !== 'taken') {
+        // Its group's members read it, whoever has it out, or Open House visitors for shelved books.
+        $openShelved = $row['status'] === 'shelved' && HallSocial::isOpen($this->minn->db, (int) $row['group_id'], time());
+        if (!$openShelved && ((int) $row['taker_id'] !== $me || $row['status'] !== 'taken')) {
             $this->requireMember((int) $row['group_id']);
         }
         $row = self::withBinder($this->minn->db, $row);
@@ -394,7 +399,8 @@ final readonly class HallLibrary
         if ($row === null || $row['status'] === 'removed') {
             throw new RestError('groddle_hall_book_missing', 'That book is not in any bookcase.', 404);
         }
-        if ((int) $row['taker_id'] !== $user->id || $row['status'] !== 'taken') {
+        $openShelved = $row['status'] === 'shelved' && HallSocial::isOpen($db, (int) $row['group_id'], time());
+        if (!$openShelved && ((int) $row['taker_id'] !== $user->id || $row['status'] !== 'taken')) {
             $this->requireMember((int) $row['group_id']);
         }
         $reports = $db->table(self::REPORTS);
@@ -760,6 +766,30 @@ final readonly class HallLibrary
         $out = array_values($out);
         usort($out, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
         return $out;
+    }
+
+    /**
+     * The built hall of `job` for read-only Library browsing: members always, or any signed-in
+     * visitor while the hall is hosting an Open House (Austin 2026-12-28 Option A).
+     */
+    private function readableHall(string $job): array
+    {
+        $db = $this->minn->db;
+        $gid = $db->value('SELECT group_id FROM ' . $db->table(LedgerHall::TABLE) . " WHERE job_id = ? AND status = 'built' AND orphan_at IS NULL ORDER BY built_at ASC LIMIT 1", [$job]);
+        if ($gid === null) {
+            throw new RestError('groddle_hall_unbuilt', self::TEXT_NO_HALL, 404);
+        }
+        $gid = (int) $gid;
+        $place = Groups::memberOf($db, $gid, $this->me());
+        $member = $place !== null;
+        if (!$member && !HallSocial::isOpen($db, $gid, time())) {
+            throw new RestError('groddle_hall_not_member', self::TEXT_NOT_MEMBER, 403);
+        }
+        $group = $db->row('SELECT name, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]);
+        $private = (($group['mode'] ?? '') === 'private');
+        $name = ($private && !$member) ? HallSocial::PRIVATE_NAME : (string) ($group['name'] ?? '');
+        $role = $member ? $place['role'] : null;
+        return ['group' => $gid, 'name' => $name, 'admin' => $role === 'admin', 'role' => $role, 'member' => $member];
     }
 
     /** The built hall of `job` and the caller's place in its group: {group, name, admin}; refused unless a member. */

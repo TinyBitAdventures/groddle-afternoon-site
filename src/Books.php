@@ -300,13 +300,14 @@ final readonly class Books
         return ['status' => 'published', 'row' => $row];
     }
 
-    /** Refuses removed books (404) and group-hall shelved books to non-members (403). */
+    /** Refuses removed books (404) and group-hall shelved books to non-members unless an Open House is running (403). */
     private static function guardAccess(Db $db, array $row, int $me): void
     {
         if (($row['status'] ?? '') === 'removed') {
             throw new RestError('groddle_book_missing', 'That book is no more.', 404);
         }
-        if ((int) ($row['group_id'] ?? 0) > 0 && ($row['status'] ?? '') === 'shelved' && Groups::memberOf($db, (int) $row['group_id'], $me) === null) {
+        $gid = (int) ($row['group_id'] ?? 0);
+        if ($gid > 0 && ($row['status'] ?? '') === 'shelved' && Groups::memberOf($db, $gid, $me) === null && !HallSocial::isOpen($db, $gid, time())) {
             throw new RestError('groddle_hall_not_member', HallLibrary::TEXT_NOT_MEMBER, 403);
         }
     }
@@ -317,8 +318,9 @@ final readonly class Books
         if (($row['status'] ?? '') === 'removed') {
             return false;
         }
-        if ((int) ($row['group_id'] ?? 0) > 0 && ($row['status'] ?? '') === 'shelved') {
-            return Groups::memberOf($db, (int) $row['group_id'], $me) !== null;
+        $gid = (int) ($row['group_id'] ?? 0);
+        if ($gid > 0 && ($row['status'] ?? '') === 'shelved') {
+            return Groups::memberOf($db, $gid, $me) !== null || HallSocial::isOpen($db, $gid, time());
         }
         return true;
     }
