@@ -241,6 +241,13 @@ function init(shell) {
     };
   }
 
+  /** The draft's picture highlights and full list, as the game's highlights.json and changes.json keep them (I967). */
+  function gameLists(d) {
+    const { version, date } = gameData(d).releases[0];
+    const pictures = d.draft.lines.flatMap((l, i) => (l.pic ? [{ size: 1, ...l.pic, version, covers: [i] }] : []));
+    return { pictures, changes: d.draft.changes?.length ? [{ version, date, changes: d.draft.changes }] : [] };
+  }
+
   /** On the game modules this page imports: a new address each load, so the preview runs the code as it is now. */
   const fresh = `?at=${Date.now()}`;
 
@@ -258,19 +265,23 @@ function init(shell) {
   function gameFrame(kind, d) {
     const frame = el('iframe', `exp-rel-frame is-${kind}`);
     frame.title = kind === 'window' ? "The What's new window, as in the game" : `The loading card, as in the game on a ${kind === 'phone' ? 'phone' : 'computer'}`;
-    const json = JSON.stringify({ data: gameData(d), seen: d.version.latest }).replace(/</g, '\\u003c');
+    const json = JSON.stringify({ data: gameData(d), lists: gameLists(d), seen: d.version.latest }).replace(/</g, '\\u003c');
     const setup = `
-      const { data, seen } = JSON.parse(document.getElementById('draft').textContent);
+      const { data, lists, seen } = JSON.parse(document.getElementById('draft').textContent);
       const reply = (body) => ({ ok: true, status: 200, json: async () => body });
       const fakeFetch = async (url) => {
-        if (!String(url).includes('whats-new-all')) return reply(data);
-        const all = await (await fetch('/play/whats-new-all.json')).json();
-        return reply({ ...all, releases: [data.releases[0], ...all.releases] });
+        const file = String(url).split('/').pop();
+        if (file === 'whats-new.json') return reply(data);
+        const shipped = await (await fetch('/play/' + file)).json();
+        if (file === 'highlights.json') return reply({ ...shipped, highlights: [...lists.pictures, ...shipped.highlights] });
+        return reply({ ...shipped, releases: [...(file === 'changes.json' ? lists.changes : [data.releases[0]]), ...shipped.releases] });
       };`;
     const run = kind === 'window'
       ? `import { createWhatsNewWindow } from '/js/ui/whats-new-window.js${fresh}';
          ${setup}
-         const notes = createWhatsNewWindow(document, { fetch: fakeFetch });
+         // As a player who last read about the release before this one sees it.
+         const since = async () => ({ version: seen, at: Date.now() - 24 * 60 * 60 * 1000 });
+         const notes = createWhatsNewWindow(document, { fetch: fakeFetch, since });
          await notes.open();
          document.activeElement?.blur?.();
          // Got it and the X close it as in the game; here it comes back so the preview never goes empty.
@@ -322,7 +333,7 @@ function init(shell) {
 
     const shots = el('div', 'exp-rel-shots');
     for (const [kind, title, sub] of [
-      ['window', "What's New window", "Opened from the Menu, or from See all notes."],
+      ['window', "What's New window", 'Opened from the welcome card, the Menu or See all notes, as somebody who played yesterday.'],
       ...(state.card ? [
         ['phone', 'Loading screen, phone', 'The first three lines, while the game loads.'],
         ['desktop', 'Loading screen, computer', 'The same, in a wide window. Day or night follows your Light or Dark choice.'],
@@ -354,6 +365,10 @@ function init(shell) {
       const ul = el('ul');
       for (const p of problems) ul.append(el('li', '', p.slice(next.length + 2)));
       status.append(ul);
+    }
+    if (!d.draft.changes?.length) {
+      status.classList.add('is-warn');
+      status.append(el('strong', '', 'The full list for Every day and Versions is empty. A release would draft it from the commits.'));
     }
     sec.append(status);
     return sec;

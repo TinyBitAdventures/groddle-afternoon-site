@@ -59,7 +59,10 @@ final readonly class AdminRelease
      * (research/release/whats-new-next.json; spike tools/release/whats-new.mjs --release ships the
      * same lines). Null when there is no draft, or it is for another version (already shipped).
      *
-     * @return array{updatedAt:string,lines:list<array{text:string,covers:list<string>}>,leftOut:list<string>}|null
+     * A line's `pic` is its picture highlight, and `changes` the release's full list (I967, spike
+     * js/whats-new-days.js); both are as written, the game's own rules check them in the preview.
+     *
+     * @return array{updatedAt:string,lines:list<array{text:string,covers:list<string>,pic:?array}>,changes:list<array{0:string,1:string,2:string}>,leftOut:list<string>}|null
      */
     private static function readDraft(string $next): ?array
     {
@@ -73,10 +76,16 @@ final readonly class AdminRelease
         $lines = [];
         foreach ($data['lines'] as $line) {
             if (is_array($line) && is_string($line['text'] ?? null) && trim($line['text']) !== '') {
-                $lines[] = ['text' => trim($line['text']), 'covers' => $ids($line['covers'] ?? null)];
+                $lines[] = ['text' => trim($line['text']), 'covers' => $ids($line['covers'] ?? null), 'pic' => is_array($line['pic'] ?? null) ? $line['pic'] : null];
             }
         }
-        return ['updatedAt' => (string) ($data['updatedAt'] ?? ''), 'lines' => $lines, 'leftOut' => $ids($data['leftOut'] ?? null)];
+        $changes = [];
+        foreach (is_array($data['changes'] ?? null) ? $data['changes'] : [] as $c) {
+            if (is_array($c) && is_string($c['t'] ?? null) && trim($c['t']) !== '') {
+                $changes[] = [(string) ($c['a'] ?? ''), (string) ($c['k'] ?? ''), trim($c['t'])];
+            }
+        }
+        return ['updatedAt' => (string) ($data['updatedAt'] ?? ''), 'lines' => $lines, 'changes' => $changes, 'leftOut' => $ids($data['leftOut'] ?? null)];
     }
 
     /** Open ledger.sqlite strictly read-only, or null if unavailable. */
