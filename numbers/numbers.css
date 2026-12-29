@@ -1,0 +1,108 @@
+/* The numbers page (/numbers/, src/NumbersPage.php): the month card, by hand. Phone first. The card keeps the month
+   picture's cream and greens in light; dark has its own, off the site's tokens. */
+.nums { --card: #fbf4e4; --tile: #fffaf0; --rule: #eadcbc; --axis: #cdbb93; --ink: #2b2418; --soft: #5c4f38; --leaf: #3f7a24; --leaf-bright: #5d9b3a; --leaf-off: #a9c795; --sky-bar: #3f86b0; --sky-ink: #2b6a90; --sky-off: #a9c6d3; padding: 24px 0 56px; }
+:root[data-theme="dark"] .nums { --card: var(--surface); --tile: #263126; --rule: var(--border); --axis: #56684f; --ink: var(--fg); --soft: #b9c3b0; --leaf: #8fcf78; --leaf-bright: #79bd64; --leaf-off: #4c6b42; --sky-bar: #68aed6; --sky-ink: #8cc4e4; --sky-off: #3f6172; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nums { --card: var(--surface); --tile: #263126; --rule: var(--border); --axis: #56684f; --ink: var(--fg); --soft: #b9c3b0; --leaf: #8fcf78; --leaf-bright: #79bd64; --leaf-off: #4c6b42; --sky-bar: #68aed6; --sky-ink: #8cc4e4; --sky-off: #3f6172; }
+}
+
+.nums-card { background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-top: 6px solid var(--leaf-bright); border-radius: var(--radius-lg); padding: 22px 16px 20px; font-family: var(--font-title); display: grid; gap: 22px; }
+.nums-card > * { min-width: 0; }
+.nums-kicker { margin: 0; font-size: 17px; font-weight: 700; color: var(--leaf); }
+.nums h1 { margin: 4px 0 16px; font-size: clamp(32px, 8.6vw, 50px); line-height: 1.06; letter-spacing: -0.02em; color: var(--ink); max-width: 14em; font-variant-numeric: tabular-nums; min-height: 2.12em; text-wrap: balance; }
+.nums-label { margin: 0 0 10px; font-size: 17px; font-weight: 700; color: var(--soft); }
+
+.nums-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.nums-tab, .nums-play { min-height: 44px; padding: 0 16px; border: 2px solid var(--rule); border-radius: 999px; background: var(--tile); color: var(--ink); font: 700 16px/1 var(--font-title); display: inline-flex; align-items: center; justify-content: center; text-decoration: none; cursor: pointer; }
+.nums-tab:hover, .nums-play:hover { border-color: var(--leaf-bright); color: var(--ink); }
+.nums-tab[aria-current] { background: var(--play-bg); border-color: var(--play-bg); color: var(--play-fg); }
+.nums :is(.nums-tab, .nums-play, .nums-tile, .nums-scroll):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.nums-chart[hidden] { display: none; }
+.nums-plot { position: relative; height: 290px; touch-action: pan-y; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+.nums-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.nums-card .grid { stroke: var(--rule); stroke-width: 1; }
+.nums-card .axis { stroke: var(--axis); stroke-width: 2; }
+.nums-card svg text { font-family: var(--font-title); fill: var(--soft); }
+.nums-plot .tick { font-size: 13px; font-weight: 600; }
+.nums-card .name { font-size: 15px; font-weight: 700; text-anchor: middle; }
+.nums-card .name.on { fill: var(--ink); }
+.nums-plot .curve { fill: none; stroke: var(--leaf); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
+.nums-plot .wash { fill: var(--leaf-bright); fill-opacity: 0.24; }
+.nums-card .bar { fill: var(--leaf-bright); }
+.nums-card .bar.picked { fill: var(--accent); }
+.nums-plot .off .curve { stroke: var(--leaf-off); }
+.nums-plot .off .wash { fill-opacity: 0.09; }
+.nums-card .off .bar { fill: var(--leaf-off); }
+.nums-plot .dot { fill: var(--leaf); stroke: var(--card); stroke-width: 3; }
+.nums-card .now { stroke: var(--leaf); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.nums-plot .hair { stroke: var(--soft); stroke-width: 1; }
+.nums-plot .big { font-size: 28px; font-weight: 900; fill: var(--ink); paint-order: stroke; stroke: var(--card); stroke-width: 5px; stroke-linejoin: round; }
+.nums-fly { position: absolute; left: 0; top: 0; width: 52px; height: auto; pointer-events: none; transition: transform 0.35s cubic-bezier(0.3, 0.9, 0.4, 1); }
+.playing .nums-fly { transition: transform 0.16s linear; }
+.playing .nums-plot { cursor: default; }
+.playing .nums-plot .big { visibility: hidden; }
+@keyframes nums-flutter { from { rotate: -9deg; scale: 1 1; } to { rotate: 5deg; scale: 0.8 1.04; } }
+.playing .nums-fly { animation: nums-flutter 0.16s ease-in-out infinite alternate; }
+.calm .nums-fly { transition: none; animation: none; }
+.nums-tip { position: absolute; z-index: 1; display: grid; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--tile); color: var(--ink); font-size: 15px; line-height: 1.35; white-space: nowrap; pointer-events: none; box-shadow: 0 6px 18px -8px var(--lift-shadow); }
+.nums-tip[hidden] { display: none; }
+
+.nums-scrub { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+.nums-play { min-width: 84px; }
+.nums-scrub input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: var(--leaf); cursor: pointer; }
+.nums-scrub output { min-width: 3.6em; text-align: right; font-weight: 700; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+.nums-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.nums-tile { min-width: 0; padding: 11px 14px 10px; border: 2px solid var(--rule); border-radius: 16px; background: var(--tile); color: inherit; font-family: var(--font-title); text-align: left; display: flex; flex-direction: column; justify-content: center; }
+.live .nums-tile { cursor: pointer; }
+.nums-tile:first-child { grid-column: 1 / -1; }
+.live .nums-tile:hover { border-color: var(--leaf-bright); }
+.live .nums-tile[aria-pressed="true"] { border-color: var(--leaf); box-shadow: inset 0 0 0 1px var(--leaf); }
+.nums-tile b { font-size: clamp(25px, 7vw, 33px); font-weight: 900; letter-spacing: -0.02em; line-height: 1.08; color: var(--leaf); font-variant-numeric: tabular-nums; }
+.nums-tile b[data-none] { font-size: 17px; line-height: 2.1; letter-spacing: 0; color: var(--soft); }
+.nums-tile span { font-size: 15.5px; font-weight: 700; line-height: 1.25; color: var(--soft); margin-top: 2px; }
+
+/* The second card: a strip of days for each thing. */
+.nums-grow { margin-top: 24px; gap: 14px; }
+.nums-grow h2 { margin: 0 0 6px; font-family: var(--font-title); font-weight: 900; font-size: clamp(24px, 6vw, 32px); line-height: 1.12; letter-spacing: -0.015em; color: var(--ink); text-wrap: balance; }
+.nums-grow .nums-label { display: flex; justify-content: space-between; gap: 12px; margin: 0; }
+.nums-grow h3 { margin: 6px 0 2px; font-family: var(--font-title); font-size: 17px; font-weight: 800; color: var(--leaf); }
+.nums-set[data-kind="sent"] h3 { color: var(--sky-ink); }
+.nums-row { display: grid; grid-template: "words day" auto "strip strip" 40px / 1fr auto; gap: 2px 12px; padding: 5px 0; align-items: baseline; }
+.nums-row p { grid-area: words; margin: 0; font-size: 16px; font-weight: 700; color: var(--soft); }
+.nums-row b { font-size: 21px; font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; }
+.nums-row output { grid-area: day; font-size: 17px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+.nums-row svg { grid-area: strip; display: none; width: 100%; height: 40px; overflow: visible; touch-action: pan-y; cursor: ew-resize; }
+.live .nums-row svg { display: block; }
+.nums-set[data-kind="sent"] { --leaf-bright: var(--sky-bar); --leaf-off: var(--sky-off); }
+.nums-axis svg { display: block; width: 100%; height: 30px; overflow: visible; }
+.nums-more { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 16px; font-weight: 700; color: var(--soft); }
+.nums-more a { color: var(--leaf); }
+
+.nums-months { margin-top: 36px; }
+.nums-months h2 { margin: 0 0 14px; }
+.nums-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.nums-months table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.nums-months :is(th, td) { padding: 10px 16px; text-align: right; border-top: 1px solid var(--row-line); }
+.nums-months thead :is(th, td) { border-top: 0; }
+.nums-months th[scope="row"] { text-align: left; font-weight: 400; }
+.nums-months .nums-group th { text-align: left; font-weight: 700; padding-top: 18px; color: var(--muted); }
+.nums-months thead + tbody .nums-group th { padding-top: 10px; }
+.nums-none, .nums-note { color: var(--muted); }
+.nums-note { margin: 14px 0 0; font-size: 15px; max-width: 46em; }
+@media (max-width: 519px) { .nums-months :is(th, td) { padding: 9px 10px; font-size: 14px; } }
+
+@media (min-width: 960px) {
+  .nums { padding-top: 36px; }
+  .nums-card { grid-template: "top side" auto "chart side" 1fr / minmax(0, 1fr) 420px; gap: 22px 40px; padding: 32px 36px; }
+  .nums-top { grid-area: top; }
+  .nums-chart { grid-area: chart; display: flex; flex-direction: column; }
+  .nums-side { grid-area: side; display: flex; flex-direction: column; }
+  .nums-tiles { flex: 1; grid-auto-rows: 1fr; }
+  .nums-card.nums-grow { grid-template: none; gap: 14px; }
+  .nums-row { grid-template: "words strip day" 40px / 230px minmax(0, 1fr) 52px; gap: 0 18px; padding: 4px 0; align-items: end; }
+  .nums-axis { margin: 0 70px 0 248px; }
+  .nums-plot { flex: 1; min-height: 330px; }
+  .nums-fly { width: 64px; }
+}
