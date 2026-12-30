@@ -20,6 +20,9 @@
  *   happen. When it can't connect, the open conversation is polled every POLL_MS (Who's around waits for
  *   the socket) and it tries again with a growing wait.
  *
+ * - The game's own notices (W316: a new player's welcome, an event, a hall open, who joined a group's chat):
+ *   the socket's channel_note, drawn in italics where they came as the game's drawer has them. Live only:
+ *   nothing keeps them, so a page opened later has none.
  * - Links: /chat/?c=global#l<id> opens the channel at a line (earlier messages come in until it shows),
  *   #t<id> opens a line's thread (Copy link to this line, the bell's thread replies).
  * - The bell (notifications.js): told when the socket brings something that may be a notification,
@@ -244,7 +247,7 @@ function convOf(key) {
   if (!c) {
     const [kind, rawId] = key.split(':');
     const id = kind === 'im' ? Number(rawId) : rawId;
-    c = { key, kind, id, label: kind === 'chan' ? CHANNELS[id] || rowLabel(key) || id : nameOf(id), lines: new Map(), more: false, oldest: 0, newest: 0, since: 0, unread: 0, loaded: false, scroll: null };
+    c = { key, kind, id, label: kind === 'chan' ? CHANNELS[id] || rowLabel(key) || id : nameOf(id), lines: new Map(), notes: [], more: false, oldest: 0, newest: 0, since: 0, unread: 0, loaded: false, scroll: null };
     convs.set(key, c);
   }
   return c;
@@ -364,6 +367,38 @@ function lineNode(c, l, { inThread = false } = {}) {
   return li;
 }
 
+// —— The game's own notices (W316): a new player, an event, what a group's hall did ——
+
+const NOTES_MAX = 100;
+let noteN = 0;
+
+/**
+ * A notice the socket brought (the server's channel_note, live only: kept in this page and nowhere else).
+ * An event's carries its invite code, put after the text as a link into the game (groups-feature.js
+ * formatChannelNote).
+ */
+function addNote(c, m) {
+  let text = String(m.text || '').slice(0, 600);
+  if (!text) return;
+  const code = String(m.event?.code || '');
+  if (/^[A-Za-z0-9]{4,12}$/.test(code) && !/#event=/i.test(text)) text += ` ${location.origin}/play/online/#event=${code.toUpperCase()}`;
+  c.notes.push({ note: true, id: noteN += 1, at: Number(m.at) || Date.now() + clockOff, text });
+  if (c.notes.length > NOTES_MAX) c.notes.shift();
+}
+
+/** A conversation's lines with its notices in their places (none from before the earliest line it has). */
+function withNotes(c, lines) {
+  if (!c.notes.length) return lines;
+  const from = c.more && lines.length ? lines[0].at : 0;
+  return [...lines, ...c.notes.filter((n) => n.at >= from)].sort((a, b) => a.at - b.at);
+}
+
+function noteNode(l, sig) {
+  const li = el('li', { class: 'cx-notice', 'data-sig': sig, title: new Date(l.at).toLocaleString() });
+  words(li, l.text);
+  return li;
+}
+
 /**
  * Draws a list of lines with the drawer's time lines (a gap of TIME_GAP_MS or more). A line drawn before
  * and not changed keeps its node (a hover, a focus and a selection in it stay).
@@ -374,7 +409,7 @@ function drawLines(list, c, lines, opts = {}) {
   const out = [];
   let last = 0;
   let lastDay = '';
-  for (const l of lines) {
+  for (const l of opts.inThread ? lines : withNotes(c, lines)) {
     const day = dayKey(l.at);
     if (day !== lastDay) {
       const label = dayLabel(l.at);
@@ -388,6 +423,11 @@ function drawLines(list, c, lines, opts = {}) {
       out.push(had.get(sig) || Object.assign(el('li', { class: 'cx-time', 'aria-hidden': 'true', 'data-sig': sig }, clockLabel(l.at))));
     }
     last = l.at;
+    if (l.note) {
+      const sig = `n:${l.at}:${l.id}`;
+      out.push(had.get(sig) || noteNode(l, sig));
+      continue;
+    }
     const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '']);
     let node = had.get(sig);
     if (!node) {
@@ -459,7 +499,7 @@ function redraw(c, { toEnd = false } = {}) {
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   const lines = shownLines(c);
   drawLines($('[data-chan-lines]', sec), c, lines);
-  $('[data-chan-empty]', sec).hidden = lines.length > 0;
+  $('[data-chan-empty]', sec).hidden = lines.length > 0 || c.notes.length > 0;
   $('[data-chan-more]', sec).hidden = !c.more;
   if (toEnd || atEnd) log.scrollTop = log.scrollHeight;
 }
@@ -508,6 +548,7 @@ async function load(c) {
       })();
   if (!was || gap) {
     c.lines.clear();
+    if (gap) c.notes = [];
     c.oldest = 0;
     c.newest = 0;
     c.more = Boolean(r.data.more);
@@ -1485,6 +1526,15 @@ function onMessage(m) {
         markRail(c);
       }
       lastOn(key, m);
+      return;
+    }
+    case 'channel_note': {
+      // Quiet, as in the game's drawer: no unread count, and the rail's last line stays a player's.
+      const key = `chan:${webChannel(m.channel)}`;
+      if (!rows.has(key) && !convs.has(key)) return;
+      const c = convOf(key);
+      addNote(c, m);
+      if (open === key && c.loaded) redraw(c);
       return;
     }
     case 'thread_said': {
