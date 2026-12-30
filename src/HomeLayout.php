@@ -96,7 +96,7 @@ final class HomeLayout
      * sent, before the kind went with it. Lane homecard (Austin 2026-12-07): this site refused a
      * layout with a lot house, so a profile kept the house picked before and no trees planted since.
      */
-    public const LOT_HOUSE_STYLES = ['lot_meadow' => 'Meadow House', 'lot_alakol' => 'Alakol House', 'lot' => 'House'];
+    public const LOT_HOUSE_STYLES = ['lot_meadow' => 'Meadow House', 'lot_alakol' => 'Alakol House', 'lot_ice' => 'Ice House', 'lot' => 'House'];
 
     /** G796: a layout kept from before the ten houses names one of the three first homes; it is named as the house it moved to. */
     public const OLD_HOUSE_STYLES = ['meadow' => 'cottage', 'uralia' => 'hominid'];
