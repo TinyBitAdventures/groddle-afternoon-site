@@ -83,8 +83,8 @@ final readonly class PlayerPages
     /** Ours: seconds a suspended player's picture's 404 is kept. */
     public const MISS_KEEP = 60;
 
-    /** Tiles on one page of the grid. */
-    public const PER_PAGE = 60;
+    /** Tiles on one page of the grid: whole rows at each number across style.css .players-grid has (8, 6, 4, 3, 2; I949). */
+    public const PER_PAGE = 72;
 
     /** A picture's path word => [its column, the column it was saved at, the column naming its type (null: PNG)]. */
     private const KINDS = [
@@ -328,17 +328,18 @@ final readonly class PlayerPages
             . self::boardsNav(null)
             . '    <div class="players-tools"><form class="players-filters" method="get" action="/players/" data-players-filters="">' . $form . '<button type="submit" class="players-apply">Show</button></form>'
             . '<nav class="players-view" aria-label="View">' . implode(' / ', $views) . "</nav></div>\n";
+        $pager = static fn (string $where): string => PageButtons::html($o['page'], $pages, static fn (int $n): string => PlayerList::href($o, ['page' => $n]), $where);
         if ($items === '') {
             $body .= $filtered === '' || $all === 0
                 ? "    <p class=\"players-empty\">No characters here yet. A character appears once it reaches level " . Profiles::LISTED_LEVEL . ".</p>\n"
                 : '    <p class="players-empty">No characters match. <a href="' . Html::attr(PlayerList::href($o, ['filters' => [], 'q' => ''])) . "\" data-players-nav=\"\">Show everyone</a></p>\n";
         } elseif ($o['view'] === 'street') {
-            $body .= "    <div class=\"hood\" role=\"region\" aria-label=\"Neighbourhood\" tabindex=\"0\">\n      <ol class=\"hood-street\">{$items}\n      </ol>\n    </div>\n"
+            $body .= $pager('top') . "    <div class=\"hood\" role=\"region\" aria-label=\"Neighbourhood\" tabindex=\"0\">\n      <ol class=\"hood-street\">{$items}\n      </ol>\n    </div>\n"
                 . "    <p class=\"hood-hint\">Scroll along the street and pick a house to visit it.</p>\n";
         } else {
-            $body .= "    <ul class=\"players-grid\">{$items}\n    </ul>\n";
+            $body .= $pager('top') . "    <ul class=\"players-grid\">{$items}\n    </ul>\n";
         }
-        $body .= self::pager($o['page'], $pages, static fn (int $n): string => PlayerList::href($o, ['page' => $n]));
+        $body .= $pager('bottom');
         $body .= "  </div>\n</main>";
         $script = '<script src="' . Html::attr(AssetKeys::url(self::PLAYERS_JS, dirname(__DIR__), 'players/players.js')) . "\" defer></script>\n";
         return $this->page('Players', 'Every character in Groddle Afternoon multiplayer.', $body, $script);
@@ -425,11 +426,11 @@ final readonly class PlayerPages
             . '    <section class="board" aria-labelledby="board-title">' . "\n"
             . '      <h2 id="board-title" class="board-title">' . Html::esc($label) . "</h2>\n"
             . '      <p class="board-about">' . Html::esc($about) . ' The numbers update every ' . intdiv(Leaderboards::REFRESH, 60) . " minutes.</p>\n";
+        $pager = static fn (string $where): string => PageButtons::html($page, $pages, static fn (int $n): string => Leaderboards::href($board, $n), $where);
         $body .= $items === ''
             ? "      <p class=\"players-empty\">Nobody on this board yet.</p>\n"
-            : "      <ol class=\"board-list\" start=\"" . ($offset + 1) . "\">{$items}\n      </ol>\n";
-        $body .= "    </section>\n";
-        $body .= self::pager($page, $pages, static fn (int $n): string => Leaderboards::href($board, $n));
+            : $pager('top') . "      <ol class=\"board-list\" start=\"" . ($offset + 1) . "\">{$items}\n      </ol>\n";
+        $body .= $pager('bottom') . "    </section>\n";
         $body .= "  </div>\n</main>";
         $script = '<script src="' . Html::attr(AssetKeys::url(self::PLAYERS_JS, dirname(__DIR__), 'players/players.js')) . "\" defer></script>\n";
         return $this->page($label . ' - Players', $label . ' among Groddle Afternoon\'s multiplayer characters.', $body, $script);
@@ -1632,12 +1633,9 @@ final readonly class PlayerPages
         foreach ($rows as $row) {
             $tiles .= self::tile((int) $row['buddy_id'], (string) $row['name'], $row['avatar_at'] ?? null, $slugs, '        ');
         }
-        $out .= "      <ul class=\"players-grid\">{$tiles}\n      </ul>\n";
-        if ($limit === self::PER_PAGE) {
-            $base = $who['base'] . 'buddies/';
-            $out .= self::pager($page, $pages, static fn (int $n): string => $base . ($n > 1 ? "?page={$n}" : ''));
-        }
-        return $out . "    </section>\n";
+        $base = $who['base'] . 'buddies/';
+        $pager = static fn (string $where): string => $limit !== self::PER_PAGE ? '' : PageButtons::html($page, $pages, static fn (int $n): string => $base . ($n > 1 ? "?page={$n}" : ''), $where);
+        return $out . $pager('top') . "      <ul class=\"players-grid\">{$tiles}\n      </ul>\n" . $pager('bottom') . "    </section>\n";
     }
 
     /** A section's heading, with how many there are and, when only some show, the way to all of them. */
@@ -1865,19 +1863,6 @@ final readonly class PlayerPages
             ? self::ghost('player-tile-art')
             : '<img class="player-tile-art" src="' . Html::attr(Profiles::imageUrl($id, 'tile', $at)) . '" width="100" height="144" alt="" loading="lazy" decoding="async" />';
         return "\n{$indent}<li><a class=\"player-tile\" href=\"/players/" . Html::attr($slugs[$id]) . "/\">{$face}<span class=\"player-tile-name\">" . Html::esc($name) . '</span></a></li>';
-    }
-
-    /** Previous and next under a grid, when there is more than one page. */
-    private static function pager(int $page, int $pages, \Closure $link): string
-    {
-        if ($pages < 2) {
-            return '';
-        }
-        return '    <nav class="players-pager" aria-label="Pages">'
-            . ($page > 1 ? '<a href="' . Html::attr($link($page - 1)) . '" rel="prev">Previous</a>' : '<span></span>')
-            . "<span>Page {$page} of {$pages}</span>"
-            . ($page < $pages ? '<a href="' . Html::attr($link($page + 1)) . '" rel="next">Next</a>' : '<span></span>')
-            . "</nav>\n";
     }
 
     /** Our own plain silhouette for a character with no picture yet (not Tiny Speck art). */

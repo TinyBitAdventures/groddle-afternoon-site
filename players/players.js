@@ -13,7 +13,14 @@
 
   let pending = null;
 
-  async function show(url, push) {
+  // I949: after the page buttons, the focus goes to the same button above the new list (to the row
+  // of buttons when that one now has nowhere to go), so the keyboard can go on from there.
+  function focusButton(box, which) {
+    const nav = box.querySelector('.page-buttons');
+    (nav?.querySelector(`[data-pb="${which}"][href]`) ?? nav)?.focus({ preventScroll: true });
+  }
+
+  async function show(url, push, button = null) {
     pending?.abort();
     const ctl = new AbortController();
     pending = ctl;
@@ -29,6 +36,7 @@
       if (push) history.pushState({ players: true }, '', url);
       const top = fresh.getBoundingClientRect().top;
       if (top < 0) fresh.scrollIntoView({ block: 'start' });
+      if (button) focusButton(fresh, button);
     } catch (err) {
       if (err?.name === 'AbortError') return;
       location.href = url;
@@ -47,10 +55,10 @@
 
   document.addEventListener('click', (e) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const a = e.target.closest?.(`${SEL} a[data-players-nav], ${SEL} .players-pager a`);
+    const a = e.target.closest?.(`${SEL} a[data-players-nav], ${SEL} .page-buttons a[href]`);
     if (!a) return;
     e.preventDefault();
-    show(a.getAttribute('href'), true);
+    show(a.getAttribute('href'), true, a.dataset.pb ?? null);
   });
 
   document.addEventListener('change', (e) => {

@@ -132,7 +132,12 @@ html:has(.report-menu) { scroll-padding-top: calc(var(--report-menu-h) + 14px); 
 /* The Players pages (src/PlayerPages.php, G338): the grid of characters and a profile. Colours from the report's tokens, so light and dark both hold. */
 .players-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin: 0 0 18px; color: var(--muted); font-size: 15px; }
 .players-sort [aria-current] { font-weight: 700; color: var(--fg); }
-.players-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 14px; }
+/* I949: 8, 6, 4, 3 or 2 across, never 7 or 5: a page of 72 (PlayerPages::PER_PAGE) fills its last row at each. */
+.players-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1159px) { .players-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width: 899px) { .players-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 500px) { .players-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 359px) { .players-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .player-tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px 12px; height: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--fg); text-decoration: none; }
 .player-tile:hover { border-color: var(--accent); }
 .player-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
@@ -142,6 +147,23 @@ html:has(.report-menu) { scroll-padding-top: calc(var(--report-menu-h) + 14px); 
 .players-empty, .profile-empty { color: var(--muted); margin: 0; }
 .profile-private { margin: 0 0 22px; padding: 10px 14px; max-width: 44em; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--chip-bg); color: var(--fg); }
 .players-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 24px; color: var(--muted); }
+/* I949: First, Previous, 2 of 8, Next and Last together, above and below a list (src/PageButtons.php). */
+.page-buttons { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 0 0 18px; outline: none; }
+.page-buttons[data-where="bottom"] { margin: 24px 0 0; }
+.pb { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 40px; padding: 0 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font-size: 15px; font-weight: 700; text-decoration: none; }
+.pb[href]:hover { border-color: var(--accent); }
+.pb:focus-visible, .page-buttons:focus-visible .pb-at { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 999px; }
+.pb[aria-disabled="true"] { background: none; color: var(--muted); font-weight: 400; opacity: 0.65; cursor: default; }
+.pb-at { min-width: 4.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pb-arrow { display: none; font-size: 20px; line-height: 1; }
+@media (max-width: 500px) {
+  .page-buttons { gap: 5px; }
+  .pb { padding: 0 12px; }
+  .pb-word { display: none; }
+  .pb-arrow { display: inline; }
+}
+@media (max-width: 359px) { .page-buttons { gap: 4px; } .pb { padding: 0 8px; min-width: 40px; font-size: 14px; } }
+.board .page-buttons { max-width: 760px; }
 /* G1298: the Players page's sorts, filters, views and Visit a neighbour (src/PlayerList.php). */
 .players-bar { align-items: center; margin-bottom: 10px; }
 .players-count { margin: 0; }
@@ -355,7 +377,7 @@ svg.profile-avatar-art { width: 140px; height: 202px; }
 .profile-badges li { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); text-align: center; font-size: 14px; font-weight: 600; }
 .profile-badges img { width: 72px; height: 72px; }
 @media (max-width: 560px) {
-  .players-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+  .players-grid { gap: 10px; }
   .profile-top { align-items: flex-start; }
   .profile-badges { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
 }
