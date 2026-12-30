@@ -134,7 +134,7 @@ final readonly class PlayerAudit
 
         // Public channel & group chat counts
         foreach ($db->rows(
-            "SELECT author_id, SUM(CASE WHEN room LIKE 'group:%' THEN 1 ELSE 0 END) AS grp, SUM(CASE WHEN room NOT LIKE 'group:%' THEN 1 ELSE 0 END) AS pub FROM {$chatTable} WHERE at_ms >= ? AND deleted_ms = 0 GROUP BY author_id",
+            "SELECT author_id, SUM(CASE WHEN room LIKE 'group:%' THEN 1 ELSE 0 END) AS grp, SUM(CASE WHEN room NOT LIKE 'group:%' THEN 1 ELSE 0 END) AS pub FROM {$chatTable} WHERE at_ms >= ? AND deleted_ms = 0 AND " . BuddyChats::notThese() . ' GROUP BY author_id',
             [$sinceMs]
         ) as $r) {
             $uid = (int) $r['author_id'];
@@ -601,7 +601,7 @@ final readonly class PlayerAudit
 
         // Public chat breakdown (channels, groups, boards)
         $chatTable = $db->table(ChatHistory::LINES);
-        $chatByRoom = $db->rows("SELECT room, COUNT(*) AS n FROM {$chatTable} WHERE author_id = ? AND at_ms >= ? AND deleted_ms = 0 GROUP BY room ORDER BY n DESC LIMIT 20", [$uid, $sinceMs]);
+        $chatByRoom = $db->rows("SELECT room, COUNT(*) AS n FROM {$chatTable} WHERE author_id = ? AND at_ms >= ? AND deleted_ms = 0 AND " . BuddyChats::notThese() . ' GROUP BY room ORDER BY n DESC LIMIT 20', [$uid, $sinceMs]);
         $boardPosts = (int) ($db->value('SELECT COUNT(*) FROM ' . $db->table(Community::POSTS) . " WHERE author_id = ? AND created_at >= ? AND status = 'shown'", [$uid, $sinceDt]) ?? 0);
 
         // IM partner metadata (content-free counts & timestamps via ChatHistory; never reads IM text)

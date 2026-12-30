@@ -1116,7 +1116,7 @@ final readonly class Groups
     }
 
     /** The caller's groups, invitations and channels, and the watch token over them. */
-    private function answer(): array
+    public function answer(): array
     {
         $db = $this->minn->db;
         $me = $this->me();
@@ -1156,7 +1156,9 @@ final readonly class Groups
         $out['chats'] = $this->chats($me);
         $out['channels'] = $this->channels($me);
         $leads = array_values(array_filter($out['groups'], static fn (array $g): bool => $g['role'] !== 'member'));
-        $out['watch'] = $this->watch(array_map(static fn (array $g): int => $g['id'], $out['groups']), $out['channels'], array_map(static fn (array $g): int => $g['id'], $leads));
+        // I1344: the private chats of a few buddies, signed with the groups: a group's room each (BuddyChats).
+        $out['buddyChats'] = BuddyChats::of($db, $me);
+        $out['watch'] = $this->watch([...array_map(static fn (array $g): int => $g['id'], $out['groups']), ...array_column($out['buddyChats'], 'id')], $out['channels'], array_map(static fn (array $g): int => $g['id'], $leads));
         return $out;
     }
 

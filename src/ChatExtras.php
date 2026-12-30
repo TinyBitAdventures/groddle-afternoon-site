@@ -206,6 +206,9 @@ final readonly class ChatExtras
     private function leads(int $me, string $key): bool
     {
         $db = $this->minn->db;
+        if (BuddyChats::isRoom($key)) {
+            return true; // a few buddies: everybody in it
+        }
         if (preg_match('/^group-(\d+)$/', $key, $m) === 1) {
             return $db->value('SELECT 1 FROM ' . $db->table(Groups::MEMBERS) . " WHERE group_id = ? AND user_id = ? AND role IN ('admin', 'officer')", [(int) $m[1], $me]) !== null;
         }

@@ -68,7 +68,7 @@ final readonly class ChatSearch
     {
         $history = new ChatHistory($this->minn);
         $out = $history->open($me);
-        foreach ($out === [] ? [] : $history->groupChats($me) as $id => $chat) {
+        foreach ($out === [] ? [] : $history->groupChats($me, false) as $id => $chat) {
             $out['group-' . $id] = $chat;
         }
         return $out;

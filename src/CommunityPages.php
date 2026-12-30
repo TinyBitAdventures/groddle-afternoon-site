@@ -93,6 +93,7 @@ final readonly class CommunityPages
         'teamRail' => 'From the team',
         'channelsSignedOut' => 'Sign in to see what players are saying in the game.',
         'channelsHint' => 'Lines you send here go to everyone in the channel in the game, marked web. Local chat and IMs stay in the game.',
+        'buddyHint' => 'Private: only the people in this chat read it, here and in the game.',
         'groupHint' => 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.',
         'signIn' => 'Sign in to post. Reading is open to everyone; posting needs your Groddle Afternoon player account.',
         'notPlayer' => 'Only players can post. Make a character in the game first.',
@@ -526,13 +527,17 @@ final readonly class CommunityPages
         $oldest = $lines === [] ? 0 : $lines[count($lines) - 1]['lid'];
         $label = $open[$first][0];
         $isGroup = $group !== null && $first === $asked;
-        $actions = '<a class="cx-chip" href="' . self::SEARCH . '?in=chat&amp;c=' . Html::attr($first) . '" data-cx-search>Search</a><button type="button" class="cx-chip" data-cx-around-open aria-controls="cx-around" aria-expanded="false">Who\'s around</button>';
+        // I1344: a private chat of a few buddies: its people, and nothing to search or manage.
+        $few = $isGroup && BuddyChats::isRoom($first);
+        $actions = ($few ? '' : '<a class="cx-chip" href="' . self::SEARCH . '?in=chat&amp;c=' . Html::attr($first) . '" data-cx-search>Search</a>') . '<button type="button" class="cx-chip" data-cx-around-open aria-controls="cx-around" aria-expanded="false">Who\'s around</button>';
         // groupadmin: a group's chat has Manage beside Who's around (GroupPages: members, roles, and the administrator's controls).
-        if ($isGroup) {
+        if ($few) {
+            $actions .= '<button type="button" class="cx-chip" data-cx-few="' . (int) $g[1] . '">People</button>';
+        } elseif ($isGroup) {
             $actions .= '<a class="cx-chip" href="' . GroupPages::BASE . (int) $g[1] . '/" data-cx-manage>Manage</a>';
         }
         return '<section class="cx-conv cchannels" aria-labelledby="cx-conv-title" data-chat-live data-chan="' . $first . '" data-after="' . $last . '" data-before="' . $oldest . '" data-since="' . Community::ms() . '" data-me="' . (int) $viewer['id'] . '">'
-            . self::head($label, $isGroup ? 'Group' : 'Everyone', 'cx-conv-title', $actions, true)
+            . self::head($label, $few ? 'Private' : ($isGroup ? 'Group' : 'Everyone'), 'cx-conv-title', $actions, true)
             . '<div class="cx-log cchan-log" id="cchan-log" data-cx-log>'
             . '<button type="button" class="cx-chip cchan-more" data-chan-more' . ($more ? '' : ' hidden') . '>Earlier messages</button>'
             . '<ol class="cchan-lines" data-chan-lines role="log" aria-live="polite">' . $items . '</ol>'
@@ -540,7 +545,7 @@ final readonly class CommunityPages
             . '</div>'
             . '<form class="cx-compose cchan-say" data-chan-say><div class="cx-say"><label class="visually-hidden" for="cchan-text">Say something</label><textarea class="cinput cx-field" id="cchan-text" name="text" rows="1" maxlength="' . ChatHistory::TEXT_MAX . '" autocomplete="off" placeholder="Chat in ' . Html::attr($label) . '"></textarea>'
             . '<button class="cx-send" type="submit" aria-label="Send" title="Send">' . self::ICON_SEND . '</button></div>'
-            . '<p class="chint">' . Html::esc(self::COPY[$isGroup ? 'groupHint' : 'channelsHint']) . '</p><p class="csaid" role="status" aria-live="polite" data-chan-said></p></form>'
+            . '<p class="chint">' . Html::esc(self::COPY[$few ? 'buddyHint' : ($isGroup ? 'groupHint' : 'channelsHint')]) . '</p><p class="csaid" role="status" aria-live="polite" data-chan-said></p></form>'
             . '</section>';
     }
 
@@ -772,8 +777,10 @@ final readonly class CommunityPages
                 $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-channels"><h2 class="cx-sec-title" id="cx-sec-channels">Channels</h2><ul class="cx-list">' . $chans . '</ul></section>';
             }
             $rail .= $boardsRail;
-            $rail .= $this->groupsRail($groups, (int) $viewer['id'], ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '');
-            $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul></section>';
+            $at = ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '';
+            $rail .= $this->groupsRail(array_filter($groups, static fn (int $id): bool => !BuddyChats::is($id), ARRAY_FILTER_USE_KEY), (int) $viewer['id'], $at);
+            $few = array_filter($groups, BuddyChats::is(...), ARRAY_FILTER_USE_KEY);
+            $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-fews>' . $this->chatRows($few, (int) $viewer['id'], $at, 'Private') . '</ul><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul>' . ($open === [] ? '' : '<button type="button" class="cx-chip cx-few-new" data-cx-few-new hidden>Chat with buddies</button>') . '</section>';
         }
         if ($signed && ($viewer['player'] ?? false)) {
             // The Mailbox (Austin 2026-12-05): the player's letters (MailPages), with how many are unread, beside the chats.
@@ -829,17 +836,23 @@ final readonly class CommunityPages
         if ($groups === []) {
             return '';
         }
-        $muted = (new Groups($this->minn))->chats($me)['muted'] ?? [];
+        return '<section class="cx-sec" aria-labelledby="cx-sec-groups"><h2 class="cx-sec-title" id="cx-sec-groups">Groups</h2><ul class="cx-list" data-cx-groups>' . $this->chatRows($groups, $me, $marked, 'Group') . '</ul></section>';
+    }
+
+    /** @param array<int, array{0: string, 1: string}> $groups */
+    private function chatRows(array $groups, int $me, string $marked, string $note): string
+    {
+        $muted = $groups === [] ? [] : (new Groups($this->minn))->chats($me)['muted'] ?? [];
         $rows = '';
         foreach ($groups as $id => [$name]) {
             $key = 'group-' . $id;
             $quiet = in_array('group:' . $id, $muted, true);
             $rows .= '<li><a class="cx-row' . ($quiet ? ' is-muted' : '') . '" href="/chat/?c=' . $key . '" data-cx-open="chan:' . $key . '" data-cx-group="' . $id . '"' . ($quiet ? ' data-cx-muted=""' : '') . ($key === $marked ? ' aria-current="true"' : '') . '>'
                 . self::avatar($name, 'cx-av-lg')
-                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($name) . '</span><small class="cx-note">Group</small></span><span class="cx-last" data-cx-last></span></span>'
+                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($name) . '</span><small class="cx-note">' . $note . '</small></span><span class="cx-last" data-cx-last></span></span>'
                 . '<span class="cx-badge" data-cx-unread hidden></span></a></li>';
         }
-        return '<section class="cx-sec" aria-labelledby="cx-sec-groups"><h2 class="cx-sec-title" id="cx-sec-groups">Groups</h2><ul class="cx-list" data-cx-groups>' . $rows . '</ul></section>';
+        return $rows;
     }
 
     /**

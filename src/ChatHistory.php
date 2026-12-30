@@ -647,11 +647,13 @@ final readonly class ChatHistory
      * The chats of the groups a player is in, by group id: [the group's name, its room], by name as the
      * game's Groups list has them (Groups::answer); none for a reader who is not a player. /chat/ lists
      * them under Groups (Austin 2026-12-02, idea I338: "I'd like to be able to check in on group chats
-     * here, too."). A group is never listed, read or written by a player outside it.
+     * here, too."). A group is never listed, read or written by a player outside it. Their private chats with
+     * buddies come after them (BuddyChats, ids above its BASE), but for a reader who may not see those ($private
+     * false: ChatSearch).
      *
      * @return array<int, array{0: string, 1: string}>
      */
-    public function groupChats(int $me): array
+    public function groupChats(int $me, bool $private = true): array
     {
         if ($me <= 0) {
             return [];
@@ -665,6 +667,9 @@ final readonly class ChatHistory
         $out = [];
         foreach ($db->rows('SELECT g.id, g.name FROM ' . $db->table(Groups::MEMBERS) . ' m JOIN ' . $db->table(Groups::TABLE) . ' g ON g.id = m.group_id WHERE m.user_id = ? ORDER BY g.name_key ASC, g.id ASC', [$me]) as $r) {
             $out[(int) $r['id']] = [(string) $r['name'], 'group:' . (int) $r['id']];
+        }
+        foreach ($private ? BuddyChats::of($db, $me) : [] as $c) {
+            $out[$c['id']] = [BuddyChats::label($c, $me), 'group:' . $c['id']];
         }
         return $out;
     }
@@ -911,7 +916,8 @@ final readonly class ChatHistory
     }
 
     /**
-     * Group chat snapshot for PlayerReports (caller must verify reporter membership in $groupId first).
+     * Group chat snapshot for PlayerReports (caller must verify reporter membership in $groupId first). Of a
+     * private chat of buddies (BuddyChats) only the lines of the player it is about.
      * Returns oldest-first lines including any stored edit revisions from groddle_chat_line_revisions.
      *
      * @return list<array<string, mixed>>
@@ -925,7 +931,7 @@ final readonly class ChatHistory
         $room = "group:{$groupId}";
         $t = $db->table(self::LINES);
         $rows = $db->rows(
-            "SELECT lid, author_id, text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE room = ? ORDER BY lid DESC LIMIT {$limit}",
+            "SELECT lid, author_id, text, at_ms, edited_ms, deleted_ms FROM {$t} WHERE room = ?" . (BuddyChats::is($groupId) ? ' AND author_id = ' . $reportedId : '') . " ORDER BY lid DESC LIMIT {$limit}",
             [$room]
         );
         if ($rows === []) {
@@ -1418,6 +1424,22 @@ final readonly class ChatHistory
         }
     }
 
+    /** Nobody is left in a private chat of buddies: its lines go, with what was kept beside them. */
+    public static function forgetRoom(\Minn\Db $db, string $room): void
+    {
+        if (!BuddyChats::isRoom($room)) {
+            return;
+        }
+        $lines = $db->table(self::LINES);
+        $db->execute('DELETE FROM ' . $db->table(self::REVISIONS) . " WHERE lid IN (SELECT lid FROM {$lines} WHERE room = ?)", [$room]);
+        foreach ([[ChatPlaces::TABLE, 'room'], [ChatExtras::PINS, 'chat'], [self::LINES, 'room']] as [$table, $col]) {
+            $db->execute('DELETE FROM ' . $db->table($table) . " WHERE {$col} = ?", [$room]);
+        }
+        $polls = $db->table(ChatExtras::POLLS);
+        $db->execute('DELETE FROM ' . $db->table(ChatExtras::PICKS) . " WHERE lid IN (SELECT lid FROM {$polls} WHERE room = ?)", [$room]);
+        $db->execute("DELETE FROM {$polls} WHERE room = ?", [$room]);
+    }
+
     /** The room behind a website key for these channels (Groups::channels), or null. @param array<string, mixed> $c */
     private function roomFor(string $key, array $c): ?string
     {
@@ -1434,6 +1456,9 @@ final readonly class ChatHistory
     {
         if (preg_match('/^group-([1-9]\d{0,18})$/', $key, $m) === 1) {
             $db = $this->minn->db;
+            if (BuddyChats::is((int) $m[1])) {
+                return BuddyChats::has($db, (int) $m[1], $me) ? "group:{$m[1]}" : null;
+            }
             return $db->value('SELECT 1 FROM ' . $db->table(Groups::MEMBERS) . ' WHERE group_id = ? AND user_id = ?', [(int) $m[1], $me]) !== null ? "group:{$m[1]}" : null;
         }
         return isset(self::CHANNELS[$key]) ? $this->roomFor($key, (new Groups($this->minn))->channels($me)) : null;

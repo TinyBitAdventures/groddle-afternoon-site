@@ -340,6 +340,85 @@ import('/js/chat-extras.js').then((m) => {
   if (c?.loaded) redraw(c);
 }).catch(() => { extras = null; });
 
+/**
+ * Private chats of a few buddies (I1344, the game's js/buddy-chats.js; src/BuddyChats.php): under Chats, each a
+ * chat of its own ('chan:group-1000000012'). They come with the groups list; the socket's buddy_chat says that
+ * one is new or different.
+ */
+let fewer = null;
+let few = [];
+let fewRaw = null;
+let fewBuddies = [];
+import('/js/buddy-chats.js').then((m) => {
+  if (!m.openBuddyChat) return;
+  fewer = m;
+  const b = $('[data-cx-few-new]', main);
+  if (b) b.hidden = false;
+  if (fewRaw) takeFew(fewRaw);
+}).catch(() => {});
+const fewOf = (key) => (groupOf(key) > 1e9 ? groupOf(key) : 0);
+
+function takeFew(raw) {
+  if (!Array.isArray(raw)) return;
+  fewRaw = raw;
+  if (!fewer) return;
+  few = fewer.normalizeBuddyChats(raw);
+  const list = $('[data-cx-fews]', main);
+  if (!list) return;
+  for (const [key, row] of [...rows]) {
+    if (!fewOf(key) || few.some((c) => c.id === fewOf(key))) continue;
+    row.closest('li')?.remove();
+    rows.delete(key);
+    convs.delete(key);
+    if (open === key) openConv('chan:global');
+  }
+  for (const c of few) {
+    const key = `chan:group-${c.id}`;
+    const label = fewer.buddyChatLabel(c, ME);
+    let row = rows.get(key);
+    if (!row) {
+      row = el('a', { class: 'cx-row', href: `/chat/?c=group-${c.id}`, 'data-cx-open': key, 'data-cx-group': String(c.id) });
+      const txt = el('span', { class: 'cx-txt' });
+      const name = el('span', { class: 'cx-name' });
+      name.append(el('span', { class: 'cx-label' }), el('small', { class: 'cx-note' }, 'Private'));
+      txt.append(name, el('span', { class: 'cx-last', 'data-cx-last': '' }));
+      row.append(avatar(label, 'cx-av-lg'), txt, el('span', { class: 'cx-badge', 'data-cx-unread': '', hidden: true }));
+      const li = el('li');
+      li.append(row);
+      list.append(li);
+      rows.set(key, row);
+    }
+    $('.cx-label', row).textContent = label;
+    const conv = convs.get(key);
+    if (conv && conv.label !== label) {
+      conv.label = label;
+      const head = open === key && $('.cx-head-name', pane);
+      if (head) head.textContent = label;
+    }
+  }
+}
+
+async function fewAsk(what, id, body) {
+  const at = `buddy-chats/${id}`;
+  const r = await (what === 'new' ? call('buddy-chats', { method: 'POST', body })
+    : what === 'add' ? call(`${at}/people`, { method: 'POST', body })
+      : what === 'name' ? call(at, { method: 'PUT', body })
+        : call(`${at}/people`, { method: 'DELETE' }));
+  if (r.ok) {
+    keepChats(r.data?.chats);
+    takeFew(r.data?.buddyChats);
+    // The socket reads the new list, so its lines come.
+    const fresh = await watchTokens();
+    if (fresh.buddies && fresh.groups) send('web_watch', fresh);
+  }
+  return { ok: r.ok, message: r.data?.message, id: Number(r.data?.created) || 0 };
+}
+function fewWindow(id, back) {
+  const chat = id ? few.find((c) => c.id === id) : null;
+  if (!fewer || (id && !chat)) return;
+  fewer.openBuddyChat({ host: document.body, me: ME, chat, buddies: fewBuddies, ask: fewAsk, back, opened: (made) => openConv(`chan:group-${made}`, { focus: true }) });
+}
+
 /** The pins over the open chat, and its Poll button where you may ask. */
 function drawExtras(c, sec) {
   const chat = chatName(c);
@@ -680,17 +759,19 @@ function convSection(c) {
   const txt = el('div', { class: 'cx-head-txt' });
   txt.append(el('h2', { class: 'cx-head-name', id: 'cx-conv-title' }, c.label));
   const isBuddy = c.kind === 'im' && buddies.list.some((b) => b.id === c.id);
-  const group = groupOf(c.key) > 0;
-  txt.append(el('small', { class: 'cx-note' }, group ? 'Group' : c.kind === 'chan' ? 'Everyone' : isBuddy ? 'Buddy' : 'Player'));
+  const isFew = fewOf(c.key) > 0;
+  const group = groupOf(c.key) > 0 && !isFew;
+  txt.append(el('small', { class: 'cx-note' }, isFew ? 'Private' : group ? 'Group' : c.kind === 'chan' ? 'Everyone' : isBuddy ? 'Buddy' : 'Player'));
   const acts = el('div', { class: 'cx-head-acts' });
   // I1342: search what was said here (src/ChatSearch.php); private messages are never searched, so an IM has none.
-  if (c.kind === 'chan') acts.append(el('a', { class: 'cx-chip', href: `/chat/search/?in=chat&c=${c.id}`, 'data-cx-search': '' }, 'Search'));
+  if (c.kind === 'chan' && !isFew) acts.append(el('a', { class: 'cx-chip', href: `/chat/search/?in=chat&c=${c.id}`, 'data-cx-search': '' }, 'Search'));
   if (aroundBox) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-around-open': '', 'aria-controls': 'cx-around', 'aria-expanded': String(main.dataset.cxAround !== 'off') }, 'Who\'s around'));
   if (c.kind === 'chan') acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-poll': '', 'aria-expanded': 'false', hidden: true }, 'Poll'));
   // groupadmin: a group's chat has Manage beside Who's around (src/GroupPages.php).
+  if (isFew) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-few': String(fewOf(c.key)) }, 'People'));
   if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/groups/${groupOf(c.key)}/`, 'data-cx-manage': '' }, 'Manage'));
   head.append(back, avatar(c.label, 'cx-av-md'), txt, acts);
-  if (c.kind === 'chan' && !group) $('.cx-av', head).textContent = c.id === 'help' ? '?' : '#';
+  if (c.kind === 'chan' && !group && !isFew) $('.cx-av', head).textContent = c.id === 'help' ? '?' : '#';
   const log = el('div', { class: 'cx-log', 'data-cx-log': '' });
   const more = el('button', { type: 'button', class: 'cx-chip cchan-more', 'data-chan-more': '', hidden: !c.more }, WORDS.earlier);
   const list = el('ol', { class: 'cchan-lines', role: 'log', 'aria-live': 'polite', 'data-chan-lines': '' });
@@ -704,7 +785,8 @@ function convSection(c) {
   send.innerHTML = ICON.send;
   row.append(send);
   form.append(row);
-  if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.'));
+  if (isFew) form.append(el('p', { class: 'chint' }, 'Private: only the people in this chat read it, here and in the game.'));
+  else if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.'));
   else if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked web.'));
   form.append(el('p', { class: 'csaid', role: 'status', 'aria-live': 'polite', 'data-chan-said': '' }));
   form.prepend(el('p', { class: 'cx-typing', 'data-cx-typing': '', hidden: true }));
@@ -1658,6 +1740,7 @@ async function loadBuddies() {
   const seen = new Map();
   for (const b of [...(r.data.buddies || []), ...(r.data.reverse || [])]) if (!seen.has(b.id)) seen.set(b.id, { id: b.id, name: b.name });
   buddies = { list: [...seen.values()], loaded: true };
+  fewBuddies = r.data.buddies || [];
   held.clear();
   for (const b of r.data.buddies || []) held.add(Number(b.id));
   blocks.clear();
@@ -1797,7 +1880,10 @@ async function poll() {
 
 async function watchTokens() {
   const [b, g] = await Promise.all([loadBuddies(), call('groups')]);
-  if (g.ok) keepChats(g.data?.chats);
+  if (g.ok) {
+    keepChats(g.data?.chats);
+    takeFew(g.data?.buddyChats);
+  }
   return { buddies: b, groups: g.ok ? g.data?.watch?.token || null : null };
 }
 
@@ -1928,6 +2014,9 @@ function onMessage(m) {
       }
       return;
     }
+    case 'buddy_chat':
+      watchTokens().then((fresh) => { if (fresh.buddies && fresh.groups) send('web_watch', fresh); });
+      return;
     case 'chat_pins':
       extras?.heardPins(String(m.channel || ''), m.pins);
       return;
@@ -2097,6 +2186,8 @@ export function start(helpers) {
     if (a.hasAttribute('data-cx-muted') && groupOf(a.dataset.cxOpen)) charMuted.add(`group:${groupOf(a.dataset.cxOpen)}`);
   }
   main.addEventListener('click', (e) => {
+    const f = e.target.closest('[data-cx-few-new], [data-cx-few]');
+    if (f) return void fewWindow(Number(f.dataset.cxFew) || 0, f);
     // A rail row: in place (Cmd, Ctrl, Shift, Alt and the middle button keep the link's new tab).
     const row = e.target.closest('[data-cx-open]');
     if (row && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {

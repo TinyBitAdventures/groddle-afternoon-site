@@ -141,7 +141,7 @@ final readonly class PlayerReports
             // policy says so and the report window tells the reporter before they send).
             $got = ['status' => 'im', 'lines' => ChatHistory::imReportSnapshot($db, $user->id, $reported)];
         } elseif ($source === 'group') {
-            if ($groupId <= 0 || !Groups::memberOf($db, $groupId, $user->id)) {
+            if (BuddyChats::is($groupId) ? !BuddyChats::has($db, $groupId, $user->id) : ($groupId <= 0 || !Groups::memberOf($db, $groupId, $user->id))) {
                 throw new RestError('groddle_report_group', 'You can only report group chat for a group you belong to.', 403);
             }
             $contextRef = "group:{$groupId}";

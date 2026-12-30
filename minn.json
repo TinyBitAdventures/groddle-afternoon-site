@@ -1625,6 +1625,21 @@
       "lid bigint(20) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (user_id,room)"
     ],
+    "groddle_buddy_chats": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "name varchar(64) NOT NULL DEFAULT ''",
+      "created_by bigint(20) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)"
+    ],
+    "groddle_buddy_chat_people": [
+      "chat_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "added_by bigint(20) unsigned NOT NULL",
+      "joined_at datetime NOT NULL",
+      "PRIMARY KEY  (chat_id,user_id)",
+      "KEY user_id (user_id)"
+    ],
     "groddle_chat_pins": [
       "chat varchar(32) NOT NULL",
       "lid bigint(20) unsigned NOT NULL",
