@@ -128,7 +128,9 @@ final readonly class HostEvents
         $minGuests = max(1, min($maxNeeded, (int) ($body['minGuests'] ?? 3)));
         $invite = ($body['invite'] ?? 'everyone') === 'link' ? 'link' : 'everyone';
 
-        $decor = self::cleanDecor($body['decor'] ?? null);
+        // I1335: the Party Hall's size is chosen here and never changes after; the price is the same.
+        $wide = $venue === 'party_hall' && is_array($body['decor'] ?? null) && ($body['decor']['size'] ?? null) === 'wide';
+        $decor = self::cleanDecor($body['decor'] ?? null, $wide);
         $cost = self::price($style, $lengthMin, $isAdmin);
         $hostName = self::cleanText((string) ($user->displayName ?? 'Glitch'), 64) ?: 'Glitch';
         $t = $db->table(self::TABLE);
@@ -233,7 +235,8 @@ final readonly class HostEvents
             throw new RestError('groddle_event_name_refused', 'Please pick a different event name.', 400);
         }
         $message = isset($body['message']) ? WordFilter::text(self::cleanText((string) $body['message'], 140)) : (string) $row['message'];
-        $decor = array_key_exists('decor', $body) ? self::cleanDecor($body['decor']) : (json_decode((string) $row['decor'], true) ?: ['pieces' => [], 'swatches' => null]);
+        $held = json_decode((string) $row['decor'], true) ?: ['pieces' => [], 'swatches' => null];
+        $decor = array_key_exists('decor', $body) ? self::cleanDecor($body['decor'], ($held['size'] ?? null) === 'wide') : $held;
 
         $t = $this->minn->db->table(self::TABLE);
         $this->minn->db->execute(
@@ -560,9 +563,14 @@ final readonly class HostEvents
         return mb_substr($s, 0, $max);
     }
 
-    /** @return array{pieces: list<array{slot: string, piece: string, x: int}>, swatches: ?array<string, string>} */
-    private static function cleanDecor(mixed $raw): array
+    /**
+     * $wide: this event has the wide Party Hall (2,700 px, else 1,800), so its pieces may stand further out.
+     *
+     * @return array{pieces: list<array{slot: string, piece: string, x: int}>, swatches: ?array<string, string>, size?: string}
+     */
+    private static function cleanDecor(mixed $raw, bool $wide = false): array
     {
+        $half = $wide ? 1350 : 900;
         $list = is_array($raw) && is_array($raw['pieces'] ?? null) ? $raw['pieces'] : (is_array($raw) ? $raw : []);
         $pieces = [];
         foreach ($list as $row) {
@@ -577,7 +585,7 @@ final readonly class HostEvents
             if (preg_match('/^[a-z_]{1,24}$/', $slot) !== 1 || preg_match('/^[a-z0-9_]{1,32}$/', $piece) !== 1) {
                 continue;
             }
-            $x = max(-900, min(900, (int) ($row['x'] ?? 0)));
+            $x = max(-$half, min($half, (int) ($row['x'] ?? 0)));
             $pieces[] = ['slot' => $slot, 'piece' => $piece, 'x' => $x];
         }
         $swatches = null;
@@ -592,7 +600,7 @@ final readonly class HostEvents
                 $swatches = $sw;
             }
         }
-        return ['pieces' => $pieces, 'swatches' => $swatches];
+        return ['pieces' => $pieces, 'swatches' => $swatches] + ($wide ? ['size' => 'wide'] : []);
     }
 
     /**
