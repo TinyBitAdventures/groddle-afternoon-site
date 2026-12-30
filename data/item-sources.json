@@ -600,6 +600,7 @@
 "potion_garden_plant":{"cat":"Tools","src":["made"],"ok":1,"price":2000},
 "potion_garden_water":{"cat":"Tools","src":["made"],"ok":1,"price":1700},
 "potion_keycutter_tonic":{"cat":"Tools","src":["made"],"ok":1,"price":1250},
+"potion_pocket_size":{"cat":"Other","src":["other"],"ok":1},
 "potion_rainbow_juice":{"cat":"Tools","src":["made","harvest"],"ok":1,"price":750},
 "potion_rook_balm":{"cat":"Tools","src":["made"],"ok":1,"price":1000},
 "potion_trantsformation_fluid":{"cat":"Tools","src":["made"],"ok":1,"price":2500},

@@ -164,6 +164,7 @@ final readonly class LedgerUse
         'potion_animal_youth' => [3, 'potions', 'uses'],
         'potion_avatar_large' => [5, 'potions', 'uses'],
         'potion_avatar_small' => [5, 'potions', 'uses'],
+        'potion_pocket_size' => [5, 'potions', 'uses'], // ours (I1292)
         'potion_rainbow_juice' => [1, 'potions', 'uses'],
         'potion_alphabet_sauce' => [1, 'potions', 'uses'],
         'potion_chris' => [3, 'door-drink', 'bottleUses', true],
