@@ -216,6 +216,8 @@ function words(node, text) {
   if (links?.appendLinkedText) links.appendLinkedText(node, String(text || ''), { doc: document });
   else node.append(document.createTextNode(String(text || '')));
 }
+// A line in one plain style (the rail's preview): bold words without their stars (I1291, the game's js/chat-style.js).
+const plainLine = (text) => links?.withoutBoldMarks?.(text) ?? text;
 
 // —— State ——
 
@@ -1224,7 +1226,7 @@ function drawIms() {
     const name = el('span', { class: 'cx-name' });
     name.append(el('span', { class: 'cx-label' }, x.with.name));
     if (x.with.buddy) name.append(el('small', { class: 'cx-note' }, 'Buddy'));
-    const last = x.last ? `${x.last.from === ME ? 'You: ' : ''}${x.last.text}` : '';
+    const last = x.last ? `${x.last.from === ME ? 'You: ' : ''}${plainLine(x.last.text)}` : '';
     txt.append(name, el('span', { class: 'cx-last' }, last));
     a.append(avatar(x.with.name), txt);
     const badge = el('span', { class: 'cx-badge', 'data-cx-unread': '', hidden: !c.unread || quiet }, String(c.unread));
@@ -1666,7 +1668,7 @@ function onMessage(m) {
 function lastOn(key, m) {
   const row = rows.get(key);
   const last = row && $('[data-cx-last]', row);
-  if (last) last.textContent = `${Number(m.id) === ME ? 'You' : m.name}: ${m.text}`;
+  if (last) last.textContent = `${Number(m.id) === ME ? 'You' : m.name}: ${plainLine(m.text)}`;
 }
 
 /** A new topic or reply on the board being read: say so at the top of its list. */
