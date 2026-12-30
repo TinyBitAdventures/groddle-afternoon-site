@@ -103,7 +103,7 @@ final readonly class AdminTickets
         }
         $q = TicketStore::searchQuery($request->query('q') ?? '');
         $store = $this->store();
-        $list = $store->listAll(in_array($status, TicketStore::STATUSES, true) ? $status : null, (int) $offset, $q, $status === 'drafts');
+        $list = $store->listAll(in_array($status, TicketStore::STATUSES, true) ? $status : null, (int) $offset, $q, $status === 'drafts', (string) ($request->query('credit') ?? ''));
         $drafts = $this->drafts()->all();
         $covered = TicketDrafts::covered($drafts);
         $ids = array_map(static fn (array $r): int => (int) $r['id'], $list['rows']);
@@ -111,6 +111,8 @@ final readonly class AdminTickets
         $names = (new Characters($this->minn->db))->namesOf($players);
         $reported = PlayerReports::reportedOf($this->minn->db, $ids);
         $team = Team::of($this->minn->db, $players);
+        $credits = new ReportCredits($this->minn->db);
+        $marks = $credits->marks($ids);
         $matches = $q === '' ? [] : $store->matchesIn($ids, $q);
         $out = [];
         foreach ($list['rows'] as $r) {
@@ -118,12 +120,14 @@ final readonly class AdminTickets
             $out[] = $this->row($r, $names, $reported, $team) + [
                 'draft' => $d === null ? null : ['line' => TicketDrafts::line($d['message']), 'hold' => $d['hold'], 'edited' => $d['editedAt'] !== null, 'wroteSince' => $d['wroteSince'], 'release' => $d['release']],
                 'coveredBy' => $covered[(int) $r['id']] ?? null,
+                // Austin 2026-12-30: what the report has been scored, on its row (ReportCredits::marks).
+                'credit' => $marks[(int) $r['id']] ?? null,
             ] + (isset($matches[(int) $r['id']]) ? ['match' => $matches[(int) $r['id']]] : []);
         }
         return Response::json([
             'q' => $q,
             'tickets' => $out,
-            'counts' => $store->counts() + ['drafts' => count($drafts)],
+            'counts' => $store->counts() + ['drafts' => count($drafts), 'unscored' => $credits->unscoredCount()],
             'more' => $list['more'],
             'total' => $list['total'],
             'legacy' => (new TicketMigration($this->minn->db))->pending(),

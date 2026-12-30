@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-32';
+    public const ASSET_KEY = 'skin-33';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-6';
@@ -403,6 +403,12 @@ HTML
         <label for="console-ticket-q" class="console-sr">Search reports</label>
         <input id="console-ticket-q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="Words, player or #number" maxlength="100" />
       </form>
+      <div class="console-filter console-credit-filter" role="group" aria-label="Credit" data-console-credit-filter>
+        <span class="console-sub" aria-hidden="true">Credit</span>
+        <button type="button" aria-pressed="true" data-credit="">Any</button>
+        <button type="button" aria-pressed="false" data-credit="none" title="Answered and closed reports with something still to score">Not scored <span class="console-sub" data-console-status-count="unscored"></span></button>
+        <button type="button" aria-pressed="false" data-credit="scored">Scored</button>
+      </div>
       <p class="console-sub console-ticket-search-status" data-console-ticket-search-status aria-live="polite" hidden></p>
       <p class="console-hint">Right-click a report, or use its menu button, Shift+F10 or the Menu key.</p>
       <p class="console-legacy" data-console-legacy hidden><span data-console-legacy-text></span> <button type="button" class="console-small" data-console-migrate>Bring in old reports</button></p>
@@ -437,6 +443,7 @@ HTML
             <button type="button" class="console-small" data-console-thread-reopen hidden>Reopen</button>
           </div>
         </div>
+        <section class="console-credit" aria-label="Credit" data-console-credit hidden></section>
         <details class="console-context" data-console-context>
           <summary>What the game knew</summary>
           <dl data-console-context-list></dl>
@@ -454,24 +461,6 @@ HTML
           <p class="console-sub console-picture-failed">The picture could not be loaded.</p>
           <figcaption class="console-sub console-picture-hint">The game when they reported it. Click it to see it full size.</figcaption>
         </figure>
-        <details class="console-credit" data-console-credit>
-          <summary><span>Credit</span> <span class="console-sub" data-console-credit-summary>Not scored yet</span></summary>
-          <p class="console-sub console-credit-now" data-console-credit-now hidden></p>
-          <form class="console-credit-form" data-console-credit-form>
-            <label>Kind <select name="kind" data-console-credit-kind>
-              <option value="safety_fix">Safety fix (5)</option>
-              <option value="bug_fixed">Bug fixed (3)</option>
-              <option value="improvement_shipped">Improvement shipped (2)</option>
-              <option value="partial_or_clue">Partial fix or clue (1)</option>
-              <option value="none">No change (0)</option>
-            </select></label>
-            <label>Points <input name="points" type="number" min="0" max="8" step="1" required data-console-credit-points /></label>
-            <label class="console-credit-wide">Reason <input name="reason" type="text" maxlength="200" required autocomplete="off" placeholder="One plain line: what it led to" /></label>
-            <label class="console-credit-wide">Refs <input name="refs" type="text" maxlength="800" autocomplete="off" spellcheck="false" placeholder="game abc1234, game v0.12.0" /></label>
-            <label class="console-credit-wide"><input name="lab_tested" type="checkbox" /> Lab tested (+4: the report tested a Testers' Lab feature)</label>
-            <div class="console-reply-foot console-credit-wide"><span class="console-sub">A report with several changes: its best kind, plus 1 for each other, up to 8.</span><button type="submit" class="console-small" data-console-credit-save>Save credit</button></div>
-          </form>
-        </details>
         <ol class="console-list console-messages" data-console-messages aria-label="Messages"></ol>
         <p class="console-draft-covered" data-console-covered hidden></p>
         <form class="console-reply" data-console-reply>

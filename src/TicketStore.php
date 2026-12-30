@@ -637,11 +637,12 @@ final readonly class TicketStore
      * or whose number it is (#123 or 123). Always parameterised LIKE, its
      * wildcards escaped (likeOf), so % and _ are only themselves.
      *
-     * $drafts: only those with a reply waiting for a release (TicketDrafts).
+     * $drafts: only those with a reply waiting for a release (TicketDrafts). $credit: 'none' for those that still need
+     * scoring (ReportCredits::waitingSql), 'scored' for those with a score; anything else is every one.
      *
      * @return array{rows: list<array<string, mixed>>, more: bool, total: int}
      */
-    public function listAll(?string $status, int $offset = 0, string $q = '', bool $drafts = false): array
+    public function listAll(?string $status, int $offset = 0, string $q = '', bool $drafts = false, string $credit = ''): array
     {
         $offset = max(0, $offset);
         $t = $this->db->table(self::TABLE);
@@ -653,6 +654,13 @@ final readonly class TicketStore
         }
         if ($drafts) {
             $where[] = 'id IN (SELECT ticket_id FROM ' . $this->db->table(TicketDrafts::TABLE) . ')';
+        }
+        if ($credit === 'none') {
+            [$waiting, $waitingArgs] = ReportCredits::waitingSql($this->db);
+            $where[] = $waiting;
+            array_push($args, ...$waitingArgs);
+        } elseif ($credit === 'scored') {
+            $where[] = 'id IN (SELECT ticket_id FROM ' . $this->db->table(ReportCredits::TABLE) . ')';
         }
         if ($q !== '') {
             [$search, $searchArgs] = $this->searchSql($q);

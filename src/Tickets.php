@@ -112,8 +112,11 @@ final readonly class Tickets
         $me = $this->me();
         $store = $this->store();
         $page = $store->listFor($me->id, (int) $offset);
-        $list = array_map(static fn (array $r): array => TicketStore::summary($r, TicketStore::PLAYER), $page['rows']);
-        return Response::json(['tickets' => $list, 'unread' => $store->unreadCount($me->id), 'more' => $page['more']])->withHeader('Cache-Control', 'no-store');
+        $credits = new ReportCredits($this->minn->db);
+        $marks = $credits->marks(array_map(static fn (array $r): int => (int) $r['id'], $page['rows']));
+        $list = array_map(static fn (array $r): array => TicketStore::summary($r, TicketStore::PLAYER)
+            + ['credit' => ($marks[(int) $r['id']]['points'] ?? 0) > 0 ? ['points' => $marks[(int) $r['id']]['points']] : null], $page['rows']);
+        return Response::json(['tickets' => $list, 'unread' => $store->unreadCount($me->id), 'more' => $page['more'], 'credits' => $credits->ofPlayer($me->id)])->withHeader('Cache-Control', 'no-store');
     }
 
     #[Route(Method::Get, '/groddle/v1/tickets/unread', policy: new Policy(Access::SignedIn))]
@@ -408,6 +411,8 @@ final readonly class Tickets
             'messages' => (new TicketReactions($this->minn->db))->attach($id, TicketStore::messagesOut($store->messages($id), null, $store->messagePictures($id), $store->messageFiles($id)), $player),
             'picture' => $store->pictureOut($id),
             'editable' => TicketStore::editable($row, $store->first($id), $player),
+            // What the report earned its player and for what (Austin 2026-12-30), or null.
+            'credit' => ReportCredits::forPlayer((new ReportCredits($this->minn->db))->items($id)),
         ])->withHeader('Cache-Control', 'no-store');
     }
 

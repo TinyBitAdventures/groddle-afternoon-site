@@ -180,6 +180,8 @@ export function fileSize(bytes) {
 /** The kinds of change a report can lead to, with their points (src/ReportCredits.php KINDS, KIND_WORDS, CAP). */
 export const CREDIT_KINDS = Object.freeze({ safety_fix: 5, bug_fixed: 3, improvement_shipped: 2, partial_or_clue: 1, none: 0 });
 export const CREDIT_WORDS = Object.freeze({ safety_fix: 'Safety fix', bug_fixed: 'Bug fixed', improvement_shipped: 'Improvement shipped', partial_or_clue: 'Partial fix or clue', none: 'No change' });
+/** The same, short enough for the scoring buttons. */
+export const CREDIT_SHORT = Object.freeze({ safety_fix: 'Safety fix', bug_fixed: 'Bug fixed', improvement_shipped: 'Improvement', partial_or_clue: 'Clue', none: 'No change' });
 export const CREDIT_CAP = 8;
 /** #1551: what a credited report that tested a Testers' Lab feature earns on top (src/ReportCredits.php LAB_BONUS). */
 export const CREDIT_LAB_BONUS = 4;
@@ -194,10 +196,41 @@ export function refsFrom(text) {
   return out;
 }
 
-/** A credit's worth (#1551): its points, plus CREDIT_LAB_BONUS when Lab tested and it earned any (the site's ReportCredits::worth). */
+/** A credit's worth (#1551): its points, plus CREDIT_LAB_BONUS for each Lab tested item (labs, or one) once it earned any (the site's ReportCredits::worth). */
 export function creditWorth(c) {
   const points = Number(c?.points) || 0;
-  return points > 0 && c?.labTested === true ? points + CREDIT_LAB_BONUS : Math.max(0, points);
+  const labs = Number.isInteger(c?.labs) ? c.labs : c?.labTested === true ? 1 : 0;
+  return points > 0 ? points + CREDIT_LAB_BONUS * labs : 0;
+}
+
+/** PURE: a report's items added up (Austin 2026-12-30: each thing in a report is scored on its own): { points, scored, waiting, line }. */
+export function creditTally(items = []) {
+  const scored = items.filter((i) => i.kind);
+  const points = scored.reduce((n, i) => n + creditWorth(i), 0);
+  const waiting = items.length - scored.length;
+  const line = !items.length ? 'Not scored yet'
+    : waiting ? `${scored.length} of ${items.length} items scored`
+      : items.length === 1 ? CREDIT_WORDS[items[0].kind] || items[0].kind : `${items.length} items scored`;
+  return { points, scored: scored.length, waiting, line };
+}
+
+/**
+ * PURE: the mark on a report's row in the list (admin/tickets credit): { text, note, kind, label } or null.
+ * kind: scored | lab | zero | todo (answered or closed, and nobody has scored it).
+ */
+export function creditMark(t) {
+  const c = t?.credit;
+  if (!c || !c.scored) return ['answered', 'closed'].includes(t?.status) || c ? { text: 'Score', note: '', kind: 'todo', label: 'Not scored yet' } : null;
+  const note = c.scored < c.items ? `${c.scored} of ${c.items}` : '';
+  const label = `${c.points === 1 ? '1 point' : `${c.points} points`}${note ? `, ${note} items scored` : ''}`;
+  return { text: String(c.points), note, kind: !c.points ? 'zero' : c.lab && c.items === 1 ? 'lab' : 'scored', label };
+}
+
+/** PURE: what an item's form sends. No kind: written down, not scored yet. An old score's own points stay with its kind (was). */
+export function creditItemBody({ kind = '', reason = '', refs = '', labTested = false, shown = true, was = null } = {}) {
+  const body = { reason: String(reason).trim(), refs: refsFrom(refs), lab_tested: Boolean(labTested), shown: Boolean(shown) };
+  if (kind) Object.assign(body, { kind, points: was && was.kind === kind ? was.points : CREDIT_KINDS[kind] ?? 0 });
+  return body;
 }
 
 /** A credit in one line: "4 points, Bug fixed, by the agent"; Lab tested (#1551): "7 points (3 + 4 Lab tested), Bug fixed". */
@@ -205,20 +238,8 @@ export function creditWords(c) {
   if (!c) return 'Not scored yet';
   const worth = creditWorth(c);
   const pts = worth === 1 ? '1 point' : `${worth} points`;
-  const lab = worth !== (Number(c.points) || 0) ? ` (${c.points} + ${CREDIT_LAB_BONUS} Lab tested)` : '';
+  const lab = worth !== (Number(c.points) || 0) ? ` (${c.points} + ${worth - (Number(c.points) || 0)} Lab tested)` : '';
   return `${pts}${lab}, ${CREDIT_WORDS[c.kind] || c.kind}${c.by === 'agent' ? ', by the agent' : ''}`;
-}
-
-/**
- * The PUT body from the Credit box's fields. labTested (#1551) goes only when it is true or false
- * (the Credit box always sends it): left out, the site keeps an earlier score's flag, or a first
- * score is not Lab tested.
- */
-export function creditBody({ kind = '', points = '', reason = '', refs = '', labTested } = {}) {
-  const n = Number(points);
-  const body = { kind, points: Number.isInteger(n) && String(points).trim() !== '' ? n : CREDIT_KINDS[kind] ?? 0, reason: String(reason).trim(), refs: refsFrom(refs) };
-  if (typeof labTested === 'boolean') body.lab_tested = labTested;
-  return body;
 }
 
 export const TICKET_STATUS = Object.freeze({ open: 'Open', answered: 'Answered', working: 'Working on it', closed: 'Closed' });
@@ -516,11 +537,12 @@ export function reportQuery(q) {
   return String(q ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, REPORT_Q_MAX);
 }
 
-/** admin/tickets's query: the status, the search when there is one, the offset past the first page. */
-export function ticketsParams({ status = 'all', q = '', offset = 0 } = {}) {
+/** admin/tickets's query: the status, the credit filter ('none' not scored, 'scored'), the search when there is one, the offset past the first page. */
+export function ticketsParams({ status = 'all', q = '', offset = 0, credit = '' } = {}) {
   const parts = [`status=${encodeURIComponent(status || 'all')}`];
   const query = reportQuery(q);
   if (query) parts.push(`q=${encodeURIComponent(query)}`);
+  if (credit === 'none' || credit === 'scored') parts.push(`credit=${credit}`);
   if (offset > 0) parts.push(`offset=${Math.floor(offset)}`);
   return parts.join('&');
 }
@@ -1019,7 +1041,8 @@ export function logWords(line) {
     case 'comm_unlock': return `unlocked “${d.title || ''}” on the Community boards`;
     case 'comm_stop': return `stopped ${who} posting on the Community boards ${d.days ? `for ${d.days === 1 ? '1 day' : `${d.days} days`}` : 'until lifted'}${d.reason ? `: ${d.reason}` : ''}`;
     case 'comm_unstop': return `let ${who} post on the Community boards again`;
-    case 'credit': return `scored ${who}'s report “${d.subject || ''}”: ${creditWords({ points: d.points, kind: d.kind, by: d.by })}`;
+    case 'credit': if (d.removed) return `took back a score on ${who}'s report “${d.subject || ''}”: ${creditWords({ points: d.points, kind: d.kind })}`;
+      return `scored ${who}'s report “${d.subject || ''}”: ${creditWords({ points: d.points, kind: d.kind, by: d.by })}`;
     // #1551: the one-time Lab tested backfill (src/TesterLab.php LAB_TESTED_ROUTE).
     case 'lab_tested': return `marked ${d.marked ?? 0} scored ${d.marked === 1 ? 'report' : 'reports'} Lab tested (+${CREDIT_LAB_BONUS} each)`;
     case 'migrate': return `brought in ${d.made ?? 0} old bug ${d.made === 1 ? 'report' : 'reports'} as tickets`;
@@ -2119,12 +2142,30 @@ function boot() {
   // q: the search (admin/tickets q, Austin 2026-11-24), '' for none; it stays in the hash (#reports?q=...).
   // view: 'list' or 'report' (the address names a report); where the list and the report stack (a phone, a
   // narrow window) they are two views, one at a time (Austin 2026-12-05: reading reports on a phone).
-  const tickets = { list: [], counts: {}, status: 'all', q: '', open: 0, thread: null, total: null, more: false, view: 'list' };
+  const tickets = { list: [], counts: {}, status: 'all', credit: '', q: '', open: 0, thread: null, total: null, more: false, view: 'list' };
   function chip(status) {
     return el('span', { class: `console-chip console-chip-${status}`, text: TICKET_STATUS[status] || status });
   }
   function when(iso) {
     return iso ? new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  }
+  const STAR = 'M6 .8l1.6 3.4 3.7.5-2.7 2.6.7 3.7L6 9.2 2.7 11l.7-3.7L.7 4.7l3.7-.5z';
+  /** A report's points on its row (creditMark): a gold star and the number, violet when its one item tested a Lab feature. */
+  function creditPill(t) {
+    const m = creditMark(t);
+    if (!m) return null;
+    const pill = el('span', { class: `console-pts is-${m.kind}`, title: m.label });
+    if (m.kind === 'scored' || m.kind === 'lab') {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 12 12');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', STAR);
+      svg.append(path);
+      pill.append(svg);
+    }
+    pill.append(el('span', { 'aria-hidden': 'true', text: m.text }), m.note ? el('small', { 'aria-hidden': 'true', text: m.note }) : '', el('span', { class: 'console-sr', text: `${m.label}. ` }));
+    return pill;
   }
   /** Text with the search marked (highlightParts): strings and <mark>s for el(). */
   function marked(text, q = tickets.q) {
@@ -2144,6 +2185,7 @@ function boot() {
         // The chips start the line under the title, so the title has the row's width (up to two lines).
         el('span', { class: 'console-sub console-ticket-meta' },
           chip(t.status),
+          creditPill(t),
           draftChip(t) ? el('span', { class: `console-chip console-chip-draft-${draftChip(t).kind}`, text: draftChip(t).text }) : null,
           t.playerReport?.urgent ? el('span', { class: 'console-chip console-chip-urgent', text: 'URGENT SAFETY' }) : null,
           t.playerReport ? el('span', { class: 'console-chip console-chip-player', text: t.playerReport.source === 'im' ? 'IM report' : t.playerReport.source === 'group' ? 'Group report' : 'Player report' }) : null,
@@ -2162,7 +2204,7 @@ function boot() {
     const c = tickets.counts;
     $('[data-console-tickets-count]').textContent = reportsCount(tickets);
     $('[data-console-tickets-more]').hidden = !tickets.more;
-    for (const k of ['drafts', 'open', 'working', 'answered', 'closed']) $(`[data-console-status-count="${k}"]`).textContent = c[k] ? String(c[k]) : '';
+    for (const k of ['drafts', 'open', 'working', 'answered', 'closed', 'unscored']) $(`[data-console-status-count="${k}"]`).textContent = c[k] ? String(c[k]) : '';
     $('[data-console-reports-unread]').textContent = c.unread ? String(c.unread) : '';
     $('[data-console-tab="reports"]').setAttribute('aria-label', c.unread ? `Reports, ${c.unread} unread` : 'Reports');
     renderSteps();
@@ -2174,14 +2216,15 @@ function boot() {
     const ask = ++ticketsAsked;
     const status = tickets.status;
     const q = tickets.q;
+    const credit = tickets.credit;
     const keep = older ? 0 : tickets.list.length;
     const rows = older ? tickets.list.slice() : [];
     let r;
     try {
       do {
-        r = await api.call(`admin/tickets?${ticketsParams({ status, q, offset: rows.length })}`);
+        r = await api.call(`admin/tickets?${ticketsParams({ status, q, credit, offset: rows.length })}`);
         // A filter switch, a new search or a newer load since this one asked: its rows belong to another list.
-        if (ask !== ticketsAsked || status !== tickets.status || q !== tickets.q) return;
+        if (ask !== ticketsAsked || status !== tickets.status || q !== tickets.q || credit !== tickets.credit) return;
         const seen = new Set(rows.map((t) => t.id));
         const page = (r.tickets || []).filter((t) => !seen.has(t.id));
         rows.push(...page);
@@ -2201,6 +2244,14 @@ function boot() {
     const b = e.target.closest('button[data-status]');
     if (!b) return;
     tickets.status = b.dataset.status;
+    for (const o of e.currentTarget.querySelectorAll('button')) o.setAttribute('aria-pressed', String(o === b));
+    Object.assign(tickets, { list: [], more: false, total: null });
+    loadTickets();
+  });
+  $('[data-console-credit-filter]').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-credit]');
+    if (!b) return;
+    tickets.credit = b.dataset.credit;
     for (const o of e.currentTarget.querySelectorAll('button')) o.setAttribute('aria-pressed', String(o === b));
     Object.assign(tickets, { list: [], more: false, total: null });
     loadTickets();
@@ -2613,10 +2664,8 @@ function boot() {
     else if (kind === 'close' || kind === 'reopen') go(reportStatus(t, kind));
     else if (kind === 'credit') {
       go(withOpen(t, () => {
-        const box = $('[data-console-credit]');
-        box.open = true;
-        box.scrollIntoView({ block: 'nearest' });
-        creditForm.kind.focus();
+        creditBox.scrollIntoView({ block: 'nearest' });
+        startScoring();
       }));
     } else if (kind === 'player') openMenu({ id: t.player.id, name: t.player.name, admin: Boolean(t.player.admin) }, opener?.isConnected ? opener : $('[data-console-tickets]'), at);
     else if (kind === 'copy') {
@@ -2651,48 +2700,119 @@ function boot() {
   }
 
   // == A report's credit (src/AdminReportCredits.php) ==
-  const creditForm = $('[data-console-credit-form]');
-  let creditFor = 0;
-  // #1551: the Lab tested box (when the page has it), sent on every save: only Austin's save sets the bonus.
-  // A first score pre-ticks it from the report's context (the GET's labSuggested, a hint the player could
-  // have written), so Austin sees the tick and confirms or clears it by saving.
-  const labBox = creditForm.elements.namedItem('lab_tested');
-  function renderCredit(r) {
-    const c = r.credit;
-    if (labBox) labBox.checked = c ? c.labTested === true : r.labSuggested === true;
-    $('[data-console-credit-summary]').textContent = creditWords(c);
-    const now = $('[data-console-credit-now]');
-    now.hidden = !c;
-    now.textContent = c ? `${c.reason}${c.refs?.length ? ` (${c.refs.join(', ')})` : ''}, ${when(c.at)}` : '';
-    creditForm.kind.value = c?.kind || 'bug_fixed';
-    creditForm.points.value = String(c ? c.points : CREDIT_KINDS[creditForm.kind.value]);
-    creditForm.reason.value = c?.reason || '';
-    creditForm.refs.value = (c?.refs || []).join(', ');
+  // Under the report's title (Austin 2026-12-30: "add the credit scoring more directly on the reporting
+  // screen"): its points, then the things in it, each scored on its own. One is open for a change at a time.
+  const creditBox = $('[data-console-credit]');
+  // answer: the GET's; edit: the item being changed (its id, 'new', or null); busy: a save is on its way.
+  const credit = { id: 0, answer: null, edit: null, busy: false };
+  const creditTile = (text, cls = '') => el('span', { class: `console-credit-n${cls}`, 'aria-hidden': 'true', text });
+
+  /** The form for one item: its kind (a press each), a line, the version, Lab tested, whether the player reads the line. */
+  function creditItemForm(item) {
+    const isNew = !item;
+    const first = isNew && !credit.answer.items.length;
+    // #1551: a first score pre-ticks Lab tested from the report's context (labSuggested, a hint the player
+    // could have written), so Austin sees the tick and confirms or clears it by saving; an item keeps its own.
+    const lab = el('input', { type: 'checkbox', name: 'lab_tested', checked: isNew ? first && credit.answer.labSuggested === true : item.labTested === true });
+    const shown = el('input', { type: 'checkbox', name: 'shown', checked: isNew || !item.kind || item.shown === true });
+    const reason = el('input', { type: 'text', name: 'reason', maxlength: 200, required: true, autocomplete: 'off', 'aria-label': 'What it led to', placeholder: 'One plain line: what it led to', value: item?.reason || '' });
+    const refs = el('input', { type: 'text', name: 'refs', maxlength: 800, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Version', placeholder: 'v0.131.0', value: (item?.refs || []).join(', ') });
+    let kind = item?.kind || '';
+    const save = el('button', { type: 'submit', class: 'console-primary', 'data-console-credit-save': '' });
+    const pointsOf = (k) => (item?.kind === k ? item.points : CREDIT_KINDS[k]);
+    const kinds = Object.keys(CREDIT_KINDS).reverse().map((k) => el('button', { type: 'button', 'data-kind': k, 'aria-pressed': 'false', onclick: () => { kind = kind === k ? '' : k; draw(); } },
+      el('span', { text: CREDIT_SHORT[k] }), el('b', { text: String(pointsOf(k)) })));
+    const draw = () => {
+      for (const b of kinds) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
+      const worth = kind ? creditWorth({ points: pointsOf(kind), labTested: lab.checked }) : 0;
+      save.textContent = !kind ? 'Save for later' : worth ? `Save +${worth}` : 'Save, no points';
+    };
+    lab.addEventListener('change', draw);
+    draw();
+    const form = el('form', { class: 'console-credit-form', 'data-console-credit-form': '', onsubmit: (e) => {
+      e.preventDefault();
+      if (!reason.value.trim()) { reason.focus(); return; }
+      sendCredit(isNew ? 'POST' : 'PUT', isNew ? '' : `/${item.id}`, creditItemBody({ kind, reason: reason.value, refs: refs.value, labTested: lab.checked, shown: shown.checked, was: item }));
+    }, onkeydown: (e) => { if (e.key === 'Escape' && !first) { e.preventDefault(); e.stopPropagation(); editCredit(null); } } },
+    el('div', { class: 'console-credit-kinds', role: 'group', 'aria-label': 'What it led to' }, ...kinds),
+    el('div', { class: 'console-credit-line' }, reason, refs),
+    el('div', { class: 'console-credit-checks' },
+      el('label', { class: 'console-check' }, lab, ` Tested a Lab feature, +${CREDIT_LAB_BONUS}`),
+      el('label', { class: 'console-check' }, shown, ' The player reads this line')),
+    el('div', { class: 'console-credit-foot' },
+      isNew ? null : el('button', { type: 'button', class: 'console-small', 'data-console-credit-remove': '', onclick: () => sendCredit('DELETE', `/${item.id}`) }, 'Remove'),
+      first ? null : el('button', { type: 'button', class: 'console-small', onclick: () => editCredit(null) }, 'Cancel'),
+      save));
+    return form;
   }
-  async function loadCredit(id) {
-    creditFor = id;
-    $('[data-console-credit-summary]').textContent = '';
-    try {
-      const r = await api.call(`admin/tickets/${id}/credit`);
-      if (creditFor === id) renderCredit(r);
-    } catch (err) { failed(err); }
+  function creditRow(item) {
+    if (credit.edit === item.id) return el('li', { class: 'is-edit' }, creditItemForm(item));
+    const worth = creditWorth(item);
+    const words = CREDIT_WORDS[item.kind] || item.kind;
+    const about = [item.reason, ...item.refs, item.labTested && worth ? 'Lab tested' : '', item.by === 'agent' ? 'by the agent' : ''].filter(Boolean).join(' · ');
+    return el('li', { 'data-item': item.id },
+      creditTile(item.kind ? (worth ? `+${worth}` : '0') : '?', item.kind && worth ? (item.labTested ? ' is-lab' : '') : ' is-none'),
+      el('span', { class: 'console-credit-what' }, el('b', { text: item.kind ? words : 'Not scored yet' }), item.kind ? el('span', { class: 'console-sr', text: `, ${worth === 1 ? '1 point' : `${worth} points`}. ` }) : null, el('span', { class: 'console-sub', text: about, title: item.at ? when(item.at) : null })),
+      el('button', { type: 'button', class: 'console-credit-edit', 'aria-label': `${item.kind ? 'Change' : 'Score'}: ${item.reason}`, onclick: () => editCredit(item.id) }, item.kind ? 'Change' : 'Score'));
   }
-  // Picking a kind puts in its points; change them for a report with several changes.
-  creditForm.kind.addEventListener('change', () => { creditForm.points.value = String(CREDIT_KINDS[creditForm.kind.value] ?? 0); });
-  creditForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!creditFor) return;
-    const body = creditBody({ kind: creditForm.kind.value, points: creditForm.points.value, reason: creditForm.reason.value, refs: creditForm.refs.value, labTested: labBox ? labBox.checked : undefined });
-    const save = $('[data-console-credit-save]');
-    save.disabled = true;
+  function renderCredit() {
+    const r = credit.answer;
+    creditBox.hidden = !r;
+    if (!r) { creditBox.replaceChildren(); return; }
+    const tally = creditTally(r.items);
+    const lab = r.items.some((i) => i.labTested && i.points > 0);
+    const n = r.total || { points: 0, reports: 0 };
+    const who = r.ticket.player.name;
+    const total = n.points ? `${who} has ${n.points === 1 ? '1 point' : `${n.points} points`} from ${n.reports === 1 ? '1 report' : `${n.reports} reports`}.` : `${who} has no points yet.`;
+    creditBox.replaceChildren(
+      el('div', { class: 'console-credit-top' },
+        creditTile(tally.scored ? (tally.points ? `+${tally.points}` : '0') : '?', ` is-big${tally.points ? (lab && r.items.length === 1 ? ' is-lab' : '') : ' is-none'}`),
+        el('span', { class: 'console-credit-what' }, el('b', { 'data-console-credit-summary': '', text: tally.line }), el('span', { class: 'console-sub', text: total }))),
+      r.items.length ? el('ul', { class: 'console-credit-items' }, ...r.items.map(creditRow)) : '',
+      credit.edit === 'new' ? el('div', { class: 'is-edit' }, creditItemForm(null))
+        : el('button', { type: 'button', class: 'console-credit-add', 'data-console-credit-add': '', onclick: () => editCredit('new') }, r.items.length ? 'Add an item' : 'Score it'));
+  }
+  /** Opens an item's form (or 'new'), or closes it; the keyboard goes in with it and comes back out to the same place. */
+  function editCredit(id) {
+    const from = credit.edit;
+    credit.edit = id;
+    renderCredit();
+    const to = id !== null ? creditBox.querySelector('.console-credit-form [aria-pressed="true"], .console-credit-form [data-kind]')
+      : creditBox.querySelector(`[data-item="${from}"] .console-credit-edit`) || creditBox.querySelector('[data-console-credit-add]');
+    to?.focus({ preventScroll: true });
+  }
+  /** Score, from a report's menu: the first item waiting, else a new one. */
+  function startScoring() {
+    if (!credit.answer) return;
+    editCredit(credit.answer.items.find((i) => !i.kind)?.id ?? 'new');
+  }
+  function takeCredit(r) {
+    credit.answer = r;
+    // A finished report nobody has scored opens ready to score.
+    credit.edit = !r.items.length && ['answered', 'closed'].includes(r.ticket.status) ? 'new' : null;
+    renderCredit();
+  }
+  async function sendCredit(method, item, body) {
+    if (credit.busy || !credit.id) return;
+    const id = credit.id;
+    credit.busy = true;
+    creditBox.setAttribute('aria-busy', 'true');
     try {
-      const r = await api.call(`admin/tickets/${creditFor}/credit`, { method: 'PUT', body });
-      renderCredit(r);
+      const r = await api.call(`admin/tickets/${id}/credit/items${item}`, { method, ...(body ? { body } : {}) });
+      if (credit.id === id) { takeCredit(r); creditBox.querySelector('[data-console-credit-add], .console-credit-form [data-kind]')?.focus({ preventScroll: true }); }
       say(r.text || 'Scored.');
+      loadTickets();
       loadLog();
       if (tab === 'credits') loadCredits(); else loadCreditCounts();
-    } catch (err) { failed(err); } finally { save.disabled = false; }
-  });
+    } catch (err) { failed(err); } finally { credit.busy = false; creditBox.removeAttribute('aria-busy'); }
+  }
+  async function loadCredit(id) {
+    if (credit.id !== id) { Object.assign(credit, { id, answer: null, edit: null }); renderCredit(); }
+    try {
+      const r = await api.call(`admin/tickets/${id}/credit`);
+      if (credit.id === id) takeCredit(r);
+    } catch (err) { failed(err); }
+  }
 
   // == Credits tab ==
   const credits = { loaded: false };
@@ -2720,8 +2840,9 @@ function boot() {
       const tr = el('tr', { tabindex: '0', 'data-ticket': c.ticket, onclick: () => openReport(c.ticket), onkeydown: (e) => { if (e.key === 'Enter') openReport(c.ticket); } },
         el('td', {}, el('b', { text: `#${c.ticket} ` }), document.createTextNode(c.subject || '(no words)')),
         el('td', {}, c.player?.name || '', c.player?.admin ? el('span', { class: 'console-tag', text: 'Admin', title: COPY.adminReport }) : null),
-        el('td', { class: 'console-num', text: String(creditWorth(c)), title: creditWorth(c) !== c.points ? `${c.points} + ${CREDIT_LAB_BONUS} Lab tested` : null }),
-        el('td', {}, el('span', { class: 'console-chip', text: CREDIT_WORDS[c.kind] || c.kind }), document.createTextNode(` ${c.reason}`), c.by === 'agent' ? el('span', { class: 'console-sub', text: ' (agent)' }) : null));
+        el('td', { class: 'console-num', text: String(creditWorth(c)), title: creditWorth(c) !== c.points ? `${c.points} + ${creditWorth(c) - c.points} Lab tested` : null }),
+        // Each thing in the report on its own line (Austin 2026-12-30).
+        el('td', {}, ...(c.items?.length ? c.items : [c]).map((i) => el('div', {}, el('span', { class: 'console-chip', text: i.kind ? CREDIT_WORDS[i.kind] || i.kind : 'Not scored yet' }), document.createTextNode(` ${i.reason}`), i.by === 'agent' ? el('span', { class: 'console-sub', text: ' (agent)' }) : null))));
       return tr;
     }));
     const board = r.board || [];

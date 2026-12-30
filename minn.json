@@ -1463,6 +1463,21 @@
       "PRIMARY KEY  (ticket_id)",
       "KEY player_points (player_user_id,points)"
     ],
+    "groddle_report_credit_items": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "ticket_id bigint(20) unsigned NOT NULL",
+      "kind varchar(24) NOT NULL DEFAULT ''",
+      "points int(11) NOT NULL DEFAULT 0",
+      "reason varchar(255) NOT NULL DEFAULT ''",
+      "refs text NOT NULL",
+      "lab_tested tinyint(1) NOT NULL DEFAULT 0",
+      "shown tinyint(1) NOT NULL DEFAULT 0",
+      "scored_by varchar(8) NOT NULL",
+      "scored_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "KEY ticket (ticket_id,id)",
+      "KEY kind (kind)"
+    ],
     "groddle_community_boards": [
       "slug varchar(32) NOT NULL",
       "name varchar(80) NOT NULL",
