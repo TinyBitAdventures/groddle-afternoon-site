@@ -106,8 +106,7 @@ final readonly class HomeSwap
     #[Route(Method::Get, '/groddle/v1/homes/swaps', policy: new Policy(Access::SignedIn))]
     public function listRoute(Request $request): Response
     {
-        $pretend = HomeSwapPretend::id($this->minn);
-        return Response::json($this->mine($this->minn->reader->userId, time()) + ($pretend === 0 ? [] : ['pretend' => ['id' => $pretend, 'name' => HomeSwapPretend::NAME, 'homes' => array_map($this->home(...), $this->rowsOf($pretend))]]));
+        return Response::json($this->mine($this->minn->reader->userId, time()));
     }
 
     #[Route(Method::Post, '/groddle/v1/homes/swaps', policy: new Policy(Access::SignedIn))]
@@ -639,7 +638,7 @@ final readonly class HomeSwap
      * My open offers, both ways, and what was answered that I have not read. An offer whose homes have changed since is
      * void as it is read.
      *
-     * @return array{offers: list<array<string, mixed>>, answered: list<array<string, mixed>>}
+     * @return array{offers: list<array<string, mixed>>, answered: list<array<string, mixed>>, pretend?: array<string, mixed>}
      */
     public function mine(int $me, int $now): array
     {
@@ -676,7 +675,8 @@ final readonly class HomeSwap
             }
             $answered[] = $row;
         }
-        return ['offers' => $offers, 'answered' => $answered];
+        $pretend = HomeSwapPretend::id($this->minn); // 0 anywhere but the development site
+        return ['offers' => $offers, 'answered' => $answered] + ($pretend === 0 ? [] : ['pretend' => ['id' => $pretend, 'name' => HomeSwapPretend::NAME, 'homes' => array_map($this->home(...), $this->rowsOf($pretend))]]);
     }
 
     // —— Small things ——
