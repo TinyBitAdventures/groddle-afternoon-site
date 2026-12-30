@@ -331,7 +331,7 @@ final readonly class HomesMap
             $areas[$id]['parts'][] = [
                 'street' => $tsid,
                 'label' => $apartment ? 'Floor ' . ($m[3] !== '' ? (int) $m[3] : $y) : $m[2] . ' block',
-                'order' => $apartment ? ($m[3] !== '' ? (int) $m[3] : $y) : $y * 100 + $x,
+                'order' => $apartment ? ($m[3] !== '' ? (int) $m[3] : $y) : $x * 100 + $y, // as the block is numbered: 1100, 1200, 2100
                 'lots' => $lots,
             ] + (Quarter::soonOf($street) ? ['soon' => true] : []) + ($size !== null ? ['size' => $size] : []);
         }
