@@ -116,6 +116,7 @@ require_once __DIR__ . '/HomeKinds.php';
  *   POST   groddle/v1/homes/boxes/{uid}/collect       {"op":"sdbc-<16 hex>"} 200 {"status":"collected|done","credit","currants","class"}
  *   GET    groddle/v1/homes/{owner}/cabinets/{uid}    the owner or a key-holder: {"uid","class","contents"}
  *   POST   groddle/v1/homes/pieces/floor              the owner: any piece to another floor, full or not (I1278, HomePieceFloor)
+ *   POST   groddle/v1/homes/pieces/style              the owner: a paid style on every piece like it in a room (I1307, HomePieceStyle)
  *
  * Apartment keys (Austin 2026-11-30): a cabinet in the owner's apartment (the
  * game's js/apartment.js, systems.features.homes.apartment.placed) opens to the
@@ -326,6 +327,30 @@ final readonly class LedgerBoxes
         $limit->hit((string) $me);
         $ledger = Ledger::fromSeams($this->minn);
         return Response::json(Ledger::atomically($db, fn () => HomePieceFloor::move($db, $ledger, $me, $op, $writer, $from, $to, $id, $class, $x, time())));
+    }
+
+    /** I1307: a paid style on every matching piece in a room of the owner's, all or none, priced here (HomePieceStyle). */
+    #[Route(Method::Post, '/groddle/v1/homes/pieces/style', policy: new Policy(Access::SignedIn))]
+    public function styleRoute(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        Logins::guard($request, $me); // 409 character_changed from a page of another character
+        $b = $request->json();
+        [$op, $writer, $at, $class, $style, $ids, $cost] = [$b['op'] ?? null, $b['writer'] ?? '', $b['at'] ?? null, $b['class'] ?? null, $b['style'] ?? null, $b['ids'] ?? null, $b['cost'] ?? null];
+        if (!is_string($op) || preg_match(HomePieceStyle::OP_RE, $op) !== 1 || !is_string($writer) || !is_string($at) || strlen($at) > 20
+            || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || !is_string($style) || preg_match('/^[1-9][0-9]{0,5}$/', $style) !== 1
+            || !is_array($ids) || !array_is_list($ids) || $ids === [] || count($ids) > HomePieceStyle::MOST || array_filter($ids, static fn (mixed $i): bool => !is_int($i) || $i <= 0) !== []
+            || !is_int($cost) || $cost < 0) {
+            throw new RestError('groddle_style_invalid', 'Not a change of style.', 400);
+        }
+        $db = $this->minn->db;
+        $limit = new Throttle($db, 'groddle-afternoon.piece-style', HomePieceStyle::HOURLY, 3600);
+        if ($limit->retryAfter((string) $me) !== null) {
+            throw new RestError('groddle_style_slow', 'That is a lot of changes. Try again in a while.', 429);
+        }
+        $limit->hit((string) $me);
+        $ledger = Ledger::fromSeams($this->minn);
+        return Response::json(Ledger::atomically($db, fn () => HomePieceStyle::change($db, $ledger, $me, $op, $writer, $at, $class, $style, $ids, $cost, time())));
     }
 
     // —— A visitor ——
