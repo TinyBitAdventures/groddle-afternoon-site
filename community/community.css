@@ -271,6 +271,7 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .chat-emoji { display: inline-flex; align-items: center; justify-content: center; width: 1.25em; height: 1.25em; vertical-align: -0.22em; line-height: 1; }
 .chat-emoji :is(svg, img) { width: 100%; height: 100%; display: block; object-fit: contain; }
 .chat-emoji-glyph { font-size: 1.1em; }
+.chat-emoji-art { width: 1.7em; height: 1.7em; vertical-align: -0.5em; }
 .chat-call { font-weight: 800; }
 .chat-call.is-me { padding: 0 4px; border-radius: 5px; background: #ffe08a; color: #3b2f05; }
 /* The list over the box after ":" or "@" (the game's js/ui/chat-picker.js). */
