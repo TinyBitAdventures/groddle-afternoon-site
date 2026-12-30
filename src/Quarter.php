@@ -431,6 +431,10 @@ final readonly class Quarter
         if ($kind === self::KIND_TREEHOUSE && ($read['change']['tree_style'] ?? '') !== '' && !self::treeStyleFits((string) $read['change']['tree_style'], self::lotStyle($this->blockStreet($rowStreet), $rowLot))) {
             throw new RestError('groddle_invalid', self::TEXT_LOOK, 422, ['fields' => ['treeStyle' => self::TEXT_LOOK]]);
         }
+        // Its lot's own house is picked only on a street that is one here: never on one that waits to open (streetAt).
+        if ($kind === self::KIND_LOT && ($read['change']['home_house'] ?? 0) === 1 && self::lotSprite($this->blockStreet($rowStreet), $rowLot) === '') {
+            throw new RestError('groddle_quarter_none', self::text('none', $kind), 409);
+        }
         $next = $read['change'] + ['show_name' => (int) $row['show_name'], 'lot_name' => (string) $row['lot_name'], 'home_house' => (int) $row['home_house'], 'tree_style' => self::treeStyle($row['tree_style'] ?? '')];
         // #2071: each Quarter lot has its own room and its own house exterior (`home_house`), so changing one lot never alters another.
         $db->execute("UPDATE {$t} SET show_name = ?, lot_name = ?, home_house = ?, tree_style = ? WHERE user_id = ? AND street = ? AND lot = ?", [$next['show_name'], $next['lot_name'], $next['home_house'], $next['tree_style'], $me, $rowStreet, $rowLot]);
@@ -727,18 +731,38 @@ final readonly class Quarter
             return null;
         }
         $street = (string) $row['street'];
-        $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $street . '.json';
-        if (preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_file($file)) {
+        // A street that waits to open is no street here (streetAt), so nor is its house one to show.
+        $sprite = self::lotSprite(self::streetAt($minn, $street), (int) $row['lot']);
+        if ($sprite === '') {
             return null;
         }
-        $json = json_decode((string) file_get_contents($file), true);
-        foreach (is_array($json['quarter']['lots'] ?? null) ? $json['quarter']['lots'] : [] as $spot) {
-            if (is_array($spot) && ($spot['lot'] ?? null) === (int) $row['lot'] && is_string($spot['sprite'] ?? null) && preg_match('/^[a-z0-9_]{1,64}$/', $spot['sprite']) === 1) {
-                $shown = ($me > 0 && $me === $owner) || (int) ($row['show_name'] ?? 1) !== 0;
-                return $shown ? ['street' => $street, 'lot' => (int) $row['lot'], 'sprite' => $spot['sprite']] : ['sprite' => $spot['sprite']];
+        $shown = ($me > 0 && $me === $owner) || (int) ($row['show_name'] ?? 1) !== 0;
+        return $shown ? ['street' => $street, 'lot' => (int) $row['lot'], 'sprite' => $sprite] : ['sprite' => $sprite];
+    }
+
+    /** PURE: the house deco a block's street JSON stands a lot as, or ''. */
+    public static function lotSprite(mixed $street, int $lot): string
+    {
+        foreach (is_array($street) && is_array($street['quarter']['lots'] ?? null) ? $street['quarter']['lots'] : [] as $spot) {
+            if (is_array($spot) && ($spot['lot'] ?? null) === $lot && is_string($spot['sprite'] ?? null) && preg_match('/^[a-z0-9_]{1,64}$/', $spot['sprite']) === 1) {
+                return $spot['sprite'];
             }
         }
-        return null;
+        return '';
+    }
+
+    /**
+     * Whether a player holds a lot that stands as one of HomeLayout::BLOCK_ONLY_HOUSES, on a street that is one here (streetAt): the
+     * only way to have such a house. While its block waits to open that is nobody, on any site but a development one.
+     */
+    public static function holdsBlockOnlyHouse(Seams $minn, int $owner): bool
+    {
+        foreach ($owner > 0 ? $minn->db->rows('SELECT street, lot FROM ' . $minn->db->table(self::TABLE) . ' WHERE user_id = ? AND kind = ?', [$owner, self::KIND_LOT]) : [] as $r) {
+            if (in_array(self::lotSprite(self::streetAt($minn, (string) $r['street']), (int) $r['lot']), HomeLayout::BLOCK_ONLY_HOUSES, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

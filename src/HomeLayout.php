@@ -96,7 +96,12 @@ final class HomeLayout
      * sent, before the kind went with it. Lane homecard (Austin 2026-12-07): this site refused a
      * layout with a lot house, so a profile kept the house picked before and no trees planted since.
      */
-    public const LOT_HOUSE_STYLES = ['lot_meadow' => 'Meadow House', 'lot_alakol' => 'Alakol House', 'lot_ice' => 'Ice House', 'lot' => 'House'];
+    public const LOT_HOUSE_STYLES = ['lot_meadow' => 'Meadow House', 'lot_alakol' => 'Alakol House', 'lot_ice' => 'Ice House', 'lot_cabin' => 'Log Cabin', 'lot' => 'House'];
+
+    /** The houses only a lot of their own block gives (the game's js/lot-houses.js SNOW_HOUSES), and what a layout names them. */
+    public const BLOCK_ONLY_HOUSES = ['k03_igloo_01', 'k03_snowcastle_01', 'k03_logcabin_01'];
+    private const BLOCK_ONLY_STYLES = ['lot_ice', 'lot_cabin'];
+    private const NOT_YOURS = 'That house comes only with a lot you hold.';
 
     /** G796: a layout kept from before the ten houses names one of the three first homes; it is named as the house it moved to. */
     public const OLD_HOUSE_STYLES = ['meadow' => 'cottage', 'uralia' => 'hominid'];
@@ -148,11 +153,12 @@ final class HomeLayout
 
     /**
      * The manifest checked and normalized, or a RestError. $root is the
-     * built game (StaticRoot::$dir).
+     * built game (StaticRoot::$dir). $blockOnly: the sender holds a lot that stands as a house only its own block
+     * gives (Quarter::holdsBlockOnlyHouse); without it a layout with such a house, by name or by picture, is refused.
      *
      * @return array<string, mixed>
      */
-    public static function accept(mixed $value, string $root): array
+    public static function accept(mixed $value, string $root, bool $blockOnly = false): array
     {
         if (!is_array($value) || array_is_list($value)) {
             throw self::bad('Send the home street as a layout object.');
@@ -180,6 +186,9 @@ final class HomeLayout
         $seen = [];
         foreach ($art as $path) {
             $file = self::artFile($path, $root);
+            if (!$blockOnly && in_array(preg_replace('/(?:__forsale)?(?:@[^\/]*)?\.[a-z]+$/', '', basename($file['p'])), self::BLOCK_ONLY_HOUSES, true)) {
+                throw new RestError('groddle_home_layout_house', self::NOT_YOURS, 403);
+            }
             if (isset($seen[$file['p']])) {
                 throw self::bad('Each art path is listed once.');
             }
@@ -193,6 +202,9 @@ final class HomeLayout
         $spots = [];
         $keep = [];
         foreach ($spotsIn as $n => $spot) {
+            if (!$blockOnly && is_array($spot) && in_array($spot['s'] ?? null, self::BLOCK_ONLY_STYLES, true)) {
+                throw new RestError('groddle_home_layout_house', self::NOT_YOURS, 403);
+            }
             $clean = self::spot($spot, $names, $xMax);
             if ($clean !== null) {
                 $keep[$n] = count($spots);
