@@ -148,6 +148,9 @@ final readonly class PlayerPages
     /** The site's picture pop-up (a Snap's page, a profile's snaps grids and a Support report share it; keyed by its content, AssetKeys). */
     public const PICTURE_DIALOG_JS = '/wp-content/themes/groddle/community/picture-dialog.js';
 
+    /** The snaps grids packed, a short picture's column filled up (runs as the page is read, before it is drawn; AssetKeys). */
+    public const SNAPS_PACKED_JS = '/wp-content/themes/groddle/players/snaps-packed.js';
+
     /** Report on a Snap's page (SnapModeration; content-keyed by AssetKeys). */
     public const SNAP_REPORT_JS = '/wp-content/themes/groddle/players/snap-report.js';
 
@@ -495,7 +498,8 @@ final readonly class PlayerPages
             $cards = array_values(array_filter(array_merge(...array_column($page['days'], 'cards')), static fn (array $row): bool => isset($slugs[(int) $row['user_id']])));
             if ($cards !== []) {
                 $main .= self::snapsDialog($who($cards[0]), $cards);
-                $script = '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
+                $script = '<script src="' . Html::attr(AssetKeys::url(self::SNAPS_PACKED_JS, dirname(__DIR__), 'players/snaps-packed.js')) . "\"></script>\n"
+                    . '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
             }
         }
         $body = '<header class="masthead note-head">' . "\n  <div class=\"wrap\">\n"
@@ -692,7 +696,8 @@ final readonly class PlayerPages
         }
         // A snaps grid's pop-up (snapsDialog): the site's picture pop-up, keyed by its content.
         if (str_contains($main, 'data-snap-modal')) {
-            $scripts .= '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
+            $scripts .= '<script src="' . Html::attr(AssetKeys::url(self::SNAPS_PACKED_JS, dirname(__DIR__), 'players/snaps-packed.js')) . "\"></script>\n"
+                . '<script type="module" src="' . Html::attr(AssetKeys::url(self::PICTURE_DIALOG_JS, dirname(__DIR__), 'community/picture-dialog.js')) . "\"></script>\n";
         }
         // A home street to pan along (HomeLayout version 2): its camera.
         if (str_contains($main, 'hd-pan')) {
