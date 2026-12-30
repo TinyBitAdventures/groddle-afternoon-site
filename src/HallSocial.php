@@ -319,6 +319,8 @@ final readonly class HallSocial
             'gives' => self::FREE_MAX,
             // I414: the guestbook on its stand; a private group's is read by whoever may see the room.
             'guestbook' => HallGuestbook::card($db, $gid, $me, $member, $member || $open !== null || !$hall['private']),
+            // I1226: what the hall's sign says of its group; null for a private one.
+            'about' => GroupReports::about($db, $gid),
         ];
         return $out;
     }
