@@ -106,7 +106,7 @@ final class Lost
     /** The whole block. Attributes as block.json sets them; missing ones take its defaults. */
     public static function street(array $a = []): string
     {
-        $a += ['kicker' => '404', 'heading' => 'Page not found', 'lead' => "This page isn't part of Ur.", 'button' => 'Return to Ur', 'hint' => 'Or pick a way on the signpost.'];
+        $a += ['kicker' => '404', 'heading' => 'Page not found', 'lead' => "This page isn't part of Ur.", 'button' => 'Back to Ur', 'hint' => 'Or pick a way on the signpost.'];
         $kicker = Html::esc((string) $a['kicker']);
         $heading = Html::esc((string) $a['heading']);
         $lead = Inline::html((string) $a['lead']);

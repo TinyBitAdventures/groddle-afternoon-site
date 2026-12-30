@@ -20,7 +20,7 @@
 		},
 		"button": {
 			"type": "string",
-			"default": "Return to Ur"
+			"default": "Back to Ur"
 		},
 		"hint": {
 			"type": "string",
