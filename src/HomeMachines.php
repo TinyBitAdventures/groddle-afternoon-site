@@ -675,6 +675,7 @@ final readonly class HomeMachines
     /**
      * #1507: deterministic fixed built-in machines for all 13 Community Machine Rooms (3 public + 10 Group Halls),
      * matching the game's js/machine-rooms.js MACHINE_ROOM_LAYOUTS and hallRoomLayout().
+     * An id keeps its class for good: its row is made once (ensureFixedRoom) and holds the tank and the job.
      *
      * @return list<array{id: string, class: string, rx: int}>
      */
@@ -700,20 +701,20 @@ final readonly class HomeMachines
         if ($place === 'mr:forest') {
             return [
                 ['id' => 'rm-forest-0', 'class' => 'fuelmaker', 'rx' => -486],
-                ['id' => 'rm-forest-1', 'class' => 'metalmaker', 'rx' => -247],
-                ['id' => 'rm-forest-2', 'class' => 'blockmaker', 'rx' => -29],
-                ['id' => 'rm-forest-3', 'class' => 'woodworker', 'rx' => 185],
-                ['id' => 'rm-forest-4', 'class' => 'fuelmaker', 'rx' => 496],
+                ['id' => 'rm-forest-3', 'class' => 'metalmaker', 'rx' => -247],
+                ['id' => 'rm-forest-1', 'class' => 'blockmaker', 'rx' => -29],
+                ['id' => 'rm-forest-4', 'class' => 'woodworker', 'rx' => 185],
+                ['id' => 'rm-forest-2', 'class' => 'fuelmaker', 'rx' => 496],
             ];
         }
         $job = self::hallRoomJob($place);
         if ($job !== '') {
             return [
                 ['id' => "rm-hall{$job}-0", 'class' => 'blockmaker', 'rx' => -494],
-                ['id' => "rm-hall{$job}-1", 'class' => 'woodworker', 'rx' => -247],
-                ['id' => "rm-hall{$job}-2", 'class' => 'metalmaker', 'rx' => -39],
-                ['id' => "rm-hall{$job}-3", 'class' => 'fuelmaker', 'rx' => 169],
-                ['id' => "rm-hall{$job}-4", 'class' => 'blockmaker', 'rx' => 496],
+                ['id' => "rm-hall{$job}-3", 'class' => 'woodworker', 'rx' => -247],
+                ['id' => "rm-hall{$job}-4", 'class' => 'metalmaker', 'rx' => -39],
+                ['id' => "rm-hall{$job}-2", 'class' => 'fuelmaker', 'rx' => 169],
+                ['id' => "rm-hall{$job}-1", 'class' => 'blockmaker', 'rx' => 496],
             ];
         }
         return [];
