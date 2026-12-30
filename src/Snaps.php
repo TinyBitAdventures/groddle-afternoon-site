@@ -523,6 +523,50 @@ final readonly class Snaps
         return Response::json(SnapsPage::forGame($this->minn->db, $me, $request->query('before')));
     }
 
+    /** All your Snaps in one zip (I964): how often a player gets the list, so one that broke off can be tried again. */
+    public const ZIP_LIMIT = 3;
+
+    public const ZIP_WINDOW = 86400;
+
+    /**
+     * Every one of the caller's Snaps, private ones too, for the one zip their Snaps tab makes (I964,
+     * players/snaps-all.js): each one's picture and the name it gets there. The zip is made in the browser from the
+     * pictures' own route (PlayerPages::snapPicture, which answers its owner), so nothing large is built here.
+     */
+    #[Route(Method::Post, '/groddle/v1/snaps/all', policy: new Policy(Access::SignedIn))]
+    public function all(Request $request): Response
+    {
+        $me = $this->character()['id'];
+        $db = $this->minn->db;
+        self::sealOld($db, $this->minn->site);
+        $rows = $db->rows('SELECT id, user_id, file, street, place, created_at, edited_at, hide_location FROM ' . $db->table(self::TABLE) . ' WHERE user_id = ? ORDER BY id ASC LIMIT ' . self::KEEP_MAX, [$me]);
+        if ($rows !== [] && (new Throttle($db, 'groddle-afternoon.snaps-zip', self::ZIP_LIMIT, self::ZIP_WINDOW))->hit('u' . $me) > self::ZIP_LIMIT) {
+            throw new RestError('groddle_snaps_zip_limit', 'You have downloaded all your snaps a few times today. Try again tomorrow, or download them one at a time.', 429);
+        }
+        $names = self::zipNames($rows, (new LedgerBoard($this->minn))->streetIndex());
+        return Response::json(['files' => array_map(static fn (array $row, string $name): array => ['name' => $name, 'url' => self::url($me, (int) $row['id'], 'picture', self::version($row))], $rows, $names)])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * The files' names in that zip: the date, then the street ("2026-11-24 Hechey Track.jpg"), each once.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param array<string, mixed> $index
+     * @return list<string>
+     */
+    public static function zipNames(array $rows, array $index): array
+    {
+        $seen = [];
+        $out = [];
+        foreach ($rows as $row) {
+            $where = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/[^A-Za-z0-9 \'(),-]+/', ' ', self::where($row, $index)['street'])));
+            $name = substr((string) $row['created_at'], 0, 10) . ' ' . ($where === '' ? 'Snap' : $where);
+            $n = $seen[$name] = ($seen[$name] ?? 0) + 1;
+            $out[] = $name . ($n > 1 ? " ({$n})" : '') . '.jpg';
+        }
+        return $out;
+    }
+
     /**
      * Another player's shared Snap as the game reads it (I961): its pictures, caption and place, with no spot
      * on the street and no time.

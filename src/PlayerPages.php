@@ -136,6 +136,9 @@ final readonly class PlayerPages
 
     public const BUDDY_JS_KEY = 'buddy-2';
 
+    /** I964: the button that downloads all your snaps (allSnapsButton(); keyed by its content, AssetKeys). */
+    public const SNAPS_ALL_JS = '/wp-content/themes/groddle/players/snaps-all.js';
+
     /** The owner's "Edit bio" on their own profile (bioControl(); keyed by its content, AssetKeys). */
     public const BIO_JS = '/wp-content/themes/groddle/players/bio.js';
 
@@ -657,7 +660,7 @@ final readonly class PlayerPages
     }
 
     /** The profile ('') or one of its pages, under the same rule: below the listed level, the owner's alone. */
-    private function tab(Request $request, string $slug, string $tab): Response
+    private function tab(Request $request, string $slug, string $tab, ?RestError $groupRefused = null): Response
     {
         if (!isset(self::TABS[$tab])) {
             throw new RouteMiss();
@@ -671,7 +674,7 @@ final readonly class PlayerPages
         if ($canonical !== $slug) {
             return Response::redirect($here, 301);
         }
-        $who = $this->who($request, $id, $canonical, $tab);
+        $who = $this->who($request, $id, $canonical, $tab) + ['groupRefused' => $groupRefused];
         ['name' => $name, 'facts' => $facts] = $who;
         $private = $facts['level'] < Profiles::LISTED_LEVEL
             ? '    <p class="profile-private">Only you can see this page for now. It goes on the Players page when you reach level ' . Profiles::LISTED_LEVEL . ".</p>\n"
@@ -680,8 +683,8 @@ final readonly class PlayerPages
         $badgeQuery = trim((string) ($request->query('q') ?? ''));
         $badgeCat = trim((string) ($request->query('cat') ?? ''));
         [$title, $description, $main] = match ($tab) {
-            '' => [$name, "{$name}, a player in Groddle Afternoon.", $this->overview($who)],
-            'snaps' => ["{$name}: Snaps", "The snaps {$name} has shared from Groddle Afternoon.", self::snapsSection($who, null)],
+            '' => [$name, "{$name}, a player in Groddle Afternoon.", $this->overview($who, $request)],
+            'snaps' => ["{$name}: Snaps", "The snaps {$name} has shared from Groddle Afternoon.", self::snapsSection($who, null, $this->everySnap($who))],
             'skills' => ["{$name}: Skills", "The skills {$name} has learned in Groddle Afternoon.", self::skillsSection($who, null)],
             'achievements' => ["{$name}: Badges", "The badges {$name} has earned in Groddle Afternoon.", self::badgesSection($who, null, $badgeQuery, $badgeCat)],
             'buddies' => ["{$name}: Buddies", "{$name}'s buddies in Groddle Afternoon.", $this->buddiesSection($who, $page)],
@@ -707,7 +710,50 @@ final readonly class PlayerPages
         if (str_contains($main, 'data-profile-badges-tools')) {
             $scripts .= '<script src="' . Html::attr(AssetKeys::url(self::BADGES_JS, dirname(__DIR__), 'players/badges.js')) . "\" defer></script>\n";
         }
-        return $this->page($title, $description, $body, $scripts);
+        // I964: the button that downloads all your snaps.
+        if (str_contains($main, 'data-snaps-all')) {
+            $scripts .= '<script type="module" src="' . Html::attr(AssetKeys::url(self::SNAPS_ALL_JS, dirname(__DIR__), 'players/snaps-all.js')) . "\"></script>\n";
+        }
+        $page = $this->page($title, $description, $body, $scripts);
+        return $groupRefused === null ? $page : new Response($groupRefused->status, $page->headers, $page->body);
+    }
+
+    /**
+     * I964: a press in the Groups section: join a group, ask to join it, or (your own page) leave one off it and put
+     * it back. Joining and asking are the game's own (Groups::join, askToJoin), with their rules and their words when
+     * they say no; only a group this page shows the reader can be pressed here.
+     */
+    #[Route(Method::Post, '/players/{slug:[a-z0-9][a-z0-9.-]*}/groups/{gid:\d+}/', policy: new Policy(Access::Public))]
+    public function group(Request $request, string $slug, string $gid): Response
+    {
+        [$id, $canonical] = $this->find($slug) ?? throw new RouteMiss();
+        $db = $this->minn->db;
+        $reader = $this->minn->reader;
+        $back = "/players/{$canonical}/";
+        $form = $request->json();
+        $do = in_array($form['do'] ?? null, PlayerGroups::ACTIONS, true) ? $form['do'] : '';
+        $nonce = is_string($form['_wpnonce'] ?? null) ? $form['_wpnonce'] : '';
+        if ($do === '' || $reader->userId <= 0 || $reader->sessionToken === '' || !$this->isPlayer($reader->userId) || self::shown($db, $id, $reader->userId) === null) {
+            return Response::redirect($back . '#groups', 303);
+        }
+        $group = array_column(PlayerGroups::shown($db, $id, $reader->userId), null, 'id')[(int) $gid] ?? null;
+        try {
+            if ($nonce === '' || !Nonce::verify($nonce, $reader->userId, $reader->sessionToken)) {
+                throw new RestError('groddle_page_nonce', 'That took too long. Try it again.', 403);
+            }
+            if ($group === null) {
+                throw new RestError('groddle_group_missing', 'That group is not on this page any more.', 404);
+            }
+            if ($do === 'join' || $do === 'ask') {
+                $groups = new Groups($this->minn);
+                $do === 'join' ? $groups->join($request, $gid) : $groups->askToJoin($request, $gid);
+            } elseif ($reader->userId === $id) {
+                PlayerGroups::hide($db, $id, (int) $gid, $do === 'off');
+            }
+        } catch (RestError $e) {
+            return $this->tab($request, $canonical, '', $e);
+        }
+        return Response::redirect("{$back}?did={$do}&group={$group['id']}#groups", 303);
     }
 
     /**
@@ -1149,13 +1195,48 @@ final readonly class PlayerPages
     }
 
     /** The profile: their homes, then the newest badges and skills and some buddies, each with a way to the rest. */
-    private function overview(array $who): string
+    private function overview(array $who, Request $request): string
     {
         return $this->homesSection($who)
             . self::snapsSection($who, self::SNAPS_SHOWN)
             . self::badgesSection($who, self::LATEST)
             . self::skillsSection($who, self::LATEST)
-            . $this->buddiesSection($who, 0);
+            . $this->buddiesSection($who, 0)
+            . $this->groupsSection($who, $request);
+    }
+
+    /** I964: the groups they are in (PlayerGroups), to signed-in players only, and what a press there did (group()). */
+    private function groupsSection(array $who, Request $request): string
+    {
+        $reader = $this->minn->reader;
+        if ($reader->userId <= 0 || !$this->isPlayer($reader->userId)) {
+            return '';
+        }
+        $groups = PlayerGroups::shown($this->minn->db, $who['id'], $reader->userId);
+        $refused = $who['groupRefused'] ?? null;
+        $said = $refused?->getMessage() ?? '';
+        $did = $request->query('did');
+        $at = array_column($groups, null, 'id')[(int) $request->query('group', '0')] ?? null;
+        // Only what is so: the address alone cannot make the page say something happened.
+        if ($said === '' && $at !== null && match ($did) {
+            'join' => $at['place'] === 'member',
+            'ask' => $at['place'] === 'asked',
+            'off' => $who['own'] && $at['off'],
+            'on' => $who['own'] && !$at['off'],
+            default => false,
+        }) {
+            $said = PlayerGroups::done($did, $at['name']);
+        }
+        return PlayerGroups::section($groups, [
+            'base' => $who['base'], 'name' => $who['name'], 'own' => $who['own'], 'said' => $said, 'bad' => $refused !== null,
+            'nonce' => $reader->sessionToken === '' ? '' : Nonce::create($reader->userId, $reader->sessionToken),
+        ]);
+    }
+
+    /** I964: how many snaps the reader has in all, private ones too, on their own page; 0 on anybody else's. */
+    private function everySnap(array $who): int
+    {
+        return $who['own'] ? (int) $this->minn->db->value('SELECT COUNT(*) FROM ' . $this->minn->db->table(Snaps::TABLE) . ' WHERE user_id = ?', [$who['id']]) : 0;
     }
 
     /**
@@ -1163,13 +1244,14 @@ final readonly class PlayerPages
      * newest $limit with a link to the rest. Each card keeps its picture's
      * own shape and links its page. Its owner is told how one gets here.
      */
-    private static function snapsSection(array $who, ?int $limit): string
+    private static function snapsSection(array $who, ?int $limit, int $every = 0): string
     {
         $all = $who['snaps'];
         $shown = $limit === null ? $all : array_slice($all, 0, $limit);
         $out = "    <section class=\"profile-section\" aria-labelledby=\"profile-snaps\">\n"
             . self::sectionHead('profile-snaps', 'Snaps', count($all), $limit, $who['base'] . 'snaps/', 'snap', 'snaps');
         $note = $who['own'] ? '      <p class="profile-snaps-note">Only snaps you make public show here. Open Snaps in the game\'s Menu and choose Make public on one: it goes here, on the <a href="' . SnapsPage::PATH . '">Snaps page</a> and on other players\' Cameras.</p>' . "\n" : '';
+        $note .= self::allSnapsButton($every);
         if ($all === []) {
             if ($limit !== null && !$who['own']) {
                 return '';
@@ -1181,6 +1263,17 @@ final readonly class PlayerPages
             $out .= "\n        <li>" . self::snapCard($who, $row) . '</li>';
         }
         return $out . "\n      </ul>\n" . self::snapsDialog($who, $shown) . "    </section>\n";
+    }
+
+    /**
+     * I964: "Download all my snaps" on your own Snaps tab: players/snaps-all.js asks the site for the list
+     * (Snaps::all) and puts the pictures in one zip in the browser, so the site never holds them all at once.
+     * Hidden until that script shows it.
+     */
+    public static function allSnapsButton(int $count): string
+    {
+        return $count < 1 ? '' : '      <p class="profile-snaps-all" data-snaps-all="" hidden=""><button type="button" class="profile-group-btn">Download all my snaps</button> '
+            . '<span role="status" aria-live="polite">' . ($count === 1 ? 'One zip file, with your snap.' : 'One zip file with all ' . $count . ', public and private.') . "</span></p>\n";
     }
 
     /**
