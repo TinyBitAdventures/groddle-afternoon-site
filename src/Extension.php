@@ -98,6 +98,8 @@ final class Extension implements MinnExtension
         // Early beginnings (/early-beginnings/): how the game was made before its first release, on one page. Before
         // StaticPages: the old Notes addresses under /changelog/ lead here even while a built folder of that name is there.
         $minn->routes(new BeginningsPage($minn));
+        // The films (/films/), each on its own page; only those whose file is in uploads.
+        $minn->routes(new FilmsPage($minn, rtrim(ABSPATH, '/') . '/wp-content/uploads'));
         $minn->routes(new StaticPages($minn, $root));
         // The Players pages and the pictures on them (G338), after the built folders.
         $minn->routes(new PlayerPages($minn, $root));

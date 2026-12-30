@@ -1,0 +1,45 @@
+/* The films (/films/) in their own ink and paper, whatever the reader's theme: they are comic books. */
+.films{--ink:#1d1230;--paper:#fff6e3;--gold:#ffc23d;--deep:#2a1a47;--ground:#5b35a8;color-scheme:dark;background:var(--ink);color:var(--paper);font:400 18px/1.55 'Comic Neue',system-ui,sans-serif;overflow-x:clip}
+.films-next{--ground:#17626b}
+.films *{box-sizing:border-box;min-width:0}
+.films h1,.films h2,.films h3{font-family:'Reggae One','Comic Neue',sans-serif;font-weight:400;line-height:1.1;margin:0;color:inherit;letter-spacing:0;text-wrap:balance}
+.films h1{font-size:clamp(36px,6.4vw,76px)}
+.films h2{font-size:clamp(28px,4.2vw,44px)}
+.films h3{font-size:clamp(25px,3.2vw,36px)}
+.films p{margin:0;max-width:62ch;color:inherit;font-size:inherit}
+.films a{color:var(--gold);text-underline-offset:3px}
+.films .w{max-width:1240px;margin:auto;padding:clamp(28px,5vw,60px) clamp(16px,4vw,40px);display:grid;gap:22px}
+.films header{background:var(--ground)}
+.films .d{background:var(--deep)}
+.films img{display:block;max-width:100%}
+.films video{display:block;width:100%;aspect-ratio:16/9;background:#000;border:4px solid var(--ink)}
+.films :focus-visible{outline:4px solid var(--gold);outline-offset:4px}
+.films .ch{display:flex;flex-wrap:wrap;gap:10px}
+.films .h button,.films .chip{font:700 17px/1.2 'Comic Neue',sans-serif;min-height:46px;padding:10px 18px;border:3px solid var(--ink);border-radius:0;background:var(--paper);color:var(--ink);cursor:pointer;justify-self:start}
+.films .h button:hover,.films .chip:hover{background:var(--gold)}
+.films .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:28px 18px;list-style:none;margin:0;padding:0;text-align:center}
+.films .g img{height:170px;width:100%;object-fit:contain;margin-bottom:10px}
+.films .g b{display:block;font-size:21px}
+.films .h section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:start;padding-block:clamp(22px,3.4vw,44px)}
+.films .h section>div{display:grid;gap:16px}
+.films .h section img{width:100%;height:auto;border:4px solid var(--paper)}
+.films dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;font-size:16.5px;line-height:1.5}
+.films dt{font-weight:700;color:#9be7b1;white-space:nowrap}
+.films dt.c{color:var(--gold)}
+.films dt.m{color:#ffb0a6}
+.films dd{margin:0}
+.films .scenes{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:30px 24px}
+.films .scenes button{display:grid;gap:10px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.films .scenes img{width:100%;height:auto;border:4px solid var(--paper)}
+.films .scenes button:hover img{border-color:var(--gold)}
+.films .scenes b{color:var(--gold)}
+/* The list: each film is a wide panel, its words on the film's own colour. */
+.films .bill{list-style:none;margin:0;padding:0;display:grid;gap:clamp(24px,4vw,44px)}
+.films .bill a{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);color:var(--paper);text-decoration:none;background:var(--ground);border:4px solid var(--paper)}
+.films .bill img{width:100%;height:100%;aspect-ratio:16/9;object-fit:cover}
+.films .bill span{display:grid;gap:14px;align-content:center;padding:clamp(18px,3vw,36px)}
+.films .bill b{font:400 clamp(26px,3.2vw,40px)/1.1 'Reggae One','Comic Neue',sans-serif;text-wrap:balance}
+.films .bill i{font-style:normal;font-weight:700;color:var(--gold)}
+.films .bill a:hover{border-color:var(--gold)}
+.films .other{display:flex;flex-wrap:wrap;gap:10px 28px;font-weight:700}
+@media(max-width:760px){.films .h section,.films .bill a{grid-template-columns:minmax(0,1fr)}.films dl{grid-template-columns:minmax(0,1fr);gap:2px}.films dd{margin-bottom:10px}}
