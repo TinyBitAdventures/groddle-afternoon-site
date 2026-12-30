@@ -128,7 +128,7 @@ final class HomesScenes
             . self::p('hs-ground-lit', 'M0 176 Q120 164 260 173 T560 166 V190 H0 Z');
     }
 
-    /** The two reopened towers over the rooftops, whitewashed, every floor its own row of windows. */
+    /** The three reopened towers over the rooftops, whitewashed, every floor its own row of windows. */
     private static function towers(string $a): string
     {
         $tower = static fn (float $x, float $foot, float $k): string => self::img($a, 'apartment_exterior', $x, $foot, 646 * $k, 699 * $k)
