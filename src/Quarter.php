@@ -603,6 +603,38 @@ final readonly class Quarter
     }
 
     /**
+     * I947: every place `owner` has, the house first and then each home in the order bought, told to `me` standing at
+     * `$at` ("house", "apartment:1"). By the apartment door's rule (placeFor) a place whose name is hidden is told to
+     * nobody but the owner; from inside one of those, or a place the owner does not hold, nothing is.
+     *
+     * @return list<array{kind: string, room: int, street?: string, lot?: int, treeStyle?: string}>
+     */
+    public static function placesFor(Db $db, int $owner, int $me, string $at = 'house'): array
+    {
+        $mine = $me > 0 && $owner === $me;
+        $out = [['kind' => HomeKinds::HOUSE, 'room' => 0]];
+        $here = $at === 'house';
+        $houseShown = true;
+        foreach (self::holdingsOf($db, $owner) as $h) {
+            $shown = $mine || $h['showName'];
+            if ($h['kind'] === self::KIND_LOT && $h['room'] === 0) {
+                $houseShown = $shown; // the lot the house itself stands on
+                continue;
+            }
+            if (!$shown) {
+                continue;
+            }
+            $here = $here || $at === Neighbours::placeName($h['kind'], $h['room']);
+            $out[] = ['kind' => $h['kind'], 'room' => $h['room'], 'street' => $h['street'], 'lot' => $h['lot']]
+                + ($h['treeStyle'] !== '' ? ['treeStyle' => $h['treeStyle']] : []);
+        }
+        if (!$here) {
+            return [];
+        }
+        return $houseShown || $at === 'house' ? $out : array_slice($out, 1);
+    }
+
+    /**
      * #1026: the Quarter lot `owner` holds (held), told to `me` for the home street signpost's quarter arm,
      * by the apartment door's rule (apartmentFor): while the owner hides their name on the lot's sign,
      * null to everyone but the owner, so neither home leads a visitor to a place whose name is hidden.

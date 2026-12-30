@@ -121,6 +121,21 @@ final readonly class HomeStreet
     }
 
     /**
+     * I947 (a Testers' Lab beta, the game's js/places-signpost.js): the owner's places, for the small signpost that
+     * leads from each to the others. A place whose name the owner hides is left out for everybody else, with no
+     * buddy or key exception (Quarter::apartmentFor), and a visitor in such a place is told of none of the others,
+     * so the post never says whose it is. The house goes by its Quarter lot's sign.
+     */
+    #[Route(Method::Get, '/groddle/v1/homes/{id:\d+}/places', policy: new Policy(Access::SignedIn))]
+    public function places(Request $request, string $id): Response
+    {
+        $owner = (int) $id;
+        $me = (int) $this->minn->reader->userId;
+        self::guest($this->minn->db, $owner, $me);
+        return Response::json(['places' => Quarter::placesFor($this->minn->db, $owner, $me, (string) ($request->query('at') ?? 'house'))]);
+    }
+
+    /**
      * The owner's stored save, for someone who may visit their home street (and so their Tower, a public home in
      * Glitch: locations/tower.js 2-22); refused when they may not.
      */
