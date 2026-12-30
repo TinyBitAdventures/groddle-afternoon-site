@@ -382,8 +382,8 @@ svg.profile-avatar-art { width: 140px; height: 202px; }
 .profile-near img { flex: none; width: 60px; height: 60px; }
 .profile-near-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .profile-near-words small { font-size: 13px; line-height: 1.35; color: var(--muted); }
-.profile-near-bar { height: 8px; margin-top: 4px; border-radius: 999px; background: var(--chip-bg); overflow: hidden; }
-.profile-near-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.profile-near-bar { height: 8px; margin-top: 4px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.profile-near-bar i { display: block; height: 100%; border-radius: inherit; background: var(--moss); }
 .profile-near-says { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .profile-badges { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }
 .profile-badges li { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); text-align: center; font-size: 14px; font-weight: 600; }
@@ -462,7 +462,7 @@ svg.profile-mini-art { width: 82px; height: 118px; }
 .profile-groups { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .profile-group { display: flex; align-items: center; gap: 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .profile-group.is-off { border-style: dashed; }
-.profile-group.is-off :is(.profile-group-crest, .profile-group-words) { opacity: 0.7; }
+.profile-group.is-off .profile-group-crest { opacity: 0.6; }
 .profile-group-crest { flex: none; width: 48px; height: 54px; }
 .profile-group-crest.is-plain { display: grid; place-items: center; height: 48px; margin: 3px 0; border-radius: 50%; background: var(--track); color: var(--fg); font-size: 20px; font-weight: 700; }
 .profile-group-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
