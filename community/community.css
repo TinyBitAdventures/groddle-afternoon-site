@@ -211,6 +211,9 @@ a.cx-who:hover .cx-label { text-decoration: underline; }
 .cx-notice { margin: 0; padding: 2px 0; font-style: italic; overflow-wrap: anywhere; color: var(--muted); }
 .cx-day { display: flex; align-items: center; gap: 12px; padding: 12px 0 4px; font-size: 13px; font-weight: 800; color: var(--fg); }
 .cx-day::before, .cx-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+/* I1341: over the first line said since you were here. */
+.cx-new { color: var(--accent); }
+.cx-new::before, .cx-new::after { border-top: 2px solid currentColor; opacity: 0.45; }
 .cx-compose { flex: none; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
 .cx-compose-bar { display: flex; justify-content: center; }
 .cx-say { display: flex; align-items: flex-end; gap: 4px; }

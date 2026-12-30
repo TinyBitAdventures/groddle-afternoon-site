@@ -374,6 +374,10 @@ final readonly class ChatHistory
                     return 0;
                 }
                 return self::applyEdit($db, $lid, $prev, $text, $prevAt, $at);
+            case 'read':
+                // How far a player has read a chat (chat_places.go; ChatPlaces gives it to nobody but them).
+                [$id, $lid, $room] = [$int($e['id'] ?? null), $int($e['lid'] ?? null), is_string($e['room'] ?? null) ? $e['room'] : ''];
+                return $id === 0 || $lid === 0 || preg_match(self::ROOM, $room) !== 1 ? 0 : ChatPlaces::keep($db, $id, $room, $lid);
             case 'react':
                 $lid = $int($e['lid'] ?? null);
                 $r = $react($e['r'] ?? null);

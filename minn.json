@@ -1595,6 +1595,12 @@
       "KEY author_id (author_id)",
       "KEY deleted_ms (deleted_ms)"
     ],
+    "groddle_chat_places": [
+      "user_id bigint(20) unsigned NOT NULL",
+      "room varchar(32) NOT NULL",
+      "lid bigint(20) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (user_id,room)"
+    ],
     "groddle_chat_line_revisions": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
       "lid bigint(20) unsigned NOT NULL",

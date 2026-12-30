@@ -473,7 +473,11 @@ function drawLines(list, c, lines, opts = {}) {
   const out = [];
   let last = 0;
   let lastDay = '';
+  const firstNew = opts.inThread || !c.newFrom ? null : lines.find((l) => l.id > c.newFrom && l.from !== ME);
   for (const l of opts.inThread ? lines : withNotes(c, lines)) {
+    if (l === firstNew) {
+      out.push(had.get('new') || el('li', { class: 'cx-day cx-new', role: 'separator', 'aria-label': places.m.PLACE_TEXT.line, 'data-sig': 'new' }, places.m.PLACE_TEXT.line));
+    }
     const day = dayKey(l.at);
     if (day !== lastDay) {
       const label = dayLabel(l.at);
@@ -558,6 +562,78 @@ function convSection(c) {
   return sec;
 }
 
+/**
+ * I1341: how far you have read in each channel and group, kept on the account (the game's
+ * js/chat-places.js, src/ChatPlaces.php), so the counts last and the game agrees. Null with a game build
+ * from before it: the counts then last as long as the page.
+ */
+let places = null;
+/** The server's name for a chat of the rail ('chan:group-5' is group:5). */
+const placeName = (c) => String(c.id).replace(/^group-/, 'group:');
+const placed = (c) => c.kind === 'chan' && Boolean(places?.at.live);
+
+async function loadPlaces() {
+  const [m, r] = await Promise.all([import('/js/chat-places.js').catch(() => null), call('chat/places')]);
+  if (!m?.createPlaces || !r.ok) return;
+  places = { m, at: m.createPlaces({ send: (channel, lid) => send('channel_read', { channel, lid }) }), counts: r.data?.places || {} };
+  places.at.take(places.counts);
+  if (placesHeard) startPlaces(placesHeard);
+}
+let placesHeard = null;
+
+/** The server keeps places: count every chat of the rail from its own. */
+async function startPlaces(held) {
+  placesHeard = held;
+  if (!places) return;
+  if (!places.counts) {
+    // The socket is back: what was said meanwhile counts too.
+    const r = await call('chat/places');
+    places.counts = (r.ok && r.data?.places) || {};
+    places.at.take(places.counts);
+  }
+  places.at.start(held);
+  for (const [name, p] of Object.entries(places.counts)) {
+    const key = `chan:${webChannel(name)}`;
+    if (!rows.has(key)) continue;
+    const c = convOf(key);
+    if (onScreen(c)) {
+      if (Number(p.n) > 0) newSince(c, Number(p.lid));
+    } else if (places.at.of(name) <= Number(p.lid)) c.unread = Number(p.n) || 0;
+    markRail(c);
+  }
+  places.counts = {};
+  seen();
+}
+
+/** The open conversation is in front of you: not behind the list on a phone, not in a hidden tab. */
+function onScreen(c) {
+  return open === c.key && !document.hidden && Boolean($('[data-cx-log]', pane)?.clientHeight);
+}
+
+/** Lines came since `lid`: the line over the first of them, in view. */
+function newSince(c, lid) {
+  c.newFrom = lid;
+  redraw(c);
+  const line = $('.cx-new', pane);
+  const log = $('[data-cx-log]', pane);
+  if (line && log) log.scrollTop = Math.min(log.scrollTop, Math.max(0, log.scrollTop + line.getBoundingClientRect().top - log.getBoundingClientRect().top - 8));
+}
+
+/** What is on screen now is read. */
+function seen() {
+  const c = open && convs.get(open);
+  if (!c || !placed(c) || !c.loaded || !onScreen(c)) return;
+  const fresh = c.unread > 0 && !c.newFrom;
+  c.unread = 0;
+  if (fresh) {
+    // New lines waited behind the list or in a hidden tab.
+    newSince(c, places.at.of(placeName(c)));
+    return;
+  }
+  places.at.read(placeName(c), c.newest);
+  markRail(c);
+}
+
 function redraw(c, { toEnd = false } = {}) {
   const sec = pane.querySelector(`[data-cx-conv="${CSS.escape(c.key)}"]`);
   if (!sec) return;
@@ -569,6 +645,7 @@ function redraw(c, { toEnd = false } = {}) {
   $('[data-chan-more]', sec).hidden = !c.more;
   if (toEnd || atEnd) log.scrollTop = log.scrollHeight;
   readCalls(c);
+  if (open === c.key) seen();
 }
 
 function keep(c, raws, { older = false } = {}) {
@@ -626,6 +703,7 @@ async function load(c) {
   clockOff = c.since - Date.now();
   c.loaded = true;
   if (open === c.key) redraw(c, { toEnd: !was || gap });
+  if (open === c.key && !was && c.newFrom && !wanted) newSince(c, c.newFrom);
   if (wanted && wanted.key === c.key) {
     const want = wanted;
     wanted = null;
@@ -709,6 +787,7 @@ function menuApi() {
     markRailRead: (key) => {
       const c = convOf(key);
       c.unread = 0;
+      if (placed(c)) places.at.read(placeName(c), Math.max(c.newest, c.last || 0));
       markRail(c);
       drawIms();
       if (c.kind === 'im') {
@@ -987,8 +1066,12 @@ function keepPlace(key) {
 function showConv(key, { focus = false } = {}) {
   const c = convOf(key);
   if (c.kind === 'im') c.label = nameOf(c.id);
-  if (open) keepPlace(open);
+  if (open) {
+    keepPlace(open);
+    if (open !== key) convOf(open).newFrom = 0;
+  }
   open = key;
+  const fresh = placed(c) && c.unread > 0 ? places.at.of(placeName(c)) : 0;
   c.unread = 0;
   pane.replaceChildren(convSection(c));
   main.dataset.cxView = 'main';
@@ -1004,7 +1087,8 @@ function showConv(key, { focus = false } = {}) {
     const place = c.scroll;
     redraw(c, { toEnd: !place || place.atEnd });
     if (place && !place.atEnd) $('[data-cx-log]', pane).scrollTop = place.top;
-  }
+    if (fresh) newSince(c, fresh);
+  } else if (fresh) c.newFrom = fresh;
   load(c);
   if (c.kind === 'im') {
     send('im_read', { with: c.id });
@@ -1569,6 +1653,10 @@ async function connect() {
   sock.addEventListener('close', () => {
     if (ws !== sock) return;
     ws = null;
+    if (places) {
+      places.at.stop();
+      places.counts = null;
+    }
     clearInterval(watchTimer);
     setLive(false);
     retry();
@@ -1588,12 +1676,26 @@ function onMessage(m) {
   // Something that may be a notification (src/Notifications.php): the bell asks again in a moment.
   if (m.t === 'thread_said' || m.t === 'board_post' || m.t === 'buddy_added' || (m.t === 'im' && Number(m.line?.from) !== ME)) notif?.soon();
   switch (m.t) {
+    case 'channel_places':
+      startPlaces(m.places || {});
+      return;
+    case 'channel_read': {
+      // Read in another window of yours, or in the game.
+      const c = convs.get(`chan:${webChannel(m.channel)}`);
+      if (!c || !places?.at.heard(String(m.channel), m.lid) || onScreen(c)) return;
+      c.unread = shownLines(c).filter((l) => l.id > Number(m.lid) && l.from !== ME).length;
+      markRail(c);
+      return;
+    }
     case 'channel_said': {
       const key = `chan:${webChannel(m.channel)}`;
       if (!rows.has(key) && !convs.has(key)) return;
       // I1340: someone called you by name: the bell asks again (src/Notifications.php, kind call).
       if (Number(m.id) !== ME && !blocked(m.id) && links?.callsMe?.(m.text) && (open !== key || document.hidden)) notif?.soon();
       const c = convOf(key);
+      c.last = Math.max(c.last || 0, Number(m.lid) || 0);
+      // I1341: said while this page was hidden: the line over the new ones starts at the first.
+      if (open === key && placed(c) && Number(m.id) !== ME && !onScreen(c) && !c.unread) c.newFrom = places.at.of(placeName(c));
       if (!c.loaded && open !== key) {
         if (Number(m.id) !== ME) c.unread += 1;
         markRail(c);
@@ -1601,8 +1703,9 @@ function onMessage(m) {
         return;
       }
       keep(c, [m]);
+      if (Number(m.id) === ME && open === key) c.newFrom = 0;
       if (open === key) redraw(c);
-      else if (Number(m.id) !== ME) {
+      if (open === key ? placed(c) && !onScreen(c) && Number(m.id) !== ME : Number(m.id) !== ME) {
         c.unread += 1;
         markRail(c);
       }
@@ -1883,6 +1986,11 @@ export function start(helpers) {
   }
   // Right-click menus (community/chat-menus.js, the game's context-menu component).
   import(`./chat-menus.js${new URL(import.meta.url).search}`).then((m) => m.startMenus(menuApi())).catch((e) => console.warn('chat menus', e));
+  loadPlaces();
+  document.addEventListener('visibilitychange', () => (document.hidden ? places?.at.flush() : seen()));
+  addEventListener('pagehide', () => places?.at.flush());
+  // On a phone, coming from the list to the conversation puts its lines on screen.
+  new MutationObserver(seen).observe(main, { attributes: true, attributeFilter: ['data-cx-view'] });
   globalThis.groddleChat = {
     get live() { return live.on; },
     get open() { return open; },
