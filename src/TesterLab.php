@@ -23,6 +23,8 @@ use Minn\RestError;
  *        200 {"tiers":[{"tier","minPoints","name"}],"architects":[{"id","name","points"}]}
  *   POST groddle/v1/tester-lab/plaque {"show":bool} (signed in, Tier 5 or admin)
  *        200 {"architectPlaque":bool} | 400 groddle_tester_lab_bad | 403 groddle_tester_lab_tier
+ *   GET  groddle/v1/tester-lab/maps              (signed in) the caller's shared maps and what they add (I557, MapLabPoints)
+ *        200 {"needed":10,"points":10,"mapsMax":2,"maps":[{"id","title","votes","points"}]}
  *   GET  groddle/v1/admin/tester-lab/alt-link    (manage_options)
  *        200 {"links":[{"user":{"id","name"},"main":{"id","name"},"altOf":int}]}
  *   PUT  groddle/v1/admin/tester-lab/alt-link {"user_id":int,"main_user_id":int} (manage_options; 0 clears)
@@ -42,6 +44,9 @@ use Minn\RestError;
  * max(ownPoints, mainPoints) while ReportCredits::rank / totals stay strictly per character so
  * /contribute/ leaderboard scores are never merged.
  *
+ * Maps (I557, MapLabPoints): a shared map enough other players voted for adds to Lab points, and only
+ * to them, once report points alone have opened the Lab (withMaps).
+ *
  * The Tier 5 "Architect of Ur" house plaque is an explicit per-character opt-in stored in user
  * meta PLAQUE_META ('1' on, absent or '0' off), so administrators who already display StaffPlaque
  * are never clobbered while Tier 5 players and administrators can toggle it on or off anytime.
@@ -52,6 +57,7 @@ final readonly class TesterLab
     public const ALT_OF_META = 'groddle_lab_alt_of';
     public const HONOR_ROLL_ROUTE = '/groddle/v1/tester-lab/honor-roll';
     public const PLAQUE_ROUTE = '/groddle/v1/tester-lab/plaque';
+    public const MAPS_ROUTE = '/groddle/v1/tester-lab/maps';
     public const ALT_LINK_ROUTE = '/groddle/v1/admin/tester-lab/alt-link';
     public const LAB_TESTED_ROUTE = '/groddle/v1/admin/tester-lab/lab-tested';
     /** When the #1551 backfill ran (UTC), so it runs once: a report Austin clears afterwards is never marked again. */
@@ -104,8 +110,8 @@ final readonly class TesterLab
 
     /**
      * Effective points for Testers' Lab tier evaluation: max(ownPoints, mainPoints) when linked
-     * as an alt via ALT_OF_META, else the character/login's own ReportCredits::loginPoints().
-     * Never alters or merges leaderboard totals.
+     * as an alt via ALT_OF_META, else the character/login's own ReportCredits::loginPoints(); and
+     * their maps' points on top (withMaps). Never alters or merges leaderboard totals.
      */
     public static function labPoints(Db $db, int $userId): int
     {
@@ -115,15 +121,18 @@ final readonly class TesterLab
         $credits = new ReportCredits($db);
         $own = $credits->loginPoints($userId);
         $main = self::altOf($db, $userId);
-        if ($main <= 0) {
-            return $own;
-        }
-        return max($own, $credits->loginPoints($main));
+        return self::withMaps($db, $userId, $main > 0 ? max($own, $credits->loginPoints($main)) : $own);
+    }
+
+    /** Report points with what the player's maps add (MapLabPoints). Report points alone open the Lab: at TESTER_LAB_MIN or under, maps add nothing. */
+    private static function withMaps(Db $db, int $userId, int $reportPoints): int
+    {
+        return $reportPoints > ReportCredits::TESTER_LAB_MIN ? $reportPoints + MapLabPoints::of($db, $userId) : $reportPoints;
     }
 
     /**
      * A character's Testers' Lab access summary: own report points (unchanged for leaderboards),
-     * effective Lab points (max with linked main when set), tier (0..5), eligibility, and linked
+     * effective Lab points (max with linked main when set, and their maps' points), tier (0..5), eligibility, and linked
      * main user_id (0 when unlinked).
      *
      * @return array{points: int, labPoints: int, tier: int, eligible: bool, linkedMain: int}
@@ -136,7 +145,7 @@ final readonly class TesterLab
         $credits = new ReportCredits($db);
         $points = $credits->loginPoints($userId);
         $linkedMain = self::altOf($db, $userId);
-        $labPoints = $linkedMain > 0 ? max($points, $credits->loginPoints($linkedMain)) : $points;
+        $labPoints = self::withMaps($db, $userId, $linkedMain > 0 ? max($points, $credits->loginPoints($linkedMain)) : $points);
         $isAdmin = Player::isAdmin($db, $userId) || Team::is($db, $userId);
         $tier = ReportCredits::tierForPoints($labPoints, $isAdmin);
         return [
@@ -234,6 +243,19 @@ final readonly class TesterLab
             'tiers' => self::tiers(),
             'architects' => (new ReportCredits($this->minn->db))->architects(),
         ]);
+    }
+
+    /** The signed-in player's shared maps, each with other players' votes and the Lab points it adds. */
+    #[Route(Method::Get, self::MAPS_ROUTE, policy: new Policy(Access::SignedIn))]
+    public function maps(Request $request): Response
+    {
+        $user = $this->minn->user() ?? throw new RestError('rest_not_logged_in', 'You are not currently logged in.', 401);
+        return Response::json([
+            'needed' => MapLabPoints::VOTES,
+            'points' => MapLabPoints::POINTS,
+            'mapsMax' => MapLabPoints::MAPS_MAX,
+            'maps' => MapLabPoints::maps($this->minn->db, $user->id),
+        ])->withHeader('Cache-Control', 'private, no-store');
     }
 
     /** Toggle the signed-in character's Tier 5 "Architect of Ur" house plaque. */
