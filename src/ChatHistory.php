@@ -478,6 +478,7 @@ final readonly class ChatHistory
             // The thread's count moved: a reader polling with since= gets the parent again.
             $db->execute("UPDATE {$t} SET changed_ms = ? WHERE lid = ? AND room = ?", [$ms, (int) $p['parent_lid'], (string) $p['room']]);
         }
+        (new \Minn\Content\Users($db))->deleteMeta($player, StatusWords::META); // the words beside their name too
         $imTable = $db->table(self::IMS);
         $imRev = $db->table(self::IM_REVISIONS);
         if ($db->value('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1', [$imRev]) !== null) {

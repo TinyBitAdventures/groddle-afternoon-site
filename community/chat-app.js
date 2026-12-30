@@ -234,6 +234,81 @@ function words(node, text) {
 // A line in one plain style (the rail's preview): bold words without their stars (I1291, the game's js/chat-style.js).
 const plainLine = (text) => { const s = links?.withoutBoldMarks?.(text) ?? text; return links?.plainEmojis?.(s) ?? s; };
 
+/** What stands beside a name: the Team mark and a few words of status (the game's js/name-marks.js; I1008, I1346). */
+let marks = null;
+import('/js/name-marks.js').then((m) => {
+  if (!m.teamMark) return;
+  marks = m;
+  m.onNameMarks(() => {
+    const c = open && convs.get(open);
+    if (c) redraw(c);
+    statusOwn?.draw();
+    drawBuddies();
+    drawAround();
+  });
+  if (ME) loadMarks();
+}).catch(() => { marks = null; });
+/** The team, as the site's answer names it; it comes with the name colours. */
+let teamIds = null;
+let statusOwn = null;
+async function loadMarks() {
+  if (!marks) return;
+  if (teamIds) marks.setTeam(teamIds);
+  const r = await call('status-words');
+  if (!r.ok) return;
+  marks.setStatusWords(r.data?.words);
+  const list = $('[data-cx-buddies]', main);
+  if (statusOwn || !list || main.dataset.canPost !== '1') return;
+  statusOwn = marks.statusControl({
+    mine: () => ME,
+    save: async (text, hours) => {
+      const x = await call('account/status-words', { method: 'PUT', body: { text, hours } });
+      if (!x.ok) return x.data?.message || marks.STATUS_TEXT.failed;
+      marks.setStatusWord(ME, x.data.text, x.data.until);
+      return '';
+    },
+    className: 'cx-status',
+  });
+  list.before(statusOwn.node);
+}
+/** A name in the lists, with its mark, and the player's status under it. */
+function namedNodes(id, text) {
+  const label = el('span', { class: 'cx-label' }, text);
+  const [mark, status] = marks ? [marks.teamMark(id), marks.statusNode(id)] : [];
+  if (mark) label.append(' ', mark);
+  return status ? [label, status] : [label];
+}
+
+/**
+ * The dots while somebody writes in a group's chat or an IM (the game's js/chat-typing.js), once the server
+ * says it passes them on.
+ */
+let typing = null;
+import('/js/chat-typing.js').then((m) => {
+  if (!m.createTyping) return;
+  typing = m.createTyping({
+    send(key) {
+      const c = convs.get(key);
+      const g = groupOf(key);
+      if (!c || (c.kind === 'chan' && !g)) return false;
+      return send('chat_typing', c.kind === 'im' ? { with: c.id } : { channel: `group:${g}` });
+    },
+    onChange: (key) => { if (key === open) drawTyping(); },
+  });
+  typing.live = typingLive;
+}).catch(() => { typing = null; });
+let typingLive = false;
+function drawTyping() {
+  const line = $('[data-cx-typing]', pane);
+  if (!line) return;
+  const text = typing?.text(open) || '';
+  line.textContent = text;
+  line.hidden = !text;
+}
+
+/** What is sent: "/spoiler words" is the words covered (I587); '' for nothing to say. */
+const outgoing = (text) => links?.spoilerCommand?.(text) ?? text;
+
 // —— State ——
 
 /** key ('chan:global', 'im:9') -> { key, kind, id, label, lines: Map lineId -> line, more, oldest, unread, loaded } */
@@ -355,6 +430,8 @@ function loadColours() {
   call('name-colours').then((r) => {
     if (!r.ok || !colours) return;
     colours.m.setNamePicks(r.data?.picks);
+    teamIds = Array.isArray(r.data?.team) ? r.data.team : null;
+    if (teamIds) marks?.setTeam(teamIds);
     colours.on = main.dataset.canPost === '1';
     const c = open && convs.get(open);
     if (c) redraw(c);
@@ -394,6 +471,8 @@ function lineNode(c, l, { inThread = false } = {}) {
   else if (p?.profile) who.append(el('a', { href: p.profile }, l.name));
   else who.append(el('button', { type: 'button', class: 'cchan-who', 'aria-haspopup': 'menu' }, l.name));
   li.append(who);
+  const team = marks?.teamMark(l.from);
+  if (team) li.append(team);
   if (l.web) li.append(el('span', { class: 'cchan-web', title: 'Said on the website' }, '(web)'));
   // Several lines start under the name, so they stand together (I899).
   li.append(document.createTextNode(' '));
@@ -496,7 +575,7 @@ function drawLines(list, c, lines, opts = {}) {
       out.push(had.get(sig) || noteNode(l, sig));
       continue;
     }
-    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '', l.from === ME && Boolean(colours?.on)]);
+    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '', l.from === ME && Boolean(colours?.on), Boolean(marks?.isTeam(l.from))]);
     let node = had.get(sig);
     if (!node) {
       node = lineNode(c, l, opts);
@@ -558,6 +637,7 @@ function convSection(c) {
   if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.'));
   else if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked web.'));
   form.append(el('p', { class: 'csaid', role: 'status', 'aria-live': 'polite', 'data-chan-said': '' }));
+  form.prepend(el('p', { class: 'cx-typing', 'data-cx-typing': '', hidden: true }));
   sec.append(head, log, form);
   return sec;
 }
@@ -745,6 +825,15 @@ function readCalls(c) {
   for (const i of notif?.items() || []) if (i.unread && i.key.startsWith(`at:${c.id}:`) && c.lines.has(Number(i.key.split(':')[2]))) notif.read(i.key);
 }
 
+/** The line a node shows, and the box its chat is written in. */
+function lineOfNode(li) {
+  const id = Number(li.dataset.line);
+  if (li.closest('[data-cx-thread-lines]')) return thread?.lines.find((l) => l.id === id) || null;
+  const c = convs.get(li.closest('[data-cx-conv]')?.dataset.cxConv || thread?.key || open);
+  return c ? findLine(c, id) : null;
+}
+const boxFor = (li) => li.closest('[data-cx-conv]')?.querySelector('#cchan-text') || threadBox?.querySelector('textarea') || null;
+
 /** What the menus need from the app (community/chat-menus.js). */
 function menuApi() {
   return {
@@ -755,6 +844,18 @@ function menuApi() {
     notif,
     flash,
     colours: () => (colours?.on ? colours.m : null),
+    wordsOf: (li) => lineOfNode(li)?.text ?? (li.querySelector('.cchan-text')?.textContent || ''),
+    /** There is a box to write in, beside this line. */
+    mayQuote: (li) => Boolean(links?.quoteOf && main.dataset.canPost === '1' && boxFor(li)),
+    quote(li) {
+      const field = boxFor(li);
+      const l = lineOfNode(li);
+      if (!field || !l) return;
+      field.value = links.quoteOf(l.name, l.text) + field.value;
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    },
     pickColour,
     person: (id) => people.get(Number(id)),
     lookUp: async (id) => {
@@ -1146,11 +1247,13 @@ function wireConv(c) {
   const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: $('button[type="submit"]', form) });
   const note = $('[data-chan-said]', sec);
   $('[data-chan-more]', sec).addEventListener('click', () => earlier(c));
+  field.addEventListener('input', () => typing?.typed(c.key, field.value));
+  drawTyping();
   const log = $('[data-cx-log]', sec);
   log.addEventListener('scroll', () => { if (log.scrollTop < 40 && c.more) earlier(c); }, { passive: true });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const text = field.value.trim();
+    const text = outgoing(field.value.trim());
     if (!text) return;
     const button = $('button[type="submit"]', form);
     button.disabled = true;
@@ -1164,6 +1267,7 @@ function wireConv(c) {
     }
     field.value = '';
     fit();
+    typing?.sent(c.key);
     say(note, '');
     if (c.kind === 'chan' && r.data?.line) {
       keep(c, [r.data.line]);
@@ -1263,7 +1367,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
   const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: sendBtn });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const text = field.value.trim();
+    const text = outgoing(field.value.trim());
     if (!text) return;
     sendBtn.disabled = true;
     const r = c.kind === 'chan'
@@ -1444,7 +1548,7 @@ function drawBuddies() {
     const info = people.get(b.id);
     li.append(avatar(b.name, 'cx-av-lg', { tile: info?.tile || null, status: p ? p.status : '' }));
     const who = info?.profile ? el('a', { class: 'cx-who', href: info.profile }) : el('span', { class: 'cx-who' });
-    who.append(el('span', { class: 'cx-label' }, b.name), el('small', {}, statusWords(p, { buddy: true })), ...formerlyNote(info));
+    who.append(...namedNodes(b.id, b.name), el('small', {}, statusWords(p, { buddy: true })), ...formerlyNote(info));
     li.append(who);
     const im = el('button', { type: 'button', class: 'cx-chip', 'aria-label': `IM ${b.name}` }, 'IM');
     im.addEventListener('click', () => openConv(`im:${b.id}`, { focus: true }));
@@ -1502,7 +1606,7 @@ function drawAround() {
     const li = el('li', { 'data-cx-person': String(p.id), 'data-status': p.status, 'data-name': p.name, ...(p.me ? { 'data-me': '' } : {}) });
     li.append(avatar(p.name, 'cx-av-lg', { tile: info?.tile || null, status: p.me && off ? '' : p.status }));
     const who = !p.me && info?.profile ? el('a', { class: 'cx-who', href: info.profile }) : el('span', { class: 'cx-who' });
-    who.append(el('span', { class: 'cx-label' }, p.me ? `${p.name} (${WORDS.you})` : p.name), el('small', {}, p.me && off ? WORDS.hidden : statusWords(p)), ...formerlyNote(info));
+    who.append(...namedNodes(p.id, p.me ? `${p.name} (${WORDS.you})` : p.name), el('small', {}, p.me && off ? WORDS.hidden : statusWords(p)), ...formerlyNote(info));
     li.append(who);
     if (!p.me && p.buddy) {
       const im = el('button', { type: 'button', class: 'cx-chip', 'aria-label': `IM ${p.name}` }, 'IM');
@@ -1637,6 +1741,8 @@ async function connect() {
       return;
     }
     if (m.t === 'web_status') {
+      typingLive = m.typing === true;
+      if (typing) typing.live = typingLive;
       wait = 2000;
       setLive(true);
       clearInterval(watchTimer);
@@ -1653,6 +1759,8 @@ async function connect() {
   sock.addEventListener('close', () => {
     if (ws !== sock) return;
     ws = null;
+    typingLive = false;
+    if (typing) typing.live = false;
     if (places) {
       places.at.stop();
       places.counts = null;
@@ -1709,6 +1817,7 @@ function onMessage(m) {
         c.unread += 1;
         markRail(c);
       }
+      typing?.said(key, Number(m.id));
       lastOn(key, m);
       return;
     }
@@ -1731,7 +1840,7 @@ function onMessage(m) {
       const by = Number(m.line?.id);
       // The bell keeps channel threads (src/Notifications.php): a group's thread is counted on its row only.
       if (!groupOf(c.key) && parent?.from === ME && by !== ME && !blocked(by) && !(thread && thread.key === c.key && thread.parent === Number(m.parent))) {
-        notif?.hint({ key: `th:${m.channel}:${Number(m.parent)}`, kind: 'thread', at: Number(m.line?.at) || Date.now(), from: { id: by, name: String(m.line?.name || '') }, text: `${m.line?.name || 'Someone'} replied to your line in ${c.label}`, snippet: parent.text, url: `/chat/?c=${m.channel}#t${Number(m.parent)}`, open: { conv: c.key, thread: Number(m.parent) } });
+        notif?.hint({ key: `th:${m.channel}:${Number(m.parent)}`, kind: 'thread', at: Number(m.line?.at) || Date.now(), from: { id: by, name: String(m.line?.name || '') }, text: `${m.line?.name || 'Someone'} replied to your line in ${c.label}`, snippet: plainLine(parent.text), url: `/chat/?c=${m.channel}#t${Number(m.parent)}`, open: { conv: c.key, thread: Number(m.parent) } });
       }
       return;
     }
@@ -1794,6 +1903,7 @@ function onMessage(m) {
         return;
       }
       keep(c, [line]);
+      typing?.said(c.key, Number(line.from));
       const mine = Number(line.from) === ME;
       const at = ims.findIndex((x) => x.with.id === w);
       const entry = { with: { id: w, name: c.label, buddy: buddies.list.some((b) => b.id === w) }, last: { from: Number(line.from), text: String(line.text || ''), at: Number(line.at) || Date.now() } };
@@ -1806,7 +1916,7 @@ function onMessage(m) {
       // An IM while you weren't looking (another conversation open, or the tab hidden): the bell has it at once.
       if (!mine && (open !== c.key || document.hidden)) {
         const name = c.label;
-        notif?.hint({ key: c.key, kind: 'im', at: Number(line.at) || Date.now(), from: { id: w, name }, textFor: (n) => (n > 1 ? `${name} sent you ${n} IMs` : `${name} sent you an IM`), snippet: String(line.text || ''), url: `/chat/?im=${w}`, open: { conv: c.key } });
+        notif?.hint({ key: c.key, kind: 'im', at: Number(line.at) || Date.now(), from: { id: w, name }, textFor: (n) => (n > 1 ? `${name} sent you ${n} IMs` : `${name} sent you an IM`), snippet: plainLine(String(line.text || '')), url: `/chat/?im=${w}`, open: { conv: c.key } });
       }
       drawIms();
       return;
@@ -1829,6 +1939,15 @@ function onMessage(m) {
       around.delete(Number(m.id));
       drawAround();
       drawBuddies();
+      return;
+    case 'chat_typing': {
+      const id = Number(m.id);
+      if (!(id > 0) || id === ME || blocked(id)) return;
+      typing?.heard(Number(m.with) > 0 ? `im:${Number(m.with)}` : `chan:${webChannel(m.channel)}`, id, String(m.name || ''));
+      return;
+    }
+    case 'status_words':
+      marks?.setStatusWord(Number(m.id), String(m.text || ''), Number(m.until) || 0);
       return;
     case 'name_colour':
       colours?.m.setNamePick?.(Number(m.id), m.c ?? null);

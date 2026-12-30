@@ -446,6 +446,33 @@ final class CommunityText
         return $out;
     }
 
+    /** A spoiler in a chat line (I587): the game's js/chat-style.js SPOILER, for the places drawn without it. */
+    private const SPOILER = '/(?<![\p{L}\p{N}_|*~])\|\|(?=[^\s|])((?:(?!\|\|).)*[^\s|])\|\|(?![\p{L}\p{N}_|*~])/u';
+
+    /** A chat line as a notice or a list may show it: its spoilers covered, the lines it quotes left out. */
+    public static function chatPlain(string $text): string
+    {
+        $own = trim((string) preg_replace('/^[ \t]*>[ \t].*\R?/mu', '', $text));
+        return self::covered($own === '' ? $text : $own);
+    }
+
+    /** A chat line with its spoilers covered. */
+    public static function covered(string $text): string
+    {
+        return (string) preg_replace(self::SPOILER, '(spoiler)', $text);
+    }
+
+    /** One line of chat as HTML: lineHtml, with each spoiler behind a word to press. @param list<string> $homeHosts */
+    public static function chatLineHtml(string $line, array $homeHosts): string
+    {
+        $out = '';
+        foreach (preg_split(self::SPOILER, $line, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$line] as $i => $part) {
+            $html = self::lineHtml($part, $homeHosts);
+            $out .= $i % 2 === 1 ? '<details class="chat-spoiler-plain"><summary>Spoiler</summary>' . $html . '</details>' : $html;
+        }
+        return $out;
+    }
+
     /**
      * A post's words as HTML, with basic Markdown (Austin 2026-11-11): paragraphs at blank
      * lines and line breaks kept, as before; **bold** (or __bold__), *italic* (or _italic_),

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Auth\Capabilities;
 use Minn\Content\Users;
 use Minn\Db;
 use Minn\Extension\Seams;
@@ -20,8 +21,11 @@ use Minn\RestError;
  * chat already uses, or none, when the game picks one by player id as before (its js/name-colours.js,
  * whose NAME_PALETTE the numbers 0 to 5 point into). No colour is kept for the team.
  *
- *   GET groddle/v1/name-colours                  {"picks": {"7": 3, ...}, "mine": 3|null}
+ *   GET groddle/v1/name-colours                  {"picks": {"7": 3, ...}, "mine": 3|null, "team": [1]}
  *   PUT groddle/v1/account/name-colour {"c": 3}  {"c": 3, "live": true}   null: the game's own choice again
+ *
+ * team: the characters who run the game (their account is an administrator's), whose names wear a small Team
+ * mark in chat (I1008, Austin 2026-12-30). Only this answer says so: no line, name or picked colour can.
  *
  * Signed in only. The player is the caller, never read from the request; anything but a whole number
  * from 0 to 5, or null, is refused. Kept in user meta groddle_name_colour. The realtime server is told
@@ -61,11 +65,19 @@ final readonly class NameColour
         return $out;
     }
 
+    /** The team's characters. @return list<int> */
+    public static function team(Db $db): array
+    {
+        $caps = Capabilities::fromDb($db);
+        $ids = array_map(static fn (array $r): int => (int) $r['user_id'], $db->rows('SELECT m.user_id FROM ' . $db->table('usermeta') . ' m JOIN ' . $db->table(Characters::TABLE) . ' c ON c.user_id = m.user_id WHERE m.meta_key = ? AND m.meta_value LIKE ? ORDER BY m.user_id ASC', [$db->table('capabilities'), '%administrator%']));
+        return array_values(array_filter($ids, static fn (int $id): bool => $caps->can($id, 'manage_options')));
+    }
+
     #[Route(Method::Get, '/groddle/v1/name-colours', policy: new Policy(Access::SignedIn))]
     public function all(Request $request): Response
     {
         $picks = self::picks($this->minn->db);
-        return self::private(Response::json(['picks' => (object) $picks, 'mine' => $picks[$this->me()] ?? null]));
+        return self::private(Response::json(['picks' => (object) $picks, 'mine' => $picks[$this->me()] ?? null, 'team' => self::team($this->minn->db)]));
     }
 
     #[Route(Method::Put, '/groddle/v1/account/name-colour', policy: new Policy(Access::SignedIn))]

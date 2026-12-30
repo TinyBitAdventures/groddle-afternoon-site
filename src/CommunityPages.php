@@ -566,7 +566,7 @@ final readonly class CommunityPages
         return '<li class="cchan-line' . ((int) $l['id'] === $me ? ' is-mine' : '') . '" data-lid="' . (int) $l['lid'] . '">'
             . '<time datetime="' . gmdate('Y-m-d\TH:i:s\Z', $at) . '" title="' . Html::attr(gmdate('M j, Y H:i', $at) . ' UTC') . '">' . gmdate('H:i', $at) . '</time> '
             . '<b class="cchan-name">' . Html::esc((string) $l['name']) . '</b>' . ($l['web'] ? '<span class="cchan-web" title="Said on the website">web</span>' : '') . ' '
-            . '<span class="cchan-text' . (str_contains((string) $l['text'], "\n") ? ' has-lines' : '') . '">' . CommunityText::lineHtml((string) $l['text'], $hosts) . '</span>'
+            . '<span class="cchan-text' . (str_contains((string) $l['text'], "\n") ? ' has-lines' : '') . '">' . CommunityText::chatLineHtml((string) $l['text'], $hosts) . '</span>'
             . $editedHtml
             . ($chips === '' ? '' : '<span class="cchan-chips">' . $chips . '</span>')
             . ($threads && isset($l['th']) ? '<a class="cx-replies" href="?c=' . Html::attr((string) ($l['key'] ?? '')) . '#t' . (int) $l['lid'] . '" data-cx-replies="' . (int) $l['lid'] . '">' . Html::esc(CommunityText::count((int) $l['th']['n'], 'reply', 'replies')) . ' · ' . Html::esc((string) $l['th']['last']['name']) . '</a>' : '')

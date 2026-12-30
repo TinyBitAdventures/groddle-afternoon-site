@@ -174,7 +174,7 @@ export function startMenus(api) {
     const id = Number(li.dataset.line);
     // A reply in a thread has no place of its own in the conversation: its link opens the thread.
     const link = of.parent ? lineLink(location.origin, of.conv, of.parent).replace(/#l(\d+)$/, '#t$1') : lineLink(location.origin, of.conv, id);
-    return { conv: of.conv, id, link, from: Number(li.dataset.from) || 0, name: li.dataset.name || '', text: li.querySelector('.cchan-text')?.textContent || '', label: of.label, inThread: of.inThread };
+    return { conv: of.conv, id, link, from: Number(li.dataset.from) || 0, name: li.dataset.name || '', text: api.wordsOf(li), label: of.label, inThread: of.inThread };
   }
 
   function openLine(li, at, keys) {
@@ -185,7 +185,7 @@ export function startMenus(api) {
     const edited = Boolean(li.querySelector('[data-cx-revisions]'));
     menu.open({
       title: f.from === api.me ? 'Your line' : `${f.name}'s line`,
-      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own }),
+      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), quote: api.mayQuote(li), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own }),
       at,
       anchor: li,
       keys,
@@ -193,6 +193,7 @@ export function startMenus(api) {
       owner: `line:${f.conv}#${f.id}`,
       onPick: (row) => {
         if (row === 'thread') api.openThread(f.conv, f.id);
+        else if (row === 'quote') api.quote(li);
         else if (row === 'react') api.react(li);
         else if (row === 'edit' && edit) api.editLine?.(li);
         else if (row === 'revisions' && edited) api.openRevisions?.(li);

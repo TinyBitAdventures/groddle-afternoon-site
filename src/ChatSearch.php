@@ -363,7 +363,7 @@ final readonly class ChatSearch
             $rows .= "\n      <li class=\"cthread\"><a class=\"cx-row cthread-row\" href=\"" . Html::attr(CommunityPages::SEARCH . '?' . http_build_query(['in' => 'chat', 'c' => $l['key'], 'at' => $l['lid']])) . '">'
                 . CommunityPages::avatar($l['name'], 'cx-av-lg')
                 . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($l['name']) . '</span><span class="ctag">' . Html::esc($l['chat']) . '</span></span>'
-                . '<span class="cx-last csearch-line">' . ($l['parent'] > 0 ? '<span class="cx-note">In a thread:</span> ' : '') . CommunitySearch::marked(CommunitySearch::around($l['text'], $ask['words'], 220), $ask['words']) . '</span></span>'
+                . '<span class="cx-last csearch-line">' . ($l['parent'] > 0 ? '<span class="cx-note">In a thread:</span> ' : '') . CommunitySearch::marked(CommunitySearch::around(CommunityText::covered($l['text']), $ask['words'], 220), $ask['words']) . '</span></span>'
                 . '<span class="cx-meta"><span class="cthread-count">' . gmdate($at > $now - 300 * 86400 ? 'M j, H:i' : 'M j, Y', $at) . '</span>' . ($at > $now - 7 * 86400 ? CommunityPages::time($at, $now) : '') . '</span></a></li>';
         }
         $asked = array_filter(['in' => 'chat', 'q' => $ask['q'], 'who' => $ask['who'], 'c' => $ask['c'], 'from' => $ask['from'], 'to' => $ask['to']], static fn (string $v): bool => $v !== '');
