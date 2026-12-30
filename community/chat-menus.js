@@ -183,9 +183,10 @@ export function startMenus(api) {
     const own = f.from === api.me && Boolean(api.mayDeleteOwn?.(f.conv, f.id, api.lineOf(li).parent || 0));
     const edit = f.from === api.me && !api.isPoll(li) && (editableKey(f.conv) !== '' || editableIm(f.conv) > 0);
     const edited = Boolean(li.querySelector('[data-cx-revisions]'));
+    const hide = api.mayHide?.(f.conv, f.from === api.me) || null; // I922: a chat helper's words for it, or null
     menu.open({
       title: f.from === api.me ? 'Your line' : `${f.name}'s line`,
-      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), quote: api.mayQuote(li), pin: api.pinOf(li), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own }),
+      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), quote: api.mayQuote(li), pin: api.pinOf(li), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own, hide }),
       at,
       anchor: li,
       keys,
@@ -202,16 +203,17 @@ export function startMenus(api) {
         else if (row === 'link') copy(f.link, WORDS.linkCopied);
         else if (row === 'report') report({ title: WORDS.reportLine, about: `${f.name} (player ${f.from})`, line: f });
         else if (row === 'delete' && (own || del)) confirmDelete(li, f, at, keys, own);
+        else if (row === 'hide' && hide) confirmDelete(li, f, at, keys, false, hide);
       },
     });
   }
 
   /** Delete line's confirm step: a second menu in the same place, Cancel focused. */
-  function confirmDelete(li, f, at, keys, own = false) {
+  function confirmDelete(li, f, at, keys, own = false, hide = null) {
     const parent = api.lineOf(li).parent || 0;
     menu.open({
-      title: DELETE_CONFIRM.title,
-      rows: deleteConfirmRows(own),
+      title: hide ? hide.hideTitle : DELETE_CONFIRM.title,
+      rows: hide ? [{ id: 'confirm', label: hide.hideConfirm, tip: hide.hideConfirmTip }, deleteConfirmRows()[1]] : deleteConfirmRows(own),
       at,
       anchor: li,
       keys,
@@ -220,8 +222,8 @@ export function startMenus(api) {
       focusIndex: DELETE_CONFIRM.focus,
       onPick: async (row) => {
         if (row !== 'confirm') return;
-        const r = await (own ? api.deleteOwnLine : api.deleteLine)(f.conv, f.id, parent);
-        api.flash(r.ok ? WORDS.deleted : r.message || WORDS.failed, !r.ok);
+        const r = await (hide ? api.hideLine : own ? api.deleteOwnLine : api.deleteLine)(f.conv, f.id, parent);
+        api.flash(r.ok ? (hide ? hide.hidden : WORDS.deleted) : r.message || WORDS.failed, !r.ok);
       },
     });
   }

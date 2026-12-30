@@ -123,7 +123,7 @@ final readonly class AdminConsolePage
     public const MADE_ASSET_KEY = 'made-1';
 
     /** Bumped when console/greeters.js changes (the Players tab's Greeters panel, AdminGreeters). */
-    public const GREETERS_ASSET_KEY = 'greeters-1';
+    public const GREETERS_ASSET_KEY = 'greeters-2';
 
     /** Bumped when console/stuck.js or console/stuck.css changes (the Stuck tab, StuckPresses, I390). */
     public const STUCK_ASSET_KEY = 'stuck-1';
@@ -278,7 +278,7 @@ final readonly class AdminConsolePage
  <nav class="console-rail" aria-label="Console sections">
   <h2 class="console-rail-title" id="console-rail-title">Console</h2>
   <div class="console-tabs" role="tablist" aria-labelledby="console-rail-title" aria-orientation="vertical" data-console-tabs>
-    <button type="button" role="tab" id="console-tab-players" aria-controls="console-players" aria-selected="true" data-console-tab="players">Players</button>
+    <button type="button" role="tab" id="console-tab-players" aria-controls="console-players" aria-selected="true" data-console-tab="players">Players <span class="console-count console-count-unread" data-console-hidden-count></span></button>
     <button type="button" role="tab" id="console-tab-reports" aria-controls="console-reports" aria-selected="false" tabindex="-1" data-console-tab="reports">Reports <span class="console-count console-count-unread" data-console-reports-unread></span></button>
     <button type="button" role="tab" id="console-tab-stuck" aria-controls="console-stuck" aria-selected="false" tabindex="-1" data-console-tab="stuck">Stuck</button>
     <button type="button" role="tab" id="console-tab-chat" aria-controls="console-chat" aria-selected="false" tabindex="-1" data-console-tab="chat">Chat log</button>

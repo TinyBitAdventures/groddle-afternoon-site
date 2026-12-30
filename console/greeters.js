@@ -6,6 +6,9 @@
  * (a barred one). Revoke asks first. Each press is one line in the Activity log (kind greeter,
  * console.js greeterLogWords).
  *
+ * I922: under them, the chat helpers (src/ChatHelpers.php): Make a chat helper on a greeter's row, and the lines the
+ * helpers have hidden, each with Show again and Delete, until an administrator has looked.
+ *
  * Its own module beside console.js, with its own REST nonce (as sky.js). GET admin/greeters each time the Players
  * tab shows, and after each press.
  */
@@ -32,6 +35,11 @@ export function greeterPresses(row, now = Math.floor(Date.now() / 1000)) {
   if (row.opted && !row.seed) out.push({ op: 'revoke', label: 'Revoke', confirm: `Take ${row.name}'s Greeter Badge away? They can opt in again in 30 days, or when you clear the bar.` });
   if (barred) out.push({ op: 'clear', label: 'Clear bar', confirm: '' });
   return out;
+}
+
+/** PURE: what stands over the hidden lines. */
+export function hiddenWords(n) {
+  return n === 0 ? 'Nothing is hidden.' : n === 1 ? '1 line is waiting for you.' : `${n} lines are waiting for you.`;
 }
 
 function el(tag, attrs = {}, ...kids) {
@@ -86,6 +94,16 @@ function boot() {
   const bans = col.querySelector('.console-bans');
   col.insertBefore(section, bans || null);
 
+  // I922: the lines the chat helpers hid.
+  const hiddenList = el('ul', { class: 'console-greeters-list', 'data-console-hidden-list': '' });
+  const hiddenSaid = el('p', { class: 'console-sub', role: 'status', 'aria-live': 'polite', 'data-console-hidden-status': '' });
+  section.after(el('section', { class: 'console-panel console-greeters', 'aria-labelledby': 'console-hidden-title', 'data-console-hidden': '' },
+    el('div', { class: 'console-panel-head' },
+      el('h2', { id: 'console-hidden-title' }, 'Hidden by chat helpers'),
+      el('p', { class: 'console-hint' }, 'A chat helper is a greeter you choose above. They can hide a line in Global Chat, Live Help or the Trade Channel until you have looked, 10 an hour, and slow a channel to one line every 30 seconds for an hour. They cannot delete or ban.')),
+    hiddenList, hiddenSaid));
+  let helpers = new Set();
+
   let busy = false;
 
   function render(rows, now) {
@@ -101,11 +119,53 @@ function boot() {
       for (const p of greeterPresses(row, now)) {
         li.append(el('button', { type: 'button', 'data-console-greeter-press': p.op, disabled: busy, onclick: () => press(row, p) }, p.label));
       }
+      const helps = helpers.has(row.id);
+      if (row.opted || helps) {
+        li.append(el('button', { type: 'button', 'data-console-greeter-helper': row.id, 'aria-pressed': String(helps), disabled: busy, onclick: () => send('chat-helpers', { player: row.id, on: !helps }, status) }, helps ? 'Stop as chat helper' : 'Make a chat helper'));
+      }
       list.append(li);
     }
   }
 
+  function renderHidden(rows) {
+    hiddenList.replaceChildren(...rows.map((r) => el('li', { 'data-console-hidden-line': r.lid },
+      el('strong', {}, r.author.name), document.createTextNode(` #${r.author.id} `),
+      el('span', { class: 'console-sub' }, `${r.channel}${r.reply ? ', in a thread' : ''}, ${new Date(r.at * 1000).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}, hidden by ${r.by.name}`),
+      el('p', { class: 'console-board-body' }, r.text),
+      el('button', { type: 'button', disabled: busy, 'data-console-hidden-press': 'show', onclick: () => send('chat-hidden', { lid: r.lid, op: 'show' }, hiddenSaid) }, 'Show again'),
+      el('button', { type: 'button', disabled: busy, 'data-console-hidden-press': 'delete', onclick: () => send('chat-hidden', { lid: r.lid, op: 'delete' }, hiddenSaid) }, 'Delete'))));
+    hiddenSaid.textContent = hiddenWords(rows.length);
+    // The tab counts them, so they are seen from any tab.
+    const count = document.querySelector('[data-console-hidden-count]');
+    if (count) count.textContent = rows.length ? String(rows.length) : '';
+  }
+
+  async function send(path, body, said) {
+    if (busy) return;
+    busy = true;
+    let text = '';
+    try {
+      text = (await api.call(path, { method: 'POST', body })).text || '';
+    } catch (err) {
+      text = err.message;
+    }
+    busy = false;
+    await load();
+    said.textContent = text;
+  }
+
+  async function loadHidden() {
+    try {
+      const chat = await api.call('chat-helpers');
+      helpers = new Set((chat.helpers || []).map((h) => h.id));
+      renderHidden(chat.hidden || []);
+    } catch (err) {
+      hiddenSaid.textContent = err.message;
+    }
+  }
+
   async function load() {
+    await loadHidden();
     try {
       const data = await api.call('greeters');
       render(data.greeters || [], data.now);
@@ -135,6 +195,7 @@ function boot() {
     if (!panel.hidden && document.visibilityState !== 'hidden') load();
   };
   new MutationObserver(wake).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  if (panel.hidden) loadHidden();
   wake();
 }
 

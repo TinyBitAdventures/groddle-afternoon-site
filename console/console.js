@@ -1019,6 +1019,11 @@ export function logWords(line) {
     case 'upkeep': return upkeepLogWords(d, line.delivery);
     // The Greeters panel (console/greeters.js, src/AdminGreeters.php).
     case 'greeter': return greeterLogWords(who, d, line.delivery);
+    // I922: the chat helpers and what they do (src/ChatHelpers.php).
+    case 'chat_helper': return d.on ? `made ${who} a chat helper` : `took ${who} off the chat helpers`;
+    case 'chat_hide': return `hid a line of ${who}'s in ${d.where || 'a channel'} until the team has looked`;
+    case 'chat_look': return d.op === 'show' ? `looked at a hidden line of ${who}'s and put it back` : `looked at a hidden line of ${who}'s and deleted it`;
+    case 'chat_slow': return d.on ? `slowed ${d.where || 'a channel'} for an hour` : `ended slow mode in ${d.where || 'a channel'}`;
     // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
     case 'auction_down': return `took down ${d.seller || who}'s Auction House listing of ${d.item ? `${d.item}${d.slip ? ` with the slip “${d.slip}”` : ''}` : d.title ? `the note “${d.title}”` : 'a note'}${d.by ? ` by ${d.by}` : ''}${typeof d.cost === 'number' ? ` (${d.cost} currants)` : ''}`;
     // I845: a reported slip taken off a shop box (src/BoxSlips.php).

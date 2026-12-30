@@ -1185,7 +1185,12 @@ final readonly class Groups
         $leads = array_values(array_filter($out['groups'], static fn (array $g): bool => $g['role'] !== 'member'));
         // I1344: the private chats of a few buddies, signed with the groups: a group's room each (BuddyChats).
         $out['buddyChats'] = BuddyChats::of($db, $me);
-        $out['watch'] = $this->watch([...array_map(static fn (array $g): int => $g['id'], $out['groups']), ...array_column($out['buddyChats'], 'id')], $out['channels'], array_map(static fn (array $g): int => $g['id'], $leads));
+        // I922: an administrator or a chat helper may hide a line and slow a channel (ChatHelpers).
+        $role = ChatHelpers::role($db, $me);
+        if ($role !== '') {
+            $out['chatHelp'] = ['role' => $role, 'slow' => (object) ChatHelpers::slow($this->minn->site)];
+        }
+        $out['watch'] = $this->watch([...array_map(static fn (array $g): int => $g['id'], $out['groups']), ...array_column($out['buddyChats'], 'id')], $out['channels'], array_map(static fn (array $g): int => $g['id'], $leads), $role !== '');
         return $out;
     }
 
@@ -1289,7 +1294,7 @@ final readonly class Groups
         return ['channels' => $channels, 'muted' => array_slice($muted, 0, self::CHATS_MAX), 'closed' => $closed, 'quiet' => $quiet];
     }
 
-    private function watch(array $ids, array $channels, array $leads = []): ?array
+    private function watch(array $ids, array $channels, array $leads = [], bool $free = false): ?array
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         if ($secret === null) {
@@ -1308,6 +1313,14 @@ final readonly class Groups
         $payload = ['k' => 'groups', 'sub' => $this->me(), 'g' => Buddies::ids($ids), 'c' => implode(',', $rooms), 's' => implode(',', $channels['silenced']), 'iat' => $now, 'exp' => $now + self::WATCH_TTL];
         if ($gr !== '') {
             $payload['gr'] = $gr;
+        }
+        // chat_slow.go: what is slow now, and whether it holds this player.
+        $slow = ChatHelpers::slowWords($this->minn->site);
+        if ($slow !== '') {
+            $payload['slow'] = $slow;
+        }
+        if ($free) {
+            $payload['free'] = 1;
         }
         if ($leads !== []) {
             $payload['o'] = Buddies::ids($leads);

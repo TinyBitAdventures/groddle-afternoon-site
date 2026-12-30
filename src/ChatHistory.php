@@ -725,11 +725,18 @@ final readonly class ChatHistory
             $call['parent'] = $parent;
             $call['kept'] = $kept;
         }
+        // I922: slow mode, which holds neither the team nor its chat helpers (chat_slow.go).
+        $slow = $group > 0 ? '' : ChatHelpers::slowWords($this->minn->site);
+        if ($slow !== '') {
+            $call['slow'] = $slow;
+            $call['free'] = ChatHelpers::role($db, $me) !== '';
+        }
         $answer = (new RealtimeCall($this->minn))->post('web_say', $call);
         return match ($answer['status'] ?? null) {
             'sent' => self::sentLine(is_array($answer['line'] ?? null) ? $answer['line'] : []),
             'silenced' => throw new RestError('groddle_chat_silenced', is_string($answer['message'] ?? null) ? $answer['message'] : 'Sorry, you\'re currently suspended from this chat.', 403),
             'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
+            'slow_mode' => throw new RestError('groddle_chat_slow', is_string($answer['message'] ?? null) ? $answer['message'] : 'Slow mode is on here. Wait a little.', 429),
             'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
             'closed' => throw new RestError('groddle_chat_closed', 'That chat is not open to you.', 403),
             'no_line' => throw new RestError('groddle_chat_no_line', 'That line is not there to reply to.', 404),

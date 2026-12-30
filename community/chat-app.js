@@ -284,6 +284,26 @@ function namedNodes(id, text) {
  * says it passes them on.
  */
 let typing = null;
+/** I922: what a chat helper has here (the game's js/chat-helpers.js), as the site says; null for anyone else. */
+let helpers = null;
+let help = null;
+let helpAnswer = null;
+import('/js/chat-helpers.js').then((m) => { helpers = m; takeHelp(helpAnswer); }).catch(() => { helpers = null; });
+function takeHelp(answer) {
+  helpAnswer = answer;
+  help = helpers?.helpOf(answer) || null;
+  for (const b of document.querySelectorAll('[data-cx-slow]')) helpers?.dressSlow(b, help, b.dataset.cxSlow);
+}
+async function slowPress(b) {
+  const key = b.dataset.cxSlow;
+  const on = !helpers.slowUntil(help, key);
+  b.disabled = true;
+  const r = await call(`chat/channels/${key}/slow`, { method: 'POST', body: { on } });
+  b.disabled = false;
+  if (r.ok) takeHelp({ ...helpAnswer, slow: r.data?.slow });
+  flash(r.ok ? (on ? helpers.HELPER_TEXT.slowOn : helpers.HELPER_TEXT.slowOff) : r.data?.message || helpers.HELPER_TEXT.failed, !r.ok);
+}
+
 /** I1343: one of your Snaps into your line (the game's js/chat-snap-pick.js, its button beside Send). */
 let snapPick = null;
 import('/js/chat-snap-pick.js').then((m) => {
@@ -791,6 +811,12 @@ function convSection(c) {
   if (c.kind === 'chan' && !isFew) acts.append(el('a', { class: 'cx-chip', href: `/chat/search/?in=chat&c=${c.id}`, 'data-cx-search': '' }, 'Search'));
   if (aroundBox) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-around-open': '', 'aria-controls': 'cx-around', 'aria-expanded': String(main.dataset.cxAround !== 'off') }, 'Who\'s around'));
   if (c.kind === 'chan') acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-poll': '', 'aria-expanded': 'false', hidden: true }, 'Poll'));
+  if (/^(global|help|trade)$/.test(String(c.id)) && c.kind === 'chan') {
+    const slow = el('button', { type: 'button', class: 'cx-chip', 'data-cx-slow': c.id, hidden: true }, 'Slow mode');
+    slow.addEventListener('click', () => slowPress(slow));
+    helpers?.dressSlow(slow, help, c.id);
+    acts.append(slow);
+  }
   // groupadmin: a group's chat has Manage beside Who's around (src/GroupPages.php).
   if (isFew) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-few': String(fewOf(c.key)) }, 'People'));
   if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/group-${groupOf(c.key)}/`, 'data-cx-board-chip': '' }, 'Board'));
@@ -1098,6 +1124,13 @@ function menuApi() {
       const r = await call(`chat/channels/${key}/lines/${Number(id)}`, { method: 'DELETE' });
       if (!r.ok) return { ok: false, message: r.data?.message || '' };
       // The socket says so too (chat_deleted); here at once, for this tab.
+      dropLine(conv, Number(id), Number(r.data?.parent) || Number(parent) || 0);
+      return { ok: true };
+    },
+    mayHide: (conv, mine) => (helpers?.mayHide(help, String(conv).replace(/^chan:/, ''), mine) ? helpers.HELPER_TEXT : null),
+    hideLine: async (conv, id, parent = 0) => {
+      const r = await call(`chat/channels/${String(conv).replace(/^chan:/, '')}/lines/${Number(id)}/hide`, { method: 'POST', body: {} });
+      if (!r.ok) return { ok: false, message: r.data?.message || '' };
       dropLine(conv, Number(id), Number(r.data?.parent) || Number(parent) || 0);
       return { ok: true };
     },
@@ -1911,6 +1944,7 @@ async function watchTokens() {
   if (g.ok) {
     keepChats(g.data?.chats);
     takeFew(g.data?.buddyChats);
+    takeHelp(g.data?.chatHelp);
   }
   return { buddies: b, groups: g.ok ? g.data?.watch?.token || null : null };
 }

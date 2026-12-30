@@ -1625,6 +1625,25 @@
       "KEY from_id (from_id)",
       "KEY thread_id (thread_id)"
     ],
+    "groddle_chat_held": [
+      "lid bigint(20) unsigned NOT NULL",
+      "channel varchar(12) NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "by_user_id bigint(20) unsigned NOT NULL",
+      "at datetime NOT NULL",
+      "looked_at datetime NULL",
+      "looked_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "verdict varchar(8) NOT NULL DEFAULT ''",
+      "PRIMARY KEY  (lid)",
+      "KEY by_at (by_user_id,at)",
+      "KEY looked_at (looked_at,at)"
+    ],
+    "groddle_chat_helpers": [
+      "user_id bigint(20) unsigned NOT NULL",
+      "by_user_id bigint(20) unsigned NOT NULL",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (user_id)"
+    ],
     "groddle_chat_lines": [
       "lid bigint(20) unsigned NOT NULL",
       "room varchar(32) NOT NULL",
