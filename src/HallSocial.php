@@ -252,7 +252,7 @@ final readonly class HallSocial
      * their x (room px) may be: a room of twenty wall segments (the game's js/group-hall-social.js
      * HALL_FIXTURE_IDS, HALL_FIXTURE_X_MAX).
      */
-    public const FIXTURES = ['vault', 'cabinet', 'guestbook'];
+    public const FIXTURES = ['vault', 'cabinet', 'guestbook', self::RADIO];
     public const FIXTURE_X_MAX = 3000;
 
     /**
@@ -263,6 +263,14 @@ final readonly class HallSocial
 
     /** #1989: the fixtures that turn the other way, kept as `guestbookFlip: true` (the game's HALL_FIXTURE_FLIPS). */
     public const FIXTURE_FLIPS = ['guestbook'];
+
+    /**
+     * I948: the Hall Radio, one free in every hall. It is a fixture and never a piece: no pack, storage or box
+     * holds one, so it cannot be taken home, sold or copied. Put away it is `radioOff: true` in the fixtures,
+     * beside the spot it had. What it plays is the realtime server's (groddle-afternoon-server hall_radio.go).
+     */
+    public const RADIO = 'radio';
+    private const RADIO_KEYS = [self::RADIO, 'radioPlat', 'radioOff'];
 
     public function __construct(private Seams $minn)
     {
@@ -321,6 +329,8 @@ final readonly class HallSocial
             'guestbook' => HallGuestbook::card($db, $gid, $me, $member, $member || $open !== null || !$hall['private']),
             // I1226: what the hall's sign says of its group; null for a private one.
             'about' => GroupReports::about($db, $gid),
+            // I948: this site keeps where the Hall Radio stands (the fixtures' `radio`).
+            'radio' => true,
         ];
         return $out;
     }
@@ -428,6 +438,7 @@ final readonly class HallSocial
         }
         // I703: a game open since before the lamp came sends the room without it: it is put away, not lost.
         $decor = self::healed($decor, $was, self::grants($row, $room));
+        $decor = self::radioKept($decor, $was);
         // Nudgery III, Steward (ours, Austin 2026-12-12: the simplified Nudgery plan): a member the group
         // does not let decorate, who has learned it, may arrange: the same pieces with the same everything,
         // only where they stand (and the vault and the cabinet). Anything else needs the decorate right.
@@ -628,6 +639,19 @@ final readonly class HallSocial
     }
 
     /**
+     * I948: a game from before the Hall Radio drops its keys from the fixtures (one with it always sends its spot
+     * once anything is kept): the radio stays where it was, or put away.
+     */
+    private static function radioKept(array $decor, array $was): array
+    {
+        $had = array_intersect_key((array) ($was['fixtures'] ?? []), array_flip(self::RADIO_KEYS));
+        if ($had !== [] && !isset($decor['fixtures'][self::RADIO])) {
+            $decor['fixtures'] = array_diff_key((array) ($decor['fixtures'] ?? []), array_flip(self::RADIO_KEYS)) + $had;
+        }
+        return $decor;
+    }
+
+    /**
      * #1559: the halls' kit classes (HALL_KIT, LIBRARY_KIT) of which `$after` holds more than
      * max(`$before`, the kits): {class: how many over}. Both are what the two rooms hold together (I660),
      * as holdings() counts it.
@@ -655,7 +679,8 @@ final readonly class HallSocial
     /**
      * Whether `$now` only arranges `$was` (Nudgery III): the same pieces (by id, once each) with every
      * field the same but ARRANGE_FIELDS, each of those well formed, the vault and cabinet anywhere
-     * cleanDecor allows, and everything else in the layout (walls, storage, styles, ...) unchanged.
+     * cleanDecor allows, and everything else in the layout (walls, storage, styles, ...) unchanged. Putting the
+     * Hall Radio away (I948), or out again, is not arranging.
      */
     public static function arrangeOnly(array $was, array $now): bool
     {
@@ -682,6 +707,9 @@ final readonly class HallSocial
             if (!is_array($row) || !self::arrangedWell($row)) {
                 return false;
             }
+        }
+        if (!empty($was['fixtures']['radioOff']) !== !empty($now['fixtures']['radioOff'])) {
+            return false;
         }
         $a = $rest($was);
         $b = $rest($now);
@@ -826,7 +854,8 @@ final readonly class HallSocial
      * own storage as a house room keeps it (storage {class: n}, each 0 to STORED_MAX, at most
      * DECOR_MAX_PIECES classes; styles {class: style}, the same classes' upgraded styles), and where
      * the Hall Room's vault, cabinet and guestbook stand (fixtures {vault, cabinet, guestbook}: x 0 to FIXTURE_X_MAX;
-     * #1595: and {vaultPlat, ...}: one of FIXTURE_PLATS; #1989: and {guestbookFlip}: true).
+     * #1595: and {vaultPlat, ...}: one of FIXTURE_PLATS; #1989: and {guestbookFlip}: true; I948: the radio too, and
+     * {radioOff}: true while it is put away).
      */
     public static function cleanDecor(mixed $raw): array
     {
@@ -883,6 +912,15 @@ final readonly class HallSocial
                 continue;
             }
             if (is_string($id) && str_ends_with($id, 'Flip') && in_array(substr($id, 0, -4), self::FIXTURE_FLIPS, true)) {
+                if (!is_bool($x)) {
+                    throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
+                }
+                if (!$x) {
+                    unset($fixtures[$id]);
+                }
+                continue;
+            }
+            if ($id === 'radioOff') {
                 if (!is_bool($x)) {
                     throw new RestError('groddle_hall_decor', self::TEXT_DECOR_BAD, 400);
                 }

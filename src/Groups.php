@@ -1155,7 +1155,8 @@ final readonly class Groups
         $out['count'] = count($out['groups']);
         $out['chats'] = $this->chats($me);
         $out['channels'] = $this->channels($me);
-        $out['watch'] = $this->watch(array_map(static fn (array $g): int => $g['id'], $out['groups']), $out['channels']);
+        $leads = array_values(array_filter($out['groups'], static fn (array $g): bool => $g['role'] !== 'member'));
+        $out['watch'] = $this->watch(array_map(static fn (array $g): int => $g['id'], $out['groups']), $out['channels'], array_map(static fn (array $g): int => $g['id'], $leads));
         return $out;
     }
 
@@ -1192,7 +1193,9 @@ final readonly class Groups
     /**
      * The signed list the realtime server reads (channels.go): {k: "groups",
      * sub, g: the group ids (Buddies::ids), c: the channel rooms, s: the
-     * cones, iat, exp, and gr "f" or "t" for an opted-in greeter (Greeters)}.
+     * cones, iat, exp, gr "f" or "t" for an opted-in greeter (Greeters), and o:
+     * the groups of g they are the administrator or an officer of, none left out
+     * (I948: who may lock the Hall Radio, groddle-afternoon-server hall_radio.go)}.
      *
      * @param list<int> $ids
      * @return array{token: string, expiresIn: int}|null null when the site has no realtime secret
@@ -1257,7 +1260,7 @@ final readonly class Groups
         return ['channels' => $channels, 'muted' => array_slice($muted, 0, self::CHATS_MAX), 'closed' => $closed, 'quiet' => $quiet];
     }
 
-    private function watch(array $ids, array $channels): ?array
+    private function watch(array $ids, array $channels, array $leads = []): ?array
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         if ($secret === null) {
@@ -1276,6 +1279,9 @@ final readonly class Groups
         $payload = ['k' => 'groups', 'sub' => $this->me(), 'g' => Buddies::ids($ids), 'c' => implode(',', $rooms), 's' => implode(',', $channels['silenced']), 'iat' => $now, 'exp' => $now + self::WATCH_TTL];
         if ($gr !== '') {
             $payload['gr'] = $gr;
+        }
+        if ($leads !== []) {
+            $payload['o'] = Buddies::ids($leads);
         }
         return ['token' => RealtimeTicket::sign($payload, $secret), 'expiresIn' => self::WATCH_TTL];
     }
