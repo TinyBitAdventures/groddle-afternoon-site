@@ -69,6 +69,13 @@ final readonly class GroupPages
         'makeOfficer' => 'Make officer',
         'makeMember' => 'Make member',
         'makeAdmin' => 'Make administrator',
+        'remove' => 'Remove',
+        'removed' => '%s is not in the group any more.',
+        'keepOut' => 'Keep them out: they can\'t join, ask to join or be invited until you let them back.',
+        'keptOut' => 'Kept out',
+        'keptOutLine' => 'They can\'t join, ask to join or be invited.',
+        'letBack' => 'Let back',
+        'isBack' => '%s can join the group again.',
         'leave' => 'Leave group',
         'leaveLine' => 'You can join a public group again any time; a private one needs a new invitation.',
         'chat' => 'Chat',
@@ -165,6 +172,28 @@ final readonly class GroupPages
         return $this->write($request, (int) $id, function (Groups $groups) use ($request, $id, $uid, $role): string {
             $groups->setMember($request, $id, $uid);
             return ($role === 'admin' ? 'admin-' : ($role === 'officer' ? 'officer-' : 'member-')) . (int) $uid;
+        });
+    }
+
+    /** Removes a member, asked first (I960). */
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/members/{uid:\d+}/remove/', policy: new Policy(Access::Public))]
+    public function remove(Request $request, string $id, string $uid): Response
+    {
+        if (($request->json()['confirm'] ?? '') !== 'yes') {
+            return Response::redirect(self::BASE . (int) $id . '/?ask=remove-' . (int) $uid, 303);
+        }
+        return $this->write($request, (int) $id, function () use ($request, $id, $uid): string {
+            (new GroupRemovals($this->minn))->remove($request, $id, $uid);
+            return 'removed-' . (int) $uid;
+        });
+    }
+
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/removed/{uid:\d+}/', policy: new Policy(Access::Public))]
+    public function letBack(Request $request, string $id, string $uid): Response
+    {
+        return $this->write($request, (int) $id, function () use ($request, $id, $uid): string {
+            (new GroupRemovals($this->minn))->letBack($request, $id, $uid);
+            return 'isBack-' . (int) $uid;
         });
     }
 
@@ -295,7 +324,8 @@ final readonly class GroupPages
                     $acts .= '<form class="cgroup-act" method="post" action="' . Html::attr($base . 'members/' . $m['id'] . '/') . '" data-gm-role="' . $m['id'] . '">' . self::nonceField($viewer)
                         . '<input type="hidden" name="role" value="' . $to . '" /><button class="cx-chip" type="submit">' . Html::esc(self::COPY[$to === 'officer' ? 'makeOfficer' : 'makeMember']) . '</button></form>';
                 }
-                $acts .= '<a class="cx-chip" href="' . Html::attr($base . '?ask=admin-' . $m['id']) . '" data-gm-ask="admin" data-gm-uid="' . $m['id'] . '" data-gm-confirm="' . Html::attr(Groups::handOverAsk($names[$m['id']], $officers)) . '">' . Html::esc(self::COPY['makeAdmin']) . '</a>';
+                $acts .= '<a class="cx-chip" href="' . Html::attr($base . '?ask=admin-' . $m['id']) . '" data-gm-ask="admin" data-gm-uid="' . $m['id'] . '" data-gm-confirm="' . Html::attr(Groups::handOverAsk($names[$m['id']], $officers)) . '">' . Html::esc(self::COPY['makeAdmin']) . '</a>'
+                    . '<a class="cx-chip cgroup-danger" href="' . Html::attr($base . '?ask=remove-' . $m['id']) . '">' . Html::esc(self::COPY['remove']) . '</a>';
             }
             $rows .= '<li class="cgroup-person" data-gm-person="' . $m['id'] . '">' . CommunityPages::avatar($names[$m['id']], 'cx-av-lg')
                 . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($names[$m['id']]) . ($m['id'] === $me ? ' <small class="cx-note">(you)</small>' : '') . '</span>'
@@ -305,6 +335,16 @@ final readonly class GroupPages
         $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-members"><h3 class="cgroup-title" id="cgroup-members">' . Html::esc(self::COPY['members']) . ' <span class="cx-note">' . count($people) . '</span></h3>'
             . ($admin && $officers ? '<p class="cgroup-hint" data-gm-officer-line="">' . Html::esc(Groups::OFFICER_LINE) . '</p>' : '')
             . '<ul class="cx-list cgroup-people">' . $rows . '</ul></section>';
+        $kept = $admin ? GroupRemovals::of($db, $gid)['keptOut'] : [];
+        if ($kept !== []) {
+            $rows = '';
+            foreach ($kept as $m) {
+                $rows .= '<li class="cgroup-person">' . CommunityPages::avatar($m['name'], 'cx-av-lg') . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc($m['name']) . '</span></span></span>'
+                    . '<span class="cgroup-acts"><form class="cgroup-act" method="post" action="' . Html::attr($base . 'removed/' . $m['id'] . '/') . '">' . self::nonceField($viewer) . '<button class="cx-chip" type="submit">' . Html::esc(self::COPY['letBack']) . '</button></form></span></li>';
+            }
+            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-kept"><h3 class="cgroup-title" id="cgroup-kept">' . Html::esc(self::COPY['keptOut']) . ' <span class="cx-note">' . count($kept) . '</span></h3>'
+                . '<p class="cgroup-hint">' . Html::esc(self::COPY['keptOutLine']) . '</p><ul class="cx-list cgroup-people">' . $rows . '</ul></section>';
+        }
         $log .= '<section class="cgroup-sec cgroup-leave" aria-labelledby="cgroup-leave"><h3 class="cgroup-title" id="cgroup-leave">' . Html::esc(self::COPY['leave']) . '</h3>'
             . '<p class="cgroup-hint">' . Html::esc(self::COPY['leaveLine']) . '</p>'
             . '<p class="cgroup-row"><a class="cx-chip cgroup-danger" href="' . Html::attr($base . '?ask=leave') . '" data-gm-ask="leave" data-gm-confirm="' . Html::attr(self::leaveAsk($name, count($people), $mine['role'] === 'admin' ? Groups::heirOf($db, $gid, $me) : null, $nameOf, $hall)) . '">' . Html::esc(self::COPY['leave']) . '</a></p></section>';
@@ -348,6 +388,13 @@ final readonly class GroupPages
             $action = $base . 'members/' . (int) $m[1] . '/';
             $hidden = '<input type="hidden" name="role" value="admin" />';
             $yes = self::COPY['makeAdmin'];
+        } elseif (is_string($asked) && preg_match('/^remove-([1-9]\d{0,18})$/', $asked, $m) === 1 && $admin && (int) $m[1] !== $me
+            && array_filter($people, static fn (array $p): bool => $p['id'] === (int) $m[1] && $p['role'] !== 'admin') !== []) {
+            $text = GroupRemovals::ask($nameOf((int) $m[1]), $group, $hall);
+            $action = $base . 'members/' . (int) $m[1] . '/remove/';
+            $hidden = '<label class="cgroup-keep"><input type="checkbox" name="keepOut" value="yes" /> <span>' . Html::esc(self::COPY['keepOut']) . '</span></label>';
+            $yes = self::COPY['remove'];
+            $js = '';
         } else {
             return '';
         }
@@ -379,7 +426,7 @@ final readonly class GroupPages
             $said === 'public' => self::COPY['nowPublic'],
             $said === 'private' => self::COPY['nowPrivate'],
             $said === 'request' => self::COPY['nowRequest'],
-            is_string($said) && preg_match('/^(accepted|turnedDown)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1]], $nameOf((int) $m[2])),
+            is_string($said) && preg_match('/^(accepted|turnedDown|removed|isBack)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1]], $nameOf((int) $m[2])),
             is_string($said) && preg_match('/^(officer|member|admin)-([1-9]\d{0,18})$/', $said, $m) === 1 => sprintf(self::COPY[$m[1] === 'admin' ? 'handedOver' : $m[1]], $nameOf((int) $m[2])),
             default => '',
         };

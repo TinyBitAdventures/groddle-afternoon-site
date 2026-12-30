@@ -309,6 +309,8 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .bchat-btn:disabled { opacity: 0.55; cursor: default; }
 .bchat-btn.is-leave { color: var(--cx-bad, var(--accent)); }
 .bchat :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cgroup-keep { display: flex; flex-basis: 100%; gap: 8px; align-items: flex-start; margin-bottom: 6px; font-weight: 600; cursor: pointer; }
+.cgroup-keep > input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
 .cx-few-new { margin: 6px 8px 0; }
 .cx-few-new[hidden] { display: none; }
 /* Pins and polls (the game's js/chat-extras.js; I1345). */

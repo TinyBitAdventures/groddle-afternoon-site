@@ -133,6 +133,19 @@
       "PRIMARY KEY  (group_id,user_id)",
       "KEY user_id (user_id)"
     ],
+    "groddle_group_removals": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "group_id bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "login_id bigint(20) unsigned NOT NULL DEFAULT 0",
+      "removed_by bigint(20) unsigned NOT NULL DEFAULT 0",
+      "removed_at datetime NOT NULL",
+      "group_name varchar(64) NOT NULL DEFAULT ''",
+      "keep_out tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "PRIMARY KEY  (id)",
+      "KEY group_login (group_id,login_id)",
+      "KEY user_removed (user_id,removed_at)"
+    ],
     "groddle_ledger": [
       "user_id bigint(20) unsigned NOT NULL",
       "currants bigint(20) unsigned NOT NULL DEFAULT 0",

@@ -48,8 +48,8 @@ use Minn\RestError;
  * admin_edit set label and desc); a new name is told to the realtime
  * server (RealtimeCall group_rename, groddle-afternoon-server
  * group_rename.go), which puts one line in the group's chat (ours, Austin's
- * ruling, register G1300). Kicks, bans and forums are not
- * here. Roles (hallsocial1203, Austin 2026-12-02): Glitch's two default levels
+ * ruling, register G1300). Removing a member is
+ * GroupRemovals (I960). Roles (hallsocial1203, Austin 2026-12-02): Glitch's two default levels
  * kept their names, 1 "Administrator" (role 'admin', the group's creator,
  * every permission) and 2 "Member" (group.js:46-50); Glitch let an
  * administrator add roles of their own between them (admin_add_role
@@ -158,7 +158,7 @@ final readonly class Groups
      * output; HallSocial open house and upgrades; HallShrine the Giant's vote; setMember decorate) and what
      * stays the administrator's (edit, setMember role, HallLibrary titles).
      */
-    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, name the Library's bays, release a member's shop box, answer people who ask to join, and choose who decorates. Only the administrator renames the group and names officers.";
+    public const OFFICER_LINE = "Officers can take currants out of the group bank, change the crest, choose where the hopper's batches go, open the hall, start its upgrades, open a vote for its Giant, name the Library's bays, release a member's shop box, answer people who ask to join, and choose who decorates. Only the administrator renames the group, names officers and removes members.";
 
     /**
      * I461: who can join, changed by the administrator (ours: Glitch asked only when the group was made,
@@ -464,6 +464,7 @@ final readonly class Groups
         if ($group['mode'] !== 'public' && $invite === null) {
             throw new RestError('groddle_group_private', 'That group is invite only.', 403);
         }
+        GroupRemovals::refuse($this->minn->db, $gid, $me);
         $this->underLimit($me);
         $db = $this->minn->db;
         // groupjoin (Austin 2026-12-12): who sent the invitation is kept on the membership (invited_by, 0 for a
@@ -490,6 +491,7 @@ final readonly class Groups
         if ($group['mode'] === 'public' || $this->memberRole($group, $me) !== null || $this->invite($gid, $me) !== null) {
             return $this->join($request, $id);
         }
+        GroupRemovals::refuse($this->minn->db, $gid, $me);
         $this->underLimit($me);
         $db = $this->minn->db;
         $t = $db->table(self::REQUESTS);
@@ -634,16 +636,7 @@ final readonly class Groups
         if ($heir !== null && $db->execute("UPDATE {$members} SET role = 'admin' WHERE group_id = ? AND user_id = ?", [$gid, $heir]) > 0) {
             $promoted = ['id' => $heir, 'name' => (new Characters($db))->namesOf([$heir])[$heir] ?? self::UNNAMED_PLAYER];
         }
-        // Their boxes in the hall's shop are not left locked to someone outside the group: what is
-        // unsold and their takings come back to them by mail, the boxes free (HallSocial::memberLeft).
-        $back = Ledger::atomically($db, fn () => HallSocial::memberLeft($db, $gid, $me, time()));
-        if ($back !== null) {
-            $name = (new Characters($db))->namesOf([$me])[$me] ?? self::UNNAMED_PLAYER;
-            try {
-                (new RealtimeCall($this->minn))->post('hall_note', ['group' => $gid, 'job' => $back['job'], 'kind' => 'shop', 'uid' => $back['boxes'][0], 'text' => HallSocial::leftText($name)]);
-            } catch (\Throwable) {
-            }
-        }
+        $back = $this->boxesBack($gid, $me);
         // group.js:931-936: the last member leaving ends the group.
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
             $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
@@ -660,6 +653,24 @@ final readonly class Groups
             }
         }
         return Response::json($this->answer() + ['left' => $gid] + ($promoted !== null ? ['promoted' => $promoted] : []) + ($back !== null ? ['shop' => ['items' => $back['items'], 'currants' => $back['currants']]] : []));
+    }
+
+    /**
+     * The boxes in the hall's shop of somebody who is out of the group are not left locked to them: what is
+     * unsold and their takings come back to them by mail, the boxes free (HallSocial::memberLeft).
+     */
+    public function boxesBack(int $gid, int $who): ?array
+    {
+        $db = $this->minn->db;
+        $back = Ledger::atomically($db, fn () => HallSocial::memberLeft($db, $gid, $who, time()));
+        if ($back !== null) {
+            $name = (new Characters($db))->namesOf([$who])[$who] ?? self::UNNAMED_PLAYER;
+            try {
+                (new RealtimeCall($this->minn))->post('hall_note', ['group' => $gid, 'job' => $back['job'], 'kind' => 'shop', 'uid' => $back['boxes'][0], 'text' => HallSocial::leftText($name)]);
+            } catch (\Throwable) {
+            }
+        }
+        return $back;
     }
 
     /**
@@ -746,6 +757,9 @@ final readonly class Groups
         }
         if ($who === $me || $this->memberRole($group, $who) !== null) {
             throw new RestError('groddle_group_member', 'They are already in the group.', 409); // already_member
+        }
+        if (GroupRemovals::has($this->minn->db, $gid, $who)) {
+            throw new RestError('groddle_group_kept_out', 'They were removed from this group and are kept out. Its administrator can let them back.', 403);
         }
         if ($this->invite($gid, $who) !== null) {
             throw new RestError('groddle_group_invited', 'They are invited already.', 409); // already_invited
@@ -902,11 +916,18 @@ final readonly class Groups
         }
     }
 
+    /** A group as show() answers it, for a caller already let in (GroupRemovals). */
+    public function whole(int $gid): array
+    {
+        return $this->shown($this->group($gid));
+    }
+
     /** One group as show() answers it: the card, the caller's place in it, and its people. */
     private function shown(array $group): array
     {
         $me = $this->me();
-        $member = $this->memberRole($group, $me) !== null;
+        $role = $this->memberRole($group, $me);
+        $member = $role !== null;
         $invite = $this->invite((int) $group['id'], $me);
         $people = $this->members((int) $group['id']);
         $names = (new Characters($this->minn->db))->namesOf(array_map(static fn (array $m): int => $m['id'], $people));
@@ -916,7 +937,9 @@ final readonly class Groups
                 $list[] = ['id' => $m['id'], 'name' => $names[$m['id']], 'role' => $m['role'], 'decorate' => $m['decorate'], 'joinedAt' => SaveShape::time($m['joined_at'])];
             }
         }
-        return self::card($group + ['members' => count($people)], $this->halls([(int) $group['id']])) + ['member' => $member, 'invited' => $invite !== null, 'people' => $list];
+        return self::card($group + ['members' => count($people)], $this->halls([(int) $group['id']])) + ['member' => $member, 'invited' => $invite !== null, 'people' => $list]
+            // I960: who is kept out is the administrator's to see.
+            + ($role === 'admin' ? GroupRemovals::of($this->minn->db, (int) $group['id']) : []);
     }
 
     /** A name as typed, its runs of spaces one space. */

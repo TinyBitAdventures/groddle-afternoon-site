@@ -26,6 +26,7 @@ use Minn\RestError;
  *   thread        replies under your line in a channel (ChatHistory::threadNotices)
  *   call          a player called you by name in a channel, "@Femke" (ChatHistory::callNotices, I1340)
  *   im            IMs you have not answered (ChatHistory::imNotices: only your own conversations)
+ *   group         a group you were in, and are in no more (GroupRemovals, I960)
  *   buddy         a player added you as a buddy (groddle_buddies)
  *   ticket        the team answered your report (groddle_tickets: last_author_role admin)
  *
@@ -81,7 +82,7 @@ final readonly class Notifications
     }
 
     /** The keys an item may have. */
-    public const KEY = '/^(?:n:\d{1,19}|(?:th|at):(?:global|help|trade):\d{1,19}|im:\d{1,19}|bud:\d{1,19}|tk:\d{1,19})$/';
+    public const KEY = '/^(?:n:\d{1,19}|(?:th|at):(?:global|help|trade):\d{1,19}|im:\d{1,19}|bud:\d{1,19}|gr:\d{1,19}|tk:\d{1,19})$/';
 
     /**
      * Marks one item read, or all of them (null). A board notice is read in its own row; the rest
@@ -144,7 +145,8 @@ final readonly class Notifications
             $text = $n > 1 ? "{$x['with']['name']} sent you {$n} IMs" : "{$x['with']['name']} sent you an IM";
             $items[] = ['key' => "im:{$x['with']['id']}", 'kind' => 'im', 'at' => $x['at'], 'from' => $x['with'], 'count' => $n, 'text' => $text, 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?im={$x['with']['id']}" . ($x['parent'] > 0 ? "#t{$x['parent']}" : ''), 'open' => ['conv' => "im:{$x['with']['id']}"] + ($x['parent'] > 0 ? ['thread' => $x['parent']] : [])];
         }
-        $items = [...$items, ...$this->buddyItems($me, $since), ...$this->ticketItems($me, $since)];
+        $items = [...$items, ...$this->buddyItems($me, $since), ...$this->ticketItems($me, $since),
+            ...array_map(static fn (array $x): array => ['key' => "gr:{$x['id']}", 'kind' => 'group', 'at' => $x['at'] * 1000, 'from' => null, 'count' => 1, 'text' => "You are no longer in {$x['group']}", 'snippet' => '', 'url' => '/chat/'], GroupRemovals::told($db, $me, $since))];
         return self::merge($items, $marks, self::SHOWN);
     }
 

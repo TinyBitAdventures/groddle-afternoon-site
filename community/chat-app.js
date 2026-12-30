@@ -2014,6 +2014,16 @@ function onMessage(m) {
       }
       return;
     }
+    case 'group_out': {
+      // I960: out of a group: its chat goes from the list.
+      const key = `chan:group-${Number(m.group) || 0}`;
+      rows.get(key)?.closest('li')?.remove();
+      rows.delete(key);
+      convs.delete(key);
+      if (open === key) openConv('chan:global');
+      if (m.name) flash(`You are no longer in ${m.name}.`);
+      return;
+    }
     case 'buddy_chat':
       watchTokens().then((fresh) => { if (fresh.buddies && fresh.groups) send('web_watch', fresh); });
       return;
