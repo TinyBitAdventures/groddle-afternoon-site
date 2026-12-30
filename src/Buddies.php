@@ -278,16 +278,27 @@ final readonly class Buddies
         $mineIds = array_map(static fn (array $r): int => (int) $r['buddy_id'], $mine);
         $made = (new Characters($db))->madeOf($mineIds);
         $seen = [];
+        $levels = [];
+        $avatars = [];
         if ($mineIds !== []) {
-            foreach ($db->rows('SELECT user_id, updated_at FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id IN (?)', [$mineIds]) as $s) {
-                $seen[(int) $s['user_id']] = (string) $s['updated_at'];
+            foreach ($db->rows('SELECT user_id, updated_at, ' . Profiles::storedLevelSql('s') . ' AS level FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id IN (?)', [$mineIds]) as $s) {
+                $uid = (int) $s['user_id'];
+                $seen[$uid] = (string) $s['updated_at'];
+                $levels[$uid] = (int) ($s['level'] ?? 0);
+            }
+            foreach ($db->rows('SELECT user_id, avatar_at FROM ' . $db->table(Profiles::TABLE) . ' WHERE user_id IN (?) AND avatar_at IS NOT NULL', [$mineIds]) as $p) {
+                $avatars[(int) $p['user_id']] = (string) $p['avatar_at'];
             }
         }
         foreach ($mine as $r) {
             $id = (int) $r['buddy_id'];
             if (isset($names[$id])) {
+                $face = ($levels[$id] ?? 0) >= Profiles::LISTED_LEVEL && isset($avatars[$id]) && $avatars[$id] !== '' && AdminConsole::banned($db, $id) === null
+                    ? Profiles::imageUrl($id, 'tile', $avatars[$id])
+                    : '';
                 $out['buddies'][] = ['id' => $id, 'name' => $names[$id], 'addedAt' => SaveShape::time((string) $r['added_at']), 'mutual' => $r['mutual'] !== null, 'pinned' => (int) $r['pinned'] === 1,
-                    'imagined' => SaveShape::time($made[$id] ?? null), 'seen' => SaveShape::time($seen[$id] ?? null)];
+                    'imagined' => SaveShape::time($made[$id] ?? null), 'seen' => SaveShape::time($seen[$id] ?? null)]
+                    + ($face !== '' ? ['face' => $face] : []);
             }
         }
         foreach ($reverse as $r) {

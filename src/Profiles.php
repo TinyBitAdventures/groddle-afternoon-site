@@ -59,6 +59,16 @@ final readonly class Profiles
     public const UPLOAD_GAP = 15;
 
     /**
+     * Subdirectory under ABSPATH where listed, non-banned players' avatar and tile PNGs are mirrored
+     * as real static .png files so Nginx serves them directly (zero PHP workers, zero phpzone 429s)
+     * and Cloudflare caches them at the edge. Survives kinsta.sh deploys (under wp-content/uploads/).
+     */
+    public const STATIC_SUBDIR = 'wp-content/uploads/groddle-profiles';
+
+    /** Kinds mirrored as static .png files (fixed image/png, burst-loaded on grids & buddy lists). */
+    public const STATIC_KINDS = ['tile', 'avatar'];
+
+    /**
      * The level a character must reach before the Players page lists it and
      * its page and pictures are public (Austin 2026-10-26: keeps fresh spam
      * accounts off the site). Below it only the owner sees their page.
@@ -146,6 +156,14 @@ final readonly class Profiles
         $db = $this->minn->db;
         $now = gmdate('Y-m-d H:i:s');
         $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET avatar = FROM_BASE64(?), tile = FROM_BASE64(?), avatar_key = ?, avatar_at = ?, updated_at = ? WHERE user_id = ?', [base64_encode($avatar['bytes']), base64_encode($tile['bytes']), $key, $now, $now, $character['id']]);
+        $level = (int) ($db->value('SELECT ' . self::storedLevelSql('s') . ' FROM ' . $db->table(MultiplayerSave::TABLE) . ' s WHERE s.user_id = ?', [$character['id']]) ?? 0);
+        if ($level >= self::LISTED_LEVEL && AdminConsole::banned($db, $character['id']) === null) {
+            $stamp = self::stamp($now);
+            self::writeStatic($character['id'], 'avatar', $stamp, $avatar['bytes']);
+            self::writeStatic($character['id'], 'tile', $stamp, $tile['bytes']);
+        } else {
+            self::purgeStatic($character['id']);
+        }
         return Response::json($this->answer($character));
     }
 
@@ -279,10 +297,114 @@ final readonly class Profiles
         return ['key' => (string) $key, 'at' => SaveShape::time($at), 'url' => self::imageUrl($id, $kind, $at)];
     }
 
-    /** Where a picture is served (PlayerPages::image), versioned by when it was saved. */
+    /** Where a picture is served: static .png under wp-content/uploads/ when mirrored, else PlayerPages::image. */
     public static function imageUrl(int $id, string $kind, string $at): string
     {
-        return "/players/{$id}/{$kind}?v=" . self::stamp($at);
+        $stamp = self::stamp($at);
+        if ($id > 0 && $stamp !== '' && in_array($kind, self::STATIC_KINDS, true)) {
+            $file = self::staticFile($id, $kind, $stamp);
+            if ($file !== null && is_file($file)) {
+                return '/' . self::STATIC_SUBDIR . "/{$id}-{$kind}-{$stamp}.png";
+            }
+        }
+        return "/players/{$id}/{$kind}?v={$stamp}";
+    }
+
+    /** Test hook: override the webroot used for static profile PNG mirrors (null restores ABSPATH). */
+    public static function setStaticRootForTest(?string $dir): void
+    {
+        self::staticRoot($dir, true);
+    }
+
+    /** Resolves (and optionally overrides for tests) the webroot holding static profile PNGs. */
+    private static function staticRoot(?string $dir = null, bool $set = false): string
+    {
+        static $override = null;
+        if ($set) {
+            $override = $dir === null ? null : rtrim($dir, '/');
+        }
+        return $override ?? (defined('ABSPATH') ? rtrim((string) constant('ABSPATH'), '/') : '');
+    }
+
+    /** Absolute directory holding mirrored static profile PNGs, or null if no webroot is defined. */
+    public static function staticDir(): ?string
+    {
+        $root = self::staticRoot();
+        return $root === '' ? null : $root . '/' . self::STATIC_SUBDIR;
+    }
+
+    /** Absolute path for a player's static mirrored PNG, or null when invalid or no webroot is set. */
+    public static function staticFile(int $id, string $kind, string $stamp): ?string
+    {
+        if ($id <= 0 || !in_array($kind, self::STATIC_KINDS, true) || preg_match('/^\d+$/', $stamp) !== 1) {
+            return null;
+        }
+        $dir = self::staticDir();
+        return $dir === null ? null : "{$dir}/{$id}-{$kind}-{$stamp}.png";
+    }
+
+    /**
+     * Atomically write a listed, non-banned player's PNG to disk and remove any superseded stamps
+     * for that player+kind. Safe no-op if the uploads directory is unavailable.
+     */
+    public static function writeStatic(int $id, string $kind, string $stamp, string $bytes): bool
+    {
+        if ($bytes === '') {
+            return false;
+        }
+        $dest = self::staticFile($id, $kind, $stamp);
+        if ($dest === null) {
+            return false;
+        }
+        $dir = dirname($dest);
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            return false;
+        }
+        $tmp = $dir . "/.{$id}-{$kind}-{$stamp}." . bin2hex(random_bytes(4)) . '.tmp';
+        if (@file_put_contents($tmp, $bytes) === false) {
+            @unlink($tmp);
+            return false;
+        }
+        @chmod($tmp, 0644);
+        if (!@rename($tmp, $dest)) {
+            @unlink($tmp);
+            return false;
+        }
+        $base = basename($dest);
+        foreach (@glob("{$dir}/{$id}-{$kind}-*.png") ?: [] as $old) {
+            if (basename($old) !== $base) {
+                @unlink($old);
+            }
+        }
+        return true;
+    }
+
+    /** Lazily mirror a listed, non-banned player's PNG on first PHP serve if not on disk yet. */
+    public static function ensureStatic(int $id, string $kind, string $stamp, string $bytes): bool
+    {
+        $dest = self::staticFile($id, $kind, $stamp);
+        if ($dest === null) {
+            return false;
+        }
+        if (is_file($dest)) {
+            return true;
+        }
+        return self::writeStatic($id, $kind, $stamp, $bytes);
+    }
+
+    /** Remove every mirrored static PNG for a player (called immediately on ban or unlist). */
+    public static function purgeStatic(int $id): void
+    {
+        if ($id <= 0) {
+            return;
+        }
+        $dir = self::staticDir();
+        if ($dir === null || !is_dir($dir)) {
+            return;
+        }
+        foreach (@glob("{$dir}/{$id}-*.png") ?: [] as $path) {
+            @unlink($path);
+        }
     }
 
     /** A stored UTC time as the version a picture's URL carries. */

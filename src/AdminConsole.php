@@ -867,6 +867,9 @@ final readonly class AdminConsole
         $login = $logins->loginOf($player['id']);
         $db->execute('INSERT INTO ' . $db->table(self::BANS) . ' (user_id, reason, admin_user_id, created_at, expires_at) VALUES (?, ?, ?, ?, NULL) ON DUPLICATE KEY UPDATE reason = VALUES(reason), admin_user_id = VALUES(admin_user_id), created_at = VALUES(created_at), expires_at = NULL', [$login, $reason, $admin->id, gmdate('Y-m-d H:i:s')]);
         self::banCache(true);
+        foreach ($logins->siblings($player['id']) as $sid) {
+            Profiles::purgeStatic($sid);
+        }
         $answer = (new RealtimeCall($this->minn))->post('ban', ['player' => $login, 'reason' => $reason]);
         $delivery = ($answer['status'] ?? null) === 'sent' ? 'live' : 'stored';
         $this->record($admin, $player['id'], 'ban', ['reason' => $reason] + ($login === $player['id'] ? [] : ['login' => $login]), $delivery);
@@ -1076,6 +1079,7 @@ final readonly class AdminConsole
         $sessions = new \Minn\Auth\Sessions(new \Minn\Content\Users($db));
         foreach ($logins->siblings($player) as $id) {
             $sessions->destroyAll($id);
+            Profiles::purgeStatic($id);
         }
         return $login;
     }

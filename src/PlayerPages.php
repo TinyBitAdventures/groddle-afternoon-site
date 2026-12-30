@@ -84,8 +84,8 @@ final readonly class PlayerPages
     /** Ours: seconds a suspended player's picture's 404 is kept. */
     public const MISS_KEEP = 60;
 
-    /** Tiles on one page of the grid: whole rows at each number across style.css .players-grid has (8, 6, 4, 3, 2; I949). */
-    public const PER_PAGE = 72;
+    /** Tiles on one page of the grid: whole rows at each number across style.css .players-grid has (8, 6, 4, 3, 2; I949), and under Kinsta's phpzone burst of 50. */
+    public const PER_PAGE = 48;
 
     /** A picture's path word => [its column, the column it was saved at, the column naming its type (null: PNG)]. */
     private const KINDS = [
@@ -1798,10 +1798,16 @@ final readonly class PlayerPages
         if (!$listed && $this->minn->reader->userId !== (int) $id) {
             throw new RouteMiss();
         }
+        if ($listed && AdminConsole::banned($db, (int) $id) !== null) {
+            Profiles::purgeStatic((int) $id);
+        }
         if (AdminConsole::banned($db, (int) $id) !== null) {
             return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'public, max-age=' . self::MISS_KEEP, 'X-Content-Type-Options' => 'nosniff'], 'Not found');
         }
         $stamp = Profiles::stamp($row['at']);
+        if ($listed && in_array($kind, Profiles::STATIC_KINDS, true)) {
+            Profiles::ensureStatic((int) $id, $kind, $stamp, $row['bytes']);
+        }
         $etag = "\"{$kind}-{$stamp}\"";
         $headers = [
             'Content-Type' => $contentType,

@@ -428,8 +428,9 @@ final readonly class LedgerAuction
             if ($row['collected_at'] !== null) {
                 return ['status' => 'done', 'receipt' => $this->receipt($op), 'delivery' => $this->deliveryOf($row, $me)];
             }
-            if (strtotime((string) $row['deliver_at'] . ' UTC') > $now) {
-                return self::refused('early', self::TEXT_EARLY);
+            $deliverAt = strtotime((string) $row['deliver_at'] . ' UTC');
+            if ($deliverAt > $now) {
+                return self::refused('early', self::TEXT_EARLY) + ['at' => $deliverAt * 1000, 'now' => $now * 1000];
             }
             $this->settleAlone($op, $me, ['items' => [], 'currants' => 0], ['items' => [(string) $row['class_tsid'] => (int) $row['count']], 'currants' => 0], 'collect', $now);
             $db->execute("UPDATE {$t} SET collected_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s', $now), $id]);
