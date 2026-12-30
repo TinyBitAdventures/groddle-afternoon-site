@@ -25,11 +25,17 @@ final class HomeRooms
      * that was sent, only "1" to "99", each an object (a room sent as anything else is the stored one). The same
      * entries when nothing changes, so a save with no such rooms is byte for byte what came.
      *
+     * When the caller already decoded the incoming and stored playerState arrays (MultiplayerSave::write inside
+     * FOR UPDATE), passing them avoids 3 extra full json_decode passes on 700 KB-1.24 MB saves in the common case
+     * where every savedRooms key is already clean.
+     *
      * @param array<string, string> $entries
      * @param string $stored the stored save's JSON ('' for none)
+     * @param array<string, mixed>|null $incomingState optional pre-decoded incoming playerState array
+     * @param array<string, mixed>|null $storedState optional pre-decoded stored playerState array
      * @return array<string, string>
      */
-    public static function carry(array $entries, string $stored): array
+    public static function carry(array $entries, string $stored, ?array $incomingState = null, ?array $storedState = null): array
     {
         $raw = $entries['playerState'] ?? null;
         if (!is_string($raw) || $raw === '') {
@@ -38,6 +44,9 @@ final class HomeRooms
         // Only a key sent with something in it is checked, and only one not sent at all while the stored save has something in it goes on.
         $look = array_filter(HomeKinds::savedRooms(), static fn (string $key): bool => str_contains($raw, "\"{$key}\":") ? !str_contains($raw, "\"{$key}\":{}") : self::hasStored($stored, $key));
         if ($look === []) {
+            return $entries;
+        }
+        if ($incomingState !== null && !self::needsCarry($raw, $incomingState, $storedState)) {
             return $entries;
         }
         $kept = array_filter(HomeKinds::savedRooms(), static fn (string $key): bool => self::hasStored($stored, $key)) !== [];
@@ -69,6 +78,59 @@ final class HomeRooms
             $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }
         return $entries;
+    }
+
+    /**
+     * PURE fast-path check using already-decoded associative arrays: returns false ONLY when the stdClass path is
+     * guaranteed to produce $changed === false, avoiding redundant full json_decode passes on multi-home saves.
+     *
+     * @param array<string, mixed> $incomingState
+     * @param array<string, mixed>|null $storedState
+     */
+    private static function needsCarry(string $raw, array $incomingState, ?array $storedState): bool
+    {
+        $homes = $incomingState['systems']['features']['homes'] ?? null;
+        if (!is_array($homes) || ($homes !== [] && array_is_list($homes))) {
+            return false;
+        }
+        $storedHomes = is_array($storedState) ? ($storedState['systems']['features']['homes'] ?? null) : null;
+        foreach (HomeKinds::savedRooms() as $kind => $key) {
+            if (!array_key_exists($key, $homes)) {
+                $sRooms = is_array($storedHomes) ? ($storedHomes[$key] ?? null) : null;
+                if (is_array($sRooms) && $sRooms !== [] && !array_is_list($sRooms)) {
+                    foreach ($sRooms as $sn => $sr) {
+                        if (HomeKinds::read($kind . ':' . (string) $sn) !== null && is_array($sr)) {
+                            return true;
+                        }
+                    }
+                }
+                continue;
+            }
+            $now = $homes[$key];
+            if (!is_array($now)) {
+                return true;
+            }
+            if ($now === []) {
+                // Distinguish JSON [] (invalid; must fall back to stdClass carry) from {}.
+                if (preg_match('/"' . preg_quote($key, '/') . '"\s*:\s*\[/', $raw) === 1) {
+                    return true;
+                }
+                continue;
+            }
+            if (array_is_list($now)) {
+                return true;
+            }
+            foreach ($now as $n => $room) {
+                if (HomeKinds::read($kind . ':' . (string) $n) === null) {
+                    return true;
+                }
+                if (!is_array($room) || $room === [] || array_is_list($room)) {
+                    // Empty array [] could be {} or [] in raw JSON; let the stdClass path verify cleanly.
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** PURE: only the rooms "1" to "99" that are objects; one that is not is taken from $was when that has it. */

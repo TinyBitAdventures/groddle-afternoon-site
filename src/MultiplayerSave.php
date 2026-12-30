@@ -405,9 +405,30 @@ final readonly class MultiplayerSave
                     throw self::refusal($did, $row);
                 }
                 $ledger = Ledger::fromSeams($this->minn);
+                // Decode incoming and stored playerState ONCE inside the FOR UPDATE transaction (shared by
+                // HomeRooms::carry, regressionReason, isTutorialGraduation, levelOf, and Ledger::write).
+                $rawState = is_string($save['entries']['playerState'] ?? null) && $save['entries']['playerState'] !== '' ? $save['entries']['playerState'] : null;
+                $decoded = $rawState !== null ? json_decode($rawState, true) : null;
+                $stateArr = is_array($decoded) ? $decoded : null;
+                $storedState = null;
+                if ($row !== null && ($row['data'] ?? '') !== '') {
+                    $storedSave = SaveShape::decode((string) $row['data']);
+                    $storedPsRaw = is_string($storedSave?->entries?->playerState ?? null) ? (string) $storedSave->entries->playerState : '';
+                    if ($storedPsRaw !== '') {
+                        $decodedStored = json_decode($storedPsRaw, true);
+                        if (is_array($decodedStored)) {
+                            $storedState = $decodedStored;
+                        }
+                    }
+                }
                 // #1746: the rooms a tab from before them does not send (HomeRooms), before anything counts the save.
-                $save['entries'] = HomeRooms::carry($save['entries'], (string) ($row['data'] ?? ''));
+                $save['entries'] = HomeRooms::carry($save['entries'], (string) ($row['data'] ?? ''), $stateArr, $storedState);
                 $entries = $save['entries'];
+                if (($entries['playerState'] ?? null) !== $rawState) {
+                    $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
+                    $decoded = $rawState !== null ? json_decode($rawState, true) : null;
+                    $stateArr = is_array($decoded) ? $decoded : null;
+                }
                 if ($held === null && !self::hasPlayerState($entries)) {
                     // Never insert an initial version=1 row without playerState (e.g. early location-only flush during new-player boot).
                     if ($writer !== '') {
@@ -433,20 +454,10 @@ final readonly class MultiplayerSave
                 }
                 // G1329: what reapply added is in the stored copy only; the page must load it before it writes again.
                 $reload = $did === 'takeover' && $entries !== $save['entries'];
-                $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
-                $decoded = $rawState !== null ? json_decode($rawState, true) : null;
-                $stateArr = is_array($decoded) ? $decoded : null;
-                // Decode stored playerState once inside the FOR UPDATE transaction (shared by regressionReason & isTutorialGraduation).
-                $storedState = null;
-                if ($row !== null && ($row['data'] ?? '') !== '') {
-                    $storedSave = SaveShape::decode((string) $row['data']);
-                    $storedPsRaw = is_string($storedSave?->entries?->playerState ?? null) ? (string) $storedSave->entries->playerState : '';
-                    if ($storedPsRaw !== '') {
-                        $decodedStored = json_decode($storedPsRaw, true);
-                        if (is_array($decodedStored)) {
-                            $storedState = $decodedStored;
-                        }
-                    }
+                if ($reload && ($entries['playerState'] ?? null) !== $rawState) {
+                    $rawState = is_string($entries['playerState'] ?? null) && $entries['playerState'] !== '' ? $entries['playerState'] : null;
+                    $decoded = $rawState !== null ? json_decode($rawState, true) : null;
+                    $stateArr = is_array($decoded) ? $decoded : null;
                 }
                 // #1792: refuse wipe/reset saves BEFORE Ledger::write() so neither save nor ledger can be zeroed.
                 $regReason = $row !== null ? self::regressionReason((string) $row['data'], $entries, $stateArr, $storedState) : null;
