@@ -1587,17 +1587,23 @@ final readonly class ChatHistory
      */
     public static function cleanLines(string $s): string
     {
-        $lines = [];
-        foreach (preg_split('/[\n-\r\x{85}\x{2028}\x{2029}]+/u', mb_scrub($s, 'UTF-8')) ?: [] as $line) {
+        $out = '';
+        $n = 0;
+        $gap = false;
+        foreach (preg_split('/\r\n|[\n-\r\x{85}\x{2028}\x{2029}]/u', mb_scrub($s, 'UTF-8')) ?: [] as $line) {
             $line = trim((string) preg_replace('/\s+/u', ' ', $line));
-            if ($line !== '') {
-                $lines[] = $line;
+            if ($line === '') {
+                $gap = true;
+                continue;
             }
+            if ($n > 0) {
+                $out .= $n >= self::LINES_MAX ? ' ' : ($gap ? "\n\n" : "\n");
+            }
+            $out .= $line;
+            $n++;
+            $gap = false;
         }
-        if (count($lines) > self::LINES_MAX) {
-            $lines[self::LINES_MAX - 1] = implode(' ', array_splice($lines, self::LINES_MAX - 1));
-        }
-        return implode("\n", $lines);
+        return $out;
     }
 
     /** Strips tags up to 4 passes the same way im.go stripMarkup does; "<3" and ">:)" stay. */

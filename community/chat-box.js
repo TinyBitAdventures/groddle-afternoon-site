@@ -1,18 +1,31 @@
 /**
  * The box /chat/ is written in (I899): a message, a thread's reply and an edit. It grows with its lines to
  * eight and then scrolls. Enter sends, on a phone too, as in the game; Shift+Enter starts a new line, and a
- * touch keyboard, which has none, gets a New line button beside Send. A message keeps eight lines at most and
- * no empty ones (ChatHistory::cleanLines, the realtime server's chat_lines.go and the game's js/chat-lines.js
+ * touch keyboard, which has none, gets a New line button beside Send. A message keeps eight lines at most, and
+ * one empty line between two paragraphs (ChatHistory::cleanLines, the realtime server's chat_lines.go and the game's js/chat-lines.js
  * hold the same rule): a longer paste is put right in the box, so you see what will go.
  */
 
 export const LINES_MAX = 8;
-const BREAK = /[\n-\r\u0085\u2028\u2029]/;
+const BREAK = /\r\n|[\n-\r\u0085\u2028\u2029]/;
 
 /** PURE: the message as it is said. */
 export function chatLines(text) {
-  const lines = String(text ?? '').split(BREAK).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  return (lines.length > LINES_MAX ? [...lines.slice(0, LINES_MAX - 1), lines.slice(LINES_MAX - 1).join(' ')] : lines).join('\n');
+  let out = '';
+  let n = 0;
+  let gap = false;
+  for (const raw of String(text ?? '').split(BREAK)) {
+    const line = raw.replace(/\s+/g, ' ').trim();
+    if (!line) {
+      gap = true;
+      continue;
+    }
+    if (n) out += n >= LINES_MAX ? ' ' : gap ? '\n\n' : '\n';
+    out += line;
+    n += 1;
+    gap = false;
+  }
+  return out;
 }
 
 const count = (text) => String(text ?? '').split(BREAK).filter((l) => l.trim()).length;
