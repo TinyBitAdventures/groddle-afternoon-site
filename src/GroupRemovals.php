@@ -92,6 +92,7 @@ final readonly class GroupRemovals
                 }
             }
         });
+        GroupBoards::left($db, $gid, $who);
         (new Groups($this->minn))->boxesBack($gid, $who);
         try {
             (new RealtimeCall($this->minn))->post('group_out', ['player' => $who, 'group' => $gid, 'name' => $name]);

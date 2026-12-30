@@ -107,10 +107,10 @@ final readonly class Community
         return self::fresh(Response::json(['boards' => array_map([self::class, 'boardOut'], $this->boards())]));
     }
 
-    #[Route(Method::Get, '/groddle/v1/community/boards/{board:[a-z-]+}', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/groddle/v1/community/boards/{board:' . GroupBoards::ROUTE . '}', policy: new Policy(Access::Public))]
     public function boardRoute(Request $request, string $board): Response
     {
-        $row = $this->board($board) ?? throw new RestError('groddle_community_no_board', CommunityText::said('groddle_community_no_board'), 404);
+        $row = $this->board($board, $this->viewer()) ?? throw new RestError('groddle_community_no_board', CommunityText::said('groddle_community_no_board'), 404);
         [$threads, $page, $pages] = $this->threads($board, (int) ($request->query('page') ?? '1'));
         return self::fresh(Response::json(['board' => self::boardOut($row), 'threads' => array_map([self::class, 'threadOut'], $threads), 'page' => $page, 'pages' => $pages]));
     }
@@ -162,7 +162,7 @@ final readonly class Community
 
     // —— Writing ——
 
-    #[Route(Method::Post, '/groddle/v1/community/boards/{board:[a-z-]+}/threads', policy: new Policy(Access::SignedIn))]
+    #[Route(Method::Post, '/groddle/v1/community/boards/{board:' . GroupBoards::ROUTE . '}/threads', policy: new Policy(Access::SignedIn))]
     public function createRoute(Request $request, string $board): Response
     {
         $body = $request->json();
@@ -179,6 +179,13 @@ final readonly class Community
         [$thread, $post, $url] = $this->reply($viewer, (int) $id, $body['body'] ?? '', (int) ($body['quote'] ?? 0));
         $drawn = $this->decorate([$post], $viewer)[0];
         return Response::json(['post' => self::postOut($drawn, $viewer), 'html' => CommunityPages::postHtml($drawn, $thread, $viewer), 'url' => $url], 201);
+    }
+
+    /** Pins or locks a topic of a group's board (or takes it back): {pinned?, locked?}, by those who lead the group. */
+    #[Route(Method::Put, '/groddle/v1/community/threads/{id:\d+}', policy: new Policy(Access::SignedIn))]
+    public function leadRoute(Request $request, string $id): Response
+    {
+        return self::fresh(Response::json(['thread' => self::threadOut($this->lead($this->viewer(), (int) $id, $request->json()))]));
     }
 
     #[Route(Method::Put, '/groddle/v1/community/posts/{id:\d+}', policy: new Policy(Access::SignedIn))]
@@ -344,9 +351,19 @@ final readonly class Community
         return $out;
     }
 
-    /** One board's row, or null. @return array<string, mixed>|null */
-    public function board(string $slug): ?array
+    /**
+     * One board's row, or null: a group's board only for its members (GroupBoards).
+     *
+     * @param array<string, mixed>|null $viewer
+     * @return array<string, mixed>|null
+     */
+    public function board(string $slug, ?array $viewer = null): ?array
     {
+        $name = GroupBoards::nameFor($this->minn->db, $slug, (int) ($viewer['id'] ?? 0));
+        if ($name !== null) {
+            $n = $this->minn->db->row('SELECT COUNT(*) AS threads, SUM(posts) AS posts FROM ' . $this->minn->db->table(self::THREADS) . " WHERE board = ? AND status = 'open'", [$slug]);
+            return ['slug' => $slug, 'name' => $name, 'about' => GroupBoards::ABOUT, 'threads' => (int) ($n['threads'] ?? 0), 'posts' => (int) ($n['posts'] ?? 0), 'latest' => null];
+        }
         if (!CommunityText::isBoard($slug)) {
             return null;
         }
@@ -438,7 +455,9 @@ final readonly class Community
     /**
      * A thread a reader may open, with its author's and board's names; null
      * when there is none, or it was removed (administrators still open it) or
-     * deleted.
+     * deleted. One on a group's board is there for the group's members only;
+     * an administrator of the site who is not one reads a reported one and
+     * nothing more (outsider: said() refuses them).
      *
      * @param array<string, mixed>|null $viewer
      * @return array<string, mixed>|null
@@ -447,15 +466,58 @@ final readonly class Community
     {
         $db = $this->minn->db;
         $row = $db->row('SELECT * FROM ' . $db->table(self::THREADS) . ' WHERE id = ?', [$id]);
-        if ($row === null || !CommunityText::isBoard($row['board'])) {
+        $gid = GroupBoards::idOf($row['board'] ?? '');
+        if ($row === null || ($gid === 0 && !CommunityText::isBoard($row['board']))) {
+            return null;
+        }
+        $row['outsider'] = $gid > 0 && (($viewer['id'] ?? 0) <= 0 || Groups::memberOf($db, $gid, (int) $viewer['id']) === null);
+        if ($row['outsider'] && !(($viewer['admin'] ?? false) && GroupBoards::reported($db, $id))) {
             return null;
         }
         if ($row['status'] !== 'open' && !($viewer['admin'] ?? false)) {
             return null;
         }
         $row['author_name'] = (new Characters($db))->namesOf([(int) $row['author_id']])[(int) $row['author_id']] ?? '';
-        $row['board_name'] = CommunityText::BOARDS[$row['board']][0];
+        $row['board_name'] = $gid > 0 ? GroupBoards::nameOf($db, $gid) : CommunityText::BOARDS[$row['board']][0];
         return $row;
+    }
+
+    /** A thread the reader may say or do something in, or null. @param array<string, mixed> $viewer @return array<string, mixed>|null */
+    private function theirs(int $id, array $viewer): ?array
+    {
+        $thread = $this->thread($id, $viewer);
+        return $thread === null || $thread['outsider'] ? null : $thread;
+    }
+
+    /**
+     * Pins, unpins, locks or unlocks a topic of a group's board, for the group's administrator and officers.
+     *
+     * @param array<string, mixed> $viewer
+     * @param array<string, mixed> $want
+     * @return array<string, mixed> the thread
+     */
+    public function lead(array $viewer, int $id, array $want): array
+    {
+        $thread = $this->theirs($id, $viewer);
+        if ($thread === null) {
+            throw self::refuse('groddle_community_no_thread', 404);
+        }
+        $db = $this->minn->db;
+        if (!GroupBoards::leads($db, (string) $thread['board'], (int) $viewer['id'])) {
+            throw self::refuse('groddle_community_not_lead', 403);
+        }
+        $t = $db->table(self::THREADS);
+        if (($want['pinned'] ?? false) === true && (int) $thread['pinned'] === 0
+            && (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE board = ? AND status = 'open' AND pinned = 1", [$thread['board']]) >= GroupBoards::PINS) {
+            throw self::refuse('groddle_community_pins', 409);
+        }
+        foreach (['pinned', 'locked'] as $col) {
+            if (is_bool($want[$col] ?? null) && (int) $thread[$col] !== (int) $want[$col]) {
+                $db->execute("UPDATE {$t} SET {$col} = ? WHERE id = ?", [(int) $want[$col], $id]);
+                $thread[$col] = (int) $want[$col];
+            }
+        }
+        return $thread;
     }
 
     /**
@@ -686,7 +748,7 @@ final readonly class Community
      */
     public function createThread(array $viewer, string $board, mixed $title, mixed $body): array
     {
-        if (!CommunityText::isBoard($board)) {
+        if (!CommunityText::isBoard($board) && GroupBoards::nameFor($this->minn->db, $board, (int) $viewer['id']) === null) {
             throw self::refuse('groddle_community_no_board', 404);
         }
         $this->mayPost($viewer, true, $board);
@@ -729,7 +791,7 @@ final readonly class Community
      */
     public function reply(array $viewer, int $threadId, mixed $body, int $quote = 0): array
     {
-        $thread = $this->thread($threadId, $viewer);
+        $thread = $this->theirs($threadId, $viewer);
         if ($thread === null) {
             throw self::refuse('groddle_community_no_thread', 404);
         }
@@ -849,7 +911,7 @@ final readonly class Community
             throw self::refuse('groddle_community_reaction', 400);
         }
         $post = $this->post($id);
-        if ($post === null || $post['status'] !== 'shown' || $this->thread((int) $post['thread_id'], $viewer) === null) {
+        if ($post === null || $post['status'] !== 'shown' || $this->theirs((int) $post['thread_id'], $viewer) === null) {
             throw self::refuse('groddle_community_gone', 404);
         }
         if (($code = $this->postRefusal($viewer, false)) !== null && !in_array($code, ['groddle_community_slow', 'groddle_community_new_slow'], true)) {
@@ -890,7 +952,7 @@ final readonly class Community
         }
         $db = $this->minn->db;
         $post = $this->post($id);
-        $thread = $post === null ? null : $this->thread((int) $post['thread_id'], $viewer);
+        $thread = $post === null ? null : $this->theirs((int) $post['thread_id'], $viewer);
         if ($post === null || $thread === null || $post['status'] === 'removed') {
             throw self::refuse('groddle_community_gone', 404);
         }
@@ -961,9 +1023,10 @@ final readonly class Community
         $params = $game ? [$user, gmdate('Y-m-d H:i:s', time() - self::GAME_NOTICE_FOR)] : [$user];
         $rows = $db->rows("SELECT x.*, t.board, t.title, t.status AS thread_status FROM {$n} x JOIN {$t} t ON t.id = x.thread_id WHERE x.user_id = ? AND x.read_at IS NULL{$where} ORDER BY x.created_at DESC, x.id DESC LIMIT " . self::NOTICES_SHOWN, $params);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['from_id'], $rows))));
+        $own = $this->ownBoards($user, $rows);
         $out = [];
         foreach ($rows as $r) {
-            if ($r['thread_status'] !== 'open' || !CommunityText::isBoard($r['board'])) {
+            if ($r['thread_status'] !== 'open' || !(CommunityText::isBoard($r['board']) || isset($own[$r['board']]))) {
                 continue;
             }
             $from = $names[(int) $r['from_id']] ?? 'Someone';
@@ -977,7 +1040,7 @@ final readonly class Community
                 'thread' => $thread,
                 'url' => CommunityText::threadPath($thread['board'], $thread['id'], $thread['title']) . ($page > 1 ? "?page={$page}" : '') . '#post-' . (int) $r['post_id'],
                 'at' => self::unix((string) $r['created_at']),
-                'text' => self::noticeText((string) $r['kind'], (int) $r['count'], $from, $thread['title']),
+                'text' => self::noticeText((string) $r['kind'], (int) $r['count'], $from, $thread['title'], $own[$r['board']] ?? 'the Community boards'),
             ];
         }
         return $out;
@@ -996,9 +1059,10 @@ final readonly class Community
         $t = $db->table(self::THREADS);
         $rows = $db->rows("SELECT x.*, t.board, t.title, t.status AS thread_status FROM {$n} x JOIN {$t} t ON t.id = x.thread_id WHERE x.user_id = ? AND x.created_at >= ? ORDER BY x.created_at DESC, x.id DESC LIMIT " . self::NOTICES_SHOWN, [$user, gmdate('Y-m-d H:i:s', $since)]);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['from_id'], $rows))));
+        $own = $this->ownBoards($user, $rows);
         $out = [];
         foreach ($rows as $r) {
-            if ($r['thread_status'] !== 'open' || !CommunityText::isBoard($r['board'])) {
+            if ($r['thread_status'] !== 'open' || !(CommunityText::isBoard($r['board']) || isset($own[$r['board']]))) {
                 continue;
             }
             $page = $this->pageOf((int) $r['thread_id'], (int) $r['post_id']);
@@ -1016,6 +1080,17 @@ final readonly class Community
         return $out;
     }
 
+    /** The boards of the player's groups, read only when a notice is about one. @param list<array<string, mixed>> $rows @return array<string, string> */
+    private function ownBoards(int $user, array $rows): array
+    {
+        foreach ($rows as $r) {
+            if (GroupBoards::idOf($r['board']) > 0) {
+                return GroupBoards::own($this->minn->db, $user);
+            }
+        }
+        return [];
+    }
+
     /** Reads one of the player's notices (the panel), or all of them (Mark all read). */
     public function readNotices(int $user, ?int $id = null): void
     {
@@ -1024,17 +1099,17 @@ final readonly class Community
     }
 
     /** A notice in words (the badge's list and the game's Activity line). */
-    public static function noticeText(string $kind, int $count, string $from, string $title): string
+    public static function noticeText(string $kind, int $count, string $from, string $title, string $where = 'the Community boards'): string
     {
         if ($kind === 'quote') {
-            return "{$from} quoted you in “{$title}” on the Community boards.";
+            return "{$from} quoted you in “{$title}” on {$where}.";
         }
         if ($kind === self::ANNOUNCE) {
             return "New announcement: “{$title}” on the Community boards.";
         }
         return $count > 1
-            ? "{$count} new replies to your thread “{$title}” on the Community boards."
-            : "{$from} replied to your thread “{$title}” on the Community boards.";
+            ? "{$count} new replies to your thread “{$title}” on {$where}."
+            : "{$from} replied to your thread “{$title}” on {$where}.";
     }
 
     /**
@@ -1191,7 +1266,7 @@ final readonly class Community
             throw self::refuse('groddle_community_signed_out', 401);
         }
         $post = $this->post($id);
-        if ($post === null || $post['status'] !== 'shown' || $this->thread((int) $post['thread_id'], $viewer) === null) {
+        if ($post === null || $post['status'] !== 'shown' || $this->theirs((int) $post['thread_id'], $viewer) === null) {
             throw self::refuse('groddle_community_gone', 404);
         }
         if ((int) $post['author_id'] !== $viewer['id']) {

@@ -118,6 +118,8 @@ final class CommunityText
         'groddle_community_body' => 'Write something first.',
         'groddle_community_long' => 'That is too long: a post can be up to 4,000 characters.',
         'groddle_community_locked' => 'This thread is locked, so nobody can reply.',
+        'groddle_community_not_lead' => 'Only the group\'s administrator and officers can do that.',
+        'groddle_community_pins' => 'Five topics are pinned already. Unpin one first.',
         'groddle_community_gone' => 'That post is no longer there.',
         'groddle_community_no_thread' => 'That thread is no longer there.',
         'groddle_community_no_board' => 'There is no board by that name.',

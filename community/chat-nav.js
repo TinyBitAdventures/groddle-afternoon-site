@@ -67,6 +67,11 @@ export function startNav({ main, hooks = {} }) {
       if (board && a.getAttribute('href') === board) a.setAttribute('aria-current', 'page');
       else if (a.getAttribute('aria-current') === 'page') a.removeAttribute('aria-current');
     }
+    // A group's board marks its group's row.
+    for (const a of main.querySelectorAll('.cx-rail a[data-cx-group]')) {
+      if (board && to.board === `group-${a.dataset.cxGroup}`) a.setAttribute('aria-current', 'page');
+      else if (a.getAttribute('aria-current') === 'page') a.removeAttribute('aria-current');
+    }
   }
 
   function commit(to, { push, replace, pop }) {

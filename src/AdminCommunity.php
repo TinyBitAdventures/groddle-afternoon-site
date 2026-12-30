@@ -67,6 +67,8 @@ final readonly class AdminCommunity
             'removed' => "p.status = 'removed'",
             default => '1 = 1',
         };
+        // A group's board is its own: the team sees a post of it once somebody reported it (GroupBoards).
+        $where .= " AND (t.board NOT LIKE '" . GroupBoards::PREFIX . "%' OR p.reports > 0)";
         $rows = $db->rows("SELECT p.id, p.thread_id, p.author_id, p.author_name, p.body, p.status, p.reports, p.created_at, t.board, t.title, t.pinned, t.locked, t.status AS thread_status, t.first_post_id
             FROM {$p} p JOIN {$t} t ON t.id = p.thread_id WHERE {$where} ORDER BY " . ($show === 'reported' ? 'p.reports DESC, ' : '') . 'p.id DESC LIMIT ' . self::LIST_MAX);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['author_id'], $rows))));
@@ -93,7 +95,7 @@ final readonly class AdminCommunity
                 'id' => (int) $r['thread_id'],
                 'title' => (string) $r['title'],
                 'url' => CommunityText::threadPath((string) $r['board'], (int) $r['thread_id'], (string) $r['title']),
-                'board' => CommunityText::BOARDS[$r['board']][0] ?? (string) $r['board'],
+                'board' => CommunityText::BOARDS[$r['board']][0] ?? 'A group\'s board',
                 'pinned' => (int) $r['pinned'] === 1,
                 'locked' => (int) $r['locked'] === 1,
                 'status' => (string) $r['thread_status'],

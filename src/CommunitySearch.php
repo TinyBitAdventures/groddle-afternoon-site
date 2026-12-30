@@ -39,6 +39,7 @@ final readonly class CommunitySearch
         'about' => 'Finds words in the titles and replies of every board.',
         'short' => 'Type three letters or more.',
         'none' => 'Nothing on the boards has those words. Try fewer words, or another one.',
+        'noneHere' => 'Nothing on this board has those words. Try fewer words, or another one.',
         'slow' => 'That is a lot of searches at once. Wait a minute, then try again.',
     ];
 
@@ -93,7 +94,7 @@ final readonly class CommunitySearch
      * @param list<int> $blocks players the reader blocks
      * @return array{topics: list<array<string, mixed>>, total: int, more: bool, page: int, pages: int}
      */
-    public function find(array $words, array $blocks, int $page): array
+    public function find(array $words, array $blocks, int $page, ?array $boards = null): array
     {
         $none = ['topics' => [], 'total' => 0, 'more' => false, 'page' => 1, 'pages' => 1];
         if ($words === []) {
@@ -115,7 +116,7 @@ final readonly class CommunitySearch
         $rows = $this->db->rows(
             "SELECT t.* FROM {$t} t WHERE t.status = 'open' AND t.board IN (?) AND ((" . implode(' AND ', $titles) . ") OR EXISTS (SELECT 1 FROM {$p} p WHERE {$shown} AND " . implode(' AND ', $posts) . '))'
             . ' ORDER BY t.last_post_at DESC, t.id DESC LIMIT ' . (self::FOUND_MAX + 1),
-            [array_keys(CommunityText::BOARDS), ...$args, ...($blocks === [] ? [] : [$blocks]), ...$postArgs],
+            [$boards ?? array_keys(CommunityText::BOARDS), ...$args, ...($blocks === [] ? [] : [$blocks]), ...$postArgs],
         );
         if ($rows === []) {
             return $none;
@@ -140,12 +141,12 @@ final readonly class CommunitySearch
 
     // —— Drawing ——
 
-    /** The search box. $action: the page it asks; $q: what it holds; $clear: where Clear goes (none without). */
-    public static function box(string $action, string $q = '', string $clear = '', string $class = ''): string
+    /** The search box. $action: the page it asks; $q: what it holds; $clear: where Clear goes (none without); $here: only this board (a group's). */
+    public static function box(string $action, string $q = '', string $clear = '', string $class = '', bool $here = false): string
     {
         return '<form class="csearch' . ($class === '' ? '' : ' ' . $class) . '" method="get" action="' . Html::attr($action) . '" role="search" data-community-search>'
             . '<button class="csearch-go" type="submit" aria-label="Search" title="Search">' . self::ICON . '</button>'
-            . '<input type="search" name="q" value="' . Html::attr($q) . '" maxlength="' . self::MAX . '" minlength="' . self::MIN . '" required autocomplete="off" enterkeyhint="search" aria-label="Search all the boards" placeholder="Search all the boards" />'
+            . '<input type="search" name="q" value="' . Html::attr($q) . '" maxlength="' . self::MAX . '" minlength="' . self::MIN . '" required autocomplete="off" enterkeyhint="search" aria-label="' . ($here ? 'Search this board' : 'Search all the boards') . '" placeholder="' . ($here ? 'Search this board' : 'Search all the boards') . '" />'
             . ($clear === '' ? '' : '<a class="csearch-clear" href="' . Html::attr($clear) . '" aria-label="Clear the search">Clear</a>') . '</form>';
     }
 

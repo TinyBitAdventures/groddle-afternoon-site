@@ -769,6 +769,7 @@ function convSection(c) {
   if (c.kind === 'chan') acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-poll': '', 'aria-expanded': 'false', hidden: true }, 'Poll'));
   // groupadmin: a group's chat has Manage beside Who's around (src/GroupPages.php).
   if (isFew) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-few': String(fewOf(c.key)) }, 'People'));
+  if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/group-${groupOf(c.key)}/`, 'data-cx-board-chip': '' }, 'Board'));
   if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/groups/${groupOf(c.key)}/`, 'data-cx-manage': '' }, 'Manage'));
   head.append(back, avatar(c.label, 'cx-av-md'), txt, acts);
   if (c.kind === 'chan' && !group && !isFew) $('.cx-av', head).textContent = c.id === 'help' ? '?' : '#';

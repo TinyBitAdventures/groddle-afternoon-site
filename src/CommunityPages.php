@@ -104,6 +104,8 @@ final readonly class CommunityPages
         'blocked' => 'A post from a player you blocked',
         'noThreads' => 'No threads here yet. Start the first one.',
         'noNews' => 'No news from the team yet.',
+        'noGroupThreads' => 'No topics here yet. Start the first one: only your group reads it.',
+        'outsider' => 'You are reading this because a post in it was reported. Only the group posts here.',
         'staffBoard' => 'News from the team: only the team starts topics here. Everyone can reply.',
     ];
 
@@ -199,10 +201,10 @@ final readonly class CommunityPages
         if ($slow || $words === []) {
             $body = $q === '' ? '' : '<p class="cempty cx-empty" role="status">' . Html::esc(CommunitySearch::COPY[$slow ? 'slow' : 'short']) . '</p>';
         } else {
-            $found = $finder->find($words, array_keys($viewer['blocks']), (int) ($request->query('page') ?? '1'));
+            $found = $finder->find($words, array_keys($viewer['blocks']), (int) ($request->query('page') ?? '1'), $b !== null && GroupBoards::idOf($b['slug']) > 0 ? [(string) $b['slug']] : null);
             $rows = $this->foundRows($community, $found['topics'], $words);
             $body = $rows === ''
-                ? '<p class="cempty cx-empty" role="status">' . Html::esc(CommunitySearch::COPY['none']) . '</p>'
+                ? '<p class="cempty cx-empty" role="status">' . Html::esc(CommunitySearch::COPY[$b !== null && GroupBoards::idOf($b['slug']) > 0 ? 'noneHere' : 'none']) . '</p>'
                 : CommunitySearch::counted($found['total'], $found['more']) . "<ul class=\"cthread-list cx-list\">{$rows}\n    </ul>"
                     . self::pager($found['page'], $found['pages'], static fn (int $n): string => $base . '?' . http_build_query(['q' => $q] + ($n > 1 ? ['page' => $n] : [])));
         }
@@ -210,7 +212,7 @@ final readonly class CommunityPages
             ? self::head(CommunitySearch::COPY['title'], '', 'cx-conv-title', '', true, CommunitySearch::COPY['about'])
             : self::head((string) $b['name'], CommunityText::count($b['threads'], 'topic', 'topics'), 'cx-conv-title', '', true, (string) $b['about']);
         $main = '<section class="cx-conv cx-board" aria-labelledby="cx-conv-title">' . $head
-            . '<div class="cx-log cx-list-log">' . ($viewer['player'] || $viewer['admin'] ? ChatSearch::tabs('boards', $q) : '') . CommunitySearch::box($base, $q, $q === '' ? '' : $base) . $body . '</div>'
+            . '<div class="cx-log cx-list-log">' . (($viewer['player'] || $viewer['admin']) && ($b === null || GroupBoards::idOf($b['slug']) === 0) ? ChatSearch::tabs('boards', $q) : '') . CommunitySearch::box($base, $q, $q === '' ? '' : $base, '', $b !== null && GroupBoards::idOf($b['slug']) > 0) . $body . '</div>'
             . ($b === null ? '' : '<div class="cx-compose cx-compose-bar">' . $this->startBar($community, $viewer, (string) $b['slug']) . '</div>') . '</section>';
         $title = ($q === '' ? CommunitySearch::COPY['title'] : "Search: {$q}") . ' – Community';
         $answer = $this->appPage($community, $viewer, $b === null ? 'search' : 'board:' . $b['slug'], $main, $title, CommunitySearch::COPY['about'], $slow ? 429 : 200)->withHeader('X-Robots-Tag', 'noindex');
@@ -237,7 +239,7 @@ final readonly class CommunityPages
             $line = $t['said'] === null ? '' : Html::esc((string) ($names[(int) $t['said']['author_id']] ?? $t['said']['author_name'])) . ': ' . CommunitySearch::marked(CommunitySearch::around((string) $t['said']['body'], $words), $words);
             $rows .= "\n      <li class=\"cthread\"><a class=\"cx-row cthread-row\" href=\"" . Html::attr($url) . '">'
                 . self::avatar($starter, 'cx-av-lg', $authors[(int) $t['author_id']]['tile'] ?? null)
-                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label cthread-title">' . CommunitySearch::marked((string) $t['title'], $words) . '</span><span class="ctag">' . Html::esc(CommunityText::BOARDS[$t['board']][0]) . '</span></span>'
+                . '<span class="cx-txt"><span class="cx-name"><span class="cx-label cthread-title">' . CommunitySearch::marked((string) $t['title'], $words) . '</span>' . (GroupBoards::idOf($t['board']) > 0 ? '' : '<span class="ctag">' . Html::esc(CommunityText::BOARDS[$t['board']][0]) . '</span>') . '</span>'
                 . '<span class="cx-last">' . $line . ($starter === '' ? '' : '<span class="cthread-by"> Started by ' . Html::esc($starter) . '</span>') . '</span></span>'
                 . '<span class="cx-meta"><span class="cthread-count">' . number_format($replies) . ' ' . ($replies === 1 ? 'reply' : 'replies') . '</span>' . self::time(Community::unix((string) $t['last_post_at']), $now) . '</span></a></li>';
         }
@@ -256,10 +258,10 @@ final readonly class CommunityPages
         };
     }
 
-    #[Route(Method::Get, '/chat/{board:[a-z-]+}', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/chat/{board:' . GroupBoards::ROUTE . '}', policy: new Policy(Access::Public))]
     public function bareBoard(Request $request, string $board): Response
     {
-        if (!CommunityText::isBoard($board)) {
+        if (!CommunityText::isBoard($board) && GroupBoards::idOf($board) === 0) {
             throw new RouteMiss();
         }
         return Response::redirect("/chat/{$board}/" . self::query($request), 301);
@@ -269,12 +271,13 @@ final readonly class CommunityPages
     private const VIDEO_MARK = '<span class="cthread-video" role="img" aria-label="Has a video" title="Has a video"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="4" fill="currentColor"/><path d="M10 8.9v6.2a.5.5 0 0 0 .76.43l5-3.1a.5.5 0 0 0 0-.86l-5-3.1a.5.5 0 0 0-.76.43z" fill="var(--bg)"/></svg></span>';
 
     /** A board's threads: its topics as the Chats list's rows. */
-    #[Route(Method::Get, '/chat/{board:[a-z-]+}/', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/chat/{board:' . GroupBoards::ROUTE . '}/', policy: new Policy(Access::Public))]
     public function board(Request $request, string $board): Response
     {
         $community = new Community($this->minn);
-        $b = $community->board($board) ?? throw new RouteMiss();
         $viewer = $community->viewer();
+        $b = $community->board($board, $viewer) ?? throw new RouteMiss();
+        $gid = GroupBoards::idOf($board);
         $q = CommunitySearch::query($request->query('q'));
         if ($q !== '') {
             return $this->searchPage($request, $community, $viewer, $b, $q);
@@ -298,33 +301,53 @@ final readonly class CommunityPages
         }
         $teamOnly = CommunityText::staffOnly($board) && !$viewer['admin'];
         $main = '<section class="cx-conv cx-board" aria-labelledby="cx-conv-title" data-cx-board="' . Html::attr($board) . '">'
-            . self::head((string) $b['name'], CommunityText::count($b['threads'], 'topic', 'topics'), 'cx-conv-title', '', true, (string) $b['about'])
-            . '<div class="cx-log cx-list-log">' . CommunitySearch::box("/chat/{$board}/")
-            . ($rows === '' ? '<p class="cempty cx-empty">' . Html::esc(self::COPY[$teamOnly ? 'noNews' : 'noThreads']) . '</p>' : "<ul class=\"cthread-list cx-list\">{$rows}\n    </ul>")
+            . self::head((string) $b['name'], CommunityText::count($b['threads'], 'topic', 'topics'), 'cx-conv-title', $gid > 0 ? self::groupChip($gid, 'Chat') . self::groupChip($gid, 'Manage') : '', true, (string) $b['about'], $gid > 0 ? "/chat/?c=group-{$gid}" : '/chat/')
+            . '<div class="cx-log cx-list-log">' . ($gid > 0 && $rows === '' ? '' : CommunitySearch::box("/chat/{$board}/", '', '', '', $gid > 0))
+            . ($rows === '' ? '<p class="cempty cx-empty">' . Html::esc(self::COPY[$teamOnly ? 'noNews' : ($gid > 0 ? 'noGroupThreads' : 'noThreads')]) . '</p>' : "<ul class=\"cthread-list cx-list\">{$rows}\n    </ul>")
             . self::pager($page, $pages, static fn (int $n): string => "/chat/{$board}/" . ($n > 1 ? "?page={$n}" : ''))
             . '</div><div class="cx-compose cx-compose-bar">' . $this->startBar($community, $viewer, $board) . '</div></section>';
         $body = $this->shell($community, $viewer, "board:{$board}", $main, 'main');
         $title = $b['name'] . ' – Community' . ($page > 1 ? " – page {$page}" : '');
+        if ($gid > 0) {
+            return self::kept($this->page($title, $b['about'], $body, $viewer, null, 200, false));
+        }
         return $this->page($title, $b['about'], $body, $viewer, "/chat/{$board}/" . ($page > 1 ? "?page={$page}" : ''));
     }
 
+    /** From a group's chat to its board and page, and back. */
+    private static function groupChip(int $gid, string $to): string
+    {
+        $href = match ($to) {
+            'Chat' => "/chat/?c=group-{$gid}",
+            'Board' => GroupBoards::url($gid),
+            default => GroupPages::BASE . $gid . '/',
+        };
+        return '<a class="cx-chip" href="' . Html::attr($href) . '" data-cx-' . strtolower($to) . ">{$to}</a>";
+    }
+
+    /** A group's board is in nobody's cache but the reader's page. */
+    private static function kept(Response $page): Response
+    {
+        return $page->withHeader('Cache-Control', 'private, no-store')->withHeader('X-Robots-Tag', 'noindex');
+    }
+
     /** The form for a new thread. */
-    #[Route(Method::Get, '/chat/{board:[a-z-]+}/new/', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/chat/{board:' . GroupBoards::ROUTE . '}/new/', policy: new Policy(Access::Public))]
     public function newThread(Request $request, string $board): Response
     {
         return $this->newThreadPage($board, [], '');
     }
 
     /** A new thread from the form without JavaScript; back to it, or the form again with what was wrong. */
-    #[Route(Method::Post, '/chat/{board:[a-z-]+}/new/', policy: new Policy(Access::Public))]
+    #[Route(Method::Post, '/chat/{board:' . GroupBoards::ROUTE . '}/new/', policy: new Policy(Access::Public))]
     public function createThread(Request $request, string $board): Response
     {
-        if (!CommunityText::isBoard($board)) {
-            throw new RouteMiss();
-        }
         $form = $request->json();
         $community = new Community($this->minn);
         $viewer = $community->viewer();
+        if (!CommunityText::isBoard($board) && GroupBoards::nameFor($this->minn->db, $board, (int) $viewer['id']) === null) {
+            throw new RouteMiss();
+        }
         $error = $this->nonceRefusal($form, $viewer);
         if ($error === null) {
             try {
@@ -341,8 +364,8 @@ final readonly class CommunityPages
     private function newThreadPage(string $board, array $form, string $error): Response
     {
         $community = new Community($this->minn);
-        $b = $community->board($board) ?? throw new RouteMiss();
         $viewer = $community->viewer();
+        $b = $community->board($board, $viewer) ?? throw new RouteMiss();
         $refusal = $community->startRefusal($viewer, $board);
         $title = is_string($form['title'] ?? null) ? $form['title'] : '';
         $text = is_string($form['body'] ?? null) ? $form['body'] : '';
@@ -365,10 +388,11 @@ final readonly class CommunityPages
         $main = '<section class="cx-conv cx-new" aria-labelledby="cx-conv-title">' . self::head('Start a topic', 'In ' . $b['name'], 'cx-conv-title', '', true, (string) $b['about'], "/chat/{$board}/")
             . '<div class="cx-log"></div><div class="cx-compose">' . $box . '</div></section>';
         $body = $this->shell($community, $viewer, "board:{$board}", $main, 'main');
-        return $this->page('Start a thread – ' . $b['name'], $b['about'], $body, $viewer, null, $error === '' ? 200 : 400);
+        $answer = $this->page('Start a thread – ' . $b['name'], $b['about'], $body, $viewer, null, $error === '' ? 200 : 400);
+        return GroupBoards::idOf($board) > 0 ? self::kept($answer) : $answer;
     }
 
-    #[Route(Method::Get, '/chat/{board:[a-z-]+}/{thread:\d+(?:-[a-z0-9-]+)?}', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/chat/{board:' . GroupBoards::ROUTE . '}/{thread:\d+(?:-[a-z0-9-]+)?}', policy: new Policy(Access::Public))]
     public function bareThread(Request $request, string $board, string $thread): Response
     {
         if ($board === SupportPages::SLUG) {
@@ -378,7 +402,7 @@ final readonly class CommunityPages
     }
 
     /** A thread. */
-    #[Route(Method::Get, '/chat/{board:[a-z-]+}/{thread:\d+(?:-[a-z0-9-]+)?}/', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/chat/{board:' . GroupBoards::ROUTE . '}/{thread:\d+(?:-[a-z0-9-]+)?}/', policy: new Policy(Access::Public))]
     public function thread(Request $request, string $board, string $thread): Response
     {
         // /chat/support/<id>/ is a player's own report (SupportPages), /chat/mail/<id>/ their letter (MailPages): one that is not theirs is missing, never a board's thread.
@@ -390,7 +414,7 @@ final readonly class CommunityPages
     }
 
     /** A reply from the form without JavaScript; back to it on the right page, or the thread again with the words kept. */
-    #[Route(Method::Post, '/chat/{board:[a-z-]+}/{thread:\d+(?:-[a-z0-9-]+)?}/reply/', policy: new Policy(Access::Public))]
+    #[Route(Method::Post, '/chat/{board:' . GroupBoards::ROUTE . '}/{thread:\d+(?:-[a-z0-9-]+)?}/reply/', policy: new Policy(Access::Public))]
     public function reply(Request $request, string $board, string $thread): Response
     {
         if ($board === SupportPages::SLUG) {
@@ -409,6 +433,30 @@ final readonly class CommunityPages
             }
         }
         return $this->threadPage($request, $board, $thread, 0, $form, $error);
+    }
+
+    /** Pin or lock a topic of a group's board (Community::lead), by a form; back to the topic. */
+    #[Route(Method::Post, '/chat/{board:group-[1-9]\d{0,17}}/{thread:\d+(?:-[a-z0-9-]+)?}/lead/', policy: new Policy(Access::Public))]
+    public function lead(Request $request, string $board, string $thread): Response
+    {
+        $form = $request->json();
+        $community = new Community($this->minn);
+        $viewer = $community->viewer();
+        $error = $this->nonceRefusal($form, $viewer);
+        if ($error === null) {
+            $do = $form['do'] ?? '';
+            try {
+                $community->lead($viewer, (int) $thread, match ($do) {
+                    'pin', 'unpin' => ['pinned' => $do === 'pin'],
+                    'lock', 'unlock' => ['locked' => $do === 'lock'],
+                    default => [],
+                });
+                return Response::redirect("/chat/{$board}/{$thread}/", 303);
+            } catch (RestError $e) {
+                $error = $e->errorCode;
+            }
+        }
+        return $this->threadPage($request, $board, $thread, 1, ['body' => ''], $error);
     }
 
     /**
@@ -446,7 +494,7 @@ final readonly class CommunityPages
         $starter = (int) $thread['author_id'];
         $face = self::avatar((string) $thread['author_name'], 'cx-av-md', $community->authors([$starter])[$starter]['tile'] ?? null);
         $main = '<section class="cx-conv cx-topic" aria-labelledby="cx-conv-title">'
-            . self::head((string) $thread['title'], (string) $thread['board_name'], 'cx-conv-title', '', true, '', "/chat/{$thread['board']}/", '<p class="cmeta">' . $meta . '</p>', $face)
+            . self::head((string) $thread['title'], (string) $thread['board_name'], 'cx-conv-title', $this->leadForms($thread, $viewer, $canonical), true, '', "/chat/{$thread['board']}/", '<p class="cmeta">' . $meta . '</p>', $face)
             . '<div class="cx-log" data-cx-log>'
             . self::pager($page, $pages, $pagerLink)
             . "<ol class=\"cposts\" data-community-posts>{$items}\n    </ol>\n"
@@ -458,7 +506,21 @@ final readonly class CommunityPages
         $body = $this->shell($community, $viewer, "board:{$thread['board']}", $main, 'main', ['thread' => (int) $thread['id'], 'after' => $last, 'since' => Community::ms(), 'last-page' => $page === $pages ? '1' : '0', 'board' => (string) $thread['board']]);
         $first = $posts !== [] && $page === 1 && $posts[0]['status'] === 'shown' ? CommunityText::snippet(CommunityText::plain((string) $posts[0]['body']), 155) : '';
         $title = $thread['title'] . ' – ' . $thread['board_name'] . ($page > 1 ? " – page {$page}" : '');
+        if (GroupBoards::idOf($thread['board']) > 0) {
+            return self::kept($this->page($title, GroupBoards::ABOUT, $body, $viewer, null, $error === '' ? 200 : 400, false));
+        }
         return $this->page($title, $first !== '' ? $first : 'A thread on the ' . $thread['board_name'] . ' board of the Groddle Afternoon community.', $body, $viewer, $pagerLink($page), $error === '' ? 200 : 400, $thread['status'] === 'open');
+    }
+
+    /** Pin and Lock on a topic of a group's board, for those who lead the group. @param array<string, mixed> $thread @param array<string, mixed> $viewer */
+    private function leadForms(array $thread, array $viewer, string $canonical): string
+    {
+        if ($thread['status'] !== 'open' || !GroupBoards::leads($this->minn->db, (string) $thread['board'], (int) $viewer['id'])) {
+            return '';
+        }
+        $form = static fn (string $do, string $words): string => '<form class="cgroup-act" method="post" action="' . Html::attr($canonical . 'lead/') . '"><input type="hidden" name="_wpnonce" value="' . Html::attr($viewer['nonce']) . '" />'
+            . '<input type="hidden" name="do" value="' . $do . '" /><button class="cx-chip" type="submit">' . $words . '</button></form>';
+        return ((int) $thread['pinned'] === 1 ? $form('unpin', 'Unpin') : $form('pin', 'Pin')) . ((int) $thread['locked'] === 1 ? $form('unlock', 'Unlock') : $form('lock', 'Lock'));
     }
 
     /** @param array<string, mixed> $thread @param array<string, mixed> $viewer */
@@ -466,6 +528,9 @@ final readonly class CommunityPages
     {
         if ($thread['status'] !== 'open') {
             return '';
+        }
+        if ($thread['outsider'] ?? false) {
+            return '    <div class="cpanel" id="reply"><p>' . Html::esc(self::COPY['outsider']) . "</p></div>\n";
         }
         if ((int) $thread['locked'] === 1 && !$viewer['admin']) {
             return '    <div class="cpanel" id="reply"><p>' . Html::esc(self::COPY['locked']) . "</p></div>\n";
@@ -534,7 +599,7 @@ final readonly class CommunityPages
         if ($few) {
             $actions .= '<button type="button" class="cx-chip" data-cx-few="' . (int) $g[1] . '">People</button>';
         } elseif ($isGroup) {
-            $actions .= '<a class="cx-chip" href="' . GroupPages::BASE . (int) $g[1] . '/" data-cx-manage>Manage</a>';
+            $actions .= self::groupChip((int) $g[1], 'Board') . self::groupChip((int) $g[1], 'Manage');
         }
         return '<section class="cx-conv cchannels" aria-labelledby="cx-conv-title" data-chat-live data-chan="' . $first . '" data-after="' . $last . '" data-before="' . $oldest . '" data-since="' . Community::ms() . '" data-me="' . (int) $viewer['id'] . '">'
             . self::head($label, $few ? 'Private' : ($isGroup ? 'Group' : 'Everyone'), 'cx-conv-title', $actions, true)
@@ -596,6 +661,7 @@ final readonly class CommunityPages
         $now = time();
         $status = (string) $p['status'];
         $admin = (bool) ($viewer['admin'] ?? false);
+        $signed = ($viewer['id'] ?? 0) > 0 && !($thread['outsider'] ?? false);
         $name = (string) ($p['name'] ?? $p['author_name']);
         $author = $p['author'] ?? ['profile' => null, 'tile' => null, 'staff' => false];
         $face = $author['tile'] !== null
@@ -619,7 +685,6 @@ final readonly class CommunityPages
                 . ($q['gone'] ? '<p class="cmuted">That post is no longer there.</p>' : ($q['blocked'] ? '<p class="cmuted">' . Html::esc(self::COPY['blocked']) . '</p>' : '<p>' . Html::esc($q['text']) . '</p>')) . '</blockquote>';
         }
         $hosts = $viewer['homeHosts'] ?? CommunityText::HOME_HOSTS;
-        $signed = ($viewer['id'] ?? 0) > 0;
         $mine = (bool) ($p['mine'] ?? false);
         $actions = '';
         if ($signed && $status === 'shown') {
@@ -777,7 +842,12 @@ final readonly class CommunityPages
                 $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-channels"><h2 class="cx-sec-title" id="cx-sec-channels">Channels</h2><ul class="cx-list">' . $chans . '</ul></section>';
             }
             $rail .= $boardsRail;
-            $at = ($active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '';
+            // A group's board has no row of its own: its group's is marked.
+            $ofBoard = GroupBoards::idOf(substr($active, strlen('board:')));
+            if ($ofBoard > 0) {
+                [$groupMarked, $channel] = [true, GroupBoards::slug($ofBoard)];
+            }
+            $at = ($ofBoard > 0 || $active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '';
             $rail .= $this->groupsRail(array_filter($groups, static fn (int $id): bool => !BuddyChats::is($id), ARRAY_FILTER_USE_KEY), (int) $viewer['id'], $at);
             $few = array_filter($groups, BuddyChats::is(...), ARRAY_FILTER_USE_KEY);
             $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-fews>' . $this->chatRows($few, (int) $viewer['id'], $at, 'Private') . '</ul><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul>' . ($open === [] ? '' : '<button type="button" class="cx-chip cx-few-new" data-cx-few-new hidden>Chat with buddies</button>') . '</section>';

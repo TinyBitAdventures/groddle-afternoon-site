@@ -79,6 +79,7 @@ final readonly class GroupPages
         'leave' => 'Leave group',
         'leaveLine' => 'You can join a public group again any time; a private one needs a new invitation.',
         'chat' => 'Chat',
+        'board' => 'Board',
         'yes' => 'Yes',
         'neverMind' => 'Never mind',
         // I461 (ours), the game's words (js/group-privacy.js).
@@ -350,7 +351,7 @@ final readonly class GroupPages
             . '<p class="cgroup-row"><a class="cx-chip cgroup-danger" href="' . Html::attr($base . '?ask=leave') . '" data-gm-ask="leave" data-gm-confirm="' . Html::attr(self::leaveAsk($name, count($people), $mine['role'] === 'admin' ? Groups::heirOf($db, $gid, $me) : null, $nameOf, $hall)) . '">' . Html::esc(self::COPY['leave']) . '</a></p></section>';
 
         $note = 'Group · ' . self::COPY[in_array($group['mode'], Groups::MODES, true) ? $group['mode'] : 'public'] . ' · ' . CommunityText::count(count($people), 'member', 'members');
-        $chat = '<a class="cx-chip" href="/chat/?c=group-' . $gid . '">' . Html::esc(self::COPY['chat']) . '</a>';
+        $chat = '<a class="cx-chip" href="/chat/?c=group-' . $gid . '">' . Html::esc(self::COPY['chat']) . '</a><a class="cx-chip" href="' . GroupBoards::url($gid) . '">' . Html::esc(self::COPY['board']) . '</a>';
         $main = '<section class="cx-conv cgroup" aria-labelledby="cx-conv-title" data-group-manage="' . $gid . '" data-gm-officers="' . ($officers ? '1' : '0') . '">'
             . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, (string) $group['description'], '/chat/?c=group-' . $gid)
             . '<div class="cx-log cgroup-log">' . $log . '</div></section>';

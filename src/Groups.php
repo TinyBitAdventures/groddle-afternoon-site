@@ -636,12 +636,14 @@ final readonly class Groups
         if ($heir !== null && $db->execute("UPDATE {$members} SET role = 'admin' WHERE group_id = ? AND user_id = ?", [$gid, $heir]) > 0) {
             $promoted = ['id' => $heir, 'name' => (new Characters($db))->namesOf([$heir])[$heir] ?? self::UNNAMED_PLAYER];
         }
+        GroupBoards::left($db, $gid, $me);
         $back = $this->boxesBack($gid, $me);
         // group.js:931-936: the last member leaving ends the group.
         if ((int) $db->value("SELECT COUNT(*) FROM {$members} WHERE group_id = ?", [$gid]) === 0) {
             $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ?', [$gid]);
+            GroupBoards::ended($db, $gid);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
             $now = time();
             foreach (Ledger::atomically($db, fn () => self::hallAfterGroupEnds($db, $gid, $me, $now, $groupName)) as $hall) {
@@ -1176,6 +1178,8 @@ final readonly class Groups
         // The groups the caller is asking to join (I804).
         $out['asking'] = array_map(static fn (array $r): int => (int) $r['group_id'], $db->rows('SELECT r.group_id FROM ' . $db->table(self::REQUESTS) . " r JOIN {$groups} g ON g.id = r.group_id AND g.mode = 'request' WHERE r.user_id = ? AND r.declined_at IS NULL AND r.asked_at > ?", [$me, self::requestsSince()]));
         $out['count'] = count($out['groups']);
+        // I960: each group has a board on the website (GroupBoards); a game asks before it offers the way there.
+        $out['boards'] = true;
         $out['chats'] = $this->chats($me);
         $out['channels'] = $this->channels($me);
         $leads = array_values(array_filter($out['groups'], static fn (array $g): bool => $g['role'] !== 'member'));

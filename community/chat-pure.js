@@ -230,8 +230,8 @@ export function demoNotifications(now) {
 
 // —— Moving around /chat/ without a reload (community/chat-nav.js) ——
 
-/** The boards' slugs as the routes take them (src/CommunityPages.php {board:[a-z-]+}). */
-const BOARD = /^[a-z-]+$/;
+/** The boards' slugs as the routes take them (src/GroupBoards.php ROUTE: a public board's, or a group's). */
+const BOARD = /^(?:[a-z-]+|group-[1-9]\d{0,17})$/;
 const CHANNEL_KEY = /^[a-z0-9-]{1,40}$/;
 
 /**

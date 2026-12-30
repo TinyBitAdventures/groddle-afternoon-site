@@ -190,6 +190,7 @@ body.community-page { display: flex; flex-direction: column; height: 100vh; heig
 .cx-people .cx-who small.cx-formerly { font-style: italic; }
 a.cx-who:hover .cx-label { text-decoration: underline; }
 .cx-chip, .cx .cbutton { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 0 12px; border: 1px solid var(--cx-strong); border-radius: 999px; background: var(--bg); color: var(--fg); font-size: 13px; font-weight: 700; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.cx button.cx-chip { font-size: 13px; font-weight: 700; }
 .cx-chip:hover, .cx .cbutton:hover { background: var(--cx-parchment); border-color: var(--cx-strong); }
 .cx .cbutton-quiet { background: transparent; }
 
@@ -733,9 +734,9 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .cx-side { width: 100%; }
   .cx-head { padding: 8px 10px; }
   /* A chat's buttons go under its name: Search, Who's around and Manage do not fit beside it. */
-  [data-cx-conv] > .cx-head { flex-wrap: wrap; }
-  [data-cx-conv] > .cx-head > .cx-head-txt { flex: 1 1 50%; }
-  [data-cx-conv] > .cx-head > .cx-head-acts { flex-basis: 100%; }
+  :is([data-cx-conv], .cx-board, .cx-topic) > .cx-head { flex-wrap: wrap; }
+  :is([data-cx-conv], .cx-board, .cx-topic) > .cx-head > .cx-head-txt { flex: 1 1 50%; }
+  :is([data-cx-conv], .cx-board, .cx-topic) > .cx-head > .cx-head-acts { flex-basis: 100%; }
   .cx-log { padding: 10px 12px; }
   .cchan-line { padding-right: 0; }
   .cx-acts { position: static; display: inline-flex; opacity: 1; vertical-align: middle; }
