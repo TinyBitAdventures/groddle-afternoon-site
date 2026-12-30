@@ -298,7 +298,9 @@ final class SiteNav
      * (.site-nav-groups; site-nav.css stacks them on a phone), each a
      * labelled group under its heading, then the panel's own links in the
      * footer row (.site-nav-panel-foot). Its own links with a description come
-     * first, as larger rows (.site-nav-lead). $child counts the links in
+     * first, as larger rows (.site-nav-lead). A plain list with a description
+     * in it is all larger rows, in the menu's order (.site-nav-panel-rows,
+     * Austin 2026-12-30: Multiplayer). $child counts the links in
      * panelLinks() order.
      *
      * @param list<array{0: string, 1: string, 2: string, 3?: list<array{0: string, 1: string, 2: string}>}> $children
@@ -320,6 +322,13 @@ final class SiteNav
             return $out;
         };
         if (!self::grouped($children)) {
+            if (array_filter($children, self::isLead(...)) !== []) {
+                $rows = '';
+                foreach ($children as $c) {
+                    $rows .= self::anchor($c[0], $c[1], $c[2], $mark(), $c['d'] ?? '');
+                }
+                return '<div class="site-nav-panel site-nav-panel-rows" id="' . $id . '" hidden><div class="site-nav-lead">' . $rows . '</div></div>';
+            }
             return '<div class="site-nav-panel" id="' . $id . '" hidden>' . $loose() . '</div>';
         }
         if (!$columns) {
