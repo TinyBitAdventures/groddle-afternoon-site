@@ -1749,6 +1749,8 @@ final readonly class Quarter
             return;
         }
         $db = $this->minn->db;
+        // I1277: machines standing there go back to their owner, and what waits in them to whoever made it.
+        (new HomeMachines($this->minn))->giveBack($id, $kind, $room);
         Neighbours::dropHomeKeys($db, $id, $kind, $room);
         PlaceAccess::forget($db, $id, $place);
         foreach (HomeTending::yardsOf($kind, $room) as $yard) {

@@ -95,6 +95,15 @@ use Minn\RestError;
  * isInCraftingAltar, fuelmaker.js 64 and 310, so nobody could). A machine
  * stays where it was set down while its owner is away, or for good.
  *
+ * The owner's other homes (I1277, Austin 2026-12-30; the source's canDrop, machine_stand.js 770-794, let a stand down in
+ * any of them): a tower apartment ("apartment", "apartment:1"), a treehouse ("treehouse"), an extra Quarter house with
+ * its back yard ("lot:1"), named by HomeKinds::placeOf and kept in the `place` column as placeKept says. Not an Alakol
+ * estate, and not a Bottletree apartment, whose rooms are on several levels while a row remembers only its x. All of it
+ * is as in the house: whoever may enter that very home uses, refuels and collects; its owner and those with its own key
+ * (not the house's) pick one up; at most 8 there, 200 px and 70 px as anywhere. An act there locks the holding's row
+ * (Quarter::TABLE) before the machines', as Quarter::release does, so none is set down in a home given up meanwhile.
+ * Giving the home up sends its machines back (giveBack); moving house keeps the home's number, so they go along.
+ *
  * Everything that moves items goes through the ledger (G335), the same
  * bookkeeping LedgerSpend uses: a job's ingredients and a refuel's Fuel Cells
  * are a spend (a settled trade with nobody, a_id the player, the trade id the
@@ -118,12 +127,13 @@ use Minn\RestError;
  * each machine counted is set down whole and comes apart as before, once.
  *
  *   POST groddle/v1/homes/machines   (the realtime server, signed; home_machines.go)
- *        {"op":"hm-<16 hex>","owner":7,"actor":9,"place":"street|house|house:<1..2>|tower:<0..8>","verb":"place|take|use|collect|refuel|music|check|move|disassemble|disassemble_full|pickup|stand_assemble|add|install|assemble_full",
+ *        {"op":"hm-<16 hex>","owner":7,"actor":9,"place":"street|house|house:<1..2>|tower:<0..8>|apartment[:<n>]|treehouse[:<n>]|lot:<n>","verb":"place|take|use|collect|refuel|music|check|move|disassemble|disassemble_full|pickup|stand_assemble|add|install|assemble_full",
  *         "id":"hm-…","class":"fuelmaker","rx":120,"from":{"rx":340,"dy":0},"fuel":50,"key":"fuel_cell","qty":2,"all":true,"force":true,"on":true}
  *        200 {"status":"settled","machine":{…}|null,"gone":"hm-…"?,"receipt":{"op","gave"|"got"}?,"taken":{"class","fuel"}?,"paid":[…],"now":ms}
  *        | 409 {"status":"refused","why":"…","text":"…","machine":{…}|null,"now":ms}
  *   GET  groddle/v1/homes/{owner}/machines   anyone not blocked: the machines as they stand (each with its place), whether I may pick one up, and the house's back yard and wall segments
- *   GET  groddle/v1/homes/machines           mine to apply: my placed machines (id, class), and what I picked up (dropped once my save lists it)
+ *        ?rooms=1 also lists the machines in the owner's other homes the asker may enter; &at=lot:1 adds "room": that home's own mayTake, back yard and segments
+ *   GET  groddle/v1/homes/machines           mine to apply: my placed machines (id, class), what I picked up (dropped once my save lists it), and credits my save has not applied
  *   GET  groddle/v1/machine-rooms/{meadow|besara|forest}/machines   anyone signed in: every player's machine in that room as it stands, with its owner and their name
  *
  * Table groddle_home_machines.
@@ -154,6 +164,8 @@ final readonly class HomeMachines
     /** #1507: the ten built Group Halls with a Community Machine Room (HallSocial::STREETS). */
     public const HALL_JOBS = ['689', '690', '691', '692', '693', '694', '695', '696', '697', '698'];
     public const ENGINEERING = 'engineering_1';
+    /** I1277: the owner's other homes a machine may stand in, and how the `place` column (10 wide) begins for each. */
+    public const HOME_ROOMS = ['apartment' => 'apt', 'treehouse' => 'tree', 'lot' => 'lot'];
     /** The furthest from the house a machine may stand (ours: past any yard). */
     public const RX_MAX = 20000;
 
@@ -201,7 +213,12 @@ final readonly class HomeMachines
     public const TEXT_MOVE = 'Only the owner can move a machine.';
     public const TEXT_BLOCKED = 'You can\'t do that here.';
     /** #781 (reopened): ours (the game's js/home-machines.js standHome): a stand goes down only where its Assemble works. */
-    public const TEXT_STAND_HOME = 'You can only set a Machine Stand down in your own home (on your home street, in your house or in your Tower).';
+    public const TEXT_STAND_HOME = 'You can only set a Machine Stand down at home: on your home street, in your house, its back yard or your Tower, or in a treehouse, tower apartment or extra Quarter house of yours.';
+    /** I1277: the most picked up machines one answer lists: fewer than a game keeps the ids of (its TAKEN_KEEP, 24), so none is taken in twice. The rest come once a save lists these. */
+    private const TAKEN_MOST = 20;
+    /** I1277: ours (the game's js/home-machines.js placeBog says the first). */
+    public const TEXT_BOG = "Machines can't stand in a Bottletree apartment. Its rooms are on different levels.";
+    public const TEXT_NOT_HELD = 'You need to own this home to do that.';
 
     public function __construct(private Seams $minn)
     {
@@ -251,8 +268,9 @@ final readonly class HomeMachines
             return Response::json(['status' => 'refused', 'why' => 'blocked', 'text' => self::TEXT_BLOCKED, 'now' => self::nowMs()], 409);
         }
         $b['place'] = $place;
-        // A machine room has no key-holders: only the owner picks one up there.
-        $mayTake = !$isFixed && ($verb === 'take' || in_array($verb, self::APART_VERBS, true) || in_array($verb, self::BUILD_VERBS, true)) && ($owner === $actor || (!self::isRoom($place) && (new Neighbours($this->minn))->holdsKeyTo($owner, $actor)));
+        // A machine room has no key-holders: only the owner picks one up there. I1277: another home of theirs has keys of its own.
+        $keyTo = self::homeRoom($place) !== null ? $place : Neighbours::PLACE_HOUSE;
+        $mayTake = !$isFixed && ($verb === 'take' || in_array($verb, self::APART_VERBS, true) || in_array($verb, self::BUILD_VERBS, true)) && ($owner === $actor || (!self::isRoom($place) && (new Neighbours($this->minn))->holdsKeyTo($owner, $actor, $keyTo)));
         $out = Ledger::atomically($this->minn->db, fn (): array => $this->run($op, $owner, $actor, $verb, $b, $mayTake));
         return Response::json($out, $out['status'] === 'refused' ? 409 : 200);
     }
@@ -265,6 +283,11 @@ final readonly class HomeMachines
         $now = self::nowMs();
         $t = $db->table(self::TABLE);
         $rows = [];
+        // I1277: the home it is in, first and locked: never one given up a moment ago (Quarter::release locks it first too).
+        $home = self::homeRoom($b['place']);
+        if ($home !== null && $db->value('SELECT 1 FROM ' . $db->table(Quarter::TABLE) . ' WHERE user_id = ? AND kind = ? AND room = ? LIMIT 1 FOR UPDATE', [$owner, $home['kind'], $home['room']]) === null) {
+            return ['status' => 'refused', 'now' => $now, 'paid' => [], 'why' => 'gone', 'text' => $actor === $owner ? self::TEXT_NOT_HELD : self::TEXT_GONE, 'machine' => null];
+        }
         if ($owner === 0) {
             $place = (string) $b['place'];
             $this->ensureFixedRoom($place, $rules);
@@ -310,6 +333,9 @@ final readonly class HomeMachines
                 if (!Neighbours::hasHome($state)) {
                     return $refuse('no_home', HomePool::TEXT_NO_HOME);
                 }
+                if ($home !== null && $home['kind'] === HomeKinds::APARTMENT && Quarter::isBogApartment($this->minn, $owner, $home['room'])) {
+                    return $refuse('levels', self::TEXT_BOG);
+                }
                 $placed = array_values(array_filter($rows, static fn (array $r): bool => $r['status'] === 'placed' && $r['place'] === $place));
                 $span = self::span($rules, $place, $state);
             }
@@ -351,7 +377,7 @@ final readonly class HomeMachines
             }
             $stamp = gmdate('Y-m-d H:i:s');
             $db->execute("INSERT INTO {$t} (id, owner_id, class_tsid, place, rx, fuel, music, job, contents, status, step, loose, unbacked, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, NULL, '{}', 'placed', ?, 0, ?, ?, ?)",
-                [$op, $owner, $class, $place, $row['rx'], $fuel, $start['step'], self::unbackedJson($unbacked), $stamp, $stamp]);
+                [$op, $owner, $class, self::placeKept($place), $row['rx'], $fuel, $start['step'], self::unbackedJson($unbacked), $stamp, $stamp]);
             return $answer('settled', ['machine' => self::view($row)] + ($spend !== [] ? ['receipt' => ['op' => $op, 'gave' => self::goods($spend)]] : []));
         }
 
@@ -518,8 +544,26 @@ final readonly class HomeMachines
         $homes = Neighbours::homesSlice($state, false);
         // G1018: the house's machines and its back yard are for whoever may enter (Neighbours::mayEnter).
         $inside = (new Neighbours($this->minn))->mayEnter($request, $owner, $me);
-        if (!$inside) {
-            $out['machines'] = array_values(array_filter($out['machines'], static fn (array $m): bool => ($m['place'] ?? self::PLACE_STREET) === self::PLACE_STREET));
+        // I1277: each other home's machines for whoever may enter that very one, and only to a game that asks: an older one would draw them on the street.
+        $rooms = $request->query('rooms') === '1';
+        $may = [];
+        $enters = function (string $place) use (&$may, $rooms, $request, $owner, $me): bool {
+            return $may[$place] ??= $rooms && (new Neighbours($this->minn))->mayEnter($request, $owner, $me, $place);
+        };
+        $out['machines'] = array_values(array_filter($out['machines'], static fn (array $m): bool => match (true) {
+            self::homeRoom($m['place']) !== null => $enters($m['place']),
+            default => $inside || $m['place'] === self::PLACE_STREET,
+        }));
+        $at = self::homeRoom($request->query('at'));
+        if ($at !== null && $enters($place = HomeKinds::placeOf($at['kind'], $at['room']))) {
+            $slice = $state?->systems?->features?->homes ?? null;
+            $saved = HomeKinds::savedRoom(is_object($slice) ? $slice : null, $at['kind'], $at['room']);
+            $out['room'] = [
+                'place' => $place,
+                'mayTake' => $owner === $me || (new Neighbours($this->minn))->holdsKeyTo($owner, $me, $place),
+                'backYard' => $at['kind'] === HomeKinds::LOT && is_object($saved?->yard ?? null) ? $saved->yard : (object) [],
+                'segments' => self::segmentsOf(self::rules(), $saved),
+            ];
         }
         return Response::json($out + [
             'owner' => $owner,
@@ -548,10 +592,98 @@ final readonly class HomeMachines
         }
         $placed = array_map(static fn (array $r): array => ['id' => (string) $r['id'], 'class' => (string) $r['class_tsid']], $db->rows("SELECT id, class_tsid FROM {$t} WHERE owner_id = ? AND status = 'placed' ORDER BY created_at, id", [$me]));
         $taken = [];
-        foreach ($db->rows("SELECT taken_op, class_tsid, fuel FROM {$t} WHERE taker_id = ? AND status = 'taken' ORDER BY updated_at, id", [$me]) as $r) {
-            $taken[] = ['op' => (string) $r['taken_op'], 'class' => (string) $r['class_tsid'], 'fuel' => (int) $r['fuel']];
+        foreach ($db->rows("SELECT id, owner_id, taken_op, class_tsid, fuel FROM {$t} WHERE taker_id = ? AND status = 'taken' ORDER BY updated_at, id LIMIT " . self::TAKEN_MOST, [$me]) as $r) {
+            // `id`, of my own only: a game that never heard it was set down takes it out of the pack before it puts it back.
+            $taken[] = ['op' => (string) $r['taken_op'], 'class' => (string) $r['class_tsid'], 'fuel' => (int) $r['fuel']] + ((int) $r['owner_id'] === $me ? ['id' => (string) $r['id']] : []);
         }
-        return Response::json(['placed' => $placed, 'taken' => $taken]);
+        return Response::json(['placed' => $placed, 'taken' => $taken, 'credits' => $this->creditsFor($me)]);
+    }
+
+    /**
+     * I1277: what came out of machines for me that my stored save has not applied (giveBack's, or a Collect whose answer
+     * was lost), so an open game has it now and not at its next load. Its own list of applied trades takes each once; a few
+     * at a time, for that list is short (LedgerMath::APPLIED_KEEP): the rest come once a save has these.
+     *
+     * @return list<array{op: string, got: mixed}>
+     */
+    private function creditsFor(int $me): array
+    {
+        $db = $this->minn->db;
+        $out = [];
+        foreach ($db->rows('SELECT trade_id, a_gave, b_gave FROM ' . $db->table(Ledger::TRADES) . " WHERE a_id = ? AND a_applied_at IS NULL AND status = 'settled' AND trade_id LIKE 'hm-%' ORDER BY created_at, trade_id LIMIT 12", [$me]) as $r) {
+            $gave = json_decode((string) $r['a_gave'], true);
+            if (($gave['items'] ?? []) === [] && (int) ($gave['currants'] ?? 0) === 0) {
+                $out[] = ['op' => (string) $r['trade_id'], 'got' => json_decode((string) $r['b_gave'], true)];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * I1277: a home given up sends its machines back, inside the caller's transaction (Quarter::clearRoom, the
+     * holding's row locked). A job running there ends now, its fuel paid and what it makes kept. What waits in a
+     * machine goes to whoever made it, as their Collect would have brought it (their game has it at its next load).
+     * A whole machine waits for its owner as one picked up does (mine), its tank and what it is made of with it; one
+     * part way built or taken apart, and a Machine Stand, come back as the parts on it. The ids are made from the
+     * machine's own, which stands once, so nothing comes twice.
+     */
+    public function giveBack(int $owner, string $kind, int $room): void
+    {
+        $place = HomeKinds::placeOf($kind, $room);
+        if ($owner <= 0 || self::homeRoom($place) === null) {
+            return;
+        }
+        $db = $this->minn->db;
+        $t = $db->table(self::TABLE);
+        $found = $db->rows("SELECT * FROM {$t} WHERE owner_id = ? AND place = ? AND status = 'placed' ORDER BY id FOR UPDATE", [$owner, self::placeKept($place)]);
+        if ($found === []) {
+            return;
+        }
+        $rules = self::rules();
+        $now = self::nowMs();
+        $stamp = gmdate('Y-m-d H:i:s');
+        $back = static fn (string $id, string $to): string => 'hm-' . substr(hash('sha256', "back {$id} {$to}"), 0, 16);
+        $credits = [];
+        foreach ($found as $r) {
+            $row = self::rowOf($r);
+            if (is_array($row['job'])) {
+                $row['job']['ready'] = min($now, (int) $row['job']['ready']);
+            }
+            [$row] = self::settle($rules, $row, $owner, $now);
+            foreach ($row['contents'] as $user => $c) {
+                $credits[(int) $user][$back($row['id'], (string) $user)] = $c['items'];
+            }
+            if (self::assembled($row)) {
+                $db->execute("UPDATE {$t} SET status = 'taken', taken_op = ?, taker_id = ?, fuel = ?, job = NULL, contents = '{}', updated_at = ? WHERE id = ?", [$back($row['id'], 'whole'), $owner, $row['fuel'], $stamp, $row['id']]);
+                continue;
+            }
+            [$parts] = self::backedPart(self::partsOn($rules, $row), $row['unbacked']);
+            if ($parts !== []) {
+                $credits[$owner][$back($row['id'], 'parts')] = $parts;
+            }
+            $db->execute("DELETE FROM {$t} WHERE id = ?", [$row['id']]);
+        }
+        $ledger = Ledger::fromSeams($this->minn);
+        ksort($credits);
+        foreach ($credits as $user => $ops) {
+            foreach ($ops as $op => $items) {
+                $this->credit($ledger, $op, $user, $items);
+            }
+        }
+        $ledger->log($owner, 'machines_back', ['place' => $place, 'ids' => array_map(static fn (array $r): string => (string) $r['id'], $found)], time());
+    }
+
+    /** What stands there of a machine part way built or taken apart, or of a Machine Stand: its parts (apartStep takes them off one by one). @return array<string, int> */
+    public static function partsOn(array $rules, array $row): array
+    {
+        $on = [self::STAND => 1];
+        if ($row['class'] !== self::STAND) {
+            $parts = array_values(array_filter(array_keys($rules['machines'][$row['class']]['parts'] ?? []), static fn (string $c): bool => $c !== self::STAND));
+            foreach (array_slice($parts, 0, max(0, (int) ($row['step'] ?? 4) - 1)) as $part) {
+                $on[$part] = ($on[$part] ?? 0) + 1;
+            }
+        }
+        return $on;
     }
 
     /** Every machine in a Community Machine Room (player-placed in `machines`, built-in in `fixed`). */
@@ -750,7 +882,30 @@ final readonly class HomeMachines
     public static function placeId(mixed $place): bool
     {
         return (is_string($place) && preg_match('/^(street|house|house:[12]|tower:[0-8]|mr:(meadow|besara|forest))$/', $place) === 1)
-            || self::isHallRoom($place);
+            || self::isHallRoom($place) || self::homeRoom($place) !== null;
+    }
+
+    /** I1277: which of the owner's other homes a place names ("apartment", "treehouse:1", "lot:1"), or null: the house, the Tower, an Alakol estate and anything else. @return array{kind: string, room: int}|null */
+    public static function homeRoom(mixed $place): ?array
+    {
+        $home = HomeKinds::read($place);
+        return $home !== null && isset(self::HOME_ROOMS[$home['kind']]) ? $home : null;
+    }
+
+    /** A place as the table keeps it: "treehouse:12" is "tree:12"; the others as they are. */
+    public static function placeKept(string $place): string
+    {
+        $home = self::homeRoom($place);
+        return $home === null ? $place : self::HOME_ROOMS[$home['kind']] . ($home['room'] > 0 ? ':' . $home['room'] : '');
+    }
+
+    /** placeKept read back. */
+    public static function placeNamed(string $kept): string
+    {
+        [$at, $room] = explode(':', $kept, 2) + [1 => '0'];
+        $kind = array_search($at, self::HOME_ROOMS, true);
+        $place = is_string($kind) && ctype_digit($room) ? HomeKinds::placeOf($kind, (int) $room) : '';
+        return $place !== '' ? $place : $kept;
     }
 
     /** A public Community Machine Room's place ("mr:meadow", "mr:besara", "mr:forest"). */
@@ -793,8 +948,13 @@ final readonly class HomeMachines
     /** The house's wall segments in a stored save (home-decor normalizeHomeDecorState: 6 to 20, 7 when unset). */
     public static function houseSegments(array $rules, ?object $state): int
     {
+        return self::segmentsOf($rules, $state?->systems?->features?->homes?->decor ?? null);
+    }
+
+    /** The same of any home's decor (I1277: an extra Quarter house's grows as the house does). */
+    public static function segmentsOf(array $rules, mixed $decor): int
+    {
         $room = $rules['rooms'];
-        $decor = $state?->systems?->features?->homes?->decor ?? null;
         $n = is_object($decor) && is_numeric($decor->wallSegments ?? null) ? (int) floor((float) $decor->wallSegments) : (int) $room['startSegments'];
         return max((int) $room['minSegments'], min((int) $room['maxSegments'], $n));
     }
@@ -805,8 +965,14 @@ final readonly class HomeMachines
      */
     public static function yardWidth(array $rules, ?object $state): int
     {
+        return self::yardOf($rules, $state?->systems?->features?->homes?->backYard ?? null);
+    }
+
+    /** The same of any back yard's saved state. */
+    public static function yardOf(array $rules, mixed $yard): int
+    {
         $room = $rules['rooms'];
-        $grown = $state?->systems?->features?->homes?->backYard?->yardLeft ?? null;
+        $grown = is_object($yard) ? ($yard->yardLeft ?? null) : null;
         $n = is_int($grown) || is_float($grown) ? (int) floor((float) $grown) : 0;
         $start = (int) $room['yardStart'];
         return ($start + max(0, min((int) $room['yardMax'] - $start, $n))) * (int) $room['segmentW'];
@@ -823,7 +989,8 @@ final readonly class HomeMachines
      * Where a machine may go in a place: null on the home street (the game
      * checks its ends from the street's layout), [lo, hi] in room x for a
      * floor of the house or a Tower floor (the inner walls), or false when there
-     * is no such room (no Tower, or a floor the house or Tower does not have).
+     * is no such room (no Tower, or a floor the house or Tower does not have). I1277:
+     * an apartment's and a treehouse's floor, and an extra Quarter house as the ground floor.
      * #774 (Austin 2026-11-28: "allow machines in the back yard, as Glitch"):
      * the ground floor runs on into its back yard, as Glitch's house-right
      * location began at minus the yard's width (locations/inc_homes.js
@@ -851,6 +1018,18 @@ final readonly class HomeMachines
                 return [$yard, $w - (int) $room['endCap'], [[$yard, (int) $room['yardWayIn']], [(int) $room['endCap'], $w - (int) $room['endCap']]]];
             }
             return [(int) $room['endCap'], $w - (int) $room['endCap']];
+        }
+        $home = self::homeRoom($place);
+        if ($home !== null) {
+            // I1277: an apartment and a treehouse are as big as their art (data rooms); an extra Quarter house grows, its back yard too.
+            if ($home['kind'] !== HomeKinds::LOT) {
+                return is_array($room[$home['kind']] ?? null) ? [(int) $room[$home['kind']][0], (int) $room[$home['kind']][1]] : false;
+            }
+            $homes = $state?->systems?->features?->homes ?? null;
+            $saved = HomeKinds::savedRoom(is_object($homes) ? $homes : null, $home['kind'], $home['room']);
+            $yard = -self::yardOf($rules, $saved?->yard ?? null);
+            $hi = self::segmentsOf($rules, $saved) * (int) $room['segmentW'] - (int) $room['endCap'];
+            return [$yard, $hi, [[$yard, (int) $room['yardWayIn']], [(int) $room['endCap'], $hi]]];
         }
         $tower = $state?->systems?->features?->{'home-tower'} ?? null;
         $floor = (int) substr($place, 6);
@@ -1410,7 +1589,7 @@ final readonly class HomeMachines
             'id' => (string) $r['id'],
             'owner' => (int) $r['owner_id'],
             'class' => (string) $r['class_tsid'],
-            'place' => self::placeId($r['place'] ?? null) ? (string) $r['place'] : self::PLACE_STREET,
+            'place' => self::placeId($place = self::placeNamed((string) ($r['place'] ?? ''))) ? $place : self::PLACE_STREET,
             'rx' => (int) $r['rx'],
             'fuel' => (int) $r['fuel'],
             'music' => (int) $r['music'] === 1,
