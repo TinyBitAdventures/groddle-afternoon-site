@@ -8,7 +8,7 @@
 	"attributes": {
 		"how": {
 			"type": "string",
-			"default": "Points come from reports once they are closed: 5 for a fix that keeps saves or accounts safe, 3 for a bug fixed, 2 for an idea that shipped and 1 for a clue or a partial fix. A report that led to several changes earns 1 more for each, up to 8."
+			"default": "Points come from reports once they are closed: 5 for a fix that keeps saves or accounts safe, 3 for a bug fixed, 2 for an idea that shipped and 1 for a clue or a partial fix. When a report led to several changes, each one earns its own points."
 		},
 		"empty": {
 			"type": "string",
