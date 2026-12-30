@@ -115,6 +115,7 @@ require_once __DIR__ . '/HomeKinds.php';
  *   DELETE groddle/v1/homes/boxes/{uid}               stop selling
  *   POST   groddle/v1/homes/boxes/{uid}/collect       {"op":"sdbc-<16 hex>"} 200 {"status":"collected|done","credit","currants","class"}
  *   GET    groddle/v1/homes/{owner}/cabinets/{uid}    the owner or a key-holder: {"uid","class","contents"}
+ *   POST   groddle/v1/homes/pieces/floor              the owner: any piece to another floor, full or not (I1278, HomePieceFloor)
  *
  * Apartment keys (Austin 2026-11-30): a cabinet in the owner's apartment (the
  * game's js/apartment.js, systems.features.homes.apartment.placed) opens to the
@@ -303,6 +304,28 @@ final readonly class LedgerBoxes
             throw new RestError('groddle_box_nothing', self::TEXT_NOTHING, 404);
         }
         return Response::json($out);
+    }
+
+    /** I1278: a piece to another floor of the owner's house or Tower, with everything still inside (HomePieceFloor). */
+    #[Route(Method::Post, '/groddle/v1/homes/pieces/floor', policy: new Policy(Access::SignedIn))]
+    public function floorRoute(Request $request): Response
+    {
+        $me = (int) $this->minn->reader->userId;
+        Logins::guard($request, $me); // 409 character_changed from a page of another character
+        $b = $request->json();
+        [$op, $writer, $from, $to, $id, $class, $x] = [$b['op'] ?? null, $b['writer'] ?? '', $b['from'] ?? null, $b['to'] ?? null, $b['id'] ?? null, $b['class'] ?? null, $b['x'] ?? null];
+        if (!is_string($op) || preg_match(HomePieceFloor::OP_RE, $op) !== 1 || !is_string($writer) || !is_string($from) || !is_string($to)
+            || !is_int($id) || $id <= 0 || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || !is_int($x)) {
+            throw new RestError('groddle_piece_invalid', 'Not a move.', 400);
+        }
+        $db = $this->minn->db;
+        $limit = new Throttle($db, 'groddle-afternoon.piece-floor', HomePieceFloor::HOURLY, 3600);
+        if ($limit->retryAfter((string) $me) !== null) {
+            throw new RestError('groddle_piece_slow', 'That is a lot of moving. Try again in a while.', 429);
+        }
+        $limit->hit((string) $me);
+        $ledger = Ledger::fromSeams($this->minn);
+        return Response::json(Ledger::atomically($db, fn () => HomePieceFloor::move($db, $ledger, $me, $op, $writer, $from, $to, $id, $class, $x, time())));
     }
 
     // —— A visitor ——
@@ -1410,6 +1433,8 @@ final readonly class LedgerBoxes
                 $row = $r;
             }
         }
+        // I1278: a piece sent to another floor since keeps the number it had: the move is that one's.
+        $row ??= $home === null ? HomePieceFloor::sentOn($state, (int) $o['uid']) : null;
         // A move in a home given up since goes into the pack, or out of it while it has them: the cabinet here now is the next home's.
         if ($row !== null && self::ofBefore($db, $user, (int) $o['uid'], (string) $o['created_at']) && ($kind === 'put' || LedgerMath::count($state->inventory->{$class} ?? 0) >= $n)) {
             $row = null;
