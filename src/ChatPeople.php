@@ -32,6 +32,8 @@ final readonly class ChatPeople
 {
     public const IDS_MAX = 100;
     public const STREETS_MAX = 50;
+    public const FIND_LIMIT = 40;
+    public const FIND_WINDOW = 60;
 
     public function __construct(private Seams $minn)
     {
@@ -80,7 +82,8 @@ final readonly class ChatPeople
     /**
      * Exact case-insensitive lookup of an active character by name, for in-game /im <name>.
      * Never lists or searches by prefix; skips retired and suspended characters. Signed-in
-     * players only, private, no-store.
+     * players only, private, no-store. The Buddies search box asks it too (I597: a whole name, on
+     * Enter), so one player may ask FIND_LIMIT times in FIND_WINDOW seconds.
      */
     #[Route(Method::Get, '/groddle/v1/chat/people/find', policy: new Policy(Access::SignedIn))]
     public function find(Request $request): Response
@@ -91,6 +94,10 @@ final readonly class ChatPeople
             return Response::json(['player' => null])->withHeader('Cache-Control', 'private, no-store');
         }
         $db = $this->minn->db;
+        $throttle = new Throttle($db, 'groddle-afternoon.find-player', self::FIND_LIMIT, self::FIND_WINDOW);
+        if ($throttle->hit((string) $this->minn->reader->userId) > self::FIND_LIMIT) {
+            throw new RestError('groddle_find_limit', 'That is a lot of names. Wait a minute and try again.', 429);
+        }
         $players = $db->table(Characters::TABLE);
         $users = $db->table('users');
         $logins = $db->table(Logins::TABLE);
