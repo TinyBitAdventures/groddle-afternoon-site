@@ -154,6 +154,63 @@ final class SnapsPage
         return $card === false ? null : $card['at'];
     }
 
+    // == For the game (idea I961) ==
+
+    /** Cards one read of the game's Buddies tab gets. */
+    public const GAME_PAGE = 24;
+
+    /**
+     * The game's cursor, a day and a Snap ("20815-123"), as read()'s [time, id]: the time a Snap was shared
+     * stays here, as the game says the day only. A Snap no longer on the page: from the end of that day.
+     *
+     * @return array{int, int}|null
+     */
+    public static function cursor(Db $db, mixed $value): ?array
+    {
+        if (!is_string($value) || preg_match('/^(\d{1,6})-(\d{1,18})$/', $value, $m) !== 1) {
+            return null;
+        }
+        $day = (int) $m[1] * 86400;
+        if ((int) $m[2] === 0) {
+            return [$day, 0];
+        }
+        $at = Snaps::keepsPage($db) ? $db->value('SELECT page_at FROM ' . $db->table(Snaps::TABLE) . ' WHERE id = ? AND page_at >= ? AND page_at < ?', [(int) $m[2], gmdate('Y-m-d H:i:s', $day), gmdate('Y-m-d H:i:s', $day + 86400)]) : null;
+        return is_string($at) ? [(int) strtotime($at . ' UTC'), (int) $m[2]] : [$day + 86399, PHP_INT_MAX];
+    }
+
+    /**
+     * The Buddies tab as the game's Snaps window reads it: what this page shows the same reader, less their
+     * own Snaps. Days only, never a time, so a Snap does not say when somebody who appears offline played.
+     *
+     * @return array{today: string, snaps: list<array<string, mixed>>, next: ?string}
+     */
+    public static function forGame(Db $db, int $reader, mixed $before): array
+    {
+        $page = self::read($db, $reader, 'buddies', self::cursor($db, $before), self::GAME_PAGE);
+        $slugs = Profiles::slugs($db);
+        $snaps = [];
+        foreach ($page['days'] as $day) {
+            foreach ($day['cards'] as $row) {
+                $slug = $slugs[(int) $row['user_id']] ?? null;
+                if ($slug === null) {
+                    continue;
+                }
+                $snaps[] = Snaps::shared($row) + [
+                    'owner' => ['id' => (int) $row['user_id'], 'name' => (string) $row['name']],
+                    'day' => gmdate('Y-m-d', $day['day']),
+                    'more' => $row['more'],
+                    'all' => "/players/{$slug}/snaps/",
+                ];
+            }
+        }
+        $next = $page['next'];
+        return [
+            'today' => gmdate('Y-m-d'),
+            'snaps' => $snaps,
+            'next' => $next === null ? null : intdiv($next[0], 86400) . '-' . $next[1],
+        ];
+    }
+
     /** What this reader may see, as FROM and WHERE (the time range follows it). @return array{string, list<int|string>} */
     private static function sql(Db $db, int $reader, string $tab): array
     {

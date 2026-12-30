@@ -512,6 +512,30 @@ final readonly class Snaps
     }
 
     /**
+     * The game's Snaps window, Buddies (idea I961): the Snaps your buddies put on the website's Snaps page,
+     * newest first, by the page's own rules (SnapsPage::forGame). ?before= is the last answer's `next`.
+     */
+    #[Route(Method::Get, '/groddle/v1/snaps/buddies', policy: new Policy(Access::SignedIn))]
+    public function buddies(Request $request): Response
+    {
+        $me = $this->character()['id'];
+        self::sealOld($this->minn->db, $this->minn->site);
+        return Response::json(SnapsPage::forGame($this->minn->db, $me, $request->query('before')));
+    }
+
+    /**
+     * Another player's shared Snap as the game reads it (I961): its pictures, caption and place, with no spot
+     * on the street and no time.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function shared(array $row): array
+    {
+        $snap = self::shape($row + ['x' => 0, 'y' => 0]);
+        return array_intersect_key($snap, array_flip(['id', 'url', 'small', 'street', 'place', 'hideLocation', 'caption', 'width', 'height']));
+    }
+
+    /**
      * A Snap Frame's picture (#897, Austin's call; the game's js/snap-frame.js, ours: Glitch's frame
      * only ever showed a test photo, items/furniture_snap_frame.js getExtraConfig 382-407). `owner` is
      * the house's owner (0: the caller's own house), `id` the Snap its frame keeps. Public Snaps only:
