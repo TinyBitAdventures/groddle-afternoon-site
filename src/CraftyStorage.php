@@ -36,6 +36,10 @@ use stdClass;
  * home's key may move food in and out of it (LedgerBoxes::cabinetMove) before this save has applied it, so its slots
  * are counted as on an open floor. The take is always from the signed-in player's own save, so a key opens nothing here.
  *
+ * I1324 (Austin 2026-12-30: "Yes, with a switch that starts off"): a make's take ("making") reaches a plain cabinet in
+ * all those places too, but only one whose own row says `making`, read here under the save's lock, and only a plain
+ * stack in it: no bag, nothing with a name, words or wear of its own. Off, or never set: refused "switch".
+ *
  * Every test is the same in both. What the house's ground floor is alone in the
  * house, every Tower floor is: a place whose Storage Display Boxes sell to
  * visitors and may have purchases or moves this save has not applied yet
@@ -44,9 +48,9 @@ use stdClass;
  *   GET  groddle/v1/homes/crafty/storage[?place=tower]
  *        200 {"owner":7,"place":"house","floors":2,"version":12,"items":[...]}
  *   POST groddle/v1/homes/crafty/take
- *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5,"place"?:"tower"|"model:1","unsold"?:true}
+ *        {"op":"cb-<16 hex>","kind":"drop|sdb|cab|cabbag","id":"...","cls":"...","n":3,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"expectedCount"?:5,"place"?:"tower"|"model:1","unsold"?:true,"making"?:true}
  *        200 {"status":"settled","kind":"...","id":"...","cls":"...","taken":3,"remaining":2,"op"?:"drop-...-t5","item"?:{...}}
- *        | 409 {"status":"refused","why":"gone|stale|place|for_sale|class|rare|...","available"?:2}
+ *        | 409 {"status":"refused","why":"gone|stale|place|for_sale|switch|class|rare|...","available"?:2}
  *   POST groddle/v1/homes/crafty/wear
  *        {"kind":"drop|cab|cabbag","id":"...","cls":"...","wear":10,"floor":1,"pid"?:9,"slot"?:0,"bagIndex"?:0,"place"?:"tower"}
  *        (or {"empty":true,"full":7,"n":1,...} for emptying a full jar in a cabinet)
@@ -272,6 +276,7 @@ final readonly class CraftyStorage
         $n = $body['n'] ?? null;
         $floor = $body['floor'] ?? 0;
         $unsold = ($body['unsold'] ?? false) === true;
+        $making = ($body['making'] ?? false) === true;
         $place = self::placeOf($body['place'] ?? null);
         // I919: a make's take from a display box may name any home of the owner's. I1277: a cook's from a Refrigerator too.
         if ($place === null && (($kind === 'sdb' && $unsold) || $kind === 'cab') && self::roomOf($body['place']) !== null) {
@@ -302,6 +307,7 @@ final readonly class CraftyStorage
             'place' => $place,
             'expectedCount' => $expected,
             'unsold' => $unsold,
+            'making' => $making,
         ];
         if ($kind === 'drop') {
             if (!LedgerDrop::opId($id)) {
@@ -750,14 +756,21 @@ final readonly class CraftyStorage
                 $db->execute('UPDATE ' . $db->table(LedgerBoxes::TABLE) . ' SET selling = 0, slip = NULL, updated_at = ? WHERE owner_id = ? AND uid = ?', [gmdate('Y-m-d H:i:s', $now), $owner, $uid]);
             }
         } elseif ($kind === 'cab') {
-            // I1277: past the house and the Tower only a cook asks, and it uses the Refrigerators alone.
-            $cabinets = $home !== null ? LedgerBoxes::FOOD_ONLY_CABINETS : LedgerBoxes::CABINETS;
+            // I1277: past the house and the Tower only a cook asks, and it uses the Refrigerators; I1324: or a make, of a cabinet switched on.
+            $making = $req['making'] === true;
+            $cabinets = $home !== null && !$making ? LedgerBoxes::FOOD_ONLY_CABINETS : LedgerBoxes::CABINETS;
             if (!isset($cabinets[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {
                 return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            if ($making && !isset(LedgerBoxes::FOOD_ONLY_CABINETS[(string) $piece->classTsid]) && ($piece->making ?? null) !== true) {
+                return ['status' => 'refused', 'why' => 'switch', 'available' => 0];
             }
             $slotIdx = (int) $req['slot'];
             $rawSlot = $piece->contents[$slotIdx] ?? null;
             if (!$rawSlot instanceof stdClass || (string) ($rawSlot->classTsid ?? '') !== $cls || (is_array($rawSlot->contents ?? null) && $rawSlot->contents !== [])) {
+                return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
+            }
+            if ($making && !self::plainStack($rawSlot)) {
                 return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
             }
             $slots = $open
@@ -854,6 +867,13 @@ final readonly class CraftyStorage
             $out['tags'] = $meta['tags'];
         }
         return $out;
+    }
+
+    /** I1324: a stack with nothing of its own (js/making-larder.js plainSlot): a make uses no other out of a cabinet. */
+    private static function plainStack(stdClass $slot): bool
+    {
+        $some = static fn (mixed $list): bool => is_array($list) && array_filter($list, static fn (mixed $v): bool => $v !== null) !== [];
+        return ($slot->name ?? '') === '' && !$some($slot->points ?? null) && !$some($slot->tags ?? null);
     }
 
     /**
