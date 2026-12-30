@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
+use Minn\Auth\Capabilities;
 use Minn\Auth\Nonce;
 use Minn\Extension\Seams;
 use Minn\Html;
@@ -789,6 +790,8 @@ final readonly class PlayerPages
             'homePicture' => $request->query('home') === 'picture',
             // G1213: for 30 days after a player's own rename, the old name, so friends still find them.
             'formerly' => CharacterName::formerly($db, [$id], time())[$id] ?? null,
+            // I942: whether the leaderboards count them (Leaderboards: listed, not staff).
+            'ranked' => $facts['level'] >= Profiles::LISTED_LEVEL && !Capabilities::fromDb($db)->can($id, 'manage_options'),
             // Earned tester tier (2..5, 100+ login report points; excludes team and EXCLUDED).
             'testerTier' => !in_array($id, ReportCredits::EXCLUDED, true) && Team::of($db, [$id]) === []
                 ? ReportCredits::tierForPoints((new ReportCredits($db))->loginPoints($id))
@@ -1073,6 +1076,7 @@ final readonly class PlayerPages
             . '<li><strong>' . $facts['level'] . '</strong><span>Level</span></li>'
             . '<li><strong>' . number_format($counts['skills']) . '</strong><span>' . ($counts['skills'] === 1 ? 'Skill' : 'Skills') . '</span></li>'
             . '<li><strong>' . number_format($count) . '</strong><span>' . ($count === 1 ? 'Badge' : 'Badges') . '</span></li>'
+            . self::boardStats($who)
             . ($joined ? '<li><strong>' . gmdate('M j, Y', $joined) . '</strong><span>Joined</span></li>' : '')
             . "</ul>\n"
             . ($about === ''
@@ -1082,6 +1086,25 @@ final readonly class PlayerPages
             . $who['buddy']
             . $tabs
             . "    </div>\n  </div>\n</header>\n";
+    }
+
+    /**
+     * I942: streets seen and quests done, each linking to its leaderboard, by the boards' own rules
+     * (Leaderboards): nobody under LISTED_LEVEL, no staff, and nothing for a count of none.
+     */
+    private static function boardStats(array $who): string
+    {
+        if (!$who['ranked']) {
+            return '';
+        }
+        $out = '';
+        foreach (['streets' => ['Street seen', 'Streets seen'], 'quests' => ['Quest done', 'Quests done']] as $board => [$one, $many]) {
+            $n = $who['facts'][$board];
+            if ($n > 0) {
+                $out .= '<li><a href="' . Html::attr(Leaderboards::href($board)) . '"><strong>' . number_format($n) . '</strong><span>' . ($n === 1 ? $one : $many) . '</span></a></li>';
+            }
+        }
+        return $out;
     }
 
     /**
@@ -1197,7 +1220,10 @@ final readonly class PlayerPages
     /** The profile: their homes, then the newest badges and skills and some buddies, each with a way to the rest. */
     private function overview(array $who, Request $request): string
     {
-        return $this->homesSection($who)
+        // I942: the badges they are closest to, on their own page only.
+        $near = $who['own'] ? NearBadges::section(NearBadges::nearest($who['facts']['toward'], (array) Json::file($this->root->dir . '/assets/content/achievements.json', or: []))) : '';
+        return $near
+            . $this->homesSection($who)
             . self::snapsSection($who, self::SNAPS_SHOWN)
             . self::badgesSection($who, self::LATEST)
             . self::skillsSection($who, self::LATEST)
