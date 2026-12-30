@@ -23,7 +23,7 @@ use Minn\RestError;
  * alone ({key, cover}, CopyTags `book`), and its words wait here, in the Bookcase's own table
  * (HallLibrary::BOOKS), checked once:
  *
- *   POST groddle/v1/books         {"op":"bk-<16 hex>","book":{"key"?,"from"?,"title","pages":[{"title","body","author","copier"?}],"cover"?}}
+ *   POST groddle/v1/books         {"op":"bk-<16 hex>","book":{"key"?,"from"?,"title","pages":[{"title","body","author","copier"?}],"cover"?,"pic"?}}
  *        200 {"status":"published","book":Book}   (HallLibrary's Book: key, title, pages with author {id, name} | null)
  *        409 {"status":"refused","why":"empty","text"}
  *   GET  groddle/v1/books/{key}   200 Book | 404; to a player who wrote in it, "readers" too (I588, BookReaders)
@@ -291,8 +291,8 @@ final readonly class Books
             $key ??= bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
             // #1545: its binder is whoever publishes it new (HallLibrary::binderOf).
-            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, bay, binder_id) VALUES (?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?)", [
-                $key, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), HallLibrary::authorText($authors), count($pages), $me, gmdate('Y-m-d H:i:s', $now), self::OUT, $me, $words['cover'], $me,
+            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, pic, bay, binder_id) VALUES (?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1, ?)", [
+                $key, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), HallLibrary::authorText($authors), count($pages), $me, gmdate('Y-m-d H:i:s', $now), self::OUT, $me, $words['cover'], $words['pic'], $me,
             ]);
             $row = $db->row("SELECT * FROM {$books} WHERE book_key = ?", [$key]);
         }

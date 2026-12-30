@@ -30,7 +30,7 @@ use Minn\RestError;
  *
  *   GET  groddle/v1/hall-library/{job}               the bookcase: {job, group, admin, officer, capacity, bays: [Bay], books: [Card], log: [Line]}
  *   GET  groddle/v1/hall-library/books/{key}         one book's words: Book (members of the group whose hall holds or held it)
- *   POST groddle/v1/hall-library/{job}/shelve        {"op":"hb-<16 hex>","bay"?:1-3,"book":{"key"?,"title","pages":[{"title","body","author"}],"cover"?}}
+ *   POST groddle/v1/hall-library/{job}/shelve        {"op":"hb-<16 hex>","bay"?:1-3,"book":{"key"?,"title","pages":[{"title","body","author"}],"cover"?,"pic"?}}
  *        200 {"status":"shelved","book":Book} | 409 {"status":"refused","why":"full|empty|library","text"} | 503 {"why":"offline"}
  *   PUT  groddle/v1/hall-library/{job}/bays/{bay}    {"name"}   the Library's bay names: the administrator and officers; '' takes it away
  *        200 {"bays":[Bay]}
@@ -488,14 +488,14 @@ final readonly class HallLibrary
         if ($returning) {
             // The book that was taken out, or published to travel, comes back with whoever holds it now:
             // its words and writers are the site's (Austin 2026-12-12: a Book goes between players).
-            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ?, bay = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), $bay, $key]);
+            $db->execute("UPDATE {$books} SET status = 'shelved', group_id = ?, job_id = ?, poster_id = ?, shelved_at = ?, taker_id = 0, taken_at = NULL, cover = ?, pic = ?, bay = ? WHERE book_key = ?", [$hall['group'], $job, $me, $stamp, self::cover($sent['cover'] ?? $back['cover'] ?? null), self::pic($sent['pic'] ?? $back['pic'] ?? null), $bay, $key]);
         } else {
             $pages = self::pagesOf($db, $me, $words, self::isKey($sent['from'] ?? null) ? $db->row("SELECT pages FROM {$books} WHERE book_key = ?", [$sent['from']]) : null);
             $key = bin2hex(random_bytes(8));
             $authors = array_values(array_unique(array_map(static fn (array $p): int => $p['author'], $pages)));
             // #1545: its binder is whoever shelves it new (binderOf).
-            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, bay, binder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?, ?, ?)", [
-                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp, $words['cover'], $bay, $me,
+            $db->execute("INSERT INTO {$books} (book_key, group_id, job_id, title, pages, authors, page_count, poster_id, shelved_at, status, taker_id, reports, cover, pic, bay, binder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'shelved', 0, 0, ?, ?, ?, ?)", [
+                $key, $hall['group'], $job, $words['title'], (string) json_encode($pages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), self::authorText($authors), count($pages), $me, $stamp, $words['cover'], $words['pic'], $bay, $me,
             ]);
         }
         $row = $this->bookRow($key);
@@ -582,10 +582,10 @@ final readonly class HallLibrary
 
     /**
      * PURE: a book as the game sends it, cleaned as notes are (LedgerGift::text, the word filter):
-     * {title, pages: [{title, body, author, copier?}], cover}, at most PAGES pages with words, or null with none.
-     * A book with no title takes its first page's; a cover not in COVERS is blue. copier: a copied page's.
+     * {title, pages: [{title, body, author, copier?}], cover, pic}, at most PAGES pages with words, or null with none.
+     * A book with no title takes its first page's; a cover not in COVERS is blue, a pic not on the list is ''. copier: a copied page's.
      *
-     * @return array{title: string, pages: list<array{title: string, body: string, author: int, copier?: int}>, cover: string}|null
+     * @return array{title: string, pages: list<array{title: string, body: string, author: int, copier?: int}>, cover: string, pic: string}|null
      */
     public static function words(array $sent): ?array
     {
@@ -615,13 +615,23 @@ final readonly class HallLibrary
         if ($title === '') {
             $title = mb_substr($pages[0]['title'], 0, self::TITLE);
         }
-        return ['title' => $title, 'pages' => $pages, 'cover' => self::cover($sent['cover'] ?? null)];
+        return ['title' => $title, 'pages' => $pages, 'cover' => self::cover($sent['cover'] ?? null), 'pic' => self::pic($sent['pic'] ?? null)];
     }
 
     /** PURE: a cover colour as the site keeps it: one of COVERS, else blue (lane bookcraft, I428). */
     public static function cover(mixed $cover): string
     {
         return is_string($cover) && in_array($cover, self::COVERS, true) ? $cover : self::COVERS[0];
+    }
+
+    /**
+     * I428: the item pictured on a Book's cover as the site keeps it, its class id and nothing else: one the
+     * Encyclopedia shows (data/economy.json tags.book.pics, the game's list), so never a file or an address;
+     * '' for none and for anything else.
+     */
+    public static function pic(mixed $pic): string
+    {
+        return is_string($pic) && in_array($pic, (array) (Economy::shared()->tagRules()['book']['pics'] ?? []), true) ? $pic : '';
     }
 
     // —— The charter wall ——
@@ -932,6 +942,7 @@ final readonly class HallLibrary
             'shelvedBy' => self::person((int) $r['poster_id'], $names),
             'at' => SaveShape::time((string) $r['shelved_at']),
             'cover' => self::cover($r['cover'] ?? null),
+            'pic' => self::pic($r['pic'] ?? null),
             // The Library's bay (1 for the Bookcase's, and for a Book of no other bay).
             'bay' => self::bay((int) ($r['bay'] ?? 1)) ?: 1,
         ];
@@ -1007,11 +1018,14 @@ final readonly class HallLibrary
         $mail = $db->table(LedgerMail::TABLE);
         $log = $db->table(self::LOG);
         foreach ($rows as $r) {
-            // The Book goes as it travels everywhere (Austin 2026-12-12): its key and cover colour, its
+            // The Book goes as it travels everywhere (Austin 2026-12-12): its key and its cover, its
             // words read from here by the game that collects it (the game's js/copy-tags.js `book`).
             $tag = ['key' => (string) $r['book_key']];
             if (self::cover($r['cover'] ?? null) !== self::COVERS[0]) {
                 $tag['cover'] = self::cover($r['cover']);
+            }
+            if (self::pic($r['pic'] ?? null) !== '') {
+                $tag['pic'] = self::pic($r['pic']);
             }
             $tag = json_encode($tag, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             $db->execute("INSERT INTO {$mail} (id, from_id, to_id, deliver_to, text, class_tsid, count, tag, currants, postage, status, created_at, deliver_at) VALUES (?, 0, ?, ?, ?, ?, 1, ?, 0, 0, 'sent', ?, ?)",

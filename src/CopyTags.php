@@ -44,12 +44,12 @@ namespace Groddle\Minn;
  *     settledTag: the giver, unless the named writer's very words reached
  *     them), and a letter or an auction hands the words on with the writer's
  *     name (GroundNotes::outOne), as a note on the ground.
- *   - book: a Book's site key and cover colour {key, cover} (Austin 2026-12-12:
+ *   - book: a Book's site key and cover {key, cover, pic} (Austin 2026-12-12:
  *     a Book goes everywhere a normal item goes). Its words, page writers and
  *     all, are kept here under the key (Books, HallLibrary's table), checked
  *     once when it was published, so only the key travels: 16 lowercase hex,
- *     and a cover one of covers, left out when it is the first (blue). No key
- *     is none.
+ *     a cover one of covers, left out when it is the first (blue), and a pic
+ *     one of pics (I428: the item pictured on it, a class id). No key is none.
  *   - card (R63, 2026-12-13): a Glitchmas Card as it travels {poem, key}:
  *     poem a whole number below poems (glitchmas_card.js which_poem), key 16
  *     lowercase hex once signed. A signed card's words are kept here under its
@@ -207,7 +207,10 @@ final class CopyTags
                 }
                 $covers = array_values(array_filter((array) ($rules['book']['covers'] ?? []), 'is_string'));
                 $cover = $value['cover'] ?? null;
-                return is_string($cover) && $covers !== [] && $cover !== $covers[0] && in_array($cover, $covers, true) ? ['key' => $key, 'cover' => $cover] : ['key' => $key];
+                $pic = $value['pic'] ?? null;
+                return ['key' => $key]
+                    + (is_string($cover) && $covers !== [] && $cover !== $covers[0] && in_array($cover, $covers, true) ? ['cover' => $cover] : [])
+                    + (is_string($pic) && in_array($pic, (array) ($rules['book']['pics'] ?? []), true) ? ['pic' => $pic] : []);
             case 'card':
                 if (!is_array($value) || ($value !== [] && array_is_list($value))) {
                     return null;

@@ -584,6 +584,7 @@
       "taken_at datetime NULL DEFAULT NULL",
       "reports int(10) unsigned NOT NULL DEFAULT 0",
       "cover varchar(16) NOT NULL DEFAULT 'blue'",
+      "pic varchar(64) NOT NULL DEFAULT ''",
       "bay tinyint(3) unsigned NOT NULL DEFAULT 1",
       "binder_id bigint(20) unsigned NOT NULL DEFAULT 0",
       "locked tinyint(1) unsigned NOT NULL DEFAULT 0",
