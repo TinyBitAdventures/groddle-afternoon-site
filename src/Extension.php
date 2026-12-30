@@ -97,6 +97,8 @@ final class Extension implements MinnExtension
         $minn->routes(new NumbersPage($minn));
         // The What's New page (/whats-new/): the highlights, and every change by day or version, from the built game's own lists.
         $minn->routes(new WhatsNewPage($minn, $root));
+        // Early beginnings (/early-beginnings/): how the game was made before its first release, on one page.
+        $minn->routes(new BeginningsPage($minn));
         // Support (/chat/support/): a player's own bug reports in the Community app, before the boards so a report's address is never a board's.
         $minn->routes(new SupportPages($minn));
         // The Idea List (/chat/idea-list/): every idea from players' reports and where it stands, before the boards too; its publish route is IdeaList in $rest below.

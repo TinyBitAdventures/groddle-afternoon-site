@@ -1,0 +1,123 @@
+/* Early beginnings (/early-beginnings/, src/BeginningsPage.php), by hand. The drawings are paintings: they keep their colours in light and dark. */
+.bg { --leaf: #3a6d2c; font-size: 18px; line-height: 1.6; padding-bottom: 72px; }
+:root[data-theme="dark"] .bg { --leaf: #8fcf78; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bg { --leaf: #8fcf78; } }
+.bg img, .bg svg { display: block; max-width: 100%; }
+.bg :is(h1, h2, h3) { font-family: var(--font-title); font-weight: 900; letter-spacing: -.02em; line-height: 1.08; margin: 0; text-wrap: balance; }
+.bg h1 { font-size: clamp(42px, 8vw, 76px); }
+.bg h2 { font-size: clamp(30px, 5vw, 44px); }
+.bg h3 { font-size: 24px; }
+.bg-text h3 { margin-bottom: 10px; }
+.bg :is(a, button, input):focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+.bg-head .wrap { padding-top: 30px; }
+.bg-lead { margin: 14px 0 0; max-width: 32em; font-size: clamp(19px, 2.4vw, 23px); line-height: 1.5; }
+.bg-scene { position: relative; overflow: hidden; border-radius: 20px; }
+.bg-scene svg { width: 100%; height: auto; }
+.bg-hero { border-radius: 0; }
+.bg-hero svg { height: clamp(300px, 38vw, 560px); }
+.bg-you { position: absolute; bottom: 21%; left: 39%; height: 38%; width: auto; }
+
+.bg-ch { padding-top: clamp(64px, 9vw, 112px); scroll-margin-top: 10px; }
+.bg-when { margin: 0 0 6px; font-family: var(--font-title); font-weight: 800; font-size: 18px; color: var(--leaf); }
+.bg-text { max-width: 36em; margin-top: 18px; }
+.bg-text p { margin: 0 0 16px; }
+.bg-text p:last-child { margin-bottom: 0; }
+.bg-text blockquote { margin: 0 0 16px; padding: 0; border: 0; font: 900 clamp(26px, 4vw, 34px)/1.15 var(--font-title); letter-spacing: -.01em; }
+.bg-two { display: grid; gap: 28px 56px; align-items: start; }
+@media (min-width: 820px) { .bg-two { grid-template-columns: minmax(0, 1fr) minmax(240px, .55fr); } .bg-aside { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); align-items: center; } }
+.bg-aside { margin-top: 64px; }
+.bg-aside img { width: 100%; height: auto; border-radius: 16px; }
+
+.bg-count { margin: 18px 0 0; display: grid; gap: 2px; }
+.bg-count div { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.bg-count dd { margin: 0; min-width: 3.3em; text-align: right; font: 900 32px/1 var(--font-title); font-variant-numeric: tabular-nums; }
+.bg-count dt { font-weight: 600; }
+.bg-count .none { border: 0; color: var(--accent-text, #b4491a); }
+:root[data-theme="dark"] .bg-count .none { color: #f0a368; }
+
+.bg-wide { margin: 34px 0 0; }
+.bg-wide > img { width: 100%; height: auto; border-radius: 16px; }
+.bg figcaption, .bg-note { margin-top: 12px; max-width: 40em; font-size: 16px; line-height: 1.5; color: var(--lead); }
+.bg-layers svg { overflow: visible; }
+.bg-layers text { font: 800 21px var(--font-title); fill: var(--fg); }
+.bg-layers .edge { stroke: var(--leaf); stroke-width: 2; stroke-opacity: .45; }
+
+.bg-things { list-style: none; margin: 32px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 24px; }
+.bg-things a { display: grid; justify-items: start; gap: 10px; color: inherit; text-decoration: none; line-height: 1.35; }
+.bg-things img { height: 88px; width: auto; }
+.bg-things b { display: block; font: 800 20px/1.2 var(--font-title); }
+.bg-things a:hover b { text-decoration: underline; }
+
+/* Two pictures of one place, a line between them that can be moved. */
+.bg-places { margin-top: 34px; display: grid; gap: 34px 28px; }
+@media (min-width: 760px) { .bg-places { grid-template-columns: 1fr 1fr; } }
+.bg-pair { margin: 0; }
+.bg-pair figcaption { margin-top: 10px; }
+.bg-pair figcaption b { font: 800 19px/1.25 var(--font-title); color: var(--fg); display: block; }
+.bg-frames { --cut: 50%; position: relative; border-radius: 14px; overflow: hidden; }
+.bg-frames img { width: 100%; height: auto; }
+.bg-frames .then { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--cut)) 0 0); }
+.bg-frames::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--cut); width: 4px; margin-left: -2px; background: #fffaf0; pointer-events: none; }
+.bg-frames span { position: absolute; bottom: 10px; padding: 5px 11px; border-radius: 999px; background: rgb(20 26 18 / .78); color: #fff; font: 700 14px/1 var(--font-title); pointer-events: none; }
+.bg-frames .l { left: 10px; }
+.bg-frames .r { right: 10px; }
+.bg-frames input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.bg-grip { position: absolute; top: 50%; left: var(--cut); width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: #fffaf0 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233a6d2c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 7l-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E") center / 24px no-repeat; pointer-events: none; box-shadow: 0 2px 8px rgb(0 0 0 / .3); }
+.bg-frames:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+/* The street from one spot: every version in a row, or one at a time with the script. */
+.bg-reel { display: grid; gap: 24px; }
+.bg-shot img { width: 100%; height: auto; border-radius: 14px; }
+.bg-shot p { margin: 12px 0 0; }
+.one > :not(.on) { display: none !important; }
+.bg-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.bg-tabs button, .bg-step button { min-height: 44px; padding: 0 17px; border: 2px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--fg); font: 700 16px/1 var(--font-title); cursor: pointer; }
+.bg-tabs button:hover, .bg-step button:hover { border-color: var(--leaf); }
+.bg-tabs button[aria-pressed="true"] { background: var(--play-bg); border-color: var(--play-bg); color: var(--play-fg); }
+
+.bg-clock { list-style: none; margin: 26px 0 0; padding: 0; max-width: 44em; }
+.bg-clock li { display: grid; grid-template-columns: 6.2em 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.bg-clock li:last-child { border: 0; }
+.bg-clock time { font: 800 17px/1.7 var(--font-title); color: var(--leaf); font-variant-numeric: tabular-nums; }
+
+/* A drawing to pick from, and the note it opens. */
+.bg :is(.bg-sky, .bg-bloom) { margin-top: 30px; }
+.bg-stars, .bg-days { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 26px 40px; }
+@media (min-width: 760px) { :is(.bg-stars, .bg-days):not(.one) { grid-template-columns: 1fr 1fr; } }
+:is(.bg-stars, .bg-days).one { min-height: 170px; align-content: start; }
+:is(.bg-stars, .bg-days) li { max-width: 38em; scroll-margin-top: var(--up, 90px); }
+:is(.bg-stars, .bg-days) p { margin: 8px 0 0; }
+:is(.bg-stars, .bg-days) .bg-hour { margin: 0 0 3px; font: 700 16px/1.3 var(--font-title); color: var(--leaf); }
+.bg-step { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+.bg-step span { margin-left: 8px; font-size: 16px; color: var(--lead); font-variant-numeric: tabular-nums; }
+.bg-scene a { cursor: pointer; outline: none; }
+.bg-scene .trail path { stroke: #e9e6d0; stroke-opacity: .3; stroke-width: 2.5; stroke-dasharray: 2 9; stroke-linecap: round; }
+.bg-scene .star { fill: #e9d98a; }
+.bg-scene .lit { fill: #fff6c9; opacity: 0; transform: scale(1.75); transition: opacity .2s; }
+.bg-scene .halo { fill: #fff2b0; opacity: 0; transition: opacity .2s; }
+.bg-scene a:hover .halo { opacity: .22; }
+.bg-scene a.on .lit { opacity: 1; }
+.bg-scene a.on .halo { opacity: .3; }
+.bg-scene a:focus-visible .halo { opacity: .5; }
+.bg-scene .dim { filter: brightness(.55) saturate(.8); }
+.bg-scene text { font: 800 24px var(--font-title); fill: #fff; }
+.bg-bloom .head > * { transition: scale .25s cubic-bezier(.3, 1.5, .5, 1); }
+.bg-bloom a:is(:hover, .on, :focus-visible) .head > * { scale: 1.22; }
+.bg-bloom a.on text { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 3px; }
+@media (max-width: 760px) {
+  .bg :is(.bg-sky, .bg-bloom) .bg-scene { overflow-x: auto; scrollbar-width: none; }
+  .bg :is(.bg-sky, .bg-bloom) .bg-scene svg { width: 940px; max-width: none; }
+}
+
+.bg-quiet .bg-scene { margin-top: 30px; border-radius: 0; }
+.bg-quiet .gap { fill: var(--bg); }
+
+.bg-end .bg-scene { margin-top: 34px; }
+.bg-who { position: absolute; bottom: 15%; height: 21%; width: auto; }
+.bg-who.w0 { left: 43%; bottom: 13%; } .bg-who.w1 { left: 14%; } .bg-who.w2 { left: 25%; bottom: 11%; } .bg-who.w3 { left: 34%; bottom: 25%; }
+.bg-who.w4 { left: 63%; bottom: 12%; } .bg-who.w5 { left: 73%; bottom: 16%; } .bg-who.w6 { left: 85%; bottom: 11%; }
+.bg-who:is(.w4, .w5, .w6) { scale: -1 1; }
+.bg-on { margin: 28px 0 0; font: 800 clamp(20px, 3vw, 26px)/1.4 var(--font-title); max-width: 28em; }
+@media (max-width: 600px) { .bg-end .bg-scene svg { height: 330px; } .bg-who { height: 24%; } .bg-who:is(.w1, .w6) { display: none; } .bg-you { left: 22%; } }
+@media (prefers-reduced-motion: reduce) { .bg * { transition: none !important; } }
