@@ -25,7 +25,7 @@ export function playerRows({ me = 0, id = 0, profile = null, buddy = false, bloc
  * del: the reader is an administrator and the line is a channel's (src/ChatHistory.php deleteLine checks it again).
  * own: the reader said it a moment ago (ownDeleteOpen below; deleteOwnLine checks it again): its Delete line sits by Edit.
  */
-export function lineRows({ thread = true, quote = false, react = true, mine = false, copy = true, edit = false, edited = false, del = false, own = false } = {}) {
+export function lineRows({ thread = true, quote = false, pin = '', react = true, mine = false, copy = true, edit = false, edited = false, del = false, own = false } = {}) {
   return [
     ...(thread ? [{ id: 'thread', label: 'Reply in thread', tip: 'Answer under this line.' }] : []),
     ...(quote ? [{ id: 'quote', label: 'Quote', tip: 'Put these words over yours.' }] : []),
@@ -34,6 +34,7 @@ export function lineRows({ thread = true, quote = false, react = true, mine = fa
     ...(own ? [{ id: 'delete', label: 'Delete line', tip: 'Take it away for everyone, for 10 minutes after you say it.', focusBack: false }] : []),
     ...(edited ? [{ id: 'revisions', label: 'View edit history', tip: 'See earlier versions of this line.' }] : []),
     ...(copy ? [{ id: 'copy', label: 'Copy text', tip: 'The words of this line.' }] : []),
+    ...(pin ? [{ id: 'pin', label: pin === 'on' ? 'Unpin' : 'Pin', tip: pin === 'on' ? 'Take this line off the top of the chat.' : 'Keep this line at the top of the chat.' }] : []),
     { id: 'link', label: 'Copy link to this line', tip: 'A link that opens the chat at this line.' },
     ...(mine ? [] : [{ id: 'report', label: 'Report', tip: 'Tell the team about this line.' }]),
     ...(del && !own ? [{ id: 'delete', label: 'Delete line', tip: 'Take it away for everyone. The team\'s chat log keeps it.', focusBack: false }] : []),

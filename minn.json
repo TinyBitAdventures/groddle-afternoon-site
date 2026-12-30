@@ -1625,6 +1625,31 @@
       "lid bigint(20) unsigned NOT NULL DEFAULT 0",
       "PRIMARY KEY  (user_id,room)"
     ],
+    "groddle_chat_pins": [
+      "chat varchar(32) NOT NULL",
+      "lid bigint(20) unsigned NOT NULL",
+      "pinned_by bigint(20) unsigned NOT NULL",
+      "pinned_ms bigint(20) unsigned NOT NULL",
+      "PRIMARY KEY  (chat,lid)"
+    ],
+    "groddle_chat_polls": [
+      "lid bigint(20) unsigned NOT NULL",
+      "room varchar(32) NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "question varchar(200) NOT NULL",
+      "options_json text NOT NULL",
+      "multi tinyint(1) unsigned NOT NULL DEFAULT 0",
+      "created_ms bigint(20) unsigned NOT NULL",
+      "closes_ms bigint(20) unsigned NOT NULL",
+      "PRIMARY KEY  (lid)",
+      "KEY room (room,lid)"
+    ],
+    "groddle_chat_poll_picks": [
+      "lid bigint(20) unsigned NOT NULL",
+      "user_id bigint(20) unsigned NOT NULL",
+      "choice tinyint(3) unsigned NOT NULL",
+      "PRIMARY KEY  (lid,user_id,choice)"
+    ],
     "groddle_chat_line_revisions": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
       "lid bigint(20) unsigned NOT NULL",

@@ -679,6 +679,18 @@ final readonly class ChatHistory
     /** A line (or, with a parent, a thread reply) said from the website, through the realtime server. */
     private function sayFrom(Request $request, int $me, string $key, int $parent, bool $kept): Response
     {
+        $text = $request->json()['text'] ?? '';
+        $l = $this->sayLine($me, $key, is_string($text) ? $text : '', $parent, $kept);
+        return self::private(Response::json(['line' => $l + ['html' => CommunityPages::channelLineHtml($l, $me, CommunityText::homeHosts($this->minn->request->host), $parent === 0)]], 201));
+    }
+
+    /**
+     * The player says a line in a chat, under every rule of saying one; a refusal is thrown.
+     *
+     * @return array<string, mixed> the line as it was said
+     */
+    public function sayLine(int $me, string $key, string $text, int $parent = 0, bool $kept = false): array
+    {
         $db = $this->minn->db;
         if (AdminConsole::banned($db, $me) !== null) {
             throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
@@ -689,8 +701,7 @@ final readonly class ChatHistory
         if ($group > 0 ? $this->readable($me, $key) === null : $this->roomFor($key, $c) === null) {
             throw new RestError('groddle_chat_closed', $key === 'trade' ? 'The Trade Channel needs the Trade Channelling upgrade.' : 'That chat is not open to you.', 403);
         }
-        $text = $request->json()['text'] ?? '';
-        $text = is_string($text) ? self::cleanLines($text) : '';
+        $text = self::cleanLines($text);
         if ($text === '') {
             throw new RestError('groddle_chat_blank', 'Write something first.', 400);
         }
@@ -711,7 +722,7 @@ final readonly class ChatHistory
         }
         $answer = (new RealtimeCall($this->minn))->post('web_say', $call);
         return match ($answer['status'] ?? null) {
-            'sent' => self::private(Response::json(['line' => ($l = self::sentLine(is_array($answer['line'] ?? null) ? $answer['line'] : [])) + ['html' => CommunityPages::channelLineHtml($l, $me, CommunityText::homeHosts($this->minn->request->host), $parent === 0)]], 201)),
+            'sent' => self::sentLine(is_array($answer['line'] ?? null) ? $answer['line'] : []),
             'silenced' => throw new RestError('groddle_chat_silenced', is_string($answer['message'] ?? null) ? $answer['message'] : 'Sorry, you\'re currently suspended from this chat.', 403),
             'slow_down' => throw new RestError('groddle_chat_slow', 'Slow down a little.', 429),
             'banned' => throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403),
@@ -1102,6 +1113,9 @@ final readonly class ChatHistory
         $clean = mb_substr($clean, 0, self::TEXT_MAX);
         $filtered = WordFilter::text($clean);
         $id = (int) $lid;
+        if (ChatExtras::isPoll($db, $id)) {
+            throw new RestError('groddle_poll_fixed', 'A poll stays as it was asked.', 409);
+        }
         $rooms = [$room];
         $linesTable = $db->table(self::LINES);
         $row = $db->row("SELECT room, author_id, text, at_ms, edited_ms, parent_lid, deleted_ms FROM {$linesTable} WHERE lid = ? AND room = ?", [$id, $room]);

@@ -181,11 +181,11 @@ export function startMenus(api) {
     const f = lineFacts(li);
     const del = Boolean(api.admin) && deletableKey(f.conv) !== '';
     const own = f.from === api.me && Boolean(api.mayDeleteOwn?.(f.conv, f.id, api.lineOf(li).parent || 0));
-    const edit = f.from === api.me && (editableKey(f.conv) !== '' || editableIm(f.conv) > 0);
+    const edit = f.from === api.me && !api.isPoll(li) && (editableKey(f.conv) !== '' || editableIm(f.conv) > 0);
     const edited = Boolean(li.querySelector('[data-cx-revisions]'));
     menu.open({
       title: f.from === api.me ? 'Your line' : `${f.name}'s line`,
-      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), quote: api.mayQuote(li), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own }),
+      rows: lineRows({ thread: !f.inThread && Boolean(li.querySelector('[data-cx-thread-open]')), quote: api.mayQuote(li), pin: api.pinOf(li), react: Boolean(li.querySelector('[data-react-open]')), mine: f.from === api.me, edit, edited, del, own }),
       at,
       anchor: li,
       keys,
@@ -194,6 +194,7 @@ export function startMenus(api) {
       onPick: (row) => {
         if (row === 'thread') api.openThread(f.conv, f.id);
         else if (row === 'quote') api.quote(li);
+        else if (row === 'pin') api.pin(li);
         else if (row === 'react') api.react(li);
         else if (row === 'edit' && edit) api.editLine?.(li);
         else if (row === 'revisions' && edited) api.openRevisions?.(li);

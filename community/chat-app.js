@@ -306,6 +306,73 @@ function drawTyping() {
   line.hidden = !text;
 }
 
+/**
+ * Pins and polls (I1345, the game's js/chat-extras.js): a channel's and a group's, from the site
+ * (src/ChatExtras.php); the socket tells a change.
+ */
+let extras = null;
+const chatName = (c) => (c?.kind === 'chan' ? String(c.id).replace(/^group-/, 'group:') : '');
+const EXTRA_CALLS = {
+  load: () => ['extras'],
+  pin: (lid, on) => [`pins/${lid}`, { method: on ? 'PUT' : 'DELETE' }],
+  poll: (body) => ['polls', { method: 'POST', body }],
+  vote: (lid, choices) => [`polls/${lid}/vote`, { method: 'POST', body: { choices } }],
+  close: (lid) => [`polls/${lid}/close`, { method: 'POST', body: {} }],
+};
+import('/js/chat-extras.js').then((m) => {
+  if (!m.createExtras) return;
+  extras = m.createExtras({
+    async ask(what, key, ...rest) {
+      const [path, init] = EXTRA_CALLS[what](...rest);
+      const r = await call(`chat/channels/${key}/${path}`, init);
+      return { ok: r.ok, data: r.data, message: r.data?.message };
+    },
+    me: () => ME,
+    hidden: blocked,
+    say: (text) => flash(text),
+    drawText: words,
+    changed: (chat) => {
+      const c = open && convs.get(open);
+      if (c && chatName(c) === chat) redraw(c);
+    },
+  });
+  const c = open && convs.get(open);
+  if (c?.loaded) redraw(c);
+}).catch(() => { extras = null; });
+
+/** The pins over the open chat, and its Poll button where you may ask. */
+function drawExtras(c, sec) {
+  const chat = chatName(c);
+  if (!extras || !chat || !ME) return;
+  extras.show(chat);
+  const box = $('[data-cx-pins]', sec);
+  const rev = String(extras.rev(chat));
+  if (box.dataset.rev !== rev) {
+    box.dataset.rev = rev;
+    const node = extras.pinsNode(chat);
+    box.replaceChildren(...(node ? [node] : []));
+  }
+  const b = $('[data-cx-poll]', sec);
+  b.hidden = !(extras.can(chat).poll && main.dataset.canPost === '1');
+}
+function pollForm(c, sec) {
+  const box = $('[data-cx-poll-box]', sec);
+  const b = $('[data-cx-poll]', sec);
+  const say = $('.cx-say', sec);
+  const shut = () => {
+    box.replaceChildren();
+    say.hidden = false;
+    b.setAttribute('aria-expanded', 'false');
+  };
+  if (box.firstChild) return void shut();
+  // A form in the chat's own form would send it: it stands before it.
+  const f = extras.pollForm(chatName(c), (sent) => { shut(); if (!sent) b.focus(); });
+  box.replaceChildren(f.node);
+  say.hidden = true;
+  b.setAttribute('aria-expanded', 'true');
+  f.focus();
+}
+
 /** What is sent: "/spoiler words" is the words covered (I587); '' for nothing to say. */
 const outgoing = (text) => links?.spoilerCommand?.(text) ?? text;
 
@@ -477,7 +544,9 @@ function lineNode(c, l, { inThread = false } = {}) {
   // Several lines start under the name, so they stand together (I899).
   li.append(document.createTextNode(' '));
   const t = el('span', { class: String(l.text).includes('\n') ? 'cchan-text has-lines' : 'cchan-text' });
-  words(t, l.text);
+  const card = c.kind === 'chan' ? extras?.lineCard(`l:${l.id}`) : null;
+  if (card) t.append(card);
+  else words(t, l.text);
   li.append(t);
   if ((c.kind === 'chan' || c.kind === 'im') && l.edited > 0) {
     const ed = el('button', {
@@ -498,7 +567,7 @@ function lineNode(c, l, { inThread = false } = {}) {
     th.innerHTML = ICON.thread;
     acts.append(th);
   }
-  if ((c.kind === 'chan' || c.kind === 'im') && l.from === ME) {
+  if ((c.kind === 'chan' || c.kind === 'im') && l.from === ME && !card) {
     const edBtn = el('button', { type: 'button', class: 'cx-act', 'data-cx-edit': String(l.id), 'aria-label': 'Edit your line', title: 'Edit line' });
     edBtn.innerHTML = ICON.edit;
     acts.append(edBtn);
@@ -575,7 +644,7 @@ function drawLines(list, c, lines, opts = {}) {
       out.push(had.get(sig) || noteNode(l, sig));
       continue;
     }
-    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '', l.from === ME && Boolean(colours?.on), Boolean(marks?.isTeam(l.from))]);
+    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '', l.from === ME && Boolean(colours?.on), Boolean(marks?.isTeam(l.from)), c.kind === 'chan' && Boolean(extras?.isPoll(`l:${l.id}`))]);
     let node = had.get(sig);
     if (!node) {
       node = lineNode(c, l, opts);
@@ -617,6 +686,7 @@ function convSection(c) {
   // I1342: search what was said here (src/ChatSearch.php); private messages are never searched, so an IM has none.
   if (c.kind === 'chan') acts.append(el('a', { class: 'cx-chip', href: `/chat/search/?in=chat&c=${c.id}`, 'data-cx-search': '' }, 'Search'));
   if (aroundBox) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-around-open': '', 'aria-controls': 'cx-around', 'aria-expanded': String(main.dataset.cxAround !== 'off') }, 'Who\'s around'));
+  if (c.kind === 'chan') acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-poll': '', 'aria-expanded': 'false', hidden: true }, 'Poll'));
   // groupadmin: a group's chat has Manage beside Who's around (src/GroupPages.php).
   if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/groups/${groupOf(c.key)}/`, 'data-cx-manage': '' }, 'Manage'));
   head.append(back, avatar(c.label, 'cx-av-md'), txt, acts);
@@ -638,7 +708,7 @@ function convSection(c) {
   else if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked web.'));
   form.append(el('p', { class: 'csaid', role: 'status', 'aria-live': 'polite', 'data-chan-said': '' }));
   form.prepend(el('p', { class: 'cx-typing', 'data-cx-typing': '', hidden: true }));
-  sec.append(head, log, form);
+  sec.append(head, el('div', { class: 'cx-pins', 'data-cx-pins': '' }), log, el('div', { class: 'cx-poll-box', 'data-cx-poll-box': '' }), form);
   return sec;
 }
 
@@ -723,6 +793,7 @@ function redraw(c, { toEnd = false } = {}) {
   drawLines($('[data-chan-lines]', sec), c, lines);
   $('[data-chan-empty]', sec).hidden = lines.length > 0 || c.notes.length > 0;
   $('[data-chan-more]', sec).hidden = !c.more;
+  drawExtras(c, sec);
   if (toEnd || atEnd) log.scrollTop = log.scrollHeight;
   readCalls(c);
   if (open === c.key) seen();
@@ -845,6 +916,17 @@ function menuApi() {
     flash,
     colours: () => (colours?.on ? colours.m : null),
     wordsOf: (li) => lineOfNode(li)?.text ?? (li.querySelector('.cchan-text')?.textContent || ''),
+    isPoll: (li) => Boolean(extras?.isPoll(li.dataset.rk)),
+    /** 'on' for a pinned line, 'off' for one that may be, '' when it is not yours to say. */
+    pinOf(li) {
+      const chat = chatName(convs.get(li.closest('[data-cx-conv]')?.dataset.cxConv));
+      return chat && extras?.can(chat).pin ? (extras.isPinned(chat, Number(li.dataset.line)) ? 'on' : 'off') : '';
+    },
+    pin(li) {
+      const chat = chatName(convs.get(li.closest('[data-cx-conv]').dataset.cxConv));
+      const lid = Number(li.dataset.line);
+      extras.setPin(chat, lid, !extras.isPinned(chat, lid));
+    },
     /** There is a box to write in, beside this line. */
     mayQuote: (li) => Boolean(links?.quoteOf && main.dataset.canPost === '1' && boxFor(li)),
     quote(li) {
@@ -1247,6 +1329,7 @@ function wireConv(c) {
   const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: $('button[type="submit"]', form) });
   const note = $('[data-chan-said]', sec);
   $('[data-chan-more]', sec).addEventListener('click', () => earlier(c));
+  $('[data-cx-poll]', sec)?.addEventListener('click', () => pollForm(c, sec));
   field.addEventListener('input', () => typing?.typed(c.key, field.value));
   drawTyping();
   const log = $('[data-cx-log]', sec);
@@ -1742,6 +1825,7 @@ async function connect() {
     }
     if (m.t === 'web_status') {
       typingLive = m.typing === true;
+      extras?.stale();
       if (typing) typing.live = typingLive;
       wait = 2000;
       setLive(true);
@@ -1844,7 +1928,14 @@ function onMessage(m) {
       }
       return;
     }
+    case 'chat_pins':
+      extras?.heardPins(String(m.channel || ''), m.pins);
+      return;
+    case 'chat_poll':
+      if (!blocked(Number(m.poll?.id))) extras?.heardPoll(String(m.channel || ''), m.poll);
+      return;
     case 'chat_deleted': {
+      extras?.gone(String(m.channel || ''), Number(m.lid));
       const sum = m.n === undefined ? undefined : Number(m.n) > 0 ? { n: Number(m.n), last: m.last } : null;
       dropLine(`chan:${webChannel(m.channel)}`, Number(m.lid), Number(m.parent) || 0, sum);
       return;

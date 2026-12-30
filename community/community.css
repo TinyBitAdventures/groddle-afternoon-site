@@ -285,6 +285,38 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .status-btn:hover { background: var(--track); }
 .status-said:empty { display: none; }
 .status-said { color: var(--muted); }
+/* Pins and polls (the game's js/chat-extras.js; I1345). */
+.chat-pins { position: relative; border-bottom: 1px solid var(--border); background: var(--cx-parchment); font-size: 14px; }
+.chat-pins-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; margin: 0; padding: 4px 16px; border: 0; background: none; color: var(--fg); font: inherit; text-align: start; cursor: pointer; }
+.chat-pins-head > svg { flex: none; color: var(--accent); }
+.chat-pins-n { flex: none; font-weight: 800; }
+.chat-pins-first { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.chat-pins-list { display: grid; gap: 8px; max-height: min(240px, 40vh); margin: 0; padding: 2px 16px 10px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.chat-pins-list > li { overflow-wrap: anywhere; }
+.chat-pin-text { white-space: pre-line; }
+.chat-pin-off, .chat-poll-close, .chat-poll-btn { min-height: 28px; margin: 0; padding: 0 12px; border: 1px solid var(--cx-strong); border-radius: 999px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.chat-pin-off { margin-inline-start: 6px; min-height: 24px; }
+.chat-poll-btn.is-main { border-color: var(--play-bg); background: var(--play-bg); color: var(--play-fg); }
+.chat-poll-btn:disabled { opacity: 0.6; }
+.chat-poll-btn[hidden] { display: none; }
+.chat-poll { display: grid; gap: 4px; max-width: 420px; margin: 4px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); white-space: normal; }
+.chat-poll-q { font-weight: 800; overflow-wrap: anywhere; }
+.chat-poll-option { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; margin: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: linear-gradient(var(--cx-soft) 0 0) left / var(--part, 0%) 100% no-repeat, var(--bg); color: var(--fg); font: inherit; text-align: start; cursor: pointer; }
+.chat-poll-option[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 800; }
+.chat-poll-option:disabled { cursor: default; color: var(--fg); opacity: 1; }
+.chat-poll-text { min-width: 0; overflow-wrap: anywhere; }
+.chat-poll-n { flex: none; font-weight: 800; }
+.chat-poll-foot { color: var(--muted); font-size: 13px; font-weight: 600; }
+.chat-poll-close { justify-self: start; }
+.chat-poll-form { display: grid; gap: 8px; padding: 10px 12px; }
+.chat-poll-answers { display: grid; gap: 6px; }
+.chat-poll-field, .chat-poll-hours { box-sizing: border-box; width: 100%; min-width: 0; min-height: 34px; margin: 0; padding: 4px 10px; border: 1px solid var(--cx-strong); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; }
+@media (pointer: coarse) { .chat-poll-field, .chat-poll-hours { font-size: 16px; } .chat-poll-option { min-height: 40px; } }
+.chat-poll-form > .chat-poll-btn { justify-self: start; }
+.chat-poll-multi { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.chat-poll-row { display: flex; flex-wrap: wrap; gap: 8px; }
+:is(.chat-pins-head, .chat-pin-off, .chat-poll-option, .chat-poll-btn, .chat-poll-close, .chat-poll-field, .chat-poll-hours):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cx-chip[hidden], .cx-say[hidden] { display: none; }
 /* Who is writing in a small chat (the game's js/chat-typing.js). */
 .cx-typing { margin: 0 0 4px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .cx-typing[hidden] { display: none; }
