@@ -385,7 +385,7 @@ final readonly class AdminIdeas
     /**
      * The list, filtered: status (one of STATUSES, 'all', or 'unread'), area, glitch, and a search over
      * the key, title, detail, players, sources, notes and the design's words; `rec` keeps one recommendation
-     * (a VERDICT, 'none' for ideas nobody has judged, 'next' for the short list to build next). Counts by status and area come with it.
+     * (a VERDICT, 'none' for ideas nobody has judged, 'next' for the short list to build next); `pic` yes or no keeps the ones with or without a mockup. Counts by status and area come with it.
      * @return array{ideas: list<array<string,mixed>>, counts: array<string,mixed>, total: int}
      */
     public static function listIdeas(Db $db, array $filter = []): array
@@ -424,6 +424,14 @@ final readonly class AdminIdeas
         $byGlitch = array_fill_keys(self::GLITCH, 0);
         foreach ($db->rows("SELECT i.glitch AS g, COUNT(*) AS n FROM " . self::from($db) . ($statusWhere ? ' WHERE ' . $statusWhere[0] : '') . ' GROUP BY i.glitch', $statusParams) as $r) {
             $byGlitch[(string) $r['g']] = (int) $r['n'];
+        }
+        $byPic = ['yes' => 0, 'no' => 0];
+        foreach ($db->rows("SELECT COALESCE(d.picture, '') <> '' AS p, COUNT(*) AS n FROM " . self::from($db) . ($statusWhere ? ' WHERE ' . $statusWhere[0] : '') . " GROUP BY COALESCE(d.picture, '') <> ''", $statusParams) as $r) {
+            $byPic[(int) $r['p'] ? 'yes' : 'no'] = (int) $r['n'];
+        }
+        $pic = strtolower(trim((string) ($filter['pic'] ?? '')));
+        if (isset($byPic[$pic])) {
+            $where[] = "COALESCE(d.picture, '') " . ($pic === 'yes' ? '<>' : '=') . " ''";
         }
         $rec = strtolower(trim((string) ($filter['rec'] ?? '')));
         if (in_array($rec, self::VERDICTS, true)) {
@@ -474,7 +482,7 @@ final readonly class AdminIdeas
 
         return [
             'ideas' => array_map(static fn (array $r): array => self::format($r, $histCounts[(string) $r['idea_key']] ?? 0), $rows),
-            'counts' => ['status' => $byStatus, 'area' => $byArea, 'rec' => $byRec, 'glitch' => $byGlitch, 'unread' => $unread, 'noted' => $noted],
+            'counts' => ['status' => $byStatus, 'area' => $byArea, 'rec' => $byRec, 'glitch' => $byGlitch, 'pic' => $byPic, 'unread' => $unread, 'noted' => $noted],
             'total' => $total,
             'next' => self::nextUp($db),
         ];
@@ -975,6 +983,7 @@ final readonly class AdminIdeas
             'status' => (string) ($request->query('status') ?? 'all'),
             'area' => (string) ($request->query('area') ?? ''),
             'glitch' => (string) ($request->query('glitch') ?? ''),
+            'pic' => (string) ($request->query('pic') ?? ''),
             'rec' => (string) ($request->query('rec') ?? ''),
             'q' => (string) ($request->query('q') ?? ''),
             'sort' => (string) ($request->query('sort') ?? 'newest'),

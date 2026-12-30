@@ -26,6 +26,7 @@ const STATUS_WORDS = {
   declined: 'Not doing it',
   'as-glitch': 'Kept as Glitch had it',
 };
+const PICS = { yes: 'With a mockup', no: 'No mockup' };
 const STATUSES = Object.keys(STATUS_NAMES);
 /** What kind of idea it is: a restoration puts back what Glitch had, so it needs no mockup (Austin 2026-12-29). */
 const GLITCH_NAMES = {
@@ -57,6 +58,7 @@ function init(shell) {
     search: shell.querySelector('[data-idea-search]'),
     status: shell.querySelector('[data-idea-status]'),
     glitch: shell.querySelector('[data-idea-glitch]'),
+    pic: shell.querySelector('[data-idea-pic]'),
     rec: shell.querySelector('[data-idea-rec]'),
     view: shell.querySelector('[data-idea-view]'),
     area: shell.querySelector('[data-idea-area]'),
@@ -96,6 +98,7 @@ function init(shell) {
   const state = {
     status: initialIdea ? 'all' : 'new',
     glitch: '',
+    pic: '',
     area: '',
     q: initialIdea,
     rec: '',
@@ -183,6 +186,7 @@ function init(shell) {
     ], state.status, (v) => { state.status = v; reload(); });
     facet(els.rec, [['', 'Any'], ...Object.entries(RECS).map(([k, v]) => [k, v, c.rec?.[k] ?? 0])], state.rec, (v) => { state.rec = v; reload(); });
     facet(els.glitch, [['', 'Any'], ...Object.entries(GLITCH_NAMES).map(([k, v]) => [k, v, c.glitch?.[k] ?? 0])], state.glitch, (v) => { state.glitch = v; reload(); });
+    facet(els.pic, [['', 'Any'], ...Object.entries(PICS).map(([k, v]) => [k, v, c.pic?.[k] ?? 0])], state.pic, (v) => { state.pic = v; reload(); });
     facet(els.area, [['', 'Any area'], ...(c.area || []).map((a) => [a.area, a.area || 'None', a.n])], state.area, (v) => { state.area = v; reload(); });
   }
 
@@ -563,6 +567,7 @@ function init(shell) {
     const bits = [`${state.ideas.length} shown of ${state.total}`];
     if (state.area) bits.push(state.area);
     if (state.glitch) bits.push(GLITCH_NAMES[state.glitch]);
+    if (state.pic) bits.push(PICS[state.pic]);
     if (state.rec) bits.push(RECS[state.rec]);
     if (state.q) bits.push(`matching "${state.q}"`);
     titleBox.append(el('p', 'exp-round-summary', bits.join(' · ')));
@@ -586,7 +591,7 @@ function init(shell) {
     els.content.append(head);
 
     const body = el('div', 'exp-inner');
-    if (state.next.length && state.status === 'new' && !state.rec && !state.area && !state.glitch && !state.q.trim()) body.append(nextStrip());
+    if (state.next.length && state.status === 'new' && !state.rec && !state.area && !state.glitch && !state.pic && !state.q.trim()) body.append(nextStrip());
     if (!state.ideas.length) {
       body.append(el('div', 'exp-empty-state', 'No ideas match.'));
       els.content.append(body);
@@ -614,6 +619,7 @@ function init(shell) {
     const params = new URLSearchParams();
     if (state.status !== 'all') params.set('status', state.status);
     if (state.glitch) params.set('glitch', state.glitch);
+    if (state.pic) params.set('pic', state.pic);
     if (state.area) params.set('area', state.area);
     if (state.rec) params.set('rec', state.rec);
     if (state.q.trim()) params.set('q', state.q.trim());
