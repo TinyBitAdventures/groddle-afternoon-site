@@ -65,6 +65,7 @@ final readonly class MapsPages
         'signedOut' => 'Anyone can play these maps with a fresh character. Sign in to play as your own character and to vote.',
         'empty' => 'No maps shared yet.',
         'make' => 'Make a map',
+        'aboutMaker' => 'About the map maker',
         'makeTesters' => PlayerMaps::NOT_ALLOWED,
         'agents' => 'Building with an AI agent? Read the agents\' guide',
         'soon' => 'coming soon',
@@ -533,7 +534,7 @@ final readonly class MapsPages
             . '    <p class="kicker">' . Html::esc($c['kicker']) . "</p>\n"
             . '    <h1>' . Html::esc(self::LIST_TITLE) . "</h1>\n"
             . '    <p class="lead">' . Html::esc($c['lead']) . "</p>\n"
-            . '    <p class="maps-links"><span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($c['make']) . '</a>' . $maker . '</span>'
+            . '    <p class="maps-links"><span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($c['make']) . '</a><a class="maps-agents" href="/map-maker/">' . Html::esc($c['aboutMaker']) . '</a>' . $maker . '</span>'
             . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a>' . (empty($o['agents']) ? ' <span class="maps-soon">(' . Html::esc($c['soon']) . ')</span>' : '') . "</span></p>\n"
             . "  </div>\n</header>\n";
         if ($show !== null) {
@@ -542,7 +543,7 @@ final readonly class MapsPages
                 . '    <h1>' . Html::esc(self::MADE_TITLE) . "</h1>\n"
                 . '    <p class="lead">' . Html::esc($m2['lead']) . "</p>\n"
                 . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-maker/">' . Html::esc($m2['makeClothes']) . '</a><a class="maps-agents" href="' . self::GUIDE_PATH . '">' . Html::esc(self::GUIDE_LINK) . '</a>')
-                . ($show === 'clothes' ? '' : '<span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($m2['makeMap']) . '</a>' . $maker . '</span>'
+                . ($show === 'clothes' ? '' : '<span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($m2['makeMap']) . '</a><a class="maps-agents" href="/map-maker/">' . Html::esc($c['aboutMaker']) . '</a>' . $maker . '</span>'
                 . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a></span>') . "</p>\n"
                 . "  </div>\n</header>\n";
         }
