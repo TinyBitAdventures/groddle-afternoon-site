@@ -26,6 +26,10 @@ use Minn\RestError;
  *
  *   GET  groddle/v1/auctions                 active listings: ?q= (3+ letters: an item's name or a seller's) &cat= &c= &seller=<id> &others=1 (not your own) &sort=new|unit|price|ends &page=
  *        {"auctions":[Listing],"total","page","per","cats":[[key,name]],"rules":{…}}
+ *   GET  groddle/v1/auctions/now             {"at":unix s,"items":{class:[how many running, the lowest price for one]}}
+ *        (I958) public, signed in or not, for the Encyclopedia's item pages: two numbers an item, no seller,
+ *        no slip, no listing. Counted at most every COUNT_EVERY seconds and kept in COUNT_OPTION, so however
+ *        often it is asked it costs one read; "at" says when, for a page cache may keep an answer longer.
  *   GET  groddle/v1/auctions/mine            {"active":[Listing],"ended":[Listing],"deliveries":[Delivery],"receipts":[Receipt],"listable":{c:{n,v}},"rules":{…}}
  *   POST groddle/v1/auctions                 {"id":"<16 hex>","c":"cherry","n":3,"cost":45,"r"?:40,"t"?:…,"slip"?:"…"}
  *        (t: a one-copy listing's own words, a Cubimal's name ...: CopyTags; they go with it to the buyer)
@@ -113,6 +117,9 @@ final readonly class LedgerAuction
     /** Expiry sweep runs opportunistically at most this often (seconds), keyed by SWEEP_OPTION. */
     public const SWEEP_EVERY = 60;
     public const SWEEP_OPTION = 'groddle_auction_sweep_next';
+    /** I958: the public count of what is on auction, kept this long (seconds). */
+    public const COUNT_EVERY = 300;
+    public const COUNT_OPTION = 'groddle_auction_counts';
 
     public const TEXT_FEE = "You don't have enough currants for the listing fee.";
     public const TEXT_FORBIDDEN = 'This type of item can not be auctioned.';
@@ -197,6 +204,26 @@ final readonly class LedgerAuction
             'cats' => $table['cats'],
             'rules' => self::rules(),
         ]);
+    }
+
+    /** I958: how many of each item are on auction and the lowest price for one, for anybody (the Encyclopedia). */
+    #[Route(Method::Get, '/groddle/v1/auctions/now', policy: new Policy(Access::Public))]
+    public function counts(Request $request): Response
+    {
+        $now = time();
+        $kept = json_decode((string) ($this->minn->site->option(self::COUNT_OPTION) ?? ''), true);
+        if (!is_int($kept['at'] ?? null) || !is_array($kept['items'] ?? null) || $kept['at'] > $now || $now - $kept['at'] >= self::COUNT_EVERY) {
+            $kept = ['at' => $now, 'items' => []];
+            foreach ($this->minn->db->rows('SELECT class_tsid, COUNT(*) AS n, MIN(cost / count) AS each_one FROM ' . $this->minn->db->table(self::TABLE) . " WHERE status = 'active' AND expires_at >= ? AND count > 0 GROUP BY class_tsid ORDER BY class_tsid", [gmdate('Y-m-d H:i:s', $now)]) as $row) {
+                $kept['items'][(string) $row['class_tsid']] = [(int) $row['n'], round((float) $row['each_one'], 4)];
+            }
+            try {
+                $this->minn->site->setOption(self::COUNT_OPTION, (string) json_encode($kept), 'off');
+            } catch (\mysqli_sql_exception) {
+                // Two first counts at once: the other one is kept.
+            }
+        }
+        return Response::json(['at' => $kept['at'], 'items' => (object) $kept['items']])->withHeader('Cache-Control', 'public, max-age=' . max(1, self::COUNT_EVERY - ($now - $kept['at'])));
     }
 
     /** The signed-in player's auctions, deliveries, unapplied receipts and what their ledger may list. */
