@@ -105,10 +105,13 @@ require_once __DIR__ . '/HomeKinds.php';
  * drops below the keep (the owner took some out) keeps them all: what is kept is never more than the
  * stack (keptOf), and the box still sells what is put in past the keep. A box keeps selling while
  * anything is in it (checkEmpty: only an empty box stops), kept or not.
+ * I845 A seller's few words (ours, BoxSlips, groddle_home_boxes.slip): set with the price (PUT "slip"; '' takes
+ * them off, none named leaves them) and shown to a visitor beside it. They last while the box sells: selling out,
+ * stopping (an emptied box is stopped) and another item in the box each take them off. No buy reads them.
  *   POST groddle/v1/ledger/cabinet  {"op":"cab-<16 hex>","actor":9,"owner":7,"uid":5,"kind":"take|put","slot":2,"class":"apple","n":3}
  *        200 {"status":"settled","kind","class","uid","slot","n","contents"} | 409 {"status":"refused","why","text"}
- *   GET    groddle/v1/homes/boxes                     mine: {"boxes":[{uid,class,price,selling,income,stock,keep?,untradeable?}],"ops":[the owner's side not applied]}
- *   PUT    groddle/v1/homes/boxes                     {"uid":4,"price":12,"keep"?:3}  (0 stops selling; #1528 keep: how many stay unsold)
+ *   GET    groddle/v1/homes/boxes                     mine: {"boxes":[{uid,class,price,selling,income,stock,keep?,slip?,untradeable?}],"ops":[the owner's side not applied],"slip":the longest slip}
+ *   PUT    groddle/v1/homes/boxes                     {"uid":4,"price":12,"keep"?:3,"slip"?:"…"}  (0 stops selling; #1528 keep: how many stay unsold)
  *   DELETE groddle/v1/homes/boxes/{uid}               stop selling
  *   POST   groddle/v1/homes/boxes/{uid}/collect       {"op":"sdbc-<16 hex>"} 200 {"status":"collected|done","credit","currants","class"}
  *   GET    groddle/v1/homes/{owner}/cabinets/{uid}    the owner or a key-holder: {"uid","class","contents"}
@@ -268,7 +271,8 @@ final readonly class LedgerBoxes
         }
         $db = $this->minn->db;
         $me = $this->minn->reader->userId;
-        Ledger::atomically($db, fn () => self::setPrice($db, $me, $uid, $price, time(), $keep));
+        $slip = BoxSlips::named($body);
+        Ledger::atomically($db, fn () => self::setPrice($db, $me, $uid, $price, time(), $keep, $slip));
         return Response::json(self::mine($db, $me));
     }
 
@@ -498,8 +502,10 @@ final readonly class LedgerBoxes
         $db->execute("INSERT INTO {$ops} (op, owner_id, actor_id, uid, kind, class_tsid, n, price, slot, points, tags, created_at) VALUES (?, ?, ?, ?, 'buy', ?, ?, ?, -1, ?, ?, ?)", [$op, $owner, $buyer, $uid, $class, $n, $price, $sold === null ? null : (string) json_encode($sold), $tagsJson, $stamp]);
         // this.income += total_cost; checkEmpty: a box that sells out stops selling. #1528: one with only
         // kept ones left keeps selling (it is not empty), and has nothing for sale until more go in.
+        // I845: sold out, its slip goes with the last one.
         $left = $stock - $n;
-        $db->execute("UPDATE {$t} SET income = income + ?, selling = ?, updated_at = ? WHERE owner_id = ? AND uid = ?", [$total, $now_['held'] - $n > 0 ? 1 : 0, $stamp, $owner, $uid]);
+        $more = $now_['held'] - $n > 0;
+        $db->execute("UPDATE {$t} SET income = income + ?, selling = ?, " . ($more ? '' : 'slip = NULL, ') . 'updated_at = ? WHERE owner_id = ? AND uid = ?', [$total, $more ? 1 : 0, $stamp, $owner, $uid]);
         $ledger->log($buyer, 'sdb', ['sdb' => $op, 'from' => $owner, 'gave' => ['currants' => $total], 'got' => [$class => $n]], $now);
         $ledger->log($owner, 'sdb', ['sdb' => $op, 'to' => $buyer, 'gave' => [$class => $n], 'income' => $total], $now);
         return ['status' => 'settled', 'class' => $class, 'uid' => $uid, 'n' => $n, 'price' => $price, 'total' => $total, 'stock' => $left] + ($sold !== null ? ['points' => $sold] : []) + ($soldGot !== null ? ['tags' => $soldGot] : []);
@@ -651,14 +657,15 @@ final readonly class LedgerBoxes
 
     /**
      * set_selling_price / stop_selling: the price per unit for the box's class; 0 stops. #1528 $keep: how
-     * many stay unsold, capped to the stack now (null: the box's own, capped the same).
+     * many stay unsold, capped to the stack now (null: the box's own, capped the same). I845 $slip: the owner's
+     * few words, cleaned (BoxSlips::named; null takes them off, false leaves the ones it sells this class with).
      */
-    public static function setPrice(Db $db, int $owner, int $uid, int $price, int $now, ?int $keep = null): void
+    public static function setPrice(Db $db, int $owner, int $uid, int $price, int $now, ?int $keep = null, string|false|null $slip = false): void
     {
         $t = $db->table(self::TABLE);
         $stamp = gmdate('Y-m-d H:i:s', $now);
         if ($price === 0) {
-            $db->execute("UPDATE {$t} SET selling = 0, updated_at = ? WHERE owner_id = ? AND uid = ?", [$stamp, $owner, $uid]);
+            $db->execute("UPDATE {$t} SET selling = 0, slip = NULL, updated_at = ? WHERE owner_id = ? AND uid = ?", [$stamp, $owner, $uid]);
             return;
         }
         $row = self::boxRow(Neighbours::state($db, $owner), $uid);
@@ -678,10 +685,15 @@ final readonly class LedgerBoxes
             throw new RestError('groddle_box_for_sale', self::TEXT_FOR_SALE, 400);
         }
         // #1528: never below 0, never past the stack in the box now (the stored save, less what is sold).
-        $had = $db->row("SELECT class_tsid, keep_back FROM {$t} WHERE owner_id = ? AND uid = ? FOR UPDATE", [$owner, $uid]);
+        $had = $db->row("SELECT class_tsid, selling, keep_back, slip FROM {$t} WHERE owner_id = ? AND uid = ? FOR UPDATE", [$owner, $uid]);
         $keep ??= $had !== null && (string) $had['class_tsid'] === $class ? (int) $had['keep_back'] : 0;
         $keep = self::keptOf($keep, self::boxNow($db, $owner, Neighbours::state($db, $owner), $uid, $class)['stock']);
-        $db->execute("INSERT INTO {$t} (owner_id, uid, class_tsid, price, selling, income, updated_at, keep_back) VALUES (?, ?, ?, ?, 1, 0, ?, ?) ON DUPLICATE KEY UPDATE class_tsid = VALUES(class_tsid), price = VALUES(price), selling = 1, updated_at = VALUES(updated_at), keep_back = VALUES(keep_back)", [$owner, $uid, $class, $price, $stamp, $keep]);
+        $was = $had !== null && (int) $had['selling'] === 1 && (string) $had['class_tsid'] === $class && (string) ($had['slip'] ?? '') !== '' ? (string) $had['slip'] : null;
+        $slip = $slip === false ? $was : $slip;
+        $db->execute("INSERT INTO {$t} (owner_id, uid, class_tsid, price, selling, income, updated_at, keep_back, slip) VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?) ON DUPLICATE KEY UPDATE class_tsid = VALUES(class_tsid), price = VALUES(price), selling = 1, updated_at = VALUES(updated_at), keep_back = VALUES(keep_back), slip = VALUES(slip)", [$owner, $uid, $class, $price, $stamp, $keep, $slip]);
+        if ($slip !== null && $slip !== $was) {
+            BoxSlips::note($db, $owner, BoxSlips::place('home', $owner, $uid), $class, $slip, $now);
+        }
     }
 
     /** PURE (#1528): what a Keep back holds of a stack: 0 to the stack, never more (the stack dropped below it: all of it). */
@@ -698,7 +710,7 @@ final readonly class LedgerBoxes
         $state = Neighbours::state($db, $owner);
         $economy = Economy::shared();
         $boxes = [];
-        foreach ($db->rows('SELECT uid, class_tsid, price, selling, income, keep_back FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY uid LIMIT ' . self::BOXES_MAX, [$owner]) as $r) {
+        foreach ($db->rows('SELECT uid, class_tsid, price, selling, income, keep_back, slip FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? ORDER BY uid LIMIT ' . self::BOXES_MAX, [$owner]) as $r) {
             $uid = (int) $r['uid'];
             $class = (string) $r['class_tsid'];
             $stock = self::stockOf($db, $owner, $state, $uid, $class);
@@ -709,10 +721,11 @@ final readonly class LedgerBoxes
             $kept = self::keptOf((int) $r['keep_back'], $stock);
             $boxes[] = ['uid' => $uid, 'class' => $class, 'price' => (int) $r['price'], 'selling' => (int) $r['selling'] === 1 && $stock > 0 && $tradeable, 'income' => (int) $r['income'], 'stock' => $stock]
                 + ($kept > 0 ? ['keep' => $kept] : [])
+                + ((int) $r['selling'] === 1 && $stock > 0 && (string) ($r['slip'] ?? '') !== '' ? ['slip' => (string) $r['slip']] : [])
                 + ($tradeable ? [] : ['untradeable' => true]);
         }
         // #1055: a sale's words as the box kept them, so the owner's game takes those very copies.
-        return ['boxes' => $boxes, 'ops' => array_map(static fn (array $o): array => ['op' => $o['op'] . '-o', 'uid' => $o['uid'], 'kind' => $o['kind'], 'class' => $o['class'], 'n' => $o['n'], 'slot' => $o['slot']] + ($o['tags'] !== null ? ['tags' => $o['tags']] : []), self::pending($db, $owner))];
+        return ['boxes' => $boxes, 'ops' => array_map(static fn (array $o): array => ['op' => $o['op'] . '-o', 'uid' => $o['uid'], 'kind' => $o['kind'], 'class' => $o['class'], 'n' => $o['n'], 'slot' => $o['slot']] + ($o['tags'] !== null ? ['tags' => $o['tags']] : []), self::pending($db, $owner)), 'slip' => BoxSlips::MAX];
     }
 
     /**
@@ -721,13 +734,13 @@ final readonly class LedgerBoxes
      * holding a class that may not trade is left out (G1353): buy refuses it,
      * and the item stays in the box (Austin 2026-12-01).
      *
-     * @return list<array{uid: int, class: string, price: int, stock: int, points?: list<?int>}>
+     * @return list<array{uid: int, class: string, price: int, stock: int, slip?: string, points?: list<?int>}>
      */
     public static function shown(Db $db, int $owner, ?object $state): array
     {
         $out = [];
         $economy = Economy::shared();
-        foreach ($db->rows('SELECT uid, class_tsid, price, keep_back FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? AND selling = 1 AND price > 0 ORDER BY uid LIMIT ' . self::BOXES_MAX, [$owner]) as $r) {
+        foreach ($db->rows('SELECT uid, class_tsid, price, keep_back, slip FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? AND selling = 1 AND price > 0 ORDER BY uid LIMIT ' . self::BOXES_MAX, [$owner]) as $r) {
             if (!$economy->tradeable((string) $r['class_tsid'])) {
                 continue;
             }
@@ -739,6 +752,7 @@ final readonly class LedgerBoxes
                 $class = (string) $r['class_tsid'];
                 $words = $now['tags'] === null ? null : array_map(static fn ($t) => self::shownWords($economy, $class, $t), $now['tags']);
                 $out[] = ['uid' => (int) $r['uid'], 'class' => $class, 'price' => (int) $r['price'], 'stock' => $now['stock']]
+                    + ((string) ($r['slip'] ?? '') !== '' ? ['slip' => (string) $r['slip']] : [])
                     + ($now['points'] !== null ? ['points' => $now['points']] : [])
                     + ($words !== null && array_filter($words, static fn ($w) => $w !== null) !== [] ? ['tags' => $words] : [])
                     + ($now['points'] !== null || $now['tags'] !== null ? ['keys' => self::keys($now)] : []);

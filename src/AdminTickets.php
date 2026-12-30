@@ -365,6 +365,8 @@ final readonly class AdminTickets
             'playerReport' => $report,
             // calls1203: a report of a note listed at the Auction House, with its listing as it is now (AdminAuctions).
             'auctionReport' => AdminAuctions::forContext($this->minn->db, TicketStore::contextOf($row)),
+            // I845: a report of a seller's slip on a shop box, with the slip there now (BoxSlips).
+            'slipReport' => BoxSlips::forContext($this->minn->db, TicketStore::contextOf($row)),
         ])->withHeader('Cache-Control', 'no-store');
     }
 

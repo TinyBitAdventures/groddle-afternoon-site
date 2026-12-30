@@ -376,6 +376,7 @@
       "pays_to varchar(8) NOT NULL DEFAULT 'stocker'",
       "free_limit tinyint(3) unsigned NOT NULL DEFAULT 0",
       "tags mediumtext NULL",
+      "slip varchar(200) NULL DEFAULT NULL",
       "PRIMARY KEY  (group_id,uid)"
     ],
     "groddle_hall_ops": [
@@ -763,6 +764,7 @@
       "income bigint(20) unsigned NOT NULL DEFAULT 0",
       "updated_at datetime NOT NULL",
       "keep_back int(10) unsigned NOT NULL DEFAULT 0",
+      "slip varchar(200) NULL DEFAULT NULL",
       "PRIMARY KEY  (owner_id,uid)",
       "KEY class_selling (class_tsid,selling,price)"
     ],

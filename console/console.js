@@ -437,6 +437,8 @@ export const COPY = Object.freeze({
   boardRemoveConfirm: (label, ground = false) => (ground ? `Remove this note from ${label}?` : `Remove this note from the board in ${label}?`),
   groundRemoveNote: 'It comes off the ground for everyone there. Nobody gets the note back, and the player who dropped it is not told.',
   boardRemoveNote: 'It comes off the board for everyone there. Nobody gets the note back, and the player who pinned it is not told.',
+  slipTakeOffConfirm: (seller) => `Take ${seller}'s slip off the box?`,
+  slipTakeOffNote: 'Only the words go. What the box sells and its price stay, and the reports of this slip are closed. The seller is not told, and can write another.',
   auctionTakeDownConfirm: (seller) => `Take down ${seller}'s listing?`,
   auctionTakeDownNote: (seller, item = '') => `The listing ends now and nobody can buy it. ${item ? `The item goes back to ${seller} by mail without the slip` : `The note goes back to ${seller} by mail with its words and writer`}, as a cancelled auction does, and its reports are closed. ${seller}'s letter says it was taken down after a report, never who reported it.`,
   communityNone: { reported: 'No post has been reported.', recent: 'Nobody has posted on the boards yet.', removed: 'No post has been removed.' },
@@ -997,6 +999,8 @@ export function logWords(line) {
     case 'greeter': return greeterLogWords(who, d, line.delivery);
     // calls1203: a reported Auction House listing taken down (src/AdminAuctions.php).
     case 'auction_down': return `took down ${d.seller || who}'s Auction House listing of ${d.item ? `${d.item}${d.slip ? ` with the slip “${d.slip}”` : ''}` : d.title ? `the note “${d.title}”` : 'a note'}${d.by ? ` by ${d.by}` : ''}${typeof d.cost === 'number' ? ` (${d.cost} currants)` : ''}`;
+    // I845: a reported slip taken off a shop box (src/BoxSlips.php).
+    case 'slip_off': return `took ${d.seller || who}'s slip${d.slip ? ` “${d.slip}”` : ''} off their shop box${d.item ? ` of ${d.item}` : ''}`;
     case 'board_remove': {
       const street = d.street?.label || d.street?.tsid || 'a board';
       const title = d.title ? `“${d.title}”` : 'a note';
@@ -2262,6 +2266,7 @@ function boot() {
     renderReplyBox(r);
     renderPlayerReport(r.playerReport);
     renderAuctionReport(r.auctionReport);
+    renderSlipReport(r.slipReport);
     const src = pictureSrc(r.picture);
     const fig = $('[data-console-picture]');
     const img = $('[data-console-picture-img]');
@@ -2326,6 +2331,26 @@ function boot() {
       el('p', { class: 'console-quote', text: auctionReportWords(a) }),
       el('p', { class: 'console-sub', text: `${a.item ? `The slip is written by ${a.seller?.name || 'its seller'}` : `Written by ${a.remake ? 'the remake' : a.author?.name || 'nobody (blank)'}`}. ${auctionReportStatus(a)}` }),
       auctionTakeDownable(a) ? el('button', { type: 'button', class: 'console-small console-danger', 'data-console-auction-takedown': a.id, text: 'Take down', 'aria-label': `Take down ${a.seller?.name || 'the seller'}'s listing of “${a.item || a.title || 'untitled'}”`, onclick: () => takeDownAuction(a) }) : null);
+  }
+  /** I845: a reported slip on a shop box, the words there now, with Take off right there (src/BoxSlips.php). */
+  function renderSlipReport(s) {
+    const box = $('[data-console-slip-report]');
+    if (!box) return;
+    box.hidden = !s;
+    if (!s) return box.replaceChildren();
+    const who = s.seller?.name || '';
+    box.replaceChildren(
+      el('h3', { text: s.slip ? `The slip on the box now: ${who}, ${s.item}` : 'There is no slip on that box now' }),
+      s.slip ? el('p', { class: 'console-quote', text: s.slip }) : el('p', { class: 'console-sub', text: 'It sold out, or its seller took the slip off. The report above has the words.' }),
+      s.slip ? el('button', { type: 'button', class: 'console-small console-danger', 'data-console-slip-remove': '', text: 'Take off', 'aria-label': `Take ${who}'s slip off the box`, onclick: () => takeOffSlip(s) }) : null);
+  }
+  function takeOffSlip(s) {
+    dialog(COPY.slipTakeOffConfirm(s.seller?.name || 'the seller'), [el('p', { class: 'console-quote', text: s.slip }), el('p', { class: 'console-sub', text: COPY.slipTakeOffNote })], 'Take off', async () => {
+      const r = await api.call('admin/slip_remove', { method: 'POST', body: { ticket: tickets.open, slip: s.slip } });
+      say(r.text || 'Taken off.', 'ok');
+      openTicket(tickets.open, false);
+      loadLog();
+    }, { danger: true });
   }
   /** Take down a reported listing: outward-facing, so a confirm step first. */
   function takeDownAuction(a) {

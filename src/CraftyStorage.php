@@ -741,7 +741,7 @@ final readonly class CraftyStorage
                 self::trimSlotMeta($piece->display, $newRaw);
             }
             if ($open && $available - $taken <= 0) {
-                $db->execute('UPDATE ' . $db->table(LedgerBoxes::TABLE) . ' SET selling = 0, updated_at = ? WHERE owner_id = ? AND uid = ?', [gmdate('Y-m-d H:i:s', $now), $owner, $uid]);
+                $db->execute('UPDATE ' . $db->table(LedgerBoxes::TABLE) . ' SET selling = 0, slip = NULL, updated_at = ? WHERE owner_id = ? AND uid = ?', [gmdate('Y-m-d H:i:s', $now), $owner, $uid]);
             }
         } elseif ($kind === 'cab') {
             if (!isset(LedgerBoxes::CABINETS[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {

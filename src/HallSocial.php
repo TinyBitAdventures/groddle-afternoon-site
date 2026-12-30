@@ -323,6 +323,8 @@ final readonly class HallSocial
             'library' => $member || $open !== null ? ['decor' => self::decorOf($row, 'library'), 'rev' => (int) ($row['library_rev'] ?? 0)] : null,
             'cabinet' => $member ? LedgerBoxes::slots(self::CABINET, self::json($row['cabinet'] ?? null)) : null,
             'boxes' => self::boxes($db, $gid, $me),
+            // I845: the longest slip a box that sells may have (BoxSlips).
+            'slips' => BoxSlips::MAX,
             // I447: this site takes a box's `free`: the most a day its stocker may allow each player.
             'gives' => self::FREE_MAX,
             // I414: the guestbook on its stand; a private group's is read by whoever may see the room.
@@ -1209,7 +1211,7 @@ final readonly class HallSocial
         }
         $db = $this->minn->db;
         $gid = (int) $id;
-        $box = Ledger::atomically($db, fn () => self::price($db, $gid, $me, (int) $uid, $price, time(), $free));
+        $box = Ledger::atomically($db, fn () => self::price($db, $gid, $me, (int) $uid, $price, time(), $free, BoxSlips::named($request->json())));
         if ($box['class'] !== '') {
             $who = $this->nameOf($me);
             $name = Economy::shared()->name($box['class'], 2);
@@ -1227,13 +1229,19 @@ final readonly class HallSocial
     /**
      * The box's stocker reprices it (a free box: a member who may decorate), or gives its things away
      * (I447: `free` a day to each player, the price 0). A price always ends the giving. `free` in the
-     * answer is what the box gave before.
+     * answer is what the box gave before. I845: `slip`, the stocker's few words, cleaned (BoxSlips::named;
+     * false leaves them); only a box with something for sale has one.
      */
-    public static function price(Db $db, int $gid, int $me, int $uid, int $price, int $now, int $free = 0): array
+    public static function price(Db $db, int $gid, int $me, int $uid, int $price, int $now, int $free = 0, string|false|null $slip = false): array
     {
         [$hall, $box] = self::boxFor($db, $gid, $me, $uid, $now, true);
         $t = $db->table(self::BOXES_TABLE);
-        $db->execute("UPDATE {$t} SET price = ?, free_limit = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$price, $price > 0 ? 0 : max(0, min(self::FREE_MAX, $free)), gmdate('Y-m-d H:i:s', $now), $gid, $uid]);
+        $was = (string) ($box['slip'] ?? '') !== '' ? (string) $box['slip'] : null;
+        $slip = $price > 0 && (int) $box['stock'] > 0 ? ($slip === false ? $was : $slip) : null;
+        $db->execute("UPDATE {$t} SET price = ?, free_limit = ?, slip = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$price, $price > 0 ? 0 : max(0, min(self::FREE_MAX, $free)), $slip, gmdate('Y-m-d H:i:s', $now), $gid, $uid]);
+        if ($slip !== null && $slip !== $was) {
+            BoxSlips::note($db, $me, BoxSlips::place('hall', $gid, $uid), (string) $box['class_tsid'], $slip, $now);
+        }
         return ['class' => (string) ($box['class_tsid'] ?? ''), 'job' => $hall['job'], 'free' => (int) ($box['free_limit'] ?? 0)];
     }
 
@@ -1360,7 +1368,8 @@ final readonly class HallSocial
         $gaveGoods = self::hasBoxTags($inTags) ? self::boxCopyGoods($class, $inTags) : self::boxGoods($class, $n);
         LedgerBoxes::move($db, $me, $state['currants'], $items, $state['items'], $now);
         LedgerBoxes::trade($db, $op, $me, $gaveGoods, LedgerBoxes::goods([], 0), $stamp);
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, stocked_by = ?, tags = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$class, $stock + $n, $me, self::encodeBoxTags($nextTags), $stamp, $gid, $uid]);
+        // I845: what goes into an empty box starts with no slip, whatever was said of the last things in it.
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, stocked_by = ?, tags = ?, " . ($stock > 0 ? '' : 'slip = NULL, ') . 'updated_at = ? WHERE group_id = ? AND uid = ?', [$class, $stock + $n, $me, self::encodeBoxTags($nextTags), $stamp, $gid, $uid]);
         $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'gave' => [$class => $n]], $now);
         $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $stock + $n] + (self::hasBoxTags($inTags) ? ['tags' => $inTags] : []);
         self::record($db, $op, $gid, $me, 'stock', $class, $n, 0, $out, $now);
@@ -1405,7 +1414,7 @@ final readonly class HallSocial
         LedgerBoxes::move($db, $me, $state['currants'] + $paid, $items, $state['items'], $now);
         $gotGoods = $hasTags ? self::boxCopyGoods($class, $takenTags, $paid) : self::boxGoods($class, $n, $paid);
         LedgerBoxes::trade($db, $op, $me, LedgerBoxes::goods([], 0), $gotGoods, $stamp);
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income - ?, tags = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $paid, self::encodeBoxTags($leftTags), $stamp, $gid, $uid]);
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income - ?, tags = ?, " . ($left > 0 ? '' : 'slip = NULL, ') . "updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $paid, self::encodeBoxTags($leftTags), $stamp, $gid, $uid]);
         self::freeIfDone($db, $gid, $uid, $stamp);
         $ledger->log($me, 'hall', ['box' => $op, 'group' => $gid, 'got' => [$class => $n]] + ($paid > 0 ? ['collected' => $paid] : []), $now);
         $out = ['status' => 'settled', 'op' => $op, 'uid' => $uid, 'class' => $class, 'n' => $n, 'stock' => $left] + ($paid > 0 ? ['currants' => $paid] : []) + ($hasTags ? ['tags' => $takenTags] : []);
@@ -1515,7 +1524,7 @@ final readonly class HallSocial
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
         $letters = self::mailBack($db, $user, $back, $currants, LedgerMail::hallLeftText($groupName), $stamp, $tagged);
-        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, free_limit = 0, income = 0, stocked_by = 0, pays_to = 'stocker', tags = NULL, updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
+        $db->execute("UPDATE {$t} SET class_tsid = '', stock = 0, price = 0, free_limit = 0, income = 0, stocked_by = 0, pays_to = 'stocker', tags = NULL, slip = NULL, updated_at = ? WHERE group_id = ? AND stocked_by = ?", [$stamp, $gid, $user]);
         $op = 'hbl-' . bin2hex(random_bytes(8));
         $recordedItems = $back;
         foreach ($tagged as [$c, $_tag]) {
@@ -1728,7 +1737,7 @@ final readonly class HallSocial
         $stamp = gmdate('Y-m-d H:i:s', $now);
         $groupName = (string) ($db->value('SELECT name FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) ?? '');
         $letters = self::mailBack($db, $owner, $items, $currants, LedgerMail::hallBoxReleasedText($groupName), $stamp, $tagged);
-        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET class_tsid = '', stock = 0, price = 0, free_limit = 0, income = 0, stocked_by = 0, pays_to = 'stocker', tags = NULL, updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET class_tsid = '', stock = 0, price = 0, free_limit = 0, income = 0, stocked_by = 0, pays_to = 'stocker', tags = NULL, slip = NULL, updated_at = ? WHERE group_id = ? AND uid = ?", [$stamp, $gid, $uid]);
         $allItems = $n > 0 ? [$class => $n] : [];
         $out = ['status' => 'released', 'op' => $op, 'uid' => $uid, 'stocker' => $owner, 'items' => $allItems, 'currants' => $currants, 'letters' => $letters];
         self::record($db, $op, $gid, $me, 'release', $class, $n, $currants, $out, $now);
@@ -1770,11 +1779,11 @@ final readonly class HallSocial
         return $hall;
     }
 
-    /** A box's row, locked: {class_tsid, stock, price, free_limit, income, stocked_by, tags}. */
+    /** A box's row, locked: {class_tsid, stock, price, free_limit, income, stocked_by, tags, slip}. */
     private static function boxRow(Db $db, int $gid, int $uid): array
     {
-        $row = $db->row('SELECT class_tsid, stock, price, free_limit, income, stocked_by, tags FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? AND uid = ? FOR UPDATE', [$gid, $uid]);
-        return $row ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'free_limit' => 0, 'income' => 0, 'stocked_by' => 0, 'tags' => null];
+        $row = $db->row('SELECT class_tsid, stock, price, free_limit, income, stocked_by, tags, slip FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? AND uid = ? FOR UPDATE', [$gid, $uid]);
+        return $row ?? ['class_tsid' => '', 'stock' => 0, 'price' => 0, 'free_limit' => 0, 'income' => 0, 'stocked_by' => 0, 'tags' => null, 'slip' => null];
     }
 
     /** Whose box this is: its stocker while it holds stock or takings, else 0 (free). */
@@ -1786,7 +1795,7 @@ final readonly class HallSocial
     /** A box with neither stock nor takings left is free again: no stocker, no price. */
     private static function freeIfDone(Db $db, int $gid, int $uid, string $stamp): void
     {
-        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, free_limit = 0, class_tsid = '', pays_to = 'stocker', tags = NULL, updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
+        $db->execute('UPDATE ' . $db->table(self::BOXES_TABLE) . " SET stocked_by = 0, price = 0, free_limit = 0, class_tsid = '', pays_to = 'stocker', tags = NULL, slip = NULL, updated_at = ? WHERE group_id = ? AND uid = ? AND stock = 0 AND income = 0", [$stamp, $gid, $uid]);
     }
 
     /**
@@ -2058,7 +2067,8 @@ final readonly class HallSocial
         LedgerBoxes::trade($db, $op, $buyer, LedgerBoxes::goods([], $total), $gotGoods, $stamp);
         // Stage 3 (HallExtras): a box its stocker set to pay the group's bank puts the takings there.
         $banked = HallExtras::shopTakings($db, $gid, (int) $box['stocked_by'], (string) ($box['pays_to'] ?? 'stocker'), $total, $economy->label($class, $n), $now);
-        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, tags = ?, updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $banked === null ? $total : 0, self::encodeBoxTags($leftTags), $stamp, $gid, $uid]);
+        // I845: the slip goes with the last one.
+        $db->execute("UPDATE {$t} SET class_tsid = ?, stock = ?, income = income + ?, tags = ?, " . ($left > 0 ? '' : 'slip = NULL, ') . "updated_at = ? WHERE group_id = ? AND uid = ?", [$left > 0 ? $class : '', $left, $banked === null ? $total : 0, self::encodeBoxTags($leftTags), $stamp, $gid, $uid]);
         if ($banked !== null) {
             self::freeIfDone($db, $gid, $uid, $stamp);
         } elseif ($left === 0) {
@@ -2254,12 +2264,13 @@ final readonly class HallSocial
 
     /**
      * The shop's boxes as `me` sees them: [{uid, class, stock, price, selling, stocker: {id, name} or
-     * null, mine, income (their own box only), free, today (a box given away only)}]. I447: `free` is how
+     * null, mine, income (their own box only), slip (I845: the stocker's few words, while it sells), free, today
+     * (a box given away only)}]. I447: `free` is how
      * many a day the box gives each player and `today` what `me` may still take today.
      */
     public static function boxes(Db $db, int $gid, int $me): array
     {
-        $rows = $db->rows('SELECT uid, class_tsid, stock, price, free_limit, income, stocked_by, pays_to, tags FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
+        $rows = $db->rows('SELECT uid, class_tsid, stock, price, free_limit, income, stocked_by, pays_to, tags, slip FROM ' . $db->table(self::BOXES_TABLE) . ' WHERE group_id = ? ORDER BY uid', [$gid]);
         $by = [];
         $ids = [];
         foreach ($rows as $r) {
@@ -2284,6 +2295,9 @@ final readonly class HallSocial
                 if (self::hasBoxTags($tags)) {
                     $box['tags'] = $tags;
                 }
+            }
+            if ($box['selling'] && (string) ($r['slip'] ?? '') !== '') {
+                $box['slip'] = (string) $r['slip'];
             }
             if ($free > 0) {
                 $box += ['free' => $free, 'today' => max(0, $free - ($took[$uid] ?? 0))];

@@ -1671,6 +1671,11 @@ final readonly class Neighbours
                 $r = clone $row;
                 unset($r->contents);
             }
+            // I845: words on a shop box are the ones the site keeps and checks (BoxSlips), never a save's own.
+            if (property_exists($row, 'slip')) {
+                $r = $r === $row ? clone $row : $r;
+                unset($r->slip);
+            }
             // #1055: a box's copies' own words (a Cubimal's name, a note's words) as a visitor is shown
             // them (LedgerBoxes::shownWords: cleaned, a note's title only, a Plop's seeds not at all).
             if (is_object($r->display ?? null) && is_array($r->display->tags ?? null)) {
