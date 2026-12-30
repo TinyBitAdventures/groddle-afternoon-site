@@ -368,6 +368,15 @@ if (main) {
   import(`./video-dialog.js${v}`).then((m) => m.bindVideoCards(main)).catch(() => { /* plain links */ });
 }
 
+// The boards' search box (src/CommunitySearch.php) finds in place, as a link inside /chat/ opens; without this it is a plain form.
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest?.('form[data-community-search]');
+  const q = form?.elements.q.value.trim();
+  if (!form || !nav) return;
+  e.preventDefault();
+  if (q) go(`${form.getAttribute('action')}?${new URLSearchParams({ q })}`);
+});
+
 function wirePage() {
   unwire();
   const stops = [];

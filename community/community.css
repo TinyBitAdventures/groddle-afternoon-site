@@ -304,6 +304,28 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .cx .cpager { display: flex; justify-content: space-between; align-items: center; margin: 8px 6px; font-size: 13px; color: var(--muted); }
 .cx .cpager a { color: var(--accent); font-weight: 800; text-decoration: none; }
 
+/* Search the boards (src/CommunitySearch.php): the box over a board's topics and in the rail's Boards, and what it found. */
+.csearch { display: flex; flex: none; align-items: center; gap: 2px; box-sizing: border-box; margin: 6px 6px 8px; padding: 0 14px 0 4px; border: 1px solid var(--cx-strong); border-radius: 999px; background: var(--surface); }
+.csearch:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.csearch-go { display: grid; flex: none; place-items: center; width: 36px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.csearch-go:hover { color: var(--fg); }
+.csearch-go svg { width: 18px; height: 18px; }
+.csearch input { flex: 1 1 auto; min-width: 0; height: 40px; margin: 0; padding: 0; border: 0; outline: none; background: none; color: var(--fg); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
+.csearch input::placeholder { color: var(--muted); opacity: 1; }
+.csearch input::-webkit-search-cancel-button { display: none; }
+.csearch-clear { flex: none; padding: 6px 0 6px 8px; color: var(--muted); font-size: 14px; font-weight: 700; text-decoration: none; }
+.csearch-clear:hover { color: var(--fg); text-decoration: underline; }
+.csearch-count { margin: 0 10px 2px; color: var(--muted); }
+.csearch-count b { color: var(--fg); font-weight: 800; }
+.cthread mark { padding: 0 1px; margin: 0 -1px; border-radius: 4px; background: color-mix(in srgb, var(--sun) 42%, transparent); color: var(--fg); }
+.csearch-rail { margin: 2px 8px 6px; }
+.csearch-rail .csearch-go, .csearch-rail input { height: 34px; }
+/* One box on a wide window: the page's own, when it has one. */
+@media (min-width: 721px) {
+  .csearch-rail input { font-size: 14px; }
+  .cx:has(.cx-pane .csearch) .csearch-rail { display: none; }
+}
+
 /* A topic's posts as chat lines */
 .cx .cposts { display: flex; flex-direction: column; gap: 10px; border: 0; background: none; }
 .cx .cpost { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 4px 6px; border: 0; border-radius: 8px; }
