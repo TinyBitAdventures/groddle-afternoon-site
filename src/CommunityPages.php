@@ -24,6 +24,7 @@ use Minn\RestError;
  *   /chat/<board>/                 a board's threads, pinned first, then newest activity (?page=)
  *   /chat/<board>/?q=              the same page with what a search of every board found (CommunitySearch)
  *   /chat/search/?q=               the search from the list of boards
+ *   /chat/search/?in=chat&q=       what was said in the channels and the reader's groups (ChatSearch; signed-in players)
  *   /chat/<board>/new/             start a thread (signed-in players; Announcements: the team only)
  *   /chat/<board>/<id>-<slug>/     a thread's posts, oldest first, with the reply box (?page=)
  *   /chat/support/...              a signed-in player's own bug reports (SupportPages; never a board)
@@ -170,7 +171,13 @@ final readonly class CommunityPages
     public function search(Request $request): Response
     {
         $community = new Community($this->minn);
-        return $this->searchPage($request, $community, $community->viewer(), null, CommunitySearch::query($request->query('q')));
+        $viewer = $community->viewer();
+        if ($request->query('in') === 'chat') {
+            [$title, $main, $status] = (new ChatSearch($this->minn))->page($request, $viewer);
+            $answer = $this->appPage($community, $viewer, 'search', $main, $title, ChatSearch::COPY['about'], $status)->withHeader('X-Robots-Tag', 'noindex');
+            return $status === 429 ? $answer->withHeader('Retry-After', (string) ChatSearch::WINDOW) : $answer;
+        }
+        return $this->searchPage($request, $community, $viewer, null, CommunitySearch::query($request->query('q')));
     }
 
     /**
@@ -202,7 +209,7 @@ final readonly class CommunityPages
             ? self::head(CommunitySearch::COPY['title'], '', 'cx-conv-title', '', true, CommunitySearch::COPY['about'])
             : self::head((string) $b['name'], CommunityText::count($b['threads'], 'topic', 'topics'), 'cx-conv-title', '', true, (string) $b['about']);
         $main = '<section class="cx-conv cx-board" aria-labelledby="cx-conv-title">' . $head
-            . '<div class="cx-log cx-list-log">' . CommunitySearch::box($base, $q, $q === '' ? '' : $base) . $body . '</div>'
+            . '<div class="cx-log cx-list-log">' . ($viewer['player'] || $viewer['admin'] ? ChatSearch::tabs('boards', $q) : '') . CommunitySearch::box($base, $q, $q === '' ? '' : $base) . $body . '</div>'
             . ($b === null ? '' : '<div class="cx-compose cx-compose-bar">' . $this->startBar($community, $viewer, (string) $b['slug']) . '</div>') . '</section>';
         $title = ($q === '' ? CommunitySearch::COPY['title'] : "Search: {$q}") . ' – Community';
         $answer = $this->appPage($community, $viewer, $b === null ? 'search' : 'board:' . $b['slug'], $main, $title, CommunitySearch::COPY['about'], $slow ? 429 : 200)->withHeader('X-Robots-Tag', 'noindex');
@@ -519,7 +526,7 @@ final readonly class CommunityPages
         $oldest = $lines === [] ? 0 : $lines[count($lines) - 1]['lid'];
         $label = $open[$first][0];
         $isGroup = $group !== null && $first === $asked;
-        $actions = '<button type="button" class="cx-chip" data-cx-around-open aria-controls="cx-around" aria-expanded="false">Who\'s around</button>';
+        $actions = '<a class="cx-chip" href="' . self::SEARCH . '?in=chat&amp;c=' . Html::attr($first) . '" data-cx-search>Search</a><button type="button" class="cx-chip" data-cx-around-open aria-controls="cx-around" aria-expanded="false">Who\'s around</button>';
         // groupadmin: a group's chat has Manage beside Who's around (GroupPages: members, roles, and the administrator's controls).
         if ($isGroup) {
             $actions .= '<a class="cx-chip" href="' . GroupPages::BASE . (int) $g[1] . '/" data-cx-manage>Manage</a>';

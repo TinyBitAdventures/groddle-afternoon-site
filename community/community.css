@@ -16,6 +16,7 @@
   --bg: #fffdf8; --surface: #fbf5ea; --fg: #33241a; --muted: #6a5442; --lead: #4a3a2c; --border: #e2d2b4; --accent: #6b4c9e;
   --track: #f4e9d6; --row-line: #efe4cf; --chip-solid: #fffdf8; --play-bg: #6b4c9e; --play-fg: #fffdf8; --play-hover: #5b3f8a; --sun: #d39a26; --moss: #276b2c;
   --cx-parchment: #f4e9d6; --cx-strong: #cdb792; --cx-soft: #eee6f8; --cx-good: #276b2c; --cx-danger: #bf3127; --cx-inverse: #fffdf8;
+  --cx-name-0: #5c7827; --cx-name-1: #344b9f; --cx-name-2: #806e29; --cx-name-3: #55349f; --cx-name-4: #34739f; --cx-name-5: #6c5745;
   --cx-hue-0: #5b4f6b; --cx-hue-1: #2e5a20; --cx-hue-2: #9b1c1f; --cx-hue-3: #175070; --cx-hue-4: #674879; --cx-hue-5: #664d37; --cx-hue-6: #19587e; --cx-hue-7: #6a4f17;
 }
 /* The dark twin twice, as restoration.css draws its tokens: for System on a dark device (theme.js leaves
@@ -25,12 +26,14 @@
     --bg: #1d1813; --surface: #231d17; --fg: #f1e7d8; --muted: #b8a48c; --lead: #d9ccb8; --border: #3e3328; --accent: #b49ae0;
     --track: #2e261e; --row-line: #2a231c; --chip-solid: #2a231c; --play-bg: #b49ae0; --play-fg: #1b1426; --play-hover: #c6b0ec; --sun: #e3b04a; --moss: #6cc070;
     --cx-parchment: #2e261e; --cx-strong: #5a4a38; --cx-soft: #352b45; --cx-good: #6cc070; --cx-danger: #e8776c; --cx-inverse: #fffdf8;
+    --cx-name-0: #a3c566; --cx-name-1: #93a8f0; --cx-name-2: #d1ba62; --cx-name-3: #b79af2; --cx-name-4: #7cbce6; --cx-name-5: #c7a88f;
   }
 }
 :root[data-theme="dark"] .community-page, :root[data-theme="dark"] .console-page, :root[data-theme="dark"] .cx {
   --bg: #1d1813; --surface: #231d17; --fg: #f1e7d8; --muted: #b8a48c; --lead: #d9ccb8; --border: #3e3328; --accent: #b49ae0;
   --track: #2e261e; --row-line: #2a231c; --chip-solid: #2a231c; --play-bg: #b49ae0; --play-fg: #1b1426; --play-hover: #c6b0ec; --sun: #e3b04a; --moss: #6cc070;
   --cx-parchment: #2e261e; --cx-strong: #5a4a38; --cx-soft: #352b45; --cx-good: #6cc070; --cx-danger: #e8776c; --cx-inverse: #fffdf8;
+  --cx-name-0: #a3c566; --cx-name-1: #93a8f0; --cx-name-2: #d1ba62; --cx-name-3: #b79af2; --cx-name-4: #7cbce6; --cx-name-5: #c7a88f;
 }
 
 /* A full-window app (Austin 2026-11-04 "minimal and integrated"): the page never scrolls or grows. The
@@ -235,6 +238,13 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 /* Your own line has a third button, Edit. */
 .cchan-line.is-mine:hover > time { right: 96px; }
 .cchan-name { font-weight: 800; color: var(--fg); }
+/* A name wears its colour from the game's chat (/js/name-colours.js: one of six, or the one its player picked, I1309). */
+.cchan-name[data-name-colour="0"], .cx-ctx .name-pick-0 .vm-label { color: var(--cx-name-0); }
+.cchan-name[data-name-colour="1"], .cx-ctx .name-pick-1 .vm-label { color: var(--cx-name-1); }
+.cchan-name[data-name-colour="2"], .cx-ctx .name-pick-2 .vm-label { color: var(--cx-name-2); }
+.cchan-name[data-name-colour="3"], .cx-ctx .name-pick-3 .vm-label { color: var(--cx-name-3); }
+.cchan-name[data-name-colour="4"], .cx-ctx .name-pick-4 .vm-label { color: var(--cx-name-4); }
+.cchan-name[data-name-colour="5"], .cx-ctx .name-pick-5 .vm-label { color: var(--cx-name-5); }
 .cchan-line.is-mine .cchan-name { color: var(--accent); }
 .cchan-name a { color: inherit; text-decoration: none; }
 .cchan-name a:hover { text-decoration: underline; }
@@ -346,6 +356,21 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .csearch-count b { color: var(--fg); font-weight: 800; }
 .cthread mark { padding: 0 1px; margin: 0 -1px; border-radius: 4px; background: color-mix(in srgb, var(--sun) 42%, transparent); color: var(--fg); }
 .csearch-rail { margin: 2px 8px 6px; }
+/* What was said in chat (I1342, src/ChatSearch.php): which search this is, its fields, a line of a result, and the lines around one. */
+.csearch-in { display: flex; flex: none; flex-wrap: wrap; gap: 6px; margin: 6px 6px 8px; }
+.csearch-in .cx-chip { text-decoration: none; }
+.csearch-in [aria-current] { background: var(--accent); border-color: var(--accent); color: var(--play-fg); }
+.csearch-chat { display: grid; flex: none; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 10px; margin: 0 6px 10px; }
+.csearch-f { display: grid; gap: 3px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 700; }
+.csearch-f .cinput { height: 40px; min-width: 0; padding: 0 12px; }
+.csearch-f-q { grid-column: 1 / -1; }
+.csearch-chat .cbutton { min-height: 40px; }
+.csearch-since { grid-column: 1 / -1; margin: 0; }
+.cx-last.csearch-line { white-space: normal; overflow: visible; color: var(--fg); }
+.csearch-count a { color: var(--accent); }
+.csearch-around { padding: 0 10px; }
+.csearch-around .cchan-time { margin: 10px 0 4px; list-style: none; color: var(--muted); font-size: 12px; font-weight: 700; }
+.csearch-hit { margin-inline: -10px; padding-inline: 10px; background: var(--cx-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .csearch-rail .csearch-go, .csearch-rail input { height: 34px; }
 /* One box on a wide window: the page's own, when it has one. */
 @media (min-width: 721px) {
@@ -569,6 +594,7 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cx-ctx .vm-key { display: inline-grid; flex: none; place-items: center; box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 3px; border: 1px solid var(--cx-strong); border-radius: 4px; background: var(--cx-parchment); color: var(--muted); font-size: 11px; font-weight: 800; line-height: 1; }
 .cx-ctx .vm-key-none { visibility: hidden; }
 .cx-ctx .vm-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-ctx [class*="name-pick"] .vm-label { font-weight: 800; }
 .cx-ctx .vm-lock, .cx-ctx .vm-check { flex: none; color: var(--muted); }
 .cx-ctx .vm-detail { margin: 4px 2px 0; padding: 6px 8px; min-height: 32px; box-sizing: border-box; border-radius: 6px; background: var(--cx-parchment); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.35; }
 .cx-ctx .vm-detail[hidden] { display: none; }

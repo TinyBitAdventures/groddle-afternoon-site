@@ -5,7 +5,7 @@
  *
  * - a player's name or avatar (in lines, Who's around, Buddies, a Chats row's avatar, board posts,
  *   the thread panel): View profile, Send IM, Add buddy / Remove buddy, Block / Unblock, Report;
- *   your own name has none (as the game's player menu);
+ *   your own name in a line has the six colours for it (I1309, the game's js/name-colours.js);
  * - a line: Reply in thread, React, Copy text, Copy link to this line (/chat/?c=global#l123 opens
  *   the chat at it), Report (a ticket for the team, as Report on a post); for an administrator, on a
  *   channel's line or thread reply, Delete line, then a second menu to confirm it (Delete for
@@ -101,6 +101,7 @@ export function startMenus(api) {
 
   function openPlayer(node, at, keys) {
     const { id, name } = playerOf(node);
+    if (id === api.me) return openColours(node, at, keys);
     const rows = () => playerRows({ me: api.me, id, profile: api.person(id)?.profile || null, buddy: api.isBuddy(id), blocked: api.isBlocked(id), canIm: api.canIm });
     const list = rows();
     if (!list.length) return;
@@ -117,6 +118,27 @@ export function startMenus(api) {
       onPick: (row) => playerPick(row, id, name, node.closest('.cchan-line')),
     });
     if (!known) api.lookUp(id).then(() => { if (menu.isOpenFor(`player:${id}`)) menu.update(rows()); });
+  }
+
+  /** I1309: your own name's colour, one of the six or the game's own choice. */
+  function openColours(node, at, keys) {
+    const m = api.colours?.();
+    if (!m || !node.matches('.cchan-who')) return;
+    menu.open({
+      title: m.NAME_COLOUR_TEXT.title,
+      rows: m.nameColourRows(m.namePick(api.me)),
+      at,
+      anchor: node,
+      keys,
+      opener: node,
+      owner: `player:${api.me}`,
+      onPick: async (row) => {
+        const c = m.nameColourOfRow(row);
+        if (c === undefined) return;
+        const r = await api.pickColour(c);
+        api.flash(r.ok ? m.nameColourSaid(c) : r.message || WORDS.failed, !r.ok);
+      },
+    });
   }
 
   async function playerPick(row, id, name, line) {

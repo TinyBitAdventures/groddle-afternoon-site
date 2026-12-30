@@ -337,13 +337,60 @@ function repliesNode(c, l) {
   return a;
 }
 
+/**
+ * The colour of a name in chat, as the game draws it (its /js/name-colours.js: one of six by player id,
+ * or the one the player picked, I1309). Null until the module is here; `on` once the site gave the
+ * picks, which is when your own can be changed.
+ */
+let colours = null;
+import('/js/name-colours.js').then((m) => {
+  if (!m.playerNameSlot) return;
+  colours = { m, on: false };
+  repaintNames();
+  if (ME) loadColours();
+}).catch(() => { colours = null; });
+
+function loadColours() {
+  if (!colours?.m.setNamePicks) return;
+  call('name-colours').then((r) => {
+    if (!r.ok || !colours) return;
+    colours.m.setNamePicks(r.data?.picks);
+    colours.on = main.dataset.canPost === '1';
+    const c = open && convs.get(open);
+    if (c) redraw(c);
+    repaintNames();
+  });
+}
+
+function nameColour(node, id, name) {
+  if (id === ME || !colours) return;
+  node.dataset.nameColour = String(colours.m.playerNameSlot(id, name));
+}
+
+function repaintNames() {
+  for (const li of main?.querySelectorAll('.cchan-line[data-from]') || []) {
+    const who = $('.cchan-name', li);
+    if (who) nameColour(who, Number(li.dataset.from), li.dataset.name || '');
+  }
+}
+
+/** Your own pick: `c` 0 to 5, or null for the game's. { ok, message } */
+async function pickColour(c) {
+  const r = await call('account/name-colour', { method: 'PUT', body: { c } });
+  if (r.ok) colours.m.setNamePick(ME, r.data.c);
+  return { ok: r.ok, message: r.data?.message || '' };
+}
+
 function lineNode(c, l, { inThread = false } = {}) {
   const li = el('li', { class: `cchan-line${l.from === ME ? ' is-mine' : ''}`, 'data-line': String(l.id), 'data-rk': reactKey(c, l), 'data-from': String(l.from), 'data-name': l.name });
   li.append(el('time', { datetime: new Date(l.at).toISOString(), title: new Date(l.at).toLocaleString() }, clockLabel(l.at)));
   const who = el('b', { class: 'cchan-name' });
+  nameColour(who, l.from, l.name);
   const p = people.get(l.from);
   // Another player's name opens their menu (chat-menus.js): a link to their page when it is public, else a button.
-  if (l.from === ME) who.textContent = 'You';
+  // Your own opens the six colours for it (I1309).
+  if (l.from === ME && colours?.on) who.append(el('button', { type: 'button', class: 'cchan-who', 'aria-haspopup': 'menu' }, 'You'));
+  else if (l.from === ME) who.textContent = 'You';
   else if (p?.profile) who.append(el('a', { href: p.profile }, l.name));
   else who.append(el('button', { type: 'button', class: 'cchan-who', 'aria-haspopup': 'menu' }, l.name));
   li.append(who);
@@ -445,7 +492,7 @@ function drawLines(list, c, lines, opts = {}) {
       out.push(had.get(sig) || noteNode(l, sig));
       continue;
     }
-    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '']);
+    const sig = JSON.stringify([l.id, l.at, l.from, l.name, l.text, l.edited || 0, l.web, l.r, l.th, Boolean(opts.inThread), people.get(l.from)?.profile || '', l.from === ME && Boolean(colours?.on)]);
     let node = had.get(sig);
     if (!node) {
       node = lineNode(c, l, opts);
@@ -484,6 +531,8 @@ function convSection(c) {
   const group = groupOf(c.key) > 0;
   txt.append(el('small', { class: 'cx-note' }, group ? 'Group' : c.kind === 'chan' ? 'Everyone' : isBuddy ? 'Buddy' : 'Player'));
   const acts = el('div', { class: 'cx-head-acts' });
+  // I1342: search what was said here (src/ChatSearch.php); private messages are never searched, so an IM has none.
+  if (c.kind === 'chan') acts.append(el('a', { class: 'cx-chip', href: `/chat/search/?in=chat&c=${c.id}`, 'data-cx-search': '' }, 'Search'));
   if (aroundBox) acts.append(el('button', { type: 'button', class: 'cx-chip', 'data-cx-around-open': '', 'aria-controls': 'cx-around', 'aria-expanded': String(main.dataset.cxAround !== 'off') }, 'Who\'s around'));
   // groupadmin: a group's chat has Manage beside Who's around (src/GroupPages.php).
   if (group) acts.append(el('a', { class: 'cx-chip', href: `/chat/groups/${groupOf(c.key)}/`, 'data-cx-manage': '' }, 'Manage'));
@@ -627,6 +676,8 @@ function menuApi() {
     canIm: main.dataset.canPost === '1',
     notif,
     flash,
+    colours: () => (colours?.on ? colours.m : null),
+    pickColour,
     person: (id) => people.get(Number(id)),
     lookUp: async (id) => {
       if (people.get(id)?.checked) return;
@@ -1676,6 +1727,10 @@ function onMessage(m) {
       drawAround();
       drawBuddies();
       return;
+    case 'name_colour':
+      colours?.m.setNamePick?.(Number(m.id), m.c ?? null);
+      repaintNames();
+      return;
     case 'presence_you': {
       off = Boolean(m.off);
       drawOffline();
@@ -1792,6 +1847,7 @@ export function start(helpers) {
   }
 
   loadIms();
+  if (colours) loadColours();
   call('account/presence').then((r) => {
     if (!r.ok) return;
     off = Boolean(r.data.off);
