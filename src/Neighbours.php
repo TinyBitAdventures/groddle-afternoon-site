@@ -614,6 +614,26 @@ final readonly class Neighbours
         return $db->execute('DELETE FROM ' . self::keysTable($db, $place) . " WHERE owner_id = ?{$and}", [$owner, ...$named]);
     }
 
+    /** I1328: who holds a key to that one home of $owner's, with the day each was given. @return list<array{holder_id: int|string, granted_at: string}> */
+    public static function holdersAt(Db $db, int $owner, string $place): array
+    {
+        if (self::placeParts($place) === null || !self::splitKeys($db)) {
+            return [];
+        }
+        [$and, $named] = self::atPlace($place);
+        return $db->rows('SELECT holder_id, granted_at FROM ' . self::keysTable($db, $place) . " WHERE owner_id = ?{$and}", [$owner, ...$named]);
+    }
+
+    /** I1328: the keys holdersAt read, to the home $owner has in its place (HomeSwap): nobody holds more keys than before. */
+    public static function keysTo(Db $db, int $owner, string $place, array $holders): void
+    {
+        [, $named] = self::atPlace($place);
+        $keys = self::keysTable($db, $place);
+        foreach ($holders as $h) {
+            $db->execute("INSERT IGNORE INTO {$keys} (owner_id, holder_id, " . ($named === [] ? '' : 'place, ') . 'granted_at) VALUES (?, ?, ' . ($named === [] ? '' : '?, ') . '?)', [$owner, (int) $h['holder_id'], ...$named, $h['granted_at']]);
+        }
+    }
+
     /** Whether a player holds an apartment (Quarter: a row of kind apartment). */
     public static function hasApartment(Db $db, int $id): bool
     {

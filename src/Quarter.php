@@ -1774,7 +1774,7 @@ final readonly class Quarter
      * A let-in from before is told by its time (Neighbours::letInNow), and a cabinet's move settles out of or into the pack
      * (LedgerBoxes::ofBefore). Nothing for a Quarter lot, which leads to the house.
      */
-    private function clearRoom(int $id, string $kind, int $room): void
+    public function clearRoom(int $id, string $kind, int $room): void
     {
         $place = Neighbours::placeName($kind, $room);
         if ($place === '') {
@@ -2081,7 +2081,7 @@ final readonly class Quarter
      *
      * @return list<array{street: string, lot: int, owner: int, name: string, at: int, room: int}>
      */
-    private function table(): array
+    public function table(): array
     {
         $db = $this->minn->db;
         $rows = $db->rows('SELECT street, lot, user_id, show_name, claimed_at, room FROM ' . $db->table(self::TABLE) . ' ORDER BY street, lot LIMIT ' . self::ROWS_MAX);
@@ -2118,7 +2118,7 @@ final readonly class Quarter
         return self::streetAt($this->minn, $street);
     }
 
-    private static function streetAt(Seams $minn, string $street): mixed
+    public static function streetAt(Seams $minn, string $street): mixed
     {
         $file = StaticRoot::fromSite($minn)->dir . '/assets/streets/' . $street . '.json';
         if (preg_match('/^G[A-Z0-9]{12,14}$/', $street) !== 1 || !is_file($file)) {

@@ -155,7 +155,7 @@ final readonly class HomeSignpost
         return null;
     }
 
-    private static function blockedEither(Db $db, int $a, int $b): bool
+    public static function blockedEither(Db $db, int $a, int $b): bool
     {
         $ignores = $db->table(Buddies::IGNORES);
         return $db->value("SELECT 1 FROM {$ignores} WHERE (user_id = ? AND ignored_id = ?) OR (user_id = ? AND ignored_id = ?)", [$a, $b, $b, $a]) !== null;
