@@ -14,8 +14,9 @@ use Minn\Http\Route;
 
 /**
  * Early beginnings (/early-beginnings/; Austin 2026-12-30): how the game was made before its first release, as one long
- * page with drawings, in place of the 21 Notes under /changelog/. Each old note has its place here under its own name
- * (#2026-07-27-red-tape), so its address can lead to it.
+ * page with drawings. It took the place of the Notes blog and its 21 posts (Austin 2026-12-30): each has its place here
+ * under its own name, /changelog/2026-07-27-red-tape/ leads to #2026-07-27-red-tape, and any other address under
+ * /changelog/ to the top (the folder itself still holds changelog.css, which the built pages share).
  *
  * beginnings/page.html holds the words, by hand. In it {{name.webp}} is a picture's address and {{svg:name}} a drawing
  * put into the page (tools/beginnings/scenes.py draws them). The July pictures are the game's first commit started up
@@ -25,7 +26,7 @@ final readonly class BeginningsPage
 {
     public const PATH = '/early-beginnings/';
     public const TITLE = 'Early beginnings';
-    public const DESCRIPTION = 'How Groddle Afternoon was made, from a box of leftovers on July 20, 2026 to the first release on October 27: the first street, two long nights, and nine days in bloom.';
+    public const DESCRIPTION = 'How a test for AI models became Groddle Afternoon, from a box of leftovers on July 20, 2026 to the first release on October 27: the first street, two long nights, and nine days in bloom.';
     private const URL = '/wp-content/themes/groddle/beginnings/';
 
     public function __construct(private Seams $minn)
@@ -36,6 +37,22 @@ final readonly class BeginningsPage
     public function bare(Request $request): Response
     {
         return Response::redirect(self::PATH, 301);
+    }
+
+    #[Route(Method::Get, '/changelog', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/changelog/', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/changelog.html', policy: new Policy(Access::Public))]
+    public function notes(Request $request): Response
+    {
+        return Response::redirect(self::PATH, 301);
+    }
+
+    #[Route(Method::Get, '/changelog/{note:[a-z0-9-]+}', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, '/changelog/{note:[a-z0-9-]+}/', policy: new Policy(Access::Public))]
+    public function note(Request $request, string $note): Response
+    {
+        $here = str_contains((string) @file_get_contents(dirname(__DIR__) . '/beginnings/page.html'), 'id="' . $note . '"');
+        return Response::redirect(self::PATH . ($here ? '#' . $note : ''), 301);
     }
 
     #[Route(Method::Get, self::PATH, policy: new Policy(Access::Public))]

@@ -51,7 +51,7 @@ final readonly class StaticPages
     #[Route(Method::Get, '/{folder:[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*}', policy: new Policy(Access::Public))]
     public function bare(Request $request, string $folder): Response
     {
-        if ($folder === 'changelog' || str_starts_with($folder, 'changelog/') || $this->root->indexFor($folder) === null) {
+        if ($this->root->indexFor($folder) === null) {
             throw new RouteMiss();
         }
         if ((new Posts($this->minn->db))->pageByPath(explode('/', $folder)) !== null) {
@@ -63,10 +63,6 @@ final readonly class StaticPages
 
     private function serve(string $folder): Response
     {
-        // Notes are Minn content now, drawn by the theme's templates.
-        if ($folder === 'changelog' || str_starts_with($folder, 'changelog/')) {
-            throw new RouteMiss();
-        }
         if ($folder !== '' && (new Posts($this->minn->db))->pageByPath(explode('/', $folder)) !== null) {
             throw new RouteMiss();
         }

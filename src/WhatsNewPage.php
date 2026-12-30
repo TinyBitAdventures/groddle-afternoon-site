@@ -174,7 +174,7 @@ final readonly class WhatsNewPage
             . ($cards === '' ? '' : '<div class="top"><h2>Highlights</h2><button type="button" class="btn" data-all="" hidden="">All ' . count($data['highlights']) . ' highlights</button></div><div class="hi" data-hi="" data-few="">' . $cards . '</div>')
             . self::tools()
             . '<section class="wnp-plain" data-plain=""><h2>The newest versions</h2>' . ($plain === '' ? '<p>The list is not here right now. Please try again in a moment.</p>' : $plain) . '</section>'
-            . '<section class="wnp-before" id="before"><h2>Before the first release</h2><p>The first release was on October 27, 2026. The work before it, from July on, is told in the <a href="/changelog/">Notes</a>.</p></section>'
+            . '<section class="wnp-before" id="before"><h2>Before the first release</h2><p>The first release was on October 27, 2026. The work before it, from July on, is told in <a href="/early-beginnings/">Early beginnings</a>.</p></section>'
             . '</div><dialog aria-label="Highlight"></dialog></main>';
     }
 

@@ -37,7 +37,7 @@ final class Lost
     public const ARMS = [
         ['Play', '/play/online/'],
         ['Encyclopedia', '/encyclopedia/'],
-        ['Notes', '/changelog/'],
+        ['What’s New', '/whats-new/'],
         ['Restoration', '/restoration/'],
         ['Home', '/'],
     ];

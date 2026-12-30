@@ -42,7 +42,7 @@ final class SiteNav
         ['Restoration', '/restoration/', ''],
         ['Compare', '/compare/', ''],
         ['Items', '/encyclopedia/items/', ''],
-        ['Notes', '/changelog/', ''],
+        ['Early beginnings', '/early-beginnings/', ''],
         ['Play', '/play/', 'site-nav-play'],
     ];
 
@@ -53,7 +53,7 @@ final class SiteNav
      * groddle-afternoon tools/site-nav/apply.mjs keeps the same list.
      */
     public const SECTIONS = [
-        '/project/' => ['/restoration/', '/compare/', '/changelog/', '/code/'],
+        '/project/' => ['/restoration/', '/compare/', '/early-beginnings/', '/code/'],
         '/encyclopedia/items/' => ['/encyclopedia/'],
         '/items/' => ['/encyclopedia/'],
     ];
