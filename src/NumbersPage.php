@@ -53,7 +53,7 @@ final readonly class NumbersPage
     /**
      * The second card's rows (Austin 2026-12-28: "a similar usage chart plotting out things like new ideas, reports, releases
      * and other things being adding to the game"): what players sent in, then what went into the game. New, better and fixed are
-     * the public history's own kinds (/restoration/history/).
+     * the kinds of the public commits (the game's restoration/history.json).
      */
     public const GROWTH = [
         'sent' => ['From players', ['ideas' => 'ideas', 'reports' => 'bug reports']],
@@ -225,7 +225,7 @@ final readonly class NumbersPage
             . '</section>'
             . '<section class="nums-card nums-grow" data-nums-grow=""><div class="nums-grow-top"><h2>What players sent in, and what went into the game</h2><p class="nums-label"><span data-nums-range="">' . self::esc(self::range($data, $month, $b)) . '</span><span data-nums-day=""></span></p></div>'
             . $grow . '<div class="nums-axis" hidden=""><svg aria-hidden="true"></svg></div>'
-            . '<p class="nums-more"><span data-nums-news=""></span> <a href="/restoration/history/" data-nums-link="">Every change</a> <a href="' . IdeaListPages::BASE . '">The Idea List</a></p></section>'
+            . '<p class="nums-more"><span data-nums-news=""></span> <a href="/whats-new/" data-nums-link="">What&#8217;s New</a> <a href="' . IdeaListPages::BASE . '">The Idea List</a></p></section>'
             . '<section class="nums-months"><h2>Month by month</h2><div class="nums-scroll" tabindex="0" role="region" aria-label="Month by month"><table><thead><tr><td></td>' . $head . '</tr></thead>' . $bodies . '</table></div>'
             . '<p class="nums-note">Counted up to the end of ' . $day($data['to']) . ', in whole days by UTC. The team\'s own characters are left out. Play time has been counted since ' . $day($data['since']['seconds']) . ' and quoins since ' . $day($data['since']['quoins']) . '. The list of changes starts on ' . $day($data['since']['added']) . '. An idea counts on the day it was first asked for, and again on the day of the release it came in; ' . number_format($data['undated']) . ' built ideas have no release on record and are left out.</p></section>'
             . '<script type="application/json" data-nums-data="">' . json_encode($data, JSON_HEX_TAG | JSON_THROW_ON_ERROR) . '</script>'

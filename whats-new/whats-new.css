@@ -129,3 +129,9 @@
   .wnp .hi b { font-size: 16px; }
   .wnp .legend span:last-child { margin-left: 0; width: 100%; }
 }
+
+/* Where the story before the first release is told. */
+.wnp-before { margin: 44px 0 0; padding-top: 24px; border-top: 1px solid var(--border); scroll-margin-top: 24px; }
+.wnp-before h2 { font-size: 20px; margin: 0 0 6px; }
+.wnp-before p { margin: 0; color: var(--muted); max-width: 60ch; }
+.wnp-before a { font-weight: 700; color: var(--fg); text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }

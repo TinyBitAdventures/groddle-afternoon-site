@@ -46,7 +46,7 @@
   const words = Object.fromEntries(tiles.map((t) => [t.dataset.key, t.dataset.many])), one = Object.fromEntries(tiles.map((t) => [t.dataset.key, t.dataset.one]));
   const say = (key, n) => (n === null ? 'Not counted yet' : `${full(n)} ${n === 1 ? one[key] : words[key]}`);
   const grow = document.querySelector('[data-nums-grow]'), rows = [...grow.querySelectorAll('.nums-row')], foot = grow.querySelector('.nums-axis');
-  const HISTORY = '/restoration/history/';
+  const NEWS = '/whats-new/';
 
   let month = card.dataset.month, key = 'players', day = last, box = null, timer = 0, strip = null;
   const stretch = () => (month === 'all' ? { a: 0, b: last } : months.find((m) => m.key === month));
@@ -94,9 +94,9 @@
     }
     const iso = new Date(start + i * DAY).toISOString().slice(0, 10), v = data.versions[iso] || [], link = grow.querySelector('[data-nums-link]');
     grow.querySelector('[data-nums-news]').textContent = v.length ? `${short(i)}: ${v.length > 3 ? `${v[0]} to ${v.at(-1)}` : v.join(', ')} released.` : `${short(i)}: no release.`;
-    const any = data.counts.added[i] + data.counts.better[i] + data.counts.fixed[i] > 0;
-    link.textContent = any ? `Every change on ${short(i)}` : 'Every change';
-    link.href = any ? `${HISTORY}#day=${iso}` : HISTORY;
+    // What's New lists a change under the day it was released, so only a release's day has its own link.
+    link.textContent = v.length ? `What’s new on ${short(i)}` : 'What’s New';
+    link.href = v.length ? `${NEWS}#${iso}` : NEWS;
   }
 
   function draw() {

@@ -1,6 +1,7 @@
 // The What's New page (/whats-new/, src/WhatsNewPage.php): every change by day or by version, from the game's own lists
 // (play/changes.json; without it the releases' few lines stand in). One day, week, version or stretch is picked at a time;
 // the search and the filters narrow the calendar's counts and the list together. #2026-12-10 and #v0.100.0 open there.
+// Links to the old history page land here (WhatsNewPage::old): its #day=2026-12-10 and #d-2026-12-10 open the day too.
 (async () => {
   const main = document.querySelector('.wnp');
   if (!main) return;
@@ -150,7 +151,8 @@
   const pickVer = (v) => { mode = 'ver'; ver = v; touched = true; mark(v); draw(); toMonth(); };
   const go = (n) => (mode === 'ver' ? pickVer(stops[stops.findIndex((x) => x.v === ver) + n].v) : pickDay(add(sel.from, -n)));
   const fromHash = (jump) => {
-    const id = decodeURIComponent(location.hash.slice(1));
+    const given = decodeURIComponent(location.hash.slice(1)), id = given.match(/(?:^d-|(?:^|&)day=)(\d{4}-\d\d-\d\d)$/)?.[1] || given;
+    if (id === 'before' || (isDay(id) && id < FIRST)) { draw(); toMonth(); document.getElementById('before')?.scrollIntoView({ block: 'center' }); return true; }
     if (byV[id]) pickVer(id); else if (isDay(id) && id >= FIRST && id <= LAST) pickDay(id); else return false;
     if (jump) toList();
     return true;

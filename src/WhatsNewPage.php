@@ -19,6 +19,10 @@ use Minn\Http\Route;
  *
  *   /whats-new/#2026-12-10    that day
  *   /whats-new/#v0.100.0      that version
+ *   /whats-new/#before        where the weeks before the first release are told
+ *
+ * It took the place of /restoration/history/, the list of every commit (Austin 2026-12-30): that address comes here, and
+ * its old links to a day (#day=, #d-) open the day (whats-new.js). The commits themselves are on GitHub.
  *
  * The lists are the game's own files, never copied here: play/whats-new-all.json (each release's few lines),
  * play/changes.json (every change) and play/highlights.json with play/whats-new/ (the pictures); their rules are in the
@@ -31,6 +35,9 @@ final readonly class WhatsNewPage
     public const PATH = '/whats-new/';
     public const TITLE = 'What&#8217;s New';
     public const DESCRIPTION = 'Everything new in Groddle Afternoon: the highlights with pictures, and every change by day or by version, with a calendar and a search.';
+
+    /** The page this one replaced. */
+    public const OLD = '/restoration/history/';
 
     /** The theme's folder as the browser asks for it. */
     private const URL = '/wp-content/themes/groddle/whats-new/';
@@ -49,6 +56,14 @@ final readonly class WhatsNewPage
 
     #[Route(Method::Get, '/whats-new', policy: new Policy(Access::Public))]
     public function bare(Request $request): Response
+    {
+        return Response::redirect(self::PATH, 301);
+    }
+
+    /** A browser keeps the address's #day through a redirect that names none of its own. */
+    #[Route(Method::Get, '/restoration/history', policy: new Policy(Access::Public))]
+    #[Route(Method::Get, self::OLD, policy: new Policy(Access::Public))]
+    public function old(Request $request): Response
     {
         return Response::redirect(self::PATH, 301);
     }
@@ -159,6 +174,7 @@ final readonly class WhatsNewPage
             . ($cards === '' ? '' : '<div class="top"><h2>Highlights</h2><button type="button" class="btn" data-all="" hidden="">All ' . count($data['highlights']) . ' highlights</button></div><div class="hi" data-hi="" data-few="">' . $cards . '</div>')
             . self::tools()
             . '<section class="wnp-plain" data-plain=""><h2>The newest versions</h2>' . ($plain === '' ? '<p>The list is not here right now. Please try again in a moment.</p>' : $plain) . '</section>'
+            . '<section class="wnp-before" id="before"><h2>Before the first release</h2><p>The first release was on October 27, 2026. The work before it, from July on, is told in the <a href="/changelog/">Notes</a>.</p></section>'
             . '</div><dialog aria-label="Highlight"></dialog></main>';
     }
 
