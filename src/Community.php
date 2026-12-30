@@ -166,7 +166,7 @@ final readonly class Community
     public function createRoute(Request $request, string $board): Response
     {
         $body = $request->json();
-        [$thread, $post] = $this->createThread($this->viewer(), $board, $body['title'] ?? '', $body['body'] ?? '');
+        [$thread, $post] = $this->createThread($this->viewer(), $board, $body['title'] ?? '', $body['body'] ?? '', $body['pictures'] ?? null);
         $url = CommunityText::threadPath($thread['board'], (int) $thread['id'], $thread['title']);
         return Response::json(['thread' => self::threadOut($thread), 'post' => self::postOut($post, $this->viewer()), 'url' => $url], 201);
     }
@@ -176,7 +176,7 @@ final readonly class Community
     {
         $viewer = $this->viewer();
         $body = $request->json();
-        [$thread, $post, $url] = $this->reply($viewer, (int) $id, $body['body'] ?? '', (int) ($body['quote'] ?? 0));
+        [$thread, $post, $url] = $this->reply($viewer, (int) $id, $body['body'] ?? '', (int) ($body['quote'] ?? 0), $body['pictures'] ?? null);
         $drawn = $this->decorate([$post], $viewer)[0];
         return Response::json(['post' => self::postOut($drawn, $viewer), 'html' => CommunityPages::postHtml($drawn, $thread, $viewer), 'url' => $url], 201);
     }
@@ -430,7 +430,7 @@ final readonly class Community
         $snips = [];
         if ($lastIds !== []) {
             foreach ($db->rows('SELECT id, body FROM ' . $db->table(self::POSTS) . " WHERE status = 'shown' AND id IN (" . implode(',', $lastIds) . ')') as $p) {
-                $snips[(int) $p['id']] = CommunityText::snippet(CommunityText::plain((string) $p['body']), 90);
+                $snips[(int) $p['id']] = trim((string) $p['body']) === '' ? 'A picture' : CommunityText::snippet(CommunityText::plain((string) $p['body']), 90);
             }
         }
         // Topics that open with a video get its icon on their row: the first post, so it is what the topic is about.
@@ -571,6 +571,7 @@ final readonly class Community
                 $quotes[(int) $q['id']] = $q;
             }
         }
+        $pictures = BoardPictures::of($db, [...$ids, ...array_keys($quotes)]);
         $reactions = [];
         foreach ($db->rows('SELECT post_id, reaction, user_id FROM ' . $db->table(self::REACTIONS) . ' WHERE post_id IN (?) ORDER BY created_at, user_id', [$ids]) as $r) {
             $reactions[(int) $r['post_id']][] = $r;
@@ -599,11 +600,12 @@ final readonly class Community
             $r['author'] = $authors[$author] ?? ['profile' => null, 'tile' => null, 'staff' => false];
             $r['blocked'] = isset($blocks[$author]);
             $r['mine'] = ($viewer['id'] ?? 0) > 0 && $author === $viewer['id'];
+            $r['pictures'] = $pictures[$id] ?? [];
             $q = $quotes[(int) $r['quote_id']] ?? null;
             $r['quote'] = $q === null || (int) $q['thread_id'] !== (int) $r['thread_id'] ? null : [
                 'id' => (int) $q['id'],
                 'name' => $names[(int) $q['author_id']] ?? (string) $q['author_name'],
-                'text' => $q['status'] === 'shown' && !isset($blocks[(int) $q['author_id']]) ? CommunityText::quoteText(CommunityText::plain((string) $q['body'])) : '',
+                'text' => $q['status'] === 'shown' && !isset($blocks[(int) $q['author_id']]) ? (trim((string) $q['body']) === '' && isset($pictures[(int) $q['id']]) ? 'A picture' : CommunityText::quoteText(CommunityText::plain((string) $q['body']))) : '',
                 'gone' => $q['status'] !== 'shown',
                 'blocked' => isset($blocks[(int) $q['author_id']]),
             ];
@@ -741,12 +743,12 @@ final readonly class Community
     }
 
     /**
-     * Starts a thread: [thread, its first post].
+     * Starts a thread: [thread, its first post]. $pictures: what its body carries (BoardPictures).
      *
      * @param array<string, mixed> $viewer
      * @return array{0: array<string, mixed>, 1: array<string, mixed>}
      */
-    public function createThread(array $viewer, string $board, mixed $title, mixed $body): array
+    public function createThread(array $viewer, string $board, mixed $title, mixed $body, mixed $pictures = null): array
     {
         if (!CommunityText::isBoard($board) && GroupBoards::nameFor($this->minn->db, $board, (int) $viewer['id']) === null) {
             throw self::refuse('groddle_community_no_board', 404);
@@ -765,14 +767,16 @@ final readonly class Community
         if ($again !== null) {
             throw self::refuse('groddle_community_same', 409);
         }
+        $pictures = BoardPictures::take($db, $viewer, $pictures);
         $now = gmdate('Y-m-d H:i:s');
         $ms = self::ms();
-        [$threadId, $postId] = Ledger::atomically($db, function () use ($db, $t, $p, $board, $viewer, $title, $body, $now, $ms): array {
+        [$threadId, $postId] = Ledger::atomically($db, function () use ($db, $t, $p, $board, $viewer, $title, $body, $now, $ms, $pictures): array {
             $db->execute("INSERT INTO {$t} (board, author_id, title, status, created_at, last_post_at) VALUES (?, ?, ?, 'open', ?, ?)", [$board, $viewer['id'], $title, $now, $now]);
             $threadId = $db->insertId();
             $db->execute("INSERT INTO {$p} (thread_id, author_id, author_name, body, status, created_at, changed_ms) VALUES (?, ?, ?, ?, 'shown', ?, ?)", [$threadId, $viewer['id'], mb_substr($viewer['name'], 0, 80), $body, $now, $ms]);
             $postId = $db->insertId();
             $db->execute("UPDATE {$t} SET first_post_id = ? WHERE id = ?", [$postId, $threadId]);
+            BoardPictures::keep($db, $postId, (int) $viewer['id'], $pictures);
             return [$threadId, $postId];
         });
         $this->refreshThread($threadId);
@@ -785,11 +789,12 @@ final readonly class Community
 
     /**
      * A reply: [thread, post, its address]. $quote: a post in the same thread it quotes (0: none).
+     * $pictures: what its body carries (BoardPictures); a reply may be only those.
      *
      * @param array<string, mixed> $viewer
      * @return array{0: array<string, mixed>, 1: array<string, mixed>, 2: string}
      */
-    public function reply(array $viewer, int $threadId, mixed $body, int $quote = 0): array
+    public function reply(array $viewer, int $threadId, mixed $body, int $quote = 0, mixed $pictures = null): array
     {
         $thread = $this->theirs($threadId, $viewer);
         if ($thread === null) {
@@ -800,13 +805,14 @@ final readonly class Community
             throw self::refuse('groddle_community_locked', 409);
         }
         $body = CommunityText::body($body);
-        if (($code = CommunityText::bodyRefusal($body)) !== null) {
+        $only = trim($body) === '' && is_array($pictures) && $pictures !== [];
+        if (!$only && ($code = CommunityText::bodyRefusal($body)) !== null) {
             throw self::refuse($code, 400);
         }
         $db = $this->minn->db;
         $p = $db->table(self::POSTS);
         $now = time();
-        if ($db->value("SELECT 1 FROM {$p} WHERE thread_id = ? AND author_id = ? AND body = ? AND created_at >= ? LIMIT 1", [$threadId, $viewer['id'], $body, gmdate('Y-m-d H:i:s', $now - CommunityText::SAME_AGAIN)]) !== null) {
+        if (!$only && $db->value("SELECT 1 FROM {$p} WHERE thread_id = ? AND author_id = ? AND body = ? AND created_at >= ? LIMIT 1", [$threadId, $viewer['id'], $body, gmdate('Y-m-d H:i:s', $now - CommunityText::SAME_AGAIN)]) !== null) {
             throw self::refuse('groddle_community_same', 409);
         }
         $quoted = null;
@@ -816,8 +822,13 @@ final readonly class Community
                 $quoted = null;
             }
         }
-        $db->execute("INSERT INTO {$p} (thread_id, author_id, author_name, body, quote_id, status, created_at, changed_ms) VALUES (?, ?, ?, ?, ?, 'shown', ?, ?)", [$threadId, $viewer['id'], mb_substr($viewer['name'], 0, 80), $body, $quoted === null ? 0 : (int) $quoted['id'], gmdate('Y-m-d H:i:s', $now), self::ms()]);
-        $postId = $db->insertId();
+        $pictures = BoardPictures::take($db, $viewer, $pictures);
+        $postId = Ledger::atomically($db, static function () use ($db, $p, $threadId, $viewer, $body, $quoted, $now, $pictures): int {
+            $db->execute("INSERT INTO {$p} (thread_id, author_id, author_name, body, quote_id, status, created_at, changed_ms) VALUES (?, ?, ?, ?, ?, 'shown', ?, ?)", [$threadId, $viewer['id'], mb_substr($viewer['name'], 0, 80), $body, $quoted === null ? 0 : (int) $quoted['id'], gmdate('Y-m-d H:i:s', $now), self::ms()]);
+            $id = $db->insertId();
+            BoardPictures::keep($db, $id, (int) $viewer['id'], $pictures);
+            return $id;
+        });
         $this->refreshThread($threadId);
         $this->notify($viewer['id'], $thread, $postId, $quoted === null ? 0 : (int) $quoted['author_id']);
         $this->live((string) $thread['board'], $threadId, $postId, (int) $viewer['id'], 'reply');
@@ -854,10 +865,10 @@ final readonly class Community
             throw self::refuse($code, 403);
         }
         $body = CommunityText::body($body);
-        if (($code = CommunityText::bodyRefusal($body)) !== null) {
+        $db = $this->minn->db;
+        if (($code = CommunityText::bodyRefusal($body)) !== null && !($code === 'groddle_community_body' && BoardPictures::of($db, [$id]) !== [])) {
             throw self::refuse($code, 400);
         }
-        $db = $this->minn->db;
         $thread = $db->row('SELECT id, first_post_id, title FROM ' . $db->table(self::THREADS) . ' WHERE id = ?', [$post['thread_id']]);
         $newTitle = null;
         if ($title !== null && $thread !== null && (int) $thread['first_post_id'] === $id) {
@@ -895,6 +906,7 @@ final readonly class Community
         $post = $this->ownPost($viewer, $id);
         $db = $this->minn->db;
         $db->execute("UPDATE " . $db->table(self::POSTS) . " SET status = 'deleted', changed_ms = ? WHERE id = ? AND status = 'shown'", [self::ms(), $id]);
+        BoardPictures::forget($db, $id);
         $this->refreshThread((int) $post['thread_id']);
         return $this->post($id) ?? $post;
     }
@@ -968,7 +980,8 @@ final readonly class Community
         }
         $by = (new Characters($db))->namesOf([(int) $post['author_id']])[(int) $post['author_id']] ?? (string) $post['author_name'];
         $url = CommunityText::threadPath($thread['board'], (int) $thread['id'], (string) $thread['title']);
-        $message = self::reportMessage((string) $thread['board_name'], (string) $thread['title'], $by, (string) $post['body'], CommunityText::why($why), $url . '#post-' . $id, $id);
+        $with = count(BoardPictures::of($db, [$id])[$id] ?? []);
+        $message = self::reportMessage((string) $thread['board_name'], (string) $thread['title'], $by, (string) $post['body'] . ($with > 0 ? ($post['body'] === '' ? '' : "\n\n") . '(With ' . CommunityText::count($with, 'picture', 'pictures') . '.)' : ''), CommunityText::why($why), $url . '#post-' . $id, $id);
         $ticket = $store->open($viewer['id'], $message, BugReports::context(['page' => "community-post:{$id}"]), $now);
         if ($ticket <= 0) {
             throw self::refuse('groddle_community_failed', 500);
@@ -1332,6 +1345,7 @@ final readonly class Community
             'createdAt' => self::unix((string) $p['created_at']),
             'editedAt' => $p['edited_at'] === null ? null : self::unix((string) $p['edited_at']),
             'reactions' => $p['reactions'] ?? [],
+            'pictures' => $shown ? $p['pictures'] ?? [] : [],
         ];
     }
 

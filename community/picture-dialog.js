@@ -58,10 +58,14 @@ export function wirePictureDialog(root) {
   let at = 0;
   let downOnBackdrop = false;
 
-  /** The picture at `i` (round the ends) into the dialog. One picture's dialog is drawn whole, so it is left as it is. */
+  // One picture's dialog comes drawn whole, but a board topic's (src/BoardPictures.php dialog), which is empty until a picture is opened.
+  const whole = !many && dialog.dataset?.snapFill === undefined;
+  if (!whole && part('prev')) for (const el of [part('prev'), part('next'), part('count')]) if (el) el.hidden = !many;
+
+  /** The picture at `i` (round the ends) into the dialog. A dialog drawn whole is left as it is. */
   function show(i) {
     at = (i + links.length) % links.length;
-    if (!many) return;
+    if (whole) return;
     const link = links[at];
     const thumb = link.querySelector('img');
     const href = link.getAttribute('href');
@@ -93,7 +97,7 @@ export function wirePictureDialog(root) {
     const page = part('page');
     if (page) page.href = href;
     // A report's pictures are named by their place; a snap by its caption (its picture's words).
-    dialog.setAttribute('aria-label', count ? countWords(at, links.length) : thumb?.getAttribute('alt') || '');
+    dialog.setAttribute('aria-label', count && many ? countWords(at, links.length) : thumb?.getAttribute('alt') || '');
   }
 
   function open(i) {

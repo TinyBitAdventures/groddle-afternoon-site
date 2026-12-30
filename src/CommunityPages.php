@@ -97,7 +97,7 @@ final readonly class CommunityPages
         'groupHint' => 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.',
         'signIn' => 'Sign in to post. Reading is open to everyone; posting needs your Groddle Afternoon player account.',
         'notPlayer' => 'Only players can post. Make a character in the game first.',
-        'noImages' => 'Words and links, no pictures yet. **bold**, *italic*, `code`, - lists, > quotes and [words](link) work.',
+        'noImages' => 'Words and links. **bold**, *italic*, `code`, - lists, > quotes and [words](link) work.',
         'locked' => 'This thread is locked, so nobody can reply.',
         'deleted' => 'This post was deleted by its writer.',
         'removed' => 'This post was removed by a moderator.',
@@ -379,7 +379,7 @@ final readonly class CommunityPages
                 . '      <label class="visually-hidden" for="cthread-title">Title</label>' . "\n"
                 . '      <input class="cinput cx-title-field" id="cthread-title" name="title" type="text" required minlength="' . CommunityText::TITLE_MIN . '" maxlength="' . CommunityText::TITLE_MAX . '" autocomplete="off" placeholder="Title" value="' . Html::attr($title) . "\" />\n"
                 . '      <div class="cx-say"><label class="visually-hidden" for="cthread-body">What do you want to say?</label>'
-                . '<textarea class="ctext cx-field" id="cthread-body" name="body" rows="1" required maxlength="' . CommunityText::BODY_MAX . '" placeholder="What do you want to say?">' . Html::esc($text) . '</textarea>'
+                . '<textarea class="ctext cx-field" id="cthread-body" name="body" rows="1" required maxlength="' . CommunityText::BODY_MAX . '" placeholder="What do you want to say?">' . Html::esc($text) . '</textarea>' . BoardPictures::button($this->minn->db, $viewer)
                 . '<button class="cx-send" type="submit" aria-label="Start the topic" title="Start the topic">' . self::ICON_SEND . "</button></div>\n"
                 . '      <p class="chint">' . Html::esc(self::COPY['noImages']) . "</p>\n"
                 . '      <p class="csaid" role="status" aria-live="polite"' . ($error === '' && $refusal === null ? '' : ' data-tone="bad"') . '>' . Html::esc($error !== '' ? CommunityText::said($error) : ($refusal !== null ? CommunityText::said($refusal) : '')) . "</p>\n"
@@ -502,7 +502,7 @@ final readonly class CommunityPages
             . self::pager($page, $pages, $pagerLink)
             . '</div><div class="cx-compose">'
             . $this->replyBox($community, $thread, $viewer, $canonical, $quote, is_string($form['body'] ?? null) ? $form['body'] : '', $error)
-            . '</div></section>';
+            . '</div>' . BoardPictures::dialog() . '</section>';
         $body = $this->shell($community, $viewer, "board:{$thread['board']}", $main, 'main', ['thread' => (int) $thread['id'], 'after' => $last, 'since' => Community::ms(), 'last-page' => $page === $pages ? '1' : '0', 'board' => (string) $thread['board']]);
         $first = $posts !== [] && $page === 1 && $posts[0]['status'] === 'shown' ? CommunityText::snippet(CommunityText::plain((string) $posts[0]['body']), 155) : '';
         $title = $thread['title'] . ' – ' . $thread['board_name'] . ($page > 1 ? " – page {$page}" : '');
@@ -554,7 +554,7 @@ final readonly class CommunityPages
             . '      <div class="cquoting" data-quoting' . ($quoted === null ? ' hidden' : '') . '><span data-quoting-text>' . ($quoted === null ? '' : 'Quoting ' . Html::esc($quoteName) . ': ' . Html::esc(CommunityText::snippet(CommunityText::plain((string) $quoted['body']), 90))) . '</span>'
             . '<a class="cquoting-off" href="' . Html::attr($canonical) . '#reply" data-unquote>Remove quote</a></div>' . "\n"
             . '      <div class="cx-say"><label class="visually-hidden" for="creply-body">Your reply</label>'
-            . '<textarea class="ctext cx-field" id="creply-body" name="body" rows="1" required maxlength="' . CommunityText::BODY_MAX . '" placeholder="Reply as ' . Html::attr($viewer['name']) . '">' . Html::esc($text) . '</textarea>'
+            . '<textarea class="ctext cx-field" id="creply-body" name="body" rows="1" required maxlength="' . CommunityText::BODY_MAX . '" placeholder="Reply as ' . Html::attr($viewer['name']) . '">' . Html::esc($text) . '</textarea>' . BoardPictures::button($this->minn->db, $viewer)
             . '<button class="cx-send" type="submit" aria-label="Post reply" title="Post reply">' . self::ICON_SEND . "</button></div>\n"
             . '      <p class="chint" data-reply-hint>' . Html::esc(self::COPY['noImages']) . "</p>\n"
             . '      <p class="csaid" role="status" aria-live="polite"' . ($said === '' ? '' : ' data-tone="bad"') . '>' . Html::esc($said) . "</p>\n"
@@ -701,6 +701,7 @@ final readonly class CommunityPages
         }
         $inner = $head . $quote
             . '<div class="cpost-body" data-post-body>' . CommunityText::bodyHtml((string) $p['body'], $hosts) . '</div>'
+            . BoardPictures::html($p['pictures'] ?? [], $name, $created)
             . self::reactionsHtml($p, $viewer) . $actions;
         if ($p['blocked'] ?? false) {
             $inner = '<details class="cpost-blocked"><summary>' . Html::esc(self::COPY['blocked']) . '</summary>' . $inner . '</details>';

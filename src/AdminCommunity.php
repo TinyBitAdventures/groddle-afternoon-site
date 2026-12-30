@@ -72,7 +72,8 @@ final readonly class AdminCommunity
         $rows = $db->rows("SELECT p.id, p.thread_id, p.author_id, p.author_name, p.body, p.status, p.reports, p.created_at, t.board, t.title, t.pinned, t.locked, t.status AS thread_status, t.first_post_id
             FROM {$p} p JOIN {$t} t ON t.id = p.thread_id WHERE {$where} ORDER BY " . ($show === 'reported' ? 'p.reports DESC, ' : '') . 'p.id DESC LIMIT ' . self::LIST_MAX);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['author_id'], $rows))));
-        $out = array_map(static fn (array $r): array => self::row($r, $names), $rows);
+        $pictures = BoardPictures::of($db, array_map(static fn (array $r): int => (int) $r['id'], $rows));
+        $out = array_map(static fn (array $r): array => self::row($r, $names) + ['pictures' => $pictures[(int) $r['id']] ?? []], $rows);
         $counts = [
             'reported' => (int) $db->value("SELECT COUNT(*) FROM {$p} WHERE reports > 0 AND status = 'shown'"),
             'removed' => (int) $db->value("SELECT COUNT(*) FROM {$p} WHERE status = 'removed'"),

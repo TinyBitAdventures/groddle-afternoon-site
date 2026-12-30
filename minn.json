@@ -1541,6 +1541,20 @@
       "KEY board_activity (board,status,pinned,last_post_at)",
       "KEY author_id (author_id,created_at)"
     ],
+    "groddle_board_pictures": [
+      "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
+      "post_id bigint(20) unsigned NOT NULL",
+      "author_id bigint(20) unsigned NOT NULL",
+      "position tinyint(3) unsigned NOT NULL DEFAULT 0",
+      "picture mediumblob NOT NULL",
+      "width smallint(5) unsigned NOT NULL DEFAULT 0",
+      "height smallint(5) unsigned NOT NULL DEFAULT 0",
+      "bytes int(10) unsigned NOT NULL DEFAULT 0",
+      "created_at datetime NOT NULL",
+      "PRIMARY KEY  (id)",
+      "UNIQUE KEY post_position (post_id,position)",
+      "KEY author_created (author_id,created_at)"
+    ],
     "groddle_community_posts": [
       "id bigint(20) unsigned NOT NULL AUTO_INCREMENT",
       "thread_id bigint(20) unsigned NOT NULL",

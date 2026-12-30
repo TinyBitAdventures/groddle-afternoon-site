@@ -540,6 +540,7 @@ html.snap-modal-open { overflow: hidden; }
 .snap-modal-close:hover, .snap-modal-step:hover { border-color: var(--fg); }
 .snap-modal-download:focus-visible, .snap-modal-close:focus-visible, .snap-modal-step:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .snap-modal-steps { display: inline-flex; gap: 8px; }
+.snap-modal [hidden] { display: none; }
 .snap-modal-links { margin: 4px 0 0; font-size: 15px; font-weight: 700; }
 .snap-modal-page { color: var(--fg); }
 .snap-modal-page:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

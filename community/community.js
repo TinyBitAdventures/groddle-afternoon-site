@@ -378,6 +378,23 @@ document.addEventListener('submit', (e) => {
   if (asked.get('q') || asked.get('who')) go(`${form.getAttribute('action')}?${asked}`);
 });
 
+/** A form's pictures (board-pictures.js), empty until its script is in. */
+function boardPictures(form, note, stops) {
+  let pics = null;
+  let gone = false;
+  if (form?.querySelector('[data-cx-add-pic]')) {
+    import(`./board-pictures.js${v}`)
+      .then((m) => { if (!gone) pics = m.wireBoardPictures(form, { say, note }); })
+      .catch((e) => console.warn('board pictures', e));
+  }
+  stops.push(() => { gone = true; pics?.stop(); });
+  return {
+    any: () => Boolean(pics?.any()),
+    body: async (body) => (pics?.any() ? { ...body, pictures: await pics.list() } : body),
+    clear: () => pics?.clear(),
+  };
+}
+
 function wirePage() {
   unwire();
   const stops = [];
@@ -387,11 +404,12 @@ function wirePage() {
     const note = newForm.querySelector('.csaid');
     // The topic's words grow as the reply box's do (Friendly's Bugs thread 6).
     grow(newForm.querySelector('textarea'));
+    const pics = boardPictures(newForm, note, stops);
     newForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const button = newForm.querySelector('button[type="submit"]');
       button.disabled = true;
-      const r = await call(`community/boards/${board}/threads`, { method: 'POST', body: { title: newForm.title.value, body: newForm.body.value } });
+      const r = await call(`community/boards/${board}/threads`, { method: 'POST', body: await pics.body({ title: newForm.title.value, body: newForm.body.value }) });
       if (r.ok && r.data?.url) {
         // The new topic, in place of the form (as the form's own 303 without JavaScript).
         go(r.data.url, { replace: true });
@@ -508,6 +526,28 @@ function wirePage() {
   const replyForm = document.querySelector('form[data-community-reply]');
   topicNow.thread = list ? threadId : 0;
 
+  // I1343: the pictures in the posts open over the page, one after another (picture-dialog.js), posts that come in too.
+  if (list) {
+    let stopPics = null;
+    let seen = '';
+    let gone = false;
+    import('/wp-content/themes/groddle/community/picture-dialog.js').then((m) => {
+      if (gone) return;
+      const wire = () => {
+        const now = [...list.querySelectorAll('[data-snap-open]')].map((a) => a.getAttribute('href')).join(' ');
+        if (now === seen) return;
+        seen = now;
+        stopPics?.();
+        stopPics = m.wirePictureDialog(list.closest('.cx-conv'));
+      };
+      wire();
+      const watch = new MutationObserver(wire);
+      watch.observe(list, { childList: true, subtree: true });
+      stops.push(() => watch.disconnect());
+    }).catch((e) => console.warn('board pictures', e));
+    stops.push(() => { gone = true; stopPics?.(); });
+  }
+
   function placePost(html, { fresh = false } = {}) {
     const li = fromHtml(html);
     if (!li || !list) return null;
@@ -530,6 +570,7 @@ function wirePage() {
     const quoting = replyForm.querySelector('[data-quoting]');
     enterHints(replyForm);
     const fit = grow(field);
+    const pics = boardPictures(replyForm, note, stops);
     let busy = false;
     field.addEventListener('keydown', (e) => {
       if (sendKey(e)) {
@@ -545,11 +586,11 @@ function wirePage() {
     });
     replyForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (busy || !field.value.trim()) return;
+      if (busy || !(field.value.trim() || pics.any())) return;
       busy = true;
       const button = replyForm.querySelector('button[type="submit"]');
       button.disabled = true;
-      const r = await call(`community/threads/${threadId}/posts`, { method: 'POST', body: { body: field.value, quote: Number(quoteField.value) || 0 } });
+      const r = await call(`community/threads/${threadId}/posts`, { method: 'POST', body: await pics.body({ body: field.value, quote: Number(quoteField.value) || 0 }) });
       busy = false;
       button.disabled = false;
       if (!r.ok) {
@@ -563,6 +604,7 @@ function wirePage() {
       const li = placePost(r.data.html, { fresh: true });
       after = Math.max(after, Number(r.data.post?.id) || 0);
       field.value = '';
+      pics.clear();
       quoteField.value = '';
       quoting.hidden = true;
       fit();

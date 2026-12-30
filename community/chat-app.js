@@ -284,6 +284,30 @@ function namedNodes(id, text) {
  * says it passes them on.
  */
 let typing = null;
+/** I1343: one of your Snaps into your line (the game's js/chat-snap-pick.js, its button beside Send). */
+let snapPick = null;
+import('/js/chat-snap-pick.js').then((m) => {
+  snapPick = m;
+  for (const b of document.querySelectorAll('[data-cx-snap]')) readySnap(b);
+}).catch(() => { snapPick = null; });
+function readySnap(b) {
+  if (!snapPick) return;
+  b.innerHTML = snapPick.SNAP_PICK_ICON;
+  b.title = snapPick.SNAP_PICK_TEXT.button;
+  b.setAttribute('aria-label', snapPick.SNAP_PICK_TEXT.button);
+  b.hidden = false;
+}
+const answered = (r) => { if (!r.ok) throw new Error(r.data?.message || ''); return r.data; };
+function pickSnap(field) {
+  snapPick?.openSnapPick({
+    base: location.origin,
+    album: async () => answered(await call('snaps')),
+    share: async (id) => answered(await call(`snaps/${id}/public`, { method: 'POST', body: { public: true } })),
+    pick: (link) => snapPick.putInBox(field, link),
+    after: () => snapPick.backToBox(field),
+  });
+}
+
 import('/js/chat-typing.js').then((m) => {
   if (!m.createTyping) return;
   typing = m.createTyping({
@@ -784,7 +808,9 @@ function convSection(c) {
   row.append(el('textarea', { class: 'cinput cx-field', id: 'cchan-text', name: 'text', rows: '1', maxlength: '1000', autocomplete: 'off', placeholder: c.kind === 'chan' ? `Chat in ${c.label}` : `Message ${c.label}` }));
   const send = el('button', { class: 'cx-send', type: 'submit', 'aria-label': 'Send', title: 'Send' });
   send.innerHTML = ICON.send;
-  row.append(send);
+  const snap = el('button', { type: 'button', class: 'cx-send cx-snap', 'data-cx-snap': '', 'aria-haspopup': 'dialog', hidden: true });
+  readySnap(snap);
+  row.append(snap, send);
   form.append(row);
   if (isFew) form.append(el('p', { class: 'chint' }, 'Private: only the people in this chat read it, here and in the game.'));
   else if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.'));
@@ -1411,6 +1437,7 @@ function wireConv(c) {
   bindList(field, form, c.kind === 'chan');
   const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: $('button[type="submit"]', form) });
   const note = $('[data-chan-said]', sec);
+  $('[data-cx-snap]', sec)?.addEventListener('click', () => pickSnap(field));
   $('[data-chan-more]', sec).addEventListener('click', () => earlier(c));
   $('[data-cx-poll]', sec)?.addEventListener('click', () => pollForm(c, sec));
   field.addEventListener('input', () => typing?.typed(c.key, field.value));

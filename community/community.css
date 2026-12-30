@@ -310,6 +310,17 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .bchat-btn:disabled { opacity: 0.55; cursor: default; }
 .bchat-btn.is-leave { color: var(--cx-bad, var(--accent)); }
 .bchat :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* I1343: choosing one of your Snaps for a chat line (js/chat-snap-pick.js), in the same window as the buddy chats. */
+.bsnap { width: min(520px, calc(100vw - 24px)); }
+.bsnap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.bsnap-one { position: relative; display: block; width: 100%; height: 96px; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--track); cursor: pointer; }
+.bsnap-one:hover { border-color: var(--accent); }
+.bsnap-one img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bsnap-tag { position: absolute; bottom: 6px; left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--bg); color: var(--fg); font-size: 12px; font-weight: 800; }
+.bsnap-ask[hidden], .bsnap .bchat-note:empty { display: none; }
+.bsnap-ask { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.bsnap-ask p { margin: 0; }
+.bsnap-ask .bchat-acts { justify-content: flex-end; }
 .cgroup-keep { display: flex; flex-basis: 100%; gap: 8px; align-items: flex-start; margin-bottom: 6px; font-weight: 600; cursor: pointer; }
 .cgroup-keep > input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
 .cx-few-new { margin: 6px 8px 0; }
@@ -787,6 +798,17 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .csupport-context dd { margin: 0; overflow-wrap: anywhere; }
 .csupport-msg[data-author="admin"] .cpost-initial { background: var(--accent); color: var(--bg); }
 .csupport-body p { margin: 0; overflow-wrap: anywhere; }
+/* I1343: pictures chosen for a post, and the button that adds them. */
+/* A button beside Send that does not send. */
+.cx-send:is(.cx-snap, .cx-add-pic) { color: var(--muted); }
+.cx-send[hidden] { display: none; }
+.cx-add-pic[aria-disabled="true"] { opacity: 0.55; }
+.cx-add-pic[hidden], .cx-pics[hidden] { display: none; }
+.cx-pics { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.cx-pics li { position: relative; line-height: 0; }
+.cx-pics img { width: 84px; height: 64px; object-fit: cover; border: 1px solid var(--border); border-radius: 8px; background: var(--track); }
+.cx-pics button { position: absolute; top: -8px; right: -8px; width: 26px; height: 26px; padding: 0; border: 1px solid var(--cx-strong); border-radius: 50%; background: var(--bg); color: var(--fg); font: 700 16px/1 inherit; cursor: pointer; }
+.cpost .csupport-pics { margin: 6px 0 10px; }
 .csupport-pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 /* The frame hugs its picture: a percentage max-width inside a shrink-to-fit frame left an empty strip beside it. */
 .csupport-pic { display: block; width: fit-content; max-width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; line-height: 0; cursor: zoom-in; }

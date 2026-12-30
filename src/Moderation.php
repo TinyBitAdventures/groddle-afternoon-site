@@ -551,8 +551,10 @@ final readonly class Moderation
         $p = $db->table(Community::POSTS);
         $t = $db->table(Community::THREADS);
         $rows = $db->rows("SELECT p.id, p.thread_id, p.author_id, p.author_name, p.body, p.reports, p.created_at, t.board, t.title FROM {$p} p JOIN {$t} t ON t.id = p.thread_id WHERE p.reports > 0 AND p.status = 'shown' ORDER BY p.reports DESC, p.id DESC LIMIT " . self::FEED_MAX);
+        $pictures = BoardPictures::of($db, array_map(static fn (array $r): int => (int) $r['id'], $rows));
         return array_map(static fn (array $r): array => [
             'id' => (int) $r['id'],
+            'pictures' => count($pictures[(int) $r['id']] ?? []),
             'thread' => ['id' => (int) $r['thread_id'], 'board' => (string) $r['board'], 'title' => (string) $r['title']],
             'author' => ['id' => (int) $r['author_id'], 'name' => (string) $r['author_name']],
             'body' => mb_substr((string) $r['body'], 0, 1000),

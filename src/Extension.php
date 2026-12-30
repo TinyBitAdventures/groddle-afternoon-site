@@ -65,6 +65,7 @@ final class Extension implements MinnExtension
         '/js/buddy-chats.js',
         '/js/chat-extras.js',
         '/js/chat-places.js',
+        '/js/chat-snap-pick.js',
         '/js/chat-typing.js',
         '/js/features/chat-snaps-feature.js',
         '/js/name-colours.js',
@@ -135,6 +136,7 @@ final class Extension implements MinnExtension
         $minn->routes(new MapsAgentsPage($minn));
         // A bug report's picture of the game, to its player and the administrators.
         $minn->routes(new TicketPictures($minn));
+        $minn->routes(new BoardPictures($minn));
         // A text file a player added to a report on the website, to its player and the administrators.
         $minn->routes(new TicketFiles($minn));
         // A stuck press's picture of the street (I390), to the administrators only.
