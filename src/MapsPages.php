@@ -92,8 +92,6 @@ final readonly class MapsPages
         'kicker' => 'Made by players',
         'lead' => 'Maps to play and clothes to try on, all made by players. Everyone can look around and vote. Nothing you do here changes your saved game.',
         'signedOut' => 'Anyone can play the maps and try the clothes on. Sign in to use your own character and to vote.',
-        'makeMap' => 'Make a map',
-        'makeClothes' => 'Make clothes',
         'empty' => ['all' => 'Nothing here yet.', 'maps' => 'No maps shared yet.', 'clothes' => 'No clothes on the rail yet.'],
         'cc0' => 'Everything here is dedicated to the public domain (CC0), with its maker credited on its card.',
         'votes' => 'One up-vote a player for each, and for each version of a map, after you have played it or tried it on, from level 5 with an account at least 3 days old. Press it again to take your vote back.',
@@ -104,6 +102,15 @@ final readonly class MapsPages
         'voteTitle' => 'Vote for this outfit',
         'votedTitle' => 'You voted for this outfit. Press again to take your vote back.',
         'acts' => ['report' => 'Report', 'withdraw' => 'Take it down', 'allow' => 'Let it in', 'hide' => 'Hide it'],
+    ];
+    /**
+     * The cards that lead to the makers, over the lists of what players made (Austin 2026-12-30: "illustrated cards,
+     * side by side"): the list it is for, address, name, words, [the link under it, its words], picture and what it
+     * shows. The pictures: spike tools/creations-cards/make.py.
+     */
+    public const MAKER_CARDS = [
+        'clothes' => ['/clothing-maker/', 'Make clothes', 'Draw an outfit or repaint one from the game, watch a character walk in it, then send it in.', [self::GUIDE_PATH, self::GUIDE_LINK], 'make-clothes.webp'],
+        'maps' => [self::PATH, 'Make a map', 'Build a street with the game\'s own trees, houses and animals, then share it for everyone to play.', ['/map-maker/', 'About the map maker'], 'make-map.webp'],
     ];
     /** The guidelines for clothes players send in (guide(); Austin 2026-12-28: he approves every piece himself). */
     public const GUIDE_PATH = '/clothes/guidelines/';
@@ -424,6 +431,21 @@ final readonly class MapsPages
     }
 
     /** PURE: the listing's address for a sort and a filter (SHOWS), with more query ($more). @param array<string, string> $more */
+    /** The makers' cards for a list (MAKER_CARDS): both over everything, its own over one. $note: who the map maker is open to, when not to the reader. */
+    private static function makerCards(string $show, bool $note): string
+    {
+        $cards = '';
+        foreach (self::MAKER_CARDS as $kind => [$href, $name, $about, [$moreHref, $more], $picture]) {
+            if ($show !== 'all' && $show !== $kind) {
+                continue;
+            }
+            $cards .= '<article class="maps-maker" data-maker="' . $kind . '"><img class="maps-maker-pic" src="' . Html::attr(Extension::keyed('/wp-content/themes/groddle/maps/' . $picture)) . '" width="1120" height="480" alt="" decoding="async" />'
+                . '<div class="maps-maker-body"><h2 class="maps-maker-name"><a href="' . Html::attr($href) . '">' . Html::esc($name) . '</a></h2><p>' . Html::esc($about) . '</p><p class="maps-maker-more"><a href="' . Html::attr($moreHref) . '">' . Html::esc($more) . '</a></p></div></article>';
+        }
+        $under = $show === 'clothes' ? '' : '<p class="maps-makers-note">' . ($note ? Html::esc(self::LIST_COPY['makeTesters']) . ' ' : '') . '<a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc(self::LIST_COPY['agents']) . '</a></p>';
+        return '    <div class="maps-makers">' . $cards . '</div>' . $under;
+    }
+
     public static function listUrl(string $sort, array $more = [], string $show = 'maps'): string
     {
         $q = ($sort === 'top' ? ['sort' => 'top'] : []) + $more;
@@ -542,9 +564,7 @@ final readonly class MapsPages
                 . '    <p class="kicker">' . Html::esc($m2['kicker']) . "</p>\n"
                 . '    <h1>' . Html::esc(self::MADE_TITLE) . "</h1>\n"
                 . '    <p class="lead">' . Html::esc($m2['lead']) . "</p>\n"
-                . '    <p class="maps-links">' . ($show === 'maps' ? '' : '<a class="maps-make" href="/clothing-maker/">' . Html::esc($m2['makeClothes']) . '</a><a class="maps-agents" href="' . self::GUIDE_PATH . '">' . Html::esc(self::GUIDE_LINK) . '</a>')
-                . ($show === 'clothes' ? '' : '<span class="maps-make-line"><a class="maps-make" href="' . self::PATH . '">' . Html::esc($m2['makeMap']) . '</a><a class="maps-agents" href="/map-maker/">' . Html::esc($c['aboutMaker']) . '</a>' . $maker . '</span>'
-                . '<span class="maps-agents-line"><a class="maps-agents" href="' . self::AGENTS_PATH . '">' . Html::esc($c['agents']) . '</a></span>') . "</p>\n"
+                . self::makerCards($show, empty($o['maker'])) . "\n"
                 . "  </div>\n</header>\n";
         }
         $main = "<main class=\"band maps\">\n  <div class=\"wrap\">\n";

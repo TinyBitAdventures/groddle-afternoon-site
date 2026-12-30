@@ -17,6 +17,38 @@
 .maps-agents-line { flex: 1 1 16em; }
 .maps-soon { white-space: nowrap; }
 
+/* The way in to the makers (Austin 2026-12-30): a picture card each, side by side; the whole card is its link. */
+.maps-makers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 20px; margin: 4px 0 12px; }
+.maps-maker { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease; }
+.maps-maker:only-child { max-width: 560px; }
+.maps-maker:hover { transform: translateY(-3px); border-color: var(--play-bg); box-shadow: 0 10px 26px rgb(0 0 0 / 0.2); }
+.maps-maker-pic { display: block; width: 100%; height: auto; }
+.maps-maker-body { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 14px 18px 16px; }
+.maps-maker-body p { margin: 0; font-size: 16px; line-height: 1.45; color: var(--muted); }
+.maps-maker-name { margin: 0; font-size: 24px; line-height: 1.2; }
+.maps-maker-name a { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--fg); text-decoration: none; }
+.maps-maker-name a::before { content: ""; position: absolute; inset: 0; border-radius: 18px; }
+.maps-maker-name a:focus-visible { outline: none; }
+.maps-maker-name a:focus-visible::before { outline: 3px solid var(--play-bg); outline-offset: -3px; }
+.maps-maker-name a::after { content: "\2192"; flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--play-bg); color: var(--play-fg); font: 700 20px/1 system-ui, sans-serif; }
+.maps-maker:hover .maps-maker-name a::after { background: var(--play-hover); }
+.maps-maker-body .maps-maker-more { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: auto; padding-top: 4px; font-size: 14px; }
+.maps-maker-more a { position: relative; z-index: 1; color: var(--fg); font-weight: 600; }
+.maps-makers-note { margin: 0; max-width: 70em; font-size: 14px; color: var(--muted); }
+@media (max-width: 600px) {
+  /* Still side by side, small: a picture and a name, so what players made is not far down. */
+  .maps-makers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .maps-maker:only-child { grid-column: 1 / -1; }
+  .maps-maker:not(:only-child) .maps-maker-pic { aspect-ratio: 3 / 2; object-fit: cover; object-position: 39% 50%; }
+  .maps-maker[data-maker="maps"]:not(:only-child) .maps-maker-pic { object-position: 100% 50%; }
+  .maps-maker-body { padding: 10px 12px 12px; }
+  .maps-maker:not(:only-child) .maps-maker-body p:not(.maps-maker-more) { display: none; }
+  .maps-maker-name { font-size: 18px; }
+  .maps-maker-name a { gap: 6px; }
+  .maps-maker-name a::after { width: 30px; height: 30px; font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .maps-maker { transition: none; } .maps-maker:hover { transform: none; } }
+
 .maps-note { font-size: 18px; color: var(--lead); margin: 0 0 16px; max-width: 40em; }
 .maps-said { display: inline-block; margin: 0 0 16px; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); font-size: 15px; font-weight: 600; }
 .maps-signin { margin: 0 0 20px; }
