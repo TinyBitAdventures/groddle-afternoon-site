@@ -792,8 +792,9 @@ final readonly class Neighbours
                 StaffPlaque::shows($db, $owner),
             ),
             // Austin 2026-12-04/05: the owner's Quarter lot's house when it is their house style (Quarter::lotHouse, home_house);
-            // #1026: a hidden lot's street and number only to its owner, the sprite alone to anyone else.
-            'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs), 'lotHouse' => Quarter::lotHouse($this->minn, $owner, $me)],
+            // #1026: a hidden lot's street and number only to its owner, the sprite alone to anyone else;
+            // #2122: Tier 5 Architect of Ur Lab Quarter exterior (systems.home.lotHouse) takes precedence when picked.
+            'home' => ['owned' => true, 'style' => self::homeStyle($theirs), 'house' => self::homeHouse($theirs), 'lotHouse' => self::labLotHouse($this->minn, $owner, $theirs) ?? Quarter::lotHouse($this->minn, $owner, $me)],
             // Slice 2: the gardens with the key-holders' waiting acts on them (HomeTending), and the Butler as it looks.
             'homes' => HomeTending::overlay($homes, HomeTending::rowsFor($db, $owner, $theirs)),
             'butler' => self::butlerView($theirs, (self::feature($theirs, 'butler')?->owned ?? false) === true ? ButlerParcels::waitingFor($db, $owner) : []),
@@ -1464,6 +1465,31 @@ final readonly class Neighbours
             }
         }
         return ['chassis' => $house->chassis, 'config' => (object) $config, 'facingRight' => ($house->facingRight ?? false) === true];
+    }
+
+    /**
+     * #2122: Tier 5 Architect of Ur Quarter exterior kept on systems.home.lotHouse ({ lab: true, picked: true, sprite }).
+     * Verified against the Quarter house sprite list and the owner's current Lab tier (>= 5). Returns null otherwise.
+     *
+     * @return array{lab: true, sprite: string}|null
+     */
+    public static function labLotHouse(Seams $minn, int $owner, ?object $state): ?array
+    {
+        if ($owner <= 0) {
+            return null;
+        }
+        $lotHouse = $state?->systems?->home?->lotHouse ?? null;
+        if (!is_object($lotHouse) || ($lotHouse->lab ?? false) !== true || ($lotHouse->picked ?? false) !== true) {
+            return null;
+        }
+        $sprite = $lotHouse->sprite ?? null;
+        if (!is_string($sprite) || preg_match('/^door_asset_(?:alakol_[1-5]|house_(?:large|medium|small)_0[1-5])$/', $sprite) !== 1) {
+            return null;
+        }
+        if ((TesterLab::access($minn->db, $owner)['tier'] ?? 0) < 5) {
+            return null;
+        }
+        return ['lab' => true, 'sprite' => $sprite];
     }
 
     /** Still on Gentle Island (the newxp feature 'active': has_done_intro unset, leave_gentle_island todo). */

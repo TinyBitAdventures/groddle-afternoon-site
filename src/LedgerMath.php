@@ -3465,6 +3465,8 @@ final class LedgerMath
     public const BUILT_COUNT = 'builtn';
     public const BUILT_BASE = 'base';
     public const BUILT_HOUSE = 'house';
+    /** W307: extra Quarter lot houses (homes.lotRooms.<n>.wallSegments), single-floor rooms banked per room number. */
+    public const BUILT_LOT_PREFIX = 'lot:';
     /** #766: the floors the house had at the last write (its row also says floorsBaseline ran). */
     public const BUILT_FLOORS = 'floors';
     /** js/home-costs.js HOUSE_COST_CLASSES: what a house's walls and floors are paid in. */
@@ -3627,6 +3629,17 @@ final class LedgerMath
             $paid = is_array($decor['paid'] ?? null) ? $decor['paid'] : [];
             $built = is_array($homes['floors']['built'] ?? null) ? array_values($homes['floors']['built']) : [];
         }
+        // W307: extra Quarter lot houses (homes.lotRooms.<n>.wallSegments, room 1..roomMax) are single-floor rooms.
+        $lotRooms = is_array($homes) && is_array($homes['lotRooms'] ?? null) ? $homes['lotRooms'] : [];
+        foreach ($lotRooms as $k => $row) {
+            if (!is_array($row) || ($row['layout'] ?? 'house') === 'tower' || !is_numeric($row['wallSegments'] ?? null)) {
+                continue;
+            }
+            $room = is_int($k) ? $k : (is_string($k) && ctype_digit($k) ? (int) $k : 0);
+            if ($room >= 1 && $room <= HomeKinds::roomMax()) {
+                $out[self::BUILT_LOT_PREFIX . $room] = max(0, (int) floor((float) $row['wallSegments']));
+            }
+        }
         $held = self::heldMachines($entries);
         $work = $state['systems']['features']['supply']['work'] ?? null;
         foreach (self::BUILT_MACHINES as $m) {
@@ -3655,7 +3668,7 @@ final class LedgerMath
             if ($stored === null || $n <= 0) {
                 continue;
             }
-            if ($thing === self::BUILT_HOUSE) {
+            if ($thing === self::BUILT_HOUSE || str_starts_with($thing, self::BUILT_LOT_PREFIX)) {
                 if ($n > $start) {
                     $rows[] = [self::BUILT, $thing . '|wall_segment', $n - $start];
                 }
@@ -3694,28 +3707,36 @@ final class LedgerMath
                 $gain[(string) $c] = $d;
             }
         }
+        $start = (int) (self::machineData()['rooms']['startSegments'] ?? 7);
         foreach ($now['counts'] as $thing => $n) {
+            $isHouse = $thing === self::BUILT_HOUSE;
+            $isLot = str_starts_with($thing, self::BUILT_LOT_PREFIX);
+            $isWallRoom = $isHouse || $isLot;
             // Not counted yet (builtBaseline counts every one it sees): a house is first seen as it
-            // stands, a machine from none.
+            // stands, a newly created extra Quarter lot from its starting width (capped at $n so
+            // shrinking a fresh lot never mints free refunds, while expanding on the first write banks
+            // spent Wall Segments), and a machine from none.
             $known = array_key_exists($thing, $had);
-            $was = $known ? (int) $had[$thing] : ($thing === self::BUILT_HOUSE ? $n : 0);
+            $was = $known ? (int) $had[$thing] : ($isHouse ? $n : ($isLot ? min($n, $start) : 0));
             if ($n !== $was || (!$known && $n > 0)) {
                 $rows[] = [self::BUILT_COUNT, $thing, $n];
             }
             // N3 (#1408): machines picked up whole from groddle_home_machines (status = 'taken') and
             // settled on this write were already built before entering the pack, so they raise this
             // write's starting count ($base) without putting parts into $short or draining budget.
-            $taken = $thing !== self::BUILT_HOUSE ? max(0, (int) ($takenMachines[substr($thing, 2)] ?? 0)) : 0;
+            $taken = !$isWallRoom ? max(0, (int) ($takenMachines[substr($thing, 2)] ?? 0)) : 0;
             $base = $was + $taken;
             if ($n > $base) {
                 // Built: bank what it took, as far as the write's own losses go.
                 $cost = [];
-                if ($thing === self::BUILT_HOUSE) {
+                if ($isHouse) {
                     for ($w = $base; $w < $n; $w++) {
                         foreach (self::wallCost($now['floors'], $w - 2) as $c => $k) {
                             $cost[$c] = ($cost[$c] ?? 0) + $k;
                         }
                     }
+                } elseif ($isLot) {
+                    $cost['wall_segment'] = $n - $base;
                 } else {
                     foreach (self::machineParts(substr($thing, 2)) as $c => $k) {
                         $cost[$c] = $k * ($n - $base);
@@ -3731,14 +3752,16 @@ final class LedgerMath
                         $rows[] = [self::BUILT, $ref, $bank[$ref]];
                         $detail['banked'][$ref] = $put;
                     }
-                    if ($thing !== self::BUILT_HOUSE && $k > $put) {
+                    if (!$isWallRoom && $k > $put) {
                         $short[$thing][$c] = ($short[$thing][$c] ?? 0) + ($k - $put);
                     }
                 }
             } elseif ($n < $base) {
                 // Taken apart: what was banked for it stands as far as the write's gains show it.
                 $most = null;
-                if ($thing !== self::BUILT_HOUSE) {
+                if ($isLot) {
+                    $most = ['wall_segment' => $base - $n];
+                } elseif (!$isHouse) {
                     $most = [];
                     foreach (self::machineParts(substr($thing, 2)) as $c => $k) {
                         $most[$c] = $k * ($base - $n);

@@ -413,8 +413,12 @@ final readonly class Quarter
         $t = $db->table(self::TABLE);
         // The Quarter lot's sign and house style, or (#854) the apartment's own name plaque (its show_name only).
         // I502: when a player owns multiple holdings of the same kind, optional (street, lot) selects the exact row.
+        // #2122: without (street, lot), toggling `home_house` targets only the primary room-0 lot (matching Quarter::lotHouse)
+        // so a player who only owns a room >= 1 lot never gets a mismatched home_house = 1 vs room = 0 lookup.
         if (isset($read['street'], $read['lot'])) {
             $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ? AND street = ? AND lot = ?", [$me, $kind, $read['street'], $read['lot']]);
+        } elseif ($kind === self::KIND_LOT && array_key_exists('home_house', $read['change'])) {
+            $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ? AND room = 0 ORDER BY claimed_at ASC, street ASC, lot ASC LIMIT 1", [$me, $kind]);
         } else {
             $row = $db->row("SELECT street, lot, show_name, lot_name, home_house, tree_style FROM {$t} WHERE user_id = ? AND kind = ? ORDER BY room ASC, claimed_at ASC, street ASC, lot ASC LIMIT 1", [$me, $kind]);
         }
