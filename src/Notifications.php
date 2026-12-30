@@ -24,6 +24,7 @@ use Minn\RestError;
  *   announce      the team started a topic on Announcements (Community's notices: the one kind
  *                 written for everyone when it happens, Community::announce)
  *   thread        replies under your line in a channel (ChatHistory::threadNotices)
+ *   call          a player called you by name in a channel, "@Femke" (ChatHistory::callNotices, I1340)
  *   im            IMs you have not answered (ChatHistory::imNotices: only your own conversations)
  *   buddy         a player added you as a buddy (groddle_buddies)
  *   ticket        the team answered your report (groddle_tickets: last_author_role admin)
@@ -80,7 +81,7 @@ final readonly class Notifications
     }
 
     /** The keys an item may have. */
-    public const KEY = '/^(?:n:\d{1,19}|th:(?:global|help|trade):\d{1,19}|im:\d{1,19}|bud:\d{1,19}|tk:\d{1,19})$/';
+    public const KEY = '/^(?:n:\d{1,19}|(?:th|at):(?:global|help|trade):\d{1,19}|im:\d{1,19}|bud:\d{1,19}|tk:\d{1,19})$/';
 
     /**
      * Marks one item read, or all of them (null). A board notice is read in its own row; the rest
@@ -127,6 +128,9 @@ final readonly class Notifications
             $others = $x['people'] - 1;
             $who = $x['last']['name'] . ($others > 0 ? ' and ' . CommunityText::count($others, 'other', 'others') : '');
             $items[] = ['key' => "th:{$x['key']}:{$x['lid']}", 'kind' => 'thread', 'at' => $x['at'], 'unread' => $x['mine'] < $x['at'], 'from' => $x['last'], 'count' => $x['n'], 'text' => "{$who} replied to your line in {$x['label']}", 'snippet' => CommunityText::snippet($x['text'], self::SNIPPET), 'url' => "/chat/?c={$x['key']}#t{$x['lid']}", 'open' => ['conv' => "chan:{$x['key']}", 'thread' => $x['lid']]];
+        }
+        foreach ($chat->callNotices($me, $sinceMs) as $x) {
+            $items[] = ['key' => "at:{$x['key']}:{$x['lid']}", 'kind' => 'call', 'at' => $x['at'], 'from' => $x['from'], 'count' => 1, 'text' => "{$x['from']['name']} called you in {$x['label']}", 'snippet' => CommunityText::snippet($x['text'], self::SNIPPET), 'url' => "/chat/?c={$x['key']}" . ($x['parent'] > 0 ? "#t{$x['parent']}" : ''), 'open' => ['conv' => "chan:{$x['key']}"] + ($x['parent'] > 0 ? ['thread' => $x['parent']] : [])];
         }
         // An IM's count is what came since you last read the conversation here (all that is unanswered, once read).
         $seen = [];

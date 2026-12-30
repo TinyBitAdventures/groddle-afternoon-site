@@ -211,13 +211,28 @@ function dayLabel(ms, now = Date.now()) {
 
 // Links in what was said (the game's js/chat-links.js: http and https only; another site asks first).
 let links = null;
-import('/js/chat-links.js').then((m) => { links = m; }).catch(() => { links = null; });
+// What the game's list over the box needs (js/ui/chat-picker.js, I1339 and I1340): pictures after ":", players after "@".
+let picker = null;
+const boxes = [];
+import('/js/chat-links.js').then((m) => { links = m; m.setMyName?.(document.querySelector('[data-me-name]')?.dataset.meName || ''); }).catch(() => { links = null; });
+import('/js/ui/chat-picker.js').then((m) => { picker = m; for (const b of boxes.splice(0)) bindList(...b); }).catch(() => { picker = null; });
+/** The list for one box; `room`: whether players can be called there (not in an IM). A box from before the module is here waits for it. */
+function bindList(field, form, room = true) {
+  if (!picker) boxes.push([field, form, room]);
+  else if (field?.isConnected !== false) picker.bindChatPicker(field, { form, names: () => (room ? callable() : []) });
+}
+/** Who may be called: the players around, your buddies, then everyone whose words are here. */
+function callable() {
+  const names = [...[...around.values()].map((p) => p.name), ...buddies.list.map((b) => b.name), ...(picker?.knownNames?.() || [])];
+  const me = String(main?.dataset.meName || '').toLowerCase();
+  return [...new Set(names.filter((n) => n && String(n).toLowerCase() !== me))];
+}
 function words(node, text) {
   if (links?.appendLinkedText) links.appendLinkedText(node, String(text || ''), { doc: document });
   else node.append(document.createTextNode(String(text || '')));
 }
 // A line in one plain style (the rail's preview): bold words without their stars (I1291, the game's js/chat-style.js).
-const plainLine = (text) => links?.withoutBoldMarks?.(text) ?? text;
+const plainLine = (text) => { const s = links?.withoutBoldMarks?.(text) ?? text; return links?.plainEmojis?.(s) ?? s; };
 
 // —— State ——
 
@@ -504,11 +519,13 @@ function redraw(c, { toEnd = false } = {}) {
   $('[data-chan-empty]', sec).hidden = lines.length > 0 || c.notes.length > 0;
   $('[data-chan-more]', sec).hidden = !c.more;
   if (toEnd || atEnd) log.scrollTop = log.scrollHeight;
+  readCalls(c);
 }
 
 function keep(c, raws, { older = false } = {}) {
   for (const raw of raws || []) {
     const l = normal(c, raw);
+    if (l.from !== ME) links?.noteName?.(l.name);
     if (!(l.id > 0)) continue;
     if (l.parent) continue; // a thread reply is the thread's, never a line of the conversation
     c.lines.set(lineKey(c, l), l);
@@ -593,6 +610,12 @@ async function seek(c, want) {
 /** Reads the bell's notification for something now open. */
 function readNotif(key) {
   if (notif?.items().some((i) => i.key === key && i.unread)) notif.read(key);
+}
+
+/** I1340: the lines that call you, now that they show in the open channel: read in the bell. */
+function readCalls(c) {
+  if (c.kind !== 'chan' || open !== c.key || document.hidden) return;
+  for (const i of notif?.items() || []) if (i.unread && i.key.startsWith(`at:${c.id}:`) && c.lines.has(Number(i.key.split(':')[2]))) notif.read(i.key);
 }
 
 /** What the menus need from the app (community/chat-menus.js). */
@@ -802,6 +825,7 @@ function openLineEdit(li) {
   form.append(field, save, cancel);
   li.classList.add('is-editing');
   li.append(form);
+  bindList(field, form, c.kind === 'chan');
   bindChatBox(field, { form, grow, touch: touchKeys(), before: save });
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
@@ -983,6 +1007,7 @@ function wireConv(c) {
   if (!sec) return;
   const form = $('[data-chan-say]', sec);
   const field = $('#cchan-text', form);
+  bindList(field, form, c.kind === 'chan');
   const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: $('button[type="submit"]', form) });
   const note = $('[data-chan-said]', sec);
   $('[data-chan-more]', sec).addEventListener('click', () => earlier(c));
@@ -1099,6 +1124,7 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
   form.append(row, note);
   threadBox.replaceChildren(head, log, form);
   threadBox.dataset.cxThreadFor = `${key}#${parentId}`;
+  bindList(field, form, c.kind === 'chan');
   const fit = bindChatBox(field, { form, grow, touch: touchKeys(), before: sendBtn });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1514,6 +1540,8 @@ function onMessage(m) {
     case 'channel_said': {
       const key = `chan:${webChannel(m.channel)}`;
       if (!rows.has(key) && !convs.has(key)) return;
+      // I1340: someone called you by name: the bell asks again (src/Notifications.php, kind call).
+      if (Number(m.id) !== ME && !blocked(m.id) && links?.callsMe?.(m.text) && (open !== key || document.hidden)) notif?.soon();
       const c = convOf(key);
       if (!c.loaded && open !== key) {
         if (Number(m.id) !== ME) c.unread += 1;

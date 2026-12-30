@@ -1892,6 +1892,53 @@ final readonly class ChatHistory
     }
 
     /**
+     * Lines that call the reader by name ("@Femke", I1340) in the channels they may read on the website, since
+     * $sinceMs, newest first, by players they don't block and accounts that still exist. The game's
+     * js/chat-mentions.js holds the same rule (callsName).
+     *
+     * @return list<array{key: string, label: string, lid: int, parent: int, text: string, from: array{id: int, name: string}, at: int}>
+     */
+    public function callNotices(int $me, int $sinceMs, int $limit = 20): array
+    {
+        $db = $this->minn->db;
+        $rooms = [];
+        foreach ($this->open($me) as $key => [$label, $room]) {
+            $rooms[$room] = [$key, $label];
+        }
+        $name = $rooms === [] ? '' : (string) ((new Characters($db))->namesOf([$me])[$me] ?? '');
+        if (mb_strlen($name) < 2) {
+            return [];
+        }
+        $blocks = $this->blocks($me);
+        $t = $db->table(self::LINES);
+        // The words after "The " are in the whole name too, so one search finds both; callsName decides.
+        $word = str_starts_with(mb_strtolower($name), 'the ') ? mb_substr($name, 4) : $name;
+        $like = '%' . addcslashes($word, '%_\\') . '%';
+        $rows = $db->rows("SELECT l.lid, l.room, l.parent_lid, l.author_id, l.text, l.at_ms FROM {$t} l JOIN {$db->table('users')} u ON u.ID = l.author_id WHERE l.room IN (?) AND l.at_ms >= ? AND l.deleted_ms = 0 AND l.author_id <> ? AND l.text LIKE '%@%' AND l.text LIKE ? ORDER BY l.at_ms DESC LIMIT 100", [array_keys($rooms), $sinceMs, $me, $like]);
+        $rows = array_slice(array_values(array_filter($rows, static fn (array $r): bool => !isset($blocks[(int) $r['author_id']]) && self::callsName((string) $r['text'], $name))), 0, $limit);
+        $names = $rows === [] ? [] : (new Characters($db))->namesOf(array_values(array_unique(array_map(static fn (array $r): int => (int) $r['author_id'], $rows))));
+        return array_map(static function (array $r) use ($rooms, $names): array {
+            [$key, $label] = $rooms[(string) $r['room']];
+            $who = (int) $r['author_id'];
+            return ['key' => $key, 'label' => $label, 'lid' => (int) $r['lid'], 'parent' => (int) $r['parent_lid'], 'text' => (string) $r['text'], 'from' => ['id' => $who, 'name' => (string) ($names[$who] ?? '')], 'at' => (int) $r['at_ms']];
+        }, $rows);
+    }
+
+    /** Whether a line calls this player: "@" and their name, with or without a leading "The ", at a word's start and to its end. */
+    public static function callsName(string $text, string $name): bool
+    {
+        $name = trim((string) preg_replace('/\s+/u', ' ', $name));
+        if (mb_strlen($name) < 2 || !str_contains($text, '@')) {
+            return false;
+        }
+        $calls = [preg_quote($name, '/')];
+        if (preg_match('/^the (.{2,})$/iu', $name, $m) === 1) {
+            $calls[] = preg_quote($m[1], '/');
+        }
+        return preg_match('/(?<![\p{L}\p{N}_@.\/:])@(?:' . implode('|', $calls) . ')(?![\p{L}\p{N}_])/iu', $text) === 1;
+    }
+
+    /**
      * IMs the reader has not answered (lines from the other player after the reader's own last line
      * in the conversation, thread replies too), since $sinceMs: one entry a conversation, newest
      * first, never with a player either of them blocks nor an account that is gone. Only the reader's

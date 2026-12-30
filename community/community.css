@@ -124,6 +124,7 @@ body.community-page { display: flex; flex-direction: column; height: 100vh; heig
 .notif-icon svg { width: 18px; height: 18px; }
 .notif-icon[data-kind="im"] { background: color-mix(in srgb, var(--sky) 22%, var(--surface)); }
 .notif-icon[data-kind="thread"] { background: color-mix(in srgb, var(--plum) 20%, var(--surface)); }
+.notif-icon[data-kind="call"] { background: color-mix(in srgb, #ffe08a 45%, var(--surface)); }
 .notif-icon[data-kind="buddy"] { background: color-mix(in srgb, var(--moss) 22%, var(--surface)); }
 .notif-icon[data-kind="ticket"] { background: color-mix(in srgb, var(--sun) 26%, var(--surface)); }
 .notif-icon[data-kind="announce"] { background: color-mix(in srgb, var(--accent) 34%, var(--surface)); }
@@ -266,6 +267,21 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 :is(.cchan-text, .cx-rev-text) code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
 :is(.cchan-text, .cx-rev-text) :not(pre) > code { padding: 1px 5px; border-radius: 5px; background: var(--track); }
 .cchan-text.has-lines { display: block; }
+/* The little pictures and the names called in what was said (the game's js/chat-emojis.js and js/chat-mentions.js). */
+.chat-emoji { display: inline-flex; align-items: center; justify-content: center; width: 1.25em; height: 1.25em; vertical-align: -0.22em; line-height: 1; }
+.chat-emoji :is(svg, img) { width: 100%; height: 100%; display: block; object-fit: contain; }
+.chat-emoji-glyph { font-size: 1.1em; }
+.chat-call { font-weight: 800; }
+.chat-call.is-me { padding: 0 4px; border-radius: 5px; background: #ffe08a; color: #3b2f05; }
+/* The list over the box after ":" or "@" (the game's js/ui/chat-picker.js). */
+.has-chat-picker { position: relative; }
+.chat-picker { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 30; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); align-content: start; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); color: var(--fg); font-size: 14px; font-weight: 700; text-align: left; }
+.chat-picker[hidden] { display: none; }
+.chat-pick { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+.chat-pick > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pick .chat-emoji { flex: none; font-size: 18px; vertical-align: 0; }
+.chat-pick:is(:hover, [aria-selected="true"]) { background: var(--track); }
+@media (pointer: coarse) { .chat-pick { padding-block: 11px; } }
 .cchan-text a { color: var(--fg); text-decoration-color: var(--accent); }
 .cchan-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .cx-acts { position: absolute; top: 0; right: 0; display: flex; gap: 2px; opacity: 0; }
