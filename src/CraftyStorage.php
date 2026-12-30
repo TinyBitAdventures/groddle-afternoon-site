@@ -31,6 +31,11 @@ use stdClass;
  * box there and no key opens one, so the stored save is all there is to count; it is read under the save's lock,
  * and a home the owner does not hold gives nothing. The bot's list and its other kinds stay the house's and Tower's.
  *
+ * I1277 (Austin 2026-12-30: Make uses your own Refrigerator in every home you own, the owner only): a cook's take
+ * from a Refrigerator (kind "cab", FOOD_ONLY_CABINETS; no other cabinet) reaches those homes too. Someone with that
+ * home's key may move food in and out of it (LedgerBoxes::cabinetMove) before this save has applied it, so its slots
+ * are counted as on an open floor. The take is always from the signed-in player's own save, so a key opens nothing here.
+ *
  * Every test is the same in both. What the house's ground floor is alone in the
  * house, every Tower floor is: a place whose Storage Display Boxes sell to
  * visitors and may have purchases or moves this save has not applied yet
@@ -268,8 +273,8 @@ final readonly class CraftyStorage
         $floor = $body['floor'] ?? 0;
         $unsold = ($body['unsold'] ?? false) === true;
         $place = self::placeOf($body['place'] ?? null);
-        // I919: a make's take from a display box may name any home of the owner's.
-        if ($place === null && $kind === 'sdb' && $unsold && self::roomOf($body['place']) !== null) {
+        // I919: a make's take from a display box may name any home of the owner's. I1277: a cook's from a Refrigerator too.
+        if ($place === null && (($kind === 'sdb' && $unsold) || $kind === 'cab') && self::roomOf($body['place']) !== null) {
             $place = $body['place'];
         }
         if ($place === null) {
@@ -672,9 +677,10 @@ final readonly class CraftyStorage
         $cls = (string) $req['cls'];
         $kind = (string) $req['kind'];
         $place = (string) $req['place'];
-        $open = self::openFloor($place, $floor);
-        $uid = self::siteUid($place, $floor, $pid);
         $home = self::roomOf($place);
+        // I1277: a key opens a cabinet in any home (LedgerBoxes::keyPlace), so a room's may have moves waiting as well.
+        $open = self::openFloor($place, $floor) || ($home !== null && $kind === 'cab');
+        $uid = self::siteUid($place, $floor, $pid);
         if ($home !== null && !Quarter::holdsRoom($db, $owner, $home['kind'], $home['room'])) {
             return ['status' => 'refused', 'why' => 'place', 'available' => 0];
         }
@@ -744,7 +750,9 @@ final readonly class CraftyStorage
                 $db->execute('UPDATE ' . $db->table(LedgerBoxes::TABLE) . ' SET selling = 0, slip = NULL, updated_at = ? WHERE owner_id = ? AND uid = ?', [gmdate('Y-m-d H:i:s', $now), $owner, $uid]);
             }
         } elseif ($kind === 'cab') {
-            if (!isset(LedgerBoxes::CABINETS[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {
+            // I1277: past the house and the Tower only a cook asks, and it uses the Refrigerators alone.
+            $cabinets = $home !== null ? LedgerBoxes::FOOD_ONLY_CABINETS : LedgerBoxes::CABINETS;
+            if (!isset($cabinets[(string) ($piece->classTsid ?? '')]) || !is_array($piece->contents ?? null)) {
                 return ['status' => 'refused', 'why' => 'gone', 'available' => 0];
             }
             $slotIdx = (int) $req['slot'];
