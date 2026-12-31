@@ -153,6 +153,11 @@ body.explainer-page {
 .exp-combo[data-status="built"] .exp-combo-btn { background: var(--cx-soft); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .exp-combo[data-status] .exp-combo-btn:hover, .exp-combo.is-open .exp-combo-btn { border-color: var(--accent); }
 
+/* The Clothes tab's player picker: as wide as the rail, no status dots. */
+.exp-clothes-players .exp-combo, .exp-clothes-players .exp-combo-btn { display: flex; width: 100%; }
+.exp-clothes-players .exp-combo-panel { width: 100%; }
+.exp-clothes-players .exp-combo-dot { display: none; }
+
 /* The panel: the site header's dropdown (site-nav.css .site-nav-panel). */
 .exp-combo-panel {
   position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: 236px; box-sizing: border-box;

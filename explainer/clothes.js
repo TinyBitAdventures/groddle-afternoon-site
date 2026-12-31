@@ -6,6 +6,8 @@
  * Data: groddle/v1/admin/explainer/clothes (src/AdminClothes.php). Players' words go in with textContent only.
  */
 
+const { statusPicker } = typeof document === 'undefined' ? {} : await import(`./picker.js${new URL(import.meta.url).search}`);
+
 /** The queue's stages, in the order they are shown. */
 export const STAGES = {
   look: 'To look at',
@@ -24,6 +26,25 @@ export function inOrder(requests) {
   const at = Object.keys(STAGES);
   return [...(requests || [])].sort((a, b) => at.indexOf(a.stage) - at.indexOf(b.stage)
     || (a.stage === 'player' || a.stage === 'done' ? -1 : 1) * String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')));
+}
+/** The player picker's first choice: nobody in particular. */
+export const EVERYONE = '*';
+/** PURE: the players to pick from, A to Z, and the line under each: how many requests, and how many wait on somebody here. */
+export function playerChoices(requests) {
+  const by = new Map();
+  for (const r of requests || []) {
+    const p = by.get(r.character) || { all: 0, open: 0 };
+    p.all += 1;
+    if (r.stage !== 'player' && r.stage !== 'done') p.open += 1;
+    by.set(r.character, p);
+  }
+  const line = ({ all, open }) => `${all} ${all === 1 ? 'request' : 'requests'}${open ? `, ${open} to do` : ''}`;
+  const names = [...by.keys()].sort((a, b) => a.localeCompare(b));
+  return {
+    options: [EVERYONE, ...names],
+    names: { [EVERYONE]: 'Everyone', ...Object.fromEntries(names.map((n) => [n, n])) },
+    words: { [EVERYONE]: `${names.length} ${names.length === 1 ? 'player' : 'players'}`, ...Object.fromEntries(names.map((n) => [n, line(by.get(n))])) },
+  };
 }
 /** PURE: what the player last asked for: their lines since the newest version sent, else everything they wrote. */
 export function latestAsk(lines) {
@@ -255,12 +276,30 @@ function init(shell) {
     }));
   }
 
+  /** The player filter: a box to type a name in (Austin 2026-12-30: a row for each player gets long). Kept while its list is the same, so it keeps the focus. */
+  let picker = null;
+  let pickerFor = '';
+  function pickPlayer(all) {
+    const choices = playerChoices(all);
+    const sig = JSON.stringify(choices);
+    const value = choices.options.includes(state.player) ? state.player : EVERYONE;
+    if (value === EVERYONE) state.player = '';
+    if (picker && sig === pickerFor) { picker.set(value); return; }
+    pickerFor = sig;
+    picker = statusPicker({
+      label: 'Player',
+      value,
+      ...choices,
+      onChange: (v) => { state.player = v === EVERYONE ? '' : v; shell.classList.remove('is-rail-open'); render(); content.scrollTop = 0; },
+    });
+    find('[data-clothes-players]').replaceChildren(picker);
+  }
+
   function render() {
     const all = state.requests;
     const count = (f) => all.filter(f).length;
     facets(find('[data-clothes-stages]'), [['', 'Everything', all.length], ...Object.entries(STAGES).map(([k, v]) => [k, v, count((r) => r.stage === k)])], 'stage');
-    const players = [...new Set(all.map((r) => r.character))].sort((a, b) => a.localeCompare(b));
-    facets(find('[data-clothes-players]'), players.map((p) => [p, p, count((r) => r.character === p)]), 'player');
+    pickPlayer(all);
     const list = all.filter((r) => (!state.stage || r.stage === state.stage) && (!state.player || r.character === state.player));
 
     const head = el('header', 'exp-round-head');

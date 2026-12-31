@@ -168,8 +168,8 @@ final readonly class AdminExplainerPage
     <div class="exp-idea-facets">
       <h2 class="exp-facet-title">Queue</h2>
       <ul class="exp-facet-list" data-clothes-stages></ul>
-      <h2 class="exp-facet-title">Players</h2>
-      <ul class="exp-facet-list" data-clothes-players></ul>
+      <h2 class="exp-facet-title">Player</h2>
+      <div class="exp-clothes-players" data-clothes-players></div>
     </div>
     <div class="exp-rail-foot">
       <a href="https://groddleafternoon.com/console/">Live console</a> · <a href="/clothing-maker/">Clothing maker</a>
