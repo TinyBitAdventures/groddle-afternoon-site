@@ -472,21 +472,22 @@ function wirePage() {
     stops.push(() => { gone = true; stopAreas?.(); });
   }
 
-  // With pictures (and the order, while it is still a plain select) takes effect as it is picked, as an area does; an idea's pictures open over the page
-  // in the game's own viewer (js/ui/idea-pictures.js). Without this the form has its Search button and a picture is a link.
+  // With pictures and In the game too (and the order, while it is still a plain select) take effect as they are picked,
+  // as an area does; an idea's pictures open over the page in the game's own viewer (js/ui/idea-pictures.js). Without
+  // this the form has its Search button and a picture is a link.
   const ideaTools = document.querySelector('[data-idea-list] .cidea-tools');
   if (ideaTools) {
     const sort = ideaTools.querySelector('[data-idea-sort]');
-    const only = ideaTools.querySelector('[data-idea-pics-only]');
+    const checks = [...ideaTools.querySelectorAll('[data-idea-pics-only], [data-idea-built]')];
     const onPick = () => ideaTools.requestSubmit();
     // Back to this page: the browser may restore what was picked just before leaving, but the list shows the page's own.
     const back = () => {
       if (sort) sort.value = [...sort.options].find((o) => o.defaultSelected)?.value ?? sort.value;
-      if (only) only.checked = only.defaultChecked;
+      for (const c of checks) c.checked = c.defaultChecked;
     };
     back();
     sort?.addEventListener('change', onPick);
-    only?.addEventListener('change', onPick);
+    for (const c of checks) c.addEventListener('change', onPick);
     window.addEventListener('pageshow', back);
     stops.push(() => window.removeEventListener('pageshow', back));
   }

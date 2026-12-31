@@ -375,11 +375,12 @@ final readonly class IdeaList
 
     /**
      * A page of the list, in one of SORTS. $status null = every status; $player > 0 = only ideas from that
-     * player's reports, each with `mine`, the lowest of their ticket numbers it came from; $pics = only ideas with pictures.
+     * player's reports, each with `mine`, the lowest of their ticket numbers it came from; $pics = only ideas with pictures;
+     * $unbuilt = without the ones already in the game.
      *
      * @return array{rows: list<array<string, mixed>>, total: int}
      */
-    public static function page(Db $db, ?string $status, string $area, string $q, int $player, int $page, int $per, string $sort = 'asked', bool $pics = false): array
+    public static function page(Db $db, ?string $status, string $area, string $q, int $player, int $page, int $per, string $sort = 'asked', bool $pics = false, bool $unbuilt = false): array
     {
         $list = $db->table(self::TABLE);
         $where = [];
@@ -401,6 +402,9 @@ final readonly class IdeaList
         }
         if ($pics) {
             $where[] = 'i.pics IS NOT NULL';
+        }
+        if ($unbuilt) {
+            $where[] = "i.status <> 'built'";
         }
         $q = trim($q);
         if ($q !== '') {
