@@ -116,7 +116,7 @@ require_once __DIR__ . '/HomeKinds.php';
  *        tells the block with an emote word so the other players there read the block again.
  *        House style (Austin 2026-12-05: "It shouldn't be possible to display one thing for the quarter
  *        but another on your street"): a player has one house style, drawn on their home street and on
- *        their lot alike; home_house 1 makes it the lot's own house (0 on every new claim: the owner's
+ *        their lot alike; home_house 1 makes it the lot's own house (0 on a new claim, but for startsAsItself: the owner's
  *        Glitch house), shown to visitors of either through lotHouse and the block's `homeHouse`. The
  *        old per-lot look (#807's "own"/"plain", the look column) is gone: a "look" sent is ignored.
  *
@@ -749,6 +749,15 @@ final readonly class Quarter
             }
         }
         return '';
+    }
+
+    /**
+     * PURE: whether a lot just bought stands as its own house from the start (Austin 2026-12-30): one whose house only its
+     * block has, the house being what was for sale. Any other starts as its owner's own. As the game's startsAsItself.
+     */
+    public static function startsAsItself(mixed $street, int $lot): bool
+    {
+        return in_array(self::lotSprite($street, $lot), HomeLayout::BLOCK_ONLY_HOUSES, true);
     }
 
     /**
@@ -1704,7 +1713,8 @@ final readonly class Quarter
             return ['status' => 'refused', 'why' => 'have', 'text' => self::text('have', $call['kind'])];
         }
         // PRIMARY KEY (street, lot) holds one owner per lot if two claims race past the reads above.
-        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid, room) VALUES (?, ?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price, $room]);
+        $own = $call['kind'] === self::KIND_LOT && self::startsAsItself($this->blockStreet($call['street']), (int) $call['lot']) ? 1 : 0;
+        $made = $db->execute("INSERT IGNORE INTO {$t} (street, lot, user_id, kind, claimed_at, paid, room, home_house) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [$call['street'], $call['lot'], $call['id'], $call['kind'], gmdate('Y-m-d H:i:s', $now), $price, $room, $own]);
         if ($made === 0) {
             return ['status' => 'refused', 'why' => 'taken', 'text' => self::TEXT_TAKEN];
         }
