@@ -66,6 +66,35 @@ if ($db->rows("SHOW COLUMNS FROM {$words} LIKE 'picture_ok'") === []) {
 $ideasTable = $db->table('groddle_explainer_ideas');
 $sketch = static fn (string $key): string => rtrim(ABSPATH, '/') . "/wp-content/uploads/ideas/{$key}.webp";
 
+/** What game version is currently live (from live=vX.Y.Z or spike/tools/deploy/live.json), or '' if unknown/all. */
+$liveVersion = static function () use ($opts): string {
+    $given = trim((string) ($opts['live'] ?? ''));
+    if ($given === 'all') {
+        return '';
+    }
+    if ($given !== '') {
+        return preg_match('/^v?\d{1,3}\.\d{1,3}\.\d{1,3}$/i', $given) === 1 ? 'v' . ltrim($given, 'vV') : '';
+    }
+    $candidates = [];
+    if (($gameDir = getenv('GRODDLE_GAME_DIR')) !== false && $gameDir !== '') {
+        $candidates[] = rtrim($gameDir, '/') . '/tools/deploy/live.json';
+    }
+    $realBin = realpath(__DIR__) ?: __DIR__;
+    $candidates[] = dirname($realBin, 2) . '/spike/tools/deploy/live.json';
+    $candidates[] = dirname($realBin, 2) . '/groddle-afternoon/tools/deploy/live.json';
+    foreach ($candidates as $path) {
+        if (is_file($path)) {
+            $d = json_decode((string) @file_get_contents($path), true);
+            $g = is_array($d) ? trim((string) ($d['game'] ?? '')) : '';
+            if (preg_match('/^v?\d{1,3}\.\d{1,3}\.\d{1,3}$/i', $g) === 1) {
+                return 'v' . ltrim($g, 'vV');
+            }
+        }
+    }
+    return '';
+};
+$liveVer = $liveVersion();
+
 /** Not players: our own passes over the old recordings and code, the team, and anybody who argued against the idea. */
 $notPlayer = static fn (string $who): bool => preg_match('/^Glitch (CC0|Deep|GSJS|Media|Ref)\b|^(Austin|Aeghor)$|^Neon\'s review\b|\(con\)/', $who) === 1;
 
@@ -166,8 +195,8 @@ $cut = static function (int $num, string $file, string $sha): array {
     return $made;
 };
 
-/** The players' list from the Explainer and the public words: [rows, refused, missing, hidden, pictures by name, sketches to look at]. */
-$build = static function () use ($db, $ideasTable, $words, $sketch, $cut, $notPlayer): array {
+/** The players' list from the Explainer and the public words: [rows, refused, missing, hidden, pictures by name, sketches to look at, waiting for next release]. */
+$build = static function (bool $forLive = false) use ($db, $ideasTable, $words, $sketch, $cut, $notPlayer, $liveVer): array {
     $ideas = $db->rows("SELECT i.idea_key, i.num, i.status, i.area, i.outcome, i.who_json, i.sources_json, w.title AS w_title, w.note AS w_note, w.hidden AS w_hidden, w.version AS w_version, w.picture_ok AS w_picture FROM {$ideasTable} i LEFT JOIN {$words} w ON w.idea_key = i.idea_key COLLATE utf8mb4_unicode_ci ORDER BY i.num");
     $names = [];
     foreach ($ideas as $i) {
@@ -185,6 +214,7 @@ $build = static function () use ($db, $ideasTable, $words, $sketch, $cut, $notPl
     $hidden = 0;
     $pictures = [];
     $unseen = [];
+    $waiting = [];
     foreach ($ideas as $i) {
         $key = (string) $i['idea_key'];
         if ($i['w_title'] === null) {
@@ -205,6 +235,18 @@ $build = static function () use ($db, $ideasTable, $words, $sketch, $cut, $notPl
             $version = (string) $i['w_version'];
             if ($version === '' && preg_match('/(?<!after )\bv(\d{1,3}\.\d{1,3}\.\d{1,3})\b/i', (string) $i['outcome'], $m) === 1) {
                 $version = 'v' . $m[1];
+            }
+            $isFuture = $liveVer !== '' && (
+                ($version !== '' && version_compare(ltrim($version, 'vV'), ltrim($liveVer, 'vV'), '>'))
+                || ($version === '' && preg_match('/\b(next release|unreleased|not released|on main)\b/i', (string) $i['outcome']) === 1)
+            );
+            if ($isFuture) {
+                $waiting[] = $key;
+                if ($forLive) {
+                    // Never tell live players an idea is "In the game" before its release ships.
+                    $status = 'list';
+                    $version = '';
+                }
             }
         }
         $reports = [];
@@ -248,7 +290,7 @@ $build = static function () use ($db, $ideasTable, $words, $sketch, $cut, $notPl
         $rows[] = $row;
         $pictures += $pics;
     }
-    return [$rows, $refused, $missing, $hidden, $pictures, $unseen];
+    return [$rows, $refused, $missing, $hidden, $pictures, $unseen, $waiting];
 };
 
 if ($cmd === 'words-missing') {
@@ -258,8 +300,19 @@ if ($cmd === 'words-missing') {
 }
 
 if ($cmd === 'check' || $cmd === 'publish') {
-    [$rows, $refused, $missing, $hidden, $pictures, $unseen] = $build();
-    $summary = ['ideas' => count($rows), 'with pictures' => count(array_filter($rows, static fn (array $r): bool => $r['pics'] !== [])), 'pictures to look at' => $unseen, 'hidden' => $hidden, 'missing words' => count($missing), 'refused' => $refused];
+    $to = $opts['to'] ?? 'local';
+    $forLive = $cmd === 'publish' && $to === 'live';
+    [$rows, $refused, $missing, $hidden, $pictures, $unseen, $waiting] = $build($forLive);
+    $summary = [
+        'ideas' => count($rows),
+        'live version' => $liveVer,
+        'waiting for next release' => count($waiting),
+        'with pictures' => count(array_filter($rows, static fn (array $r): bool => $r['pics'] !== [])),
+        'pictures to look at' => $unseen,
+        'hidden' => $hidden,
+        'missing words' => count($missing),
+        'refused' => $refused,
+    ];
     if ($cmd === 'check') {
         $summary['missing'] = $missing;
         $out($summary);
@@ -269,7 +322,6 @@ if ($cmd === 'check' || $cmd === 'publish') {
         $out(['ok' => false, 'message' => 'Fix the refused ideas first (their public words), then publish.'] + $summary);
         exit(1);
     }
-    $to = $opts['to'] ?? 'local';
     if ($to === 'local') {
         $folder = IdeaList::folder();
         $held = array_fill_keys(IdeaList::pictures($folder), true);
