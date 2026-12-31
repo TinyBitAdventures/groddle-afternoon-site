@@ -90,7 +90,7 @@ final readonly class AdminConsolePage
     private const ASSETS = '/wp-content/themes/groddle/console/';
 
     /** Bumped when console.js or console.css changes. */
-    public const ASSET_KEY = 'skin-33';
+    public const ASSET_KEY = 'skin-34';
 
     /** Bumped when console/server.js or console/server.css changes (console/charts.js has its own content key: Extension::importMap). */
     public const SERVER_ASSET_KEY = 'server-6';
@@ -127,6 +127,9 @@ final readonly class AdminConsolePage
 
     /** Bumped when console/stuck.js or console/stuck.css changes (the Stuck tab, StuckPresses, I390). */
     public const STUCK_ASSET_KEY = 'stuck-1';
+
+    /** Bumped when console/races.js or console/races.css changes (the Races tab, AdminRaces). */
+    public const RACES_ASSET_KEY = 'races-1';
 
     public function __construct(private Seams $minn)
     {
@@ -166,7 +169,7 @@ final readonly class AdminConsolePage
      * (AdminBuilderPage owns /console/builder/). All of them serve the one page; console/console.js reads the
      * address (consoleRoute) and writes it as tabs change (consolePath), and turns the old #hash links into these.
      */
-    public const TABS = 'reports|stuck|chat|credits|boards|community|moderation|server|analytics|ledger|contribute|drafts';
+    public const TABS = 'reports|stuck|chat|credits|boards|community|moderation|server|analytics|races|ledger|contribute|drafts';
 
     #[Route(Method::Get, self::PATH . '{tab:' . self::TABS . '}', policy: new Policy(Access::Public))]
     public function bareTab(Request $request): Response
@@ -258,6 +261,9 @@ final readonly class AdminConsolePage
             // The Analytics tab (console/analytics.js, AdminConsole::analytics): the same chart kit (charts.js) and server.css's chart styles.
             . "<link rel=\"stylesheet\" href=\"{$a}analytics.css?v=" . self::ANALYTICS_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}analytics.js?v=" . self::ANALYTICS_ASSET_KEY . "\"></script>\n"
+            // The Races tab (console/races.js, AdminRaces): races, Game of Crowns rounds and cubimal races by day and course, counts only.
+            . "<link rel=\"stylesheet\" href=\"{$a}races.css?v=" . self::RACES_ASSET_KEY . "\" />\n"
+            . "<script type=\"module\" src=\"{$a}races.js?v=" . self::RACES_ASSET_KEY . "\"></script>\n"
             // The Ledger tab (console/ledger.js, LedgerWatch): server.css's range buttons, its own files and key.
             . "<link rel=\"stylesheet\" href=\"{$a}ledger.css?v=" . self::LEDGER_ASSET_KEY . "\" />\n"
             . "<script type=\"module\" src=\"{$a}ledger.js?v=" . self::LEDGER_ASSET_KEY . "\"></script>\n"
@@ -288,6 +294,7 @@ final readonly class AdminConsolePage
     <button type="button" role="tab" id="console-tab-moderation" aria-controls="console-moderation" aria-selected="false" tabindex="-1" data-console-tab="moderation">Moderation</button>
     <button type="button" role="tab" id="console-tab-server" aria-controls="console-server" aria-selected="false" tabindex="-1" data-console-tab="server">Server</button>
     <button type="button" role="tab" id="console-tab-analytics" aria-controls="console-analytics" aria-selected="false" tabindex="-1" data-console-tab="analytics">Analytics</button>
+    <button type="button" role="tab" id="console-tab-races" aria-controls="console-races" aria-selected="false" tabindex="-1" data-console-tab="races">Races</button>
     <button type="button" role="tab" id="console-tab-ledger" aria-controls="console-ledger" aria-selected="false" tabindex="-1" data-console-tab="ledger">Ledger</button>
     <button type="button" role="tab" id="console-tab-contribute" aria-controls="console-contribute" aria-selected="false" tabindex="-1" data-console-tab="contribute">Contribute</button>
 HTML
@@ -580,6 +587,7 @@ HTML
   <div class="console-health" id="console-server" role="tabpanel" aria-labelledby="console-tab-server" data-console-tabpanel="server" hidden></div>
   <div class="console-health console-analytics" id="console-analytics" role="tabpanel" aria-labelledby="console-tab-analytics" data-console-tabpanel="analytics" hidden></div>
   <div class="console-health console-stuck" id="console-stuck" role="tabpanel" aria-labelledby="console-tab-stuck" data-console-tabpanel="stuck" hidden></div>
+  <div class="console-health console-races" id="console-races" role="tabpanel" aria-labelledby="console-tab-races" data-console-tabpanel="races" hidden></div>
   <div class="console-health console-ledger" id="console-ledger" role="tabpanel" aria-labelledby="console-tab-ledger" data-console-tabpanel="ledger" hidden></div>
   <div class="console-health console-contribute" id="console-contribute" role="tabpanel" aria-labelledby="console-tab-contribute" data-console-tabpanel="contribute" hidden></div>
 HTML

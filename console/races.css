@@ -1,0 +1,34 @@
+/* The console's Races tab (console/races.js, src/AdminRaces.php). The range buttons are the Server tab's (server.css
+   .hz-ranges) and the tables console.css's; this adds the tab's glyph, the three totals, and the bars, light and dark
+   from community.css's tokens. Its own key (AdminConsolePage::RACES_ASSET_KEY). */
+
+.console-tabs [data-console-tab="races"] { --tab-hue: var(--cx-hue-4); --tab-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fffdf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 21V4h14v9H5'/%3E%3Cpath d='M9.7 4v9M14.3 4v9M5 8.5h14'/%3E%3C/svg%3E"); }
+
+.races-panel { --races-won: #3f8f4f; --races-off: #d98324; --races-nobody: #8a8f98; }
+.races-panel h3 { margin: 18px 0 6px; font-size: 16px; }
+.races-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.races-tile { padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.races-tile p { margin: 0; }
+.races-tile-name { font-size: 13px; font-weight: 700; color: var(--muted); }
+.races-tile-n { font-size: 15px; }
+.races-tile-n b { font-size: 26px; font-variant-numeric: tabular-nums; }
+.races-key { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; padding: 0; font-size: 13px; }
+.races-key i { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
+.races-table-wrap { overflow-x: auto; }
+.races-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.console .races-table tbody tr { cursor: default; }
+.races-table tbody th { padding: 6px 8px; border-bottom: 1px solid var(--row-line); font-size: inherit; font-weight: 700; letter-spacing: 0; text-align: left; text-transform: none; color: var(--fg); white-space: nowrap; }
+.races-table .races-n { text-align: right; font-variant-numeric: tabular-nums; }
+.races-table .is-none { color: var(--muted); }
+.races-table .races-all { font-weight: 700; }
+.races-table .races-bar-cell { width: 34%; min-width: 90px; }
+.races-bar { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; }
+.races-bar i { flex: 1 1 0; min-width: 3px; }
+.races-won { background: var(--races-won); }
+.races-off { background: var(--races-off); }
+.races-nobody { background: var(--races-nobody); }
+.races-courses { min-width: 220px; color: var(--muted); }
+
+@media (max-width: 720px) {
+  .races-table .races-bar-cell { display: none; }
+}
