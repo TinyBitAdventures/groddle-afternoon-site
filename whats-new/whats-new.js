@@ -205,17 +205,36 @@
   });
 
   // A highlight opens in a window with its words and where to find it; without its words, its link goes to its version.
-  const box = $('dialog');
-  main.addEventListener('click', (e) => {
-    const a = e.target.closest('[data-e]'), x = a && HI.find((y) => y.id === a.dataset.e);
-    if (!x || e.metaKey || e.ctrlKey || e.shiftKey) return;
-    e.preventDefault();
+  // ‹ and ›, or the arrow keys, go through the cards it was opened among.
+  const box = $('dialog'), known = (a) => HI.find((y) => y.id === a?.dataset.e);
+  let set = [], nth = 0;
+  const showOne = (n) => {
+    const a = set[n], x = known(a);
+    if (!x) return;
+    const held = document.activeElement?.dataset.turn;
+    nth = n;
     const src = a.querySelector('img').getAttribute('src');
-    box.innerHTML = `${x.clip ? `<video class="pic" src="/play/whats-new/${esc(x.clip)}" poster="${esc(src)}" aria-label="${esc(x.alt)}" muted loop playsinline controls${calm.matches ? '' : ' autoplay'}></video>` : `<img class="pic" src="${esc(src)}" alt="${esc(x.alt)}" width="1080" height="720">`}<h2>${esc(x.name)}</h2><p>${esc(x.text)}</p>${x.find ? `<p><b>Find it:</b> ${esc(x.find)}</p>` : ''}<div class="row">${x.more ? `<a class="lnk" href="${esc(x.more[1])}">${esc(x.more[0])}</a>` : '<span></span>'}<button type="button" class="btn" data-shut>Close</button></div>`;
+    box.innerHTML = `${x.clip ? `<video class="pic" src="/play/whats-new/${esc(x.clip)}" poster="${esc(src)}" aria-label="${esc(x.alt)}" muted loop playsinline controls${calm.matches ? '' : ' autoplay'}></video>` : `<img class="pic" src="${esc(src)}" alt="${esc(x.alt)}" width="1080" height="720">`}<h2>${esc(x.name)}</h2><p>${esc(x.text)}</p>${x.find ? `<p><b>Find it:</b> ${esc(x.find)}</p>` : ''}${x.more ? `<p><a class="lnk" href="${esc(x.more[1])}">${esc(x.more[0])}</a></p>` : ''}<div class="row">${set.length > 1 ? `<span class="turn"><button type="button" data-turn="-1" aria-label="The highlight before"${n ? '' : ' disabled'}>‹</button><b>${n + 1} of ${set.length}</b><button type="button" data-turn="1" aria-label="The next highlight"${n < set.length - 1 ? '' : ' disabled'}>›</button></span>` : '<span></span>'}<button type="button" class="btn" data-shut>Close</button></div>`;
     box.setAttribute('aria-label', x.name);
-    box.showModal();
+    if (!box.open) box.showModal();
+    box.scrollTop = 0;
+    (box.querySelector(`[data-turn="${held}"]:not(:disabled)`) || box.querySelector('[data-shut]')).focus({ preventScroll: true });
+  };
+  main.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-e]');
+    if (!known(a) || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    set = [...a.closest('.hi, [data-hi]').querySelectorAll('[data-e]')].filter(known);
+    showOne(set.indexOf(a));
   });
-  box.addEventListener('click', (e) => { if (e.target === box || e.target.closest('[data-shut]')) box.close(); });
+  box.addEventListener('click', (e) => { const t = e.target.closest('[data-turn]'); if (t) showOne(nth + +t.dataset.turn); else if (e.target === box || e.target.closest('[data-shut]')) box.close(); });
+  addEventListener('keydown', (e) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    // A clip's own controls use the arrows to wind it.
+    if (!by || !box.open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest?.('video')) return;
+    e.preventDefault();
+    showOne(nth + by);
+  });
   box.addEventListener('close', () => { box.innerHTML = ''; });
 
   $('[data-live]').hidden = false;

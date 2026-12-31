@@ -106,6 +106,10 @@
 .wnp dialog h2 { margin: 16px 0 6px; font: 900 26px/1.15 var(--font-title); }
 .wnp dialog p { margin: 0 0 8px; line-height: 1.5; }
 .wnp dialog .row { justify-content: space-between; margin-top: 14px; }
+.wnp dialog .turn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wnp dialog .turn button { width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; font: 900 24px/1 var(--font-title); cursor: pointer; }
+.wnp dialog .turn button:hover:not(:disabled) { background: rgba(127, 127, 127, .16); }
+.wnp dialog .turn button:disabled { opacity: .35; cursor: default; }
 .wnp .lnk { font-weight: 700; color: var(--fg); text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 @media (max-width: 1000px) {
   .wnp .one-day.solo .grps { columns: 2; }
