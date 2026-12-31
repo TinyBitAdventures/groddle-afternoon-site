@@ -17,9 +17,17 @@ namespace Groddle\Minn;
  *
  * A room is kept whether or not a home with its number is held: what stands in it is the player's, the ledger counts it
  * like any furniture, and nobody else is shown a room whose home is not held (Neighbours::roomsFor).
+ *
+ * I1366: what a large estate's owner put over its two roof beds (a room's `roofBeds`) goes to everyone who visits, so only
+ * the beds and covers the game has are kept (goodRoofBeds); any other is taken out of the save as it comes in.
  */
 final class HomeRooms
 {
+    /** The game's js/roof-beds.js ROOF_BED_LAYOUT, ROOF_BEDS and ROOF_COVERS (tests/roof-beds-i1366.test.js holds them to it). */
+    public const ROOF_BED_LAYOUT = 'alakol-large';
+    public const ROOF_BEDS = ['roof_1', 'roof_2'];
+    public const ROOF_COVERS = ['meadow', 'boards', 'cobbles'];
+
     /**
      * PURE: the save's entries with every key right: a key not sent (or not an object) is the stored save's; in one
      * that was sent, only "1" to "99", each an object (a room sent as anything else is the stored one). The same
@@ -66,6 +74,7 @@ final class HomeRooms
                     $homes->{$key} = $good;
                     $changed = true;
                 }
+                $changed = self::cleanRoofBeds($homes->{$key}) || $changed;
             } elseif ((array) $was !== []) {
                 $homes->{$key} = $was;
                 $changed = true;
@@ -128,6 +137,9 @@ final class HomeRooms
                     // Empty array [] could be {} or [] in raw JSON; let the stdClass path verify cleanly.
                     return true;
                 }
+                if (array_key_exists('roofBeds', $room) && !self::goodRoofBeds($room['roofBeds'], $room['layout'] ?? null)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -148,6 +160,43 @@ final class HomeRooms
             }
         }
         return $out;
+    }
+
+    /** PURE: whether a room's `roofBeds` names only beds and covers there are, in the one layout that has them. */
+    private static function goodRoofBeds(mixed $beds, mixed $layout): bool
+    {
+        if ($layout !== self::ROOF_BED_LAYOUT || !is_array($beds) || $beds === []) {
+            return false;
+        }
+        foreach ($beds as $bed => $cover) {
+            if (!in_array($bed, self::ROOF_BEDS, true) || !in_array($cover, self::ROOF_COVERS, true)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Takes what is not a bed or a cover out of each room's `roofBeds`. True when anything went. */
+    private static function cleanRoofBeds(\stdClass $rooms): bool
+    {
+        $changed = false;
+        foreach (get_object_vars($rooms) as $room) {
+            if (!$room instanceof \stdClass || !property_exists($room, 'roofBeds')) {
+                continue;
+            }
+            $beds = $room->roofBeds instanceof \stdClass ? get_object_vars($room->roofBeds) : null;
+            if (self::goodRoofBeds($beds, $room->layout ?? null)) {
+                continue;
+            }
+            $kept = array_filter($beds ?? [], static fn (mixed $cover, string|int $bed): bool => self::goodRoofBeds([$bed => $cover], $room->layout ?? null), ARRAY_FILTER_USE_BOTH);
+            if ($kept === []) {
+                unset($room->roofBeds);
+            } else {
+                $room->roofBeds = (object) $kept;
+            }
+            $changed = true;
+        }
+        return $changed;
     }
 
     /** Whether a stored save has something in that key: the playerState is JSON text in the save's own JSON, so its quotes are escaped. */
