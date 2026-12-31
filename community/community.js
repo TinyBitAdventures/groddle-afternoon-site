@@ -460,7 +460,7 @@ function wirePage() {
     stops.push(() => { gone = true; stopPictures?.(); });
   }
 
-  // —— The Idea List's area picker (src/IdeaListPages.php) as an autocomplete. Wired here and not by a script tag in the
+  // —— The Idea List's area and sort pickers (src/IdeaListPages.php) as autocompletes. Wired here and not by a script tag in the
   // page: a view swapped in by chat-nav.js runs none, so from another part of /chat/ it stayed the browser's own menu ——
 
   if (document.querySelector('select[data-idea-area]')) {
@@ -472,7 +472,7 @@ function wirePage() {
     stops.push(() => { gone = true; stopAreas?.(); });
   }
 
-  // The order and With pictures take effect as they are picked, as an area does; an idea's pictures open over the page
+  // With pictures (and the order, while it is still a plain select) takes effect as it is picked, as an area does; an idea's pictures open over the page
   // in the game's own viewer (js/ui/idea-pictures.js). Without this the form has its Search button and a picture is a link.
   const ideaTools = document.querySelector('[data-idea-list] .cidea-tools');
   if (ideaTools) {

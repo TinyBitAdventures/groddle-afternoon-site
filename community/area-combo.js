@@ -1,7 +1,7 @@
 /**
- * The Idea List's area picker as an autocomplete (Austin 2026-12-22): a field in the page's own look that
- * filters the areas as you type. The form's <select> stays as what is sent, so the page works without this
- * file. Up/Down move, Enter or a click picks and shows that area at once, Escape puts the field back.
+ * The Idea List's area and sort pickers as autocompletes (Austin 2026-12-22, 2026-12-30): a field in the page's own
+ * look that filters the choices as you type. The form's <select> stays as what is sent, so the page works without this
+ * file. Up/Down move, Enter or a click picks and shows the list that way at once, Escape puts the field back.
  */
 
 const fold = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
@@ -28,15 +28,19 @@ export function areaCombo(select) {
   const options = [...select.options].map((o) => ({ value: o.value, label: o.textContent }));
   const now = () => options.find((o) => o.value === select.value) || options[0];
   const label = select.getAttribute('aria-label') || 'Area';
-  const wrap = el('div', { class: 'cidea-combo' });
+  const sorts = select.hasAttribute('data-idea-sort');
+  const id = sorts ? 'cidea-sort' : 'cidea-area';
+  const wrap = el('div', { class: sorts ? 'cidea-combo is-sort' : 'cidea-combo' });
   const input = el('input', {
     type: 'text', class: 'cidea-combo-field', role: 'combobox', 'aria-label': label, 'aria-autocomplete': 'list', 'aria-expanded': 'false',
-    'aria-controls': 'cidea-areas', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-area-combo': '',
+    'aria-controls': `${id}s`, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', [sorts ? 'data-sort-combo' : 'data-area-combo']: '',
+    // Four choices to tap: a phone's keyboard would only cover them.
+    ...(sorts ? { inputmode: 'none' } : {}),
   });
   const panel = el('div', { class: 'cidea-combo-panel' });
-  const list = el('ul', { id: 'cidea-areas', class: 'cidea-combo-list', role: 'listbox', 'aria-label': label });
+  const list = el('ul', { id: `${id}s`, class: 'cidea-combo-list', role: 'listbox', 'aria-label': label });
   const none = el('p', { class: 'cidea-combo-none', role: 'status' });
-  none.textContent = 'No area by that name.';
+  none.textContent = sorts ? 'No order by that name.' : 'No area by that name.';
   panel.hidden = true;
   none.hidden = true;
   panel.append(list, none);
@@ -46,14 +50,14 @@ export function areaCombo(select) {
 
   const mark = () => {
     [...list.children].forEach((li, i) => li.classList.toggle('is-active', i === at));
-    if (at >= 0) input.setAttribute('aria-activedescendant', `cidea-area-${at}`);
+    if (at >= 0) input.setAttribute('aria-activedescendant', `${id}-${at}`);
     else input.removeAttribute('aria-activedescendant');
     list.children[at]?.scrollIntoView({ block: 'nearest' });
   };
   const fill = (typed) => {
     shown = areaMatches(options, typed);
     list.replaceChildren(...shown.map((o, i) => {
-      const li = el('li', { id: `cidea-area-${i}`, class: 'cidea-combo-opt', role: 'option', 'aria-selected': String(o.value === select.value) });
+      const li = el('li', { id: `${id}-${i}`, class: 'cidea-combo-opt', role: 'option', 'aria-selected': String(o.value === select.value) });
       li.textContent = o.label;
       li.addEventListener('click', () => pick(o));
       li.addEventListener('pointermove', () => { if (at !== i) { at = i; mark(); } });
@@ -107,7 +111,7 @@ export function areaCombo(select) {
   });
   select.hidden = true;
   select.after(wrap);
-  // Back to this page: the browser may restore the area picked just before leaving, but the list shows the page's own.
+  // Back to this page: the browser may restore what was picked just before leaving, but the list shows the page's own.
   // It may do that before this runs or after, so both now and at pageshow.
   const own = [...select.options].find((o) => o.defaultSelected)?.value ?? '';
   const back = () => { select.value = own; close(); };
@@ -116,8 +120,8 @@ export function areaCombo(select) {
   return () => window.removeEventListener('pageshow', back);
 }
 
-/** Every area picker in `root` that isn't one yet; returns what undoes their listeners (community.js, once a view). */
+/** Every area and sort picker in `root` that isn't one yet; returns what undoes their listeners (community.js, once a view). */
 export function wireAreaCombos(root) {
-  const stops = [...root.querySelectorAll('select[data-idea-area]:not([hidden])')].map(areaCombo);
+  const stops = [...root.querySelectorAll('select:is([data-idea-area], [data-idea-sort]):not([hidden])')].map(areaCombo);
   return () => stops.forEach((stop) => stop());
 }
