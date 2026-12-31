@@ -177,12 +177,13 @@ final class LedgerMath
     /**
      * Confetti Poppers (#1920, Austin 2026-12-27: "yes" to selling and trading them; #1953 follow-up:
      * seeded once from the server-side stored save in Ledger::write() rather than trusting incoming PUT
-     * gains): classes the ledger carries from v0.127.0 on, so pre-existing SDB/pack hoards are credited
-     * once outside the budget, and every class is marked done (even when 0) so new characters get 0.
+     * gains) and Bubbly (#2173, Austin: make crafted Bubbly tradeable and giveable too): classes the
+     * ledger began carrying after players already held them, so pre-existing SDB/fridge/pack hoards are
+     * credited once outside the budget, and every class is marked done (even when 0) so new characters get 0.
      */
     public const POPPERS_SEED = 5000;
     public const POPPERS_MARK = 'seed:';
-    public const POPPER_CLASSES = ['confetti_popper', 'confetti_popper_red', 'confetti_popper_green', 'confetti_popper_blue', 'confetti_popper_shiny'];
+    public const POPPER_CLASSES = ['confetti_popper', 'confetti_popper_red', 'confetti_popper_green', 'confetti_popper_blue', 'confetti_popper_shiny', 'bubbly'];
 
     /**
      * Artifact pieces and necklace beads (G895): only a cracked Petrified Rock gives them

@@ -137,6 +137,7 @@
 "bubble_and_squeak":{"cat":"Food","src":["made"],"ok":1,"price":60},
 "bubble_tea":{"cat":"Drinks","src":["made","harvest"],"ok":1,"price":172},
 "bubble_tuner":{"cat":"Tools","src":["sold","made","other"],"ok":1,"price":150},
+"bubbly":{"cat":"Other","src":["other"],"ok":1},
 "bulb":{"cat":"Resources","src":["sold"],"ok":1,"price":50},
 "bun":{"cat":"Food","src":["sold","made","other"],"ok":1,"price":9},
 "bunch_of_grapes":{"cat":"Food","src":["made"],"ok":1,"price":4},
