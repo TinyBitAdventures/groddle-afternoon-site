@@ -34,6 +34,7 @@ use Minn\RestError;
  *
  * Ticket: base64url(JSON payload) "." base64url(HMAC-SHA256(secret, payload part)).
  *
+ * A game ticket carries "swears" when the account asked to see ordinary swearing in chat (ChatSwears).
  * Every ticket carries "off", the account's "Appear offline" (PresenceSetting),
  * and "cone" for a player under the chat cone of silence (Groups, G480).
  * A body {"via":"web"} asks for the website's ticket (the /chat/ page,
@@ -99,6 +100,10 @@ final readonly class RealtimeTicket
         }
         if (PresenceSetting::off($this->minn->db, $user->id)) {
             $payload['off'] = true;
+        }
+        // The game's own chat only: the website's /chat/ stays covered (ChatSwears).
+        if (!isset($payload['via']) && ChatSwears::on($this->minn->db, $user->id)) {
+            $payload['swears'] = true;
         }
         // The chat cone of silence holds in Local chat too (main.js doLocalChat 1708-1710), which needs no groups list.
         if (in_array('chat', (new Groups($this->minn))->cones($user->id), true)) {
