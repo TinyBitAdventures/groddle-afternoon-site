@@ -1361,7 +1361,7 @@ final readonly class Neighbours
      * no bag contents, names or copy words (a visitor cannot open or read them).
      * place: "house" (x from the house's left end: the homes slice's houseX, which the game saves
      * the indoor stacks against), "house:1" / "house:2" (an upper floor, R5: its own x) or
-     * "tower:<floor>" (the floor's own x).
+     * "tower:<floor>" (the floor's own x), or "street" (the home street in front, its own x).
      *
      * @return list<array{id: string, place: string, c: string, n: int, x: int, y: int, on?: int}>
      */
@@ -1372,7 +1372,8 @@ final readonly class Neighbours
             return [];
         }
         $houseX = $homes !== null && is_numeric($homes->houseX ?? null) ? (int) round((float) $homes->houseX) : 0;
-        $places = ['RH_HOME_INT' => ['house', $houseX]];
+        // The home street's own (2026-12-30), where the gnomes there stand: its own x, as the visitor's game draws it.
+        $places = ['RH_HOME_EXT' => ['street', 0], 'RH_HOME_INT' => ['house', $houseX]];
         // R5 (G1313): an upper floor of the house (homes-feature HOUSE_FLOOR_DROP_PREFIX), its own x.
         for ($f = 1; $f <= 2; $f++) {
             $places['RH_HOME_FLOOR_' . $f] = ['house:' . $f, 0];

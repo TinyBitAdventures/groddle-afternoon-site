@@ -26,7 +26,7 @@ use Minn\Http\Route;
  *
  * An idea with pictures shows one, which opens them all over the page (the game's js/ui/idea-pictures.js, both places).
  * No voting, no names (call 3: how many players asked is shown, never who). A new idea comes in as a report: the
- * page's one button is Send a report.
+ * page's one button, Suggest an idea, opens a new report.
  */
 final readonly class IdeaListPages
 {
@@ -37,13 +37,13 @@ final readonly class IdeaListPages
 
     public const COPY = [
         'name' => 'Idea List',
-        'lead' => 'This is our running list of ideas collected from players\' reports. Every idea sent in a report is added here, and you can see where each one stands. Have an idea for Groddle? Send a report.',
+        'lead' => 'This is our running list of ideas collected from players\' reports. Every idea sent in a report is added here, and you can see where each one stands. Have one of your own? Press Suggest an idea: it opens a report, and what you write there is added here.',
         'rail' => 'Every idea from players\' reports',
         'yours' => 'Ideas from your reports. Each one links back to the report it came from.',
         'yoursNone' => 'None of your reports has become an idea on the list yet. Have one? Send a report.',
         'none' => 'No ideas match.',
         'signIn' => 'Sign in to see the ideas from your own reports.',
-        'send' => 'Send a report',
+        'send' => 'Suggest an idea',
         'pics' => 'With pictures',
         'built' => 'In the game too',
         'builtTip' => 'Also show the ideas already in the game',

@@ -79,6 +79,9 @@ use Minn\RestError;
  */
 final readonly class CommunityPages
 {
+    /** A line said on the website: the game's js/name-marks.js webMark, for a page without scripts. */
+    public const WEB_MARK = '<span class="web-mark" role="img" aria-label="Said on the website" title="Said on the website"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8c-3.4 3.4-3.4 9 0 12.4M8 1.8c3.4 3.4 3.4 9 0 12.4M2 8h12"/></svg></span>';
+
     public const ASSETS = '/wp-content/themes/groddle/community/';
 
     /** Channel lines the page draws before the script brings more. */
@@ -92,9 +95,9 @@ final readonly class CommunityPages
         'lead' => 'Talk with other players outside the game: questions, ideas, trades and stories. Anyone can read the boards; players sign in to post.',
         'teamRail' => 'From the team',
         'channelsSignedOut' => 'Sign in to see what players are saying in the game.',
-        'channelsHint' => 'Lines you send here go to everyone in the channel in the game, marked web. Local chat and IMs stay in the game.',
+        'channelsHint' => 'Lines you send here go to everyone in the channel in the game, marked with a small globe. Local chat and IMs stay in the game.',
         'buddyHint' => 'Private: only the people in this chat read it, here and in the game.',
-        'groupHint' => 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.',
+        'groupHint' => 'Lines you send here go to the group\'s chat in the game, marked with a small globe. Only its members read it.',
         'signIn' => 'Sign in to post. Reading is open to everyone; posting needs your Groddle Afternoon player account.',
         'notPlayer' => 'Only players can post. Make a character in the game first.',
         'noImages' => 'Words and links. **bold**, *italic*, `code`, - lists, > quotes and [words](link) work.',
@@ -635,7 +638,7 @@ final readonly class CommunityPages
             : '';
         return '<li class="cchan-line' . ((int) $l['id'] === $me ? ' is-mine' : '') . '" data-lid="' . (int) $l['lid'] . '">'
             . '<time datetime="' . gmdate('Y-m-d\TH:i:s\Z', $at) . '" title="' . Html::attr(gmdate('M j, Y H:i', $at) . ' UTC') . '">' . gmdate('H:i', $at) . '</time> '
-            . '<b class="cchan-name">' . Html::esc((string) $l['name']) . '</b>' . ($l['web'] ? '<span class="cchan-web" title="Said on the website">web</span>' : '') . ' '
+            . '<b class="cchan-name">' . Html::esc((string) $l['name']) . '</b>' . ($l['web'] ? self::WEB_MARK : '') . ' '
             . '<span class="cchan-text' . (str_contains((string) $l['text'], "\n") ? ' has-lines' : '') . '">' . CommunityText::chatLineHtml((string) $l['text'], $hosts) . '</span>'
             . $editedHtml
             . ($chips === '' ? '' : '<span class="cchan-chips">' . $chips . '</span>')

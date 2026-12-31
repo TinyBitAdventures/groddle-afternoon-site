@@ -663,7 +663,7 @@ function lineNode(c, l, { inThread = false } = {}) {
   li.append(who);
   const team = marks?.teamMark(l.from);
   if (team) li.append(team);
-  if (l.web) li.append(el('span', { class: 'cchan-web', title: 'Said on the website' }, '(web)'));
+  if (l.web) li.append(marks?.webMark?.(document) || el('span', { class: 'cchan-web', title: 'Said on the website' }, '(web)'));
   // Several lines start under the name, so they stand together (I899).
   li.append(document.createTextNode(' '));
   const t = el('span', { class: String(l.text).includes('\n') ? 'cchan-text has-lines' : 'cchan-text' });
@@ -839,8 +839,8 @@ function convSection(c) {
   row.append(snap, send);
   form.append(row);
   if (isFew) form.append(el('p', { class: 'chint' }, 'Private: only the people in this chat read it, here and in the game.'));
-  else if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked web. Only its members read it.'));
-  else if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked web.'));
+  else if (group) form.append(el('p', { class: 'chint' }, 'Lines you send here go to the group\'s chat in the game, marked with a small globe. Only its members read it.'));
+  else if (c.kind === 'chan') form.append(el('p', { class: 'chint' }, 'Lines you send here go to everyone in the channel in the game, marked with a small globe.'));
   form.append(el('p', { class: 'csaid', role: 'status', 'aria-live': 'polite', 'data-chan-said': '' }));
   form.prepend(el('p', { class: 'cx-typing', 'data-cx-typing': '', hidden: true }));
   sec.append(head, el('div', { class: 'cx-pins', 'data-cx-pins': '' }), log, el('div', { class: 'cx-poll-box', 'data-cx-poll-box': '' }), form);
