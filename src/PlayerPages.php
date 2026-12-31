@@ -686,7 +686,7 @@ final readonly class PlayerPages
         [$title, $description, $main] = match ($tab) {
             '' => [$name, "{$name}, a player in Groddle Afternoon.", $this->overview($who, $request)],
             'snaps' => ["{$name}: Snaps", "The snaps {$name} has shared from Groddle Afternoon.", self::snapsSection($who, null, $this->everySnap($who))],
-            'skills' => ["{$name}: Skills", "The skills {$name} has learned in Groddle Afternoon.", self::skillsSection($who, null)],
+            'skills' => ["{$name}: Skills", "The skills {$name} has learned in Groddle Afternoon.", $this->skillTable($who)],
             'achievements' => ["{$name}: Badges", "The badges {$name} has earned in Groddle Afternoon.", self::badgesSection($who, null, $badgeQuery, $badgeCat)],
             'buddies' => ["{$name}: Buddies", "{$name}'s buddies in Groddle Afternoon.", $this->buddiesSection($who, $page)],
         };
@@ -1719,13 +1719,20 @@ final readonly class PlayerPages
         return $out . "    </section>\n";
     }
 
-    /** Skills learned, newest first: all, or the newest $limit with a link to the rest. */
-    private static function skillsSection(array $who, ?int $limit): string
+    /** I1148: the Skills page: every skill in its group (SkillTable), and what the player is learning on their own page. */
+    private function skillTable(array $who): string
+    {
+        $catalog = $this->skillCatalog();
+        return SkillTable::section($catalog, $who['facts']['skills'], $who['own'] ? $who['facts']['learning'] : null, fn (array $ids): array => self::skillRows($ids, $catalog, $this->root->dir));
+    }
+
+    /** The profile's newest skills, with a link to all of them (skillTable). */
+    private static function skillsSection(array $who, int $limit): string
     {
         $all = $who['skills'];
-        $shown = $limit === null ? $all : array_slice($all, 0, $limit);
+        $shown = array_slice($all, 0, $limit);
         $out = "    <section class=\"profile-section\" aria-labelledby=\"profile-skills\">\n"
-            . self::sectionHead('profile-skills', $limit === null ? 'Skills learned' : 'Skills', count($all), $limit, $who['base'] . 'skills/', 'skill', 'skills');
+            . self::sectionHead('profile-skills', 'Skills', count($all), $limit, $who['base'] . 'skills/', 'skill', 'skills');
         if ($all === []) {
             return $out . "      <p class=\"profile-empty\">No skills learned yet.</p>\n    </section>\n";
         }

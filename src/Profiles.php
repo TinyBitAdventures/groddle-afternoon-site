@@ -528,13 +528,14 @@ final readonly class Profiles
      * the badges unlocked and the skills learned, each newest first (the
      * save keeps them in the order they came; it keeps no times). I942: also the
      * streets seen and quests done as the leaderboards count them, and `toward`,
-     * the save's own badge counts, for its owner's eyes only (NearBadges).
+     * the save's own badge counts, for its owner's eyes only (NearBadges); and `learning`
+     * (I1148), what they study now, for its owner's eyes only too (SkillTable).
      *
-     * @return array{level: int, badges: list<string>, skills: list<string>, saved: bool, streets: int, quests: int, toward: array<mixed>}
+     * @return array{level: int, badges: list<string>, skills: list<string>, saved: bool, streets: int, quests: int, toward: array<mixed>, learning: array{id: string, left: int, total: int}|null}
      */
     public static function fromSave(Db $db, int $id): array
     {
-        $out = ['level' => 1, 'badges' => [], 'skills' => [], 'saved' => false, 'streets' => 0, 'quests' => 0, 'toward' => []];
+        $out = ['level' => 1, 'badges' => [], 'skills' => [], 'saved' => false, 'streets' => 0, 'quests' => 0, 'toward' => [], 'learning' => null];
         $stored = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [$id]);
         if (!is_string($stored) || $stored === '') {
             return $out;
@@ -548,6 +549,8 @@ final readonly class Profiles
         $out['level'] = self::levelIn($state) ?? $out['level'];
         $out['badges'] = self::ids($state['systems']['achievements']['unlocked'] ?? []);
         $out['skills'] = self::ids($state['systems']['skills']['learned'] ?? []);
+        // I1148: what they are learning now, for their own Skills page alone (PlayerPages::skillTable).
+        $out['learning'] = SkillTable::learning($state['systems']['skills']['queue'] ?? null, (int) (microtime(true) * 1000));
         ['streets' => $out['streets'], 'quests' => $out['quests']] = Leaderboards::statsOf($state);
         $out['toward'] = is_array($state['systems']['achievements'] ?? null) ? $state['systems']['achievements'] : [];
         return $out;

@@ -446,6 +446,41 @@ svg.profile-mini-art { width: 82px; height: 118px; }
 .profile-skills li { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); text-align: center; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .profile-skill-art { position: relative; flex: none; width: 80px; height: 80px; overflow: hidden; }
 .profile-skill-art img { position: absolute; left: -25px; top: -37px; width: 128px; height: 172px; max-width: none; }
+/* I1148: the table of skills (SkillTable): seven groups in two columns, six skills to a row; a skill not learned yet is faint and grey, and pointing at one, or tabbing to it, says its name. */
+.skill-table { columns: 2; column-gap: 18px; }
+.skill-group { break-inside: avoid; margin: 0 0 18px; padding: 14px 14px 10px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.skill-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 4px 8px; }
+.skill-group-head h3 { margin: 0; font-size: 20px; }
+.skill-group-n { color: var(--muted); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.skill-cells { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
+.skill-cell { position: relative; display: flex; flex-direction: column; align-items: center; padding: 5px 0 3px; border: 2px solid transparent; border-radius: 10px; color: var(--fg); text-decoration: none; }
+.skill-cell:hover { background: var(--chip-bg); }
+.skill-cell:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.skill-cell-art { position: relative; flex: none; width: 48px; height: 48px; overflow: hidden; }
+.skill-cell-art img { position: absolute; left: -15px; top: -22px; width: 77px; height: 104px; max-width: none; }
+.skill-cell-art.is-brain img { left: -13px; top: -19px; width: 74px; height: 99px; }
+.skill-cell:not(.is-learned):not(.is-learning) .skill-cell-art { filter: grayscale(1); opacity: 0.38; }
+.skill-cell-rank { min-height: 18px; color: var(--muted); font-size: 13px; font-weight: 700; line-height: 18px; }
+.skill-cell.is-learned .skill-cell-rank, .skill-cell.is-learning .skill-cell-rank { color: var(--fg); }
+.skill-cell.is-learning { border-color: var(--accent); }
+.skill-cell-name { position: absolute; z-index: 2; bottom: calc(100% - 2px); left: 50%; width: max-content; max-width: 150px; padding: 5px 9px; border-radius: 8px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 700; line-height: 1.25; text-align: center; transform: translateX(-50%); opacity: 0; pointer-events: none; }
+.skill-cells li:nth-child(6n + 1) .skill-cell-name { left: 0; transform: none; }
+.skill-cells li:nth-child(6n) .skill-cell-name { left: auto; right: 0; transform: none; }
+.skill-cell:hover .skill-cell-name, .skill-cell:focus-visible .skill-cell-name { opacity: 1; }
+.skill-learning { display: flex; align-items: center; gap: 16px; margin: 0 0 18px; padding: 14px 18px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.skill-learning img { flex: none; width: 48px; height: 48px; object-fit: contain; }
+.skill-learning-what { flex: 1; min-width: 0; }
+.skill-learning-what p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 14px; margin: 0 0 8px; }
+.skill-learning-left { font-variant-numeric: tabular-nums; }
+.skill-learning-bar { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 14%, var(--surface)); overflow: hidden; }
+.skill-learning-bar span { display: block; height: 100%; border-radius: 999px; background: var(--play-bg); }
+.skill-learning-what .skill-learning-note { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+@media (max-width: 860px) {
+  .skill-table { columns: 1; }
+  .skill-cells li:nth-child(6n + 2) .skill-cell-name { left: 0; transform: none; }
+  .skill-cells li:nth-child(6n + 5) .skill-cell-name { left: auto; right: 0; transform: none; }
+}
+@media (max-width: 400px) { .skill-group { padding-inline: 8px; } }
 .profile-badge-desc { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--muted); }
 /* G1240: the Snaps a player made public (PlayerPages::snapsSection), each card in its picture's own shape, and one Snap's page. */
 .profile-snaps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 16px; align-items: start; }
