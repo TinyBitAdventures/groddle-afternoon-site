@@ -1008,9 +1008,18 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cidea-list { list-style: none; margin: 0; padding: 0 12px 12px; }
 .cidea-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--border); }
 .cidea-main { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* An idea's sketch: its thumbnail opens them all (the game's js/ui/idea-pictures.js); the number says how many. */
+.cidea-pic { position: relative; flex: none; display: block; width: 132px; aspect-ratio: 4 / 3; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--cx-soft); cursor: zoom-in; }
+.cidea-pic:hover { border-color: var(--accent); }
+.cidea-pic:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.cidea-pic img { display: block; width: 100%; height: 100%; margin: 0; border-radius: 0; object-fit: cover; }
+.cidea-pic-n { position: absolute; right: 5px; bottom: 5px; min-width: 20px; padding: 1px 6px; box-sizing: border-box; border-radius: 999px; background: var(--fg); color: var(--surface); font-size: 12px; font-weight: 800; line-height: 1.4; text-align: center; }
+.cidea-pics-only { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.cidea-pics-only input { margin: 0; accent-color: var(--accent); }
+.cidea-pics-only:has(input:checked) { border-color: var(--accent); background: var(--cx-soft); }
 .cidea-title { font-weight: 700; color: var(--fg); }
 .cidea-note { color: var(--muted); }
-.cidea-asked { color: var(--muted); font-size: 13px; }
+.cidea-asked { color: var(--fg); font-size: 13px; font-weight: 700; }
 .cidea-from { font-size: 13px; color: var(--accent); }
 .cidea-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .cx .cidea-area { color: var(--muted); }
@@ -1032,6 +1041,10 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
   .cidea .cx-head-acts { flex-basis: 100%; }
   .cidea-row { flex-wrap: wrap; }
   .cidea-main { flex-basis: 100%; }
+  .cidea-row:has(.cidea-pic) { align-items: flex-start; }
+  .cidea-pic { width: 104px; }
+  .cidea-pic + .cidea-main { flex: 1 1 calc(100% - 120px); }
+  .cidea-tools select { font-size: 16px; flex: 1 1 130px; }
   .cidea-tags { justify-content: flex-start; }
   .cidea-combo { flex: 1 1 150px; }
   .cidea-tools input { font-size: 16px; }

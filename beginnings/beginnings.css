@@ -39,6 +39,7 @@
 .bg-count dt { font-weight: 600; }
 .bg-count .none { border: 0; color: var(--accent-text, #b4491a); }
 :root[data-theme="dark"] .bg-count .none { color: #f0a368; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .bg-count .none { color: #f0a368; } }
 
 .bg-wide { margin: 34px 0 0; }
 .bg-wide > img { width: 100%; height: auto; border-radius: 16px; }

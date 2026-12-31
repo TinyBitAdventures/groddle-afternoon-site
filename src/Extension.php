@@ -73,6 +73,7 @@ final class Extension implements MinnExtension
         '/js/name-marks.js',
         '/js/ui/chat-picker.js',
         '/js/ui/context-menu.js',
+        '/js/ui/idea-pictures.js',
         '/wp-content/themes/groddle/console/charts.js',
         // The site's picture pop-up (a Support report's pictures; a Snap's page loads it itself).
         '/wp-content/themes/groddle/community/picture-dialog.js',

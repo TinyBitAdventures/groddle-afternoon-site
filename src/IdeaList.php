@@ -22,8 +22,14 @@ use Minn\RestError;
  * machine: the reports an idea came from are kept as ticket numbers in REPORTS, read only on the server to show a
  * signed-in player their own ideas (IdeaListPages' Yours tab, SupportPages' report page), never sent to a page.
  *
- *   POST groddle/v1/admin/idea-list {"ideas": [{num, title, note, area, status, version, asked, reports: [ticket ids]}]}
+ *   POST groddle/v1/admin/idea-list {"ideas": [{num, title, note, area, status, version, asked, reports: [ticket ids], pics: [names]}]}
  *        manage_options only: the whole list, replacing what was there; one refused row refuses the lot (400, refusals).
+ *   GET  groddle/v1/idea-list   the list as a page of JSON, for anyone (the game's window)
+ *   GET  groddle/v1/admin/idea-list/pictures   the names of the pictures held here, so only new ones are sent
+ *   POST groddle/v1/admin/idea-list/pictures {name, data, small}   one picture and its thumbnail, base64 WebP
+ *
+ * Pictures (Austin 2026-12-30): a sketch of today beside the idea, kept in uploads/idea-list/ under a name made from
+ * its own bytes. Only the ones looked at and let through on the team's machine are ever sent (bin/idea-list.php).
  */
 final readonly class IdeaList
 {
@@ -52,6 +58,22 @@ final readonly class IdeaList
 
     public const TITLE_MAX = 90;
     public const NOTE_MAX = 220;
+    /** How the list can be ordered: the most asked for first unless told otherwise; the newest first between equals. */
+    public const SORTS = ['asked' => 'Most asked for', 'new' => 'Newest', 'old' => 'Oldest', 'name' => 'A to Z'];
+    private const ORDER = ['asked' => 'i.asked DESC, i.num DESC', 'new' => 'i.num DESC', 'old' => 'i.num ASC', 'name' => 'i.title ASC, i.num DESC'];
+
+    /** Where the pictures live, under wp-content/uploads. */
+    public const FOLDER = 'idea-list';
+    /** <idea>-<place>-<before|idea>-<the first 12 of its bytes' sha1>.webp; its thumbnail is the same with -s. */
+    private const PICTURE = '/^(\d{1,6})-(\d)-(before|idea)-([0-9a-f]{12})\.webp$/';
+    public const PICTURE_W = 1280;
+    public const PICTURE_H = 960;
+    public const THUMB_W = 320;
+    public const THUMB_H = 240;
+    private const PICTURE_BYTES = 900_000;
+    private const THUMB_BYTES = 60_000;
+    public const MAX_PICS = 8;
+
     /** Ideas one publish may carry, and reports one idea may name. */
     public const MAX_IDEAS = 5000;
     public const MAX_REPORTS = 200;
@@ -77,6 +99,14 @@ final readonly class IdeaList
             }
             $rows[] = self::row($idea);
         }
+        $held = array_fill_keys(self::pictures(self::folder()), true);
+        foreach ($rows as $r) {
+            foreach ($r['pics'] as $name) {
+                if (!isset($held[$name])) {
+                    $refused[] = ['at' => null, 'num' => $r['num'], 'why' => "its picture {$name} has not been sent"];
+                }
+            }
+        }
         $nums = array_column($rows, 'num');
         if (count($nums) !== count(array_unique($nums))) {
             $refused[] = ['at' => null, 'num' => null, 'why' => 'an idea number is there twice'];
@@ -85,7 +115,115 @@ final readonly class IdeaList
             return Response::json(['code' => 'groddle_idea_list_refused', 'message' => count($refused) . ' ideas refused; nothing changed.', 'refused' => array_slice($refused, 0, 50)], 400);
         }
         self::replaceAll($this->minn->db, $rows, time());
+        self::prune(self::folder(), $rows);
         return Response::json(['ok' => true, 'ideas' => count($rows), 'reports' => array_sum(array_map(static fn (array $r): int => count($r['reports']), $rows))])->withHeader('Cache-Control', 'no-store');
+    }
+
+    /** The players' list for the game's own window (IdeaListPages draws the page and this from one read). */
+    #[Route(Method::Get, '/groddle/v1/idea-list', policy: new Policy(Access::Public))]
+    public function forTheGame(Request $request): Response
+    {
+        return (new IdeaListPages($this->minn))->asJson($request);
+    }
+
+    #[Route(Method::Get, '/groddle/v1/admin/idea-list/pictures', policy: new Policy(Access::Cap, 'manage_options'))]
+    public function heldPictures(Request $request): Response
+    {
+        return Response::json(['pictures' => self::pictures(self::folder())])->withHeader('Cache-Control', 'no-store');
+    }
+
+    #[Route(Method::Post, '/groddle/v1/admin/idea-list/pictures', policy: new Policy(Access::Cap, 'manage_options'))]
+    public function addPicture(Request $request): Response
+    {
+        $body = $request->json();
+        $bytes = static fn (mixed $v): string => is_string($v) ? (string) base64_decode($v, true) : '';
+        $why = self::savePicture(self::folder(), is_string($body['name'] ?? null) ? $body['name'] : '', $bytes($body['data'] ?? null), $bytes($body['small'] ?? null));
+        if ($why !== null) {
+            throw new RestError('groddle_idea_picture_bad', $why, 400);
+        }
+        return Response::json(['ok' => true])->withHeader('Cache-Control', 'no-store');
+    }
+
+    public static function folder(): string
+    {
+        return rtrim(ABSPATH, '/') . '/wp-content/uploads/' . self::FOLDER;
+    }
+
+    /** The thumbnail's name for a picture's. */
+    public static function thumb(string $name): string
+    {
+        return substr($name, 0, -5) . '-s.webp';
+    }
+
+    /** The pictures held whole (with their thumbnails). @return list<string> */
+    public static function pictures(string $folder): array
+    {
+        $names = array_map('basename', glob("{$folder}/*.webp") ?: []);
+        $there = array_fill_keys($names, true);
+        return array_values(array_filter($names, static fn (string $n): bool => preg_match(self::PICTURE, $n) === 1 && isset($there[self::thumb($n)])));
+    }
+
+    /** Keeps one picture and its thumbnail; why not, or null. The name is made from the bytes, so it can't name another file. */
+    public static function savePicture(string $folder, string $name, string $bytes, string $small): ?string
+    {
+        if (preg_match(self::PICTURE, $name, $m) !== 1 || !hash_equals($m[4], substr(sha1($bytes), 0, 12))) {
+            return 'The name is not made from the picture.';
+        }
+        foreach ([[$bytes, self::PICTURE_W, self::PICTURE_H, self::PICTURE_BYTES], [$small, self::THUMB_W, self::THUMB_H, self::THUMB_BYTES]] as [$b, $w, $h, $max]) {
+            $info = $b !== '' && strlen($b) <= $max ? @getimagesizefromstring($b) : false;
+            if ($info === false || $info[0] !== $w || $info[1] !== $h || ($info['mime'] ?? '') !== 'image/webp') {
+                return "Send a {$w} by {$h} WebP of at most {$max} bytes.";
+            }
+        }
+        if (!is_dir($folder) && !@mkdir($folder, 0755, true) && !is_dir($folder)) {
+            return 'The pictures\' folder can\'t be made.';
+        }
+        foreach ([$name => $bytes, self::thumb($name) => $small] as $file => $b) {
+            $tmp = "{$folder}/.{$file}." . bin2hex(random_bytes(4));
+            if (@file_put_contents($tmp, $b) !== strlen($b) || !@rename($tmp, "{$folder}/{$file}")) {
+                @unlink($tmp);
+                return 'The picture can\'t be written.';
+            }
+        }
+        return null;
+    }
+
+    /** Removes the pictures no idea on the list shows any more (only files this class names). @param list<array<string, mixed>> $rows */
+    public static function prune(string $folder, array $rows): void
+    {
+        $keep = [];
+        foreach ($rows as $r) {
+            foreach ($r['pics'] as $name) {
+                $keep[$name] = true;
+            }
+        }
+        foreach (self::pictures($folder) as $name) {
+            if (!isset($keep[$name])) {
+                @unlink("{$folder}/{$name}");
+                @unlink("{$folder}/" . self::thumb($name));
+            }
+        }
+    }
+
+    /**
+     * An idea's pictures for a page or the game: what is there now, then the idea.
+     *
+     * @param array<string, mixed> $r a stored row
+     * @return list<array{src: string, thumb: string, label: string, alt: string}>
+     */
+    public static function picturesOf(array $r): array
+    {
+        $out = [];
+        $built = ($r['status'] ?? '') === 'built';
+        foreach (json_decode((string) ($r['pics'] ?? ''), true) ?: [] as $name) {
+            if (!is_string($name) || preg_match(self::PICTURE, $name, $m) !== 1) {
+                continue;
+            }
+            $label = $m[3] === 'idea' ? 'The idea' : ($built ? 'Before' : 'Today');
+            $base = '/wp-content/uploads/' . self::FOLDER . '/';
+            $out[] = ['src' => $base . $name, 'thumb' => $base . self::thumb($name), 'label' => $label, 'alt' => $label . ': ' . (string) $r['title']];
+        }
+        return $out;
     }
 
     /**
@@ -141,6 +279,15 @@ final readonly class IdeaList
                 return 'reports must be ticket numbers';
             }
         }
+        $pics = $idea['pics'] ?? [];
+        if (!is_array($pics) || !array_is_list($pics) || count($pics) > self::MAX_PICS) {
+            return 'pics must be a list of at most ' . self::MAX_PICS . ' names';
+        }
+        foreach ($pics as $name) {
+            if (!is_string($name) || preg_match(self::PICTURE, $name, $m) !== 1 || (int) $m[1] !== $num) {
+                return 'pics must be this idea\'s own pictures';
+            }
+        }
         return null;
     }
 
@@ -170,7 +317,7 @@ final readonly class IdeaList
      * PURE: an idea as stored.
      *
      * @param array<mixed> $idea a row refusal() passed
-     * @return array{num: int, title: string, note: string, area: string, status: string, version: string, asked: int, reports: list<int>}
+     * @return array{num: int, title: string, note: string, area: string, status: string, version: string, asked: int, reports: list<int>, pics: list<string>}
      */
     public static function row(array $idea): array
     {
@@ -183,13 +330,14 @@ final readonly class IdeaList
             'version' => (string) ($idea['version'] ?? ''),
             'asked' => (int) ($idea['asked'] ?? 0),
             'reports' => array_values(array_unique(array_map('intval', $idea['reports'] ?? []))),
+            'pics' => array_values(array_unique($idea['pics'] ?? [])),
         ];
     }
 
     /**
      * The whole list, replacing the last one in one transaction.
      *
-     * @param list<array{num: int, title: string, note: string, area: string, status: string, version: string, asked: int, reports: list<int>}> $rows
+     * @param list<array{num: int, title: string, note: string, area: string, status: string, version: string, asked: int, reports: list<int>, pics: list<string>}> $rows
      */
     public static function replaceAll(Db $db, array $rows, int $now): void
     {
@@ -198,7 +346,7 @@ final readonly class IdeaList
             $db->execute('DELETE FROM ' . $db->table(self::REPORTS));
             $db->execute('DELETE FROM ' . $db->table(self::TABLE));
             foreach ($rows as $r) {
-                $db->execute('INSERT INTO ' . $db->table(self::TABLE) . ' (num, title, note, area, status, version, asked, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [$r['num'], $r['title'], $r['note'], $r['area'], $r['status'], $r['version'], $r['asked'], $at]);
+                $db->execute('INSERT INTO ' . $db->table(self::TABLE) . ' (num, title, note, area, status, version, asked, pics, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [$r['num'], $r['title'], $r['note'], $r['area'], $r['status'], $r['version'], $r['asked'], $r['pics'] === [] ? null : json_encode($r['pics']), $at]);
                 foreach ($r['reports'] as $t) {
                     $db->execute('INSERT INTO ' . $db->table(self::REPORTS) . ' (ticket_id, num) VALUES (?, ?)', [$t, $r['num']]);
                 }
@@ -226,12 +374,12 @@ final readonly class IdeaList
     }
 
     /**
-     * A page of the list, the newest ideas first. $status null = every status; $player > 0 = only ideas from that
-     * player's reports, each with `mine`, the lowest of their ticket numbers it came from.
+     * A page of the list, in one of SORTS. $status null = every status; $player > 0 = only ideas from that
+     * player's reports, each with `mine`, the lowest of their ticket numbers it came from; $pics = only ideas with pictures.
      *
      * @return array{rows: list<array<string, mixed>>, total: int}
      */
-    public static function page(Db $db, ?string $status, string $area, string $q, int $player, int $page, int $per): array
+    public static function page(Db $db, ?string $status, string $area, string $q, int $player, int $page, int $per, string $sort = 'asked', bool $pics = false): array
     {
         $list = $db->table(self::TABLE);
         $where = [];
@@ -251,6 +399,9 @@ final readonly class IdeaList
             $where[] = 'i.area = ?';
             $args[] = $area;
         }
+        if ($pics) {
+            $where[] = 'i.pics IS NOT NULL';
+        }
         $q = trim($q);
         if ($q !== '') {
             $like = '%' . addcslashes(mb_substr($q, 0, 80), '%_\\') . '%';
@@ -260,7 +411,7 @@ final readonly class IdeaList
         }
         $sqlWhere = $where === [] ? '' : ' WHERE ' . implode(' AND ', $where);
         $total = (int) $db->value("SELECT COUNT(*) FROM {$from}{$sqlWhere}", $args);
-        $rows = $db->rows("SELECT {$select} FROM {$from}{$sqlWhere} ORDER BY i.num DESC LIMIT " . max(1, $per) . ' OFFSET ' . max(0, ($page - 1) * $per), $args);
+        $rows = $db->rows("SELECT {$select} FROM {$from}{$sqlWhere} ORDER BY " . (self::ORDER[$sort] ?? self::ORDER['asked']) . ' LIMIT ' . max(1, $per) . ' OFFSET ' . max(0, ($page - 1) * $per), $args);
         return ['rows' => $rows, 'total' => $total];
     }
 

@@ -19,8 +19,11 @@ use Minn\Http\Route;
  * ideas over: Austin's note on call 1). Drawn whole on the server, so it reads without JavaScript.
  *
  *   /chat/idea-list/   ?tab= yours (a signed-in player's: the ideas from their own reports, each linking back to the
- *                      report) | all | built | planned | list | glitch | no; ?area=, ?q= (title and note), ?page=
+ *                      report) | all | built | planned | list | glitch | no; ?area=, ?q= (title and note), ?page=,
+ *                      ?sort= asked (the most asked for, first unless told otherwise) | new | old | name, ?pics=1
+ *   GET groddle/v1/idea-list   the same page as JSON, for the game's own Idea List window (js/ui/idea-list-window.js)
  *
+ * An idea with pictures shows one, which opens them all over the page (the game's js/ui/idea-pictures.js, both places).
  * No voting, no names (call 3: how many players asked is shown, never who). A new idea comes in as a report: the
  * page's one button is Send a report.
  */
@@ -40,6 +43,9 @@ final readonly class IdeaListPages
         'none' => 'No ideas match.',
         'signIn' => 'Sign in to see the ideas from your own reports.',
         'send' => 'Send a report',
+        'pics' => 'With pictures',
+        'sketch' => 'A sketch, to show the idea. It may change, and not every idea is built.',
+        'sketchBuilt' => 'A sketch from before it was built. The game may look a little different.',
     ];
 
     /** The tabs after Yours: everything, then each status. */
@@ -61,19 +67,8 @@ final readonly class IdeaListPages
         $community = new Community($this->minn);
         $viewer = $community->viewer();
         $me = (int) ($viewer['id'] ?? 0);
-        $db = $this->minn->db;
-        $counts = IdeaList::counts($db);
-        $yours = $me > 0 ? IdeaList::countFor($db, $me) : 0;
-        $tab = self::tab($request->query('tab'), $me > 0 && $yours > 0);
-        $area = self::area($request->query('area'));
-        $q = mb_substr(trim((string) ($request->query('q') ?? '')), 0, 80);
-        $status = isset(IdeaList::STATUSES[$tab]) ? $tab : null;
-        $player = $tab === 'yours' ? $me : 0;
-        $first = IdeaList::page($db, $status, $area, $q, $player, 1, 1);
-        $pages = max(1, (int) ceil($first['total'] / self::PER_PAGE));
-        $page = min($pages, max(1, (int) ($request->query('page') ?? '1')));
-        $list = IdeaList::page($db, $status, $area, $q, $player, $page, self::PER_PAGE);
-        $link = static fn (string $t, int $n = 1, ?string $a = null, ?string $qq = null): string => self::BASE . self::listQuery($t, $n, $a ?? $area, $qq ?? $q);
+        ['counts' => $counts, 'yours' => $yours, 'tab' => $tab, 'area' => $area, 'q' => $q, 'sort' => $sort, 'pics' => $pics, 'page' => $page, 'pages' => $pages, 'rows' => $found] = $this->read($request, $me);
+        $link = static fn (string $t, int $n = 1, ?string $a = null, ?string $qq = null): string => self::BASE . self::listQuery($t, $n, $a ?? $area, $qq ?? $q, $sort, $pics);
 
         $tabs = '';
         if ($me > 0) {
@@ -86,14 +81,20 @@ final readonly class IdeaListPages
         foreach (IdeaList::AREAS as $key => $label) {
             $options .= '<option value="' . Html::attr($key) . '"' . ($key === $area ? ' selected' : '') . '>' . Html::esc($label) . '</option>';
         }
+        $sorts = '';
+        foreach (IdeaList::SORTS as $key => $label) {
+            $sorts .= '<option value="' . Html::attr($key) . '"' . ($key === $sort ? ' selected' : '') . '>' . Html::esc($label) . '</option>';
+        }
         $tools = '<form class="cidea-tools" method="get" action="' . self::BASE . '" role="search">'
             . '<input type="hidden" name="tab" value="' . Html::attr($tab) . '" />'
             . '<input type="search" name="q" value="' . Html::attr($q) . '" placeholder="Search ideas" aria-label="Search ideas" maxlength="80" />'
             . '<select name="area" aria-label="Area" data-idea-area="">' . $options . '</select>'
+            . '<select name="sort" aria-label="Sort by" data-idea-sort="">' . $sorts . '</select>'
+            . '<label class="cx-chip cidea-pics-only"><input type="checkbox" name="pics" value="1" data-idea-pics-only=""' . ($pics ? ' checked' : '') . ' />' . Html::esc(self::COPY['pics']) . '</label>'
             . '<button type="submit" class="cx-chip">Search</button></form>';
 
         $rows = '';
-        foreach ($list['rows'] as $r) {
+        foreach ($found as $r) {
             $rows .= "\n      " . self::rowHtml($r, $tab === 'yours');
         }
         $empty = $tab === 'yours' && $yours === 0 ? self::COPY['yoursNone'] : self::COPY['none'];
@@ -113,21 +114,90 @@ final readonly class IdeaListPages
         return (new CommunityPages($this->minn))->appPage($community, $viewer, self::ACTIVE, $main, $title, self::COPY['lead']);
     }
 
+    /** The page as JSON (IdeaList's GET groddle/v1/idea-list, with the REST routes). */
+    public function asJson(Request $request): Response
+    {
+        $user = $this->minn->user();
+        $read = $this->read($request, $user === null ? 0 : $user->id);
+        $tabs = [];
+        if ($read['yours'] > 0) {
+            $tabs[] = ['id' => 'yours', 'label' => 'Yours', 'count' => $read['yours']];
+        }
+        foreach (self::TABS as $key => $label) {
+            $tabs[] = ['id' => $key, 'label' => $label, 'count' => $read['counts'][$key] ?? 0];
+        }
+        $named = static fn (array $list): array => array_map(static fn (string $id, string $label): array => ['id' => $id, 'label' => $label], array_keys($list), array_values($list));
+        return Response::json([
+            'tabs' => $tabs,
+            'areas' => $named(IdeaList::AREAS),
+            'sorts' => $named(IdeaList::SORTS),
+            'tab' => $read['tab'], 'area' => $read['area'], 'q' => $read['q'], 'sort' => $read['sort'], 'pics' => $read['pics'],
+            'page' => $read['page'], 'pages' => $read['pages'], 'total' => $read['total'],
+            'ideas' => array_map(static fn (array $r): array => [
+                'num' => (int) $r['num'], 'title' => (string) $r['title'], 'note' => (string) $r['note'], 'area' => IdeaList::AREAS[(string) $r['area']] ?? '',
+                'status' => (string) $r['status'], 'statusLabel' => self::statusLabel((string) $r['status'], (string) $r['version']), 'statusHint' => IdeaList::STATUS_HINTS[(string) $r['status']] ?? '',
+                'asked' => self::askedWords((int) $r['asked']), 'report' => (int) ($r['mine'] ?? 0),
+                'pics' => IdeaList::picturesOf($r), 'sketch' => self::sketchWords((string) $r['status']),
+            ], $read['rows']),
+        ])->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /** The page asked for, as the website and the game both show it. @return array<string, mixed> */
+    private function read(Request $request, int $me): array
+    {
+        $db = $this->minn->db;
+        $yours = $me > 0 ? IdeaList::countFor($db, $me) : 0;
+        $tab = self::tab($request->query('tab'), $yours > 0);
+        $area = self::area($request->query('area'));
+        $q = mb_substr(trim((string) ($request->query('q') ?? '')), 0, 80);
+        $sort = self::sort($request->query('sort'));
+        $pics = $request->query('pics') === '1';
+        $status = isset(IdeaList::STATUSES[$tab]) ? $tab : null;
+        $player = $tab === 'yours' ? $me : 0;
+        $total = IdeaList::page($db, $status, $area, $q, $player, 1, 1, $sort, $pics)['total'];
+        $pages = max(1, (int) ceil($total / self::PER_PAGE));
+        $page = min($pages, max(1, (int) ($request->query('page') ?? '1')));
+        $rows = IdeaList::page($db, $status, $area, $q, $player, $page, self::PER_PAGE, $sort, $pics)['rows'];
+        return ['counts' => IdeaList::counts($db), 'yours' => $yours, 'tab' => $tab, 'area' => $area, 'q' => $q, 'sort' => $sort, 'pics' => $pics, 'page' => $page, 'pages' => $pages, 'total' => $total, 'rows' => $rows];
+    }
+
+    /** PURE: how many players asked, in words; nothing for an idea of our own. */
+    public static function askedWords(int $asked): string
+    {
+        return $asked < 1 ? '' : 'Asked by ' . number_format($asked) . ($asked === 1 ? ' player' : ' players');
+    }
+
+    public static function sketchWords(string $status): string
+    {
+        return self::COPY[$status === 'built' ? 'sketchBuilt' : 'sketch'];
+    }
+
+    /** An idea's picture on its row: the idea itself, opening them all (idea-pictures.js); without the script, the picture. @param array<string, mixed> $r */
+    private static function pictureLink(array $r): string
+    {
+        $pics = IdeaList::picturesOf($r);
+        if ($pics === []) {
+            return '';
+        }
+        $at = array_search('The idea', array_column($pics, 'label'), true) ?: 0;
+        $n = count($pics);
+        return '<a class="cidea-pic" href="' . Html::attr($pics[$at]['src']) . '" data-idea-pics="' . Html::attr((string) json_encode($pics, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . '" data-idea-at="' . $at . '"'
+            . ' data-idea-title="' . Html::attr((string) $r['title']) . '" data-idea-note="' . Html::attr(self::sketchWords((string) $r['status'])) . '" aria-label="' . Html::attr(($n === 1 ? 'Picture' : "{$n} pictures") . ' of ' . $r['title']) . '">'
+            . '<img src="' . Html::attr($pics[$at]['thumb']) . '" width="' . IdeaList::THUMB_W . '" height="' . IdeaList::THUMB_H . '" alt="" loading="lazy" decoding="async" />'
+            . ($n > 1 ? '<span class="cidea-pic-n" aria-hidden="true">' . $n . '</span>' : '') . '</a>';
+    }
+
     /** One idea: its title and note, the report it came from (Yours), how many asked, its area and where it stands. @param array<string, mixed> $r */
     public static function rowHtml(array $r, bool $mine): string
     {
-        $asked = (int) $r['asked'];
-        $meta = [];
-        if ($asked >= 2) {
-            $meta[] = 'Asked by ' . number_format($asked) . ' players';
-        }
+        $asked = self::askedWords((int) $r['asked']);
         $from = $mine && (int) ($r['mine'] ?? 0) > 0
             ? '<a class="cidea-from" href="' . Html::attr(SupportPages::BASE . (int) $r['mine'] . '/') . '">From your report #' . (int) $r['mine'] . '</a>'
             : '';
-        return '<li class="cidea-row" id="idea-' . (int) $r['num'] . '" data-idea="' . (int) $r['num'] . '"><div class="cidea-main">'
+        return '<li class="cidea-row" id="idea-' . (int) $r['num'] . '" data-idea="' . (int) $r['num'] . '">' . self::pictureLink($r) . '<div class="cidea-main">'
             . '<span class="cidea-title">' . Html::esc((string) $r['title']) . '</span>'
             . ((string) $r['note'] !== '' ? '<span class="cidea-note">' . Html::esc((string) $r['note']) . '</span>' : '')
-            . ($meta !== [] ? '<span class="cidea-asked">' . Html::esc(implode(' · ', $meta)) . '</span>' : '')
+            . ($asked !== '' ? '<span class="cidea-asked">' . Html::esc($asked) . '</span>' : '')
             . $from . '</div>'
             . '<span class="cidea-tags">'
             . ((string) $r['area'] !== '' && isset(IdeaList::AREAS[(string) $r['area']]) ? '<span class="ctag cidea-area">' . Html::esc(IdeaList::AREAS[(string) $r['area']]) . '</span>' : '')
@@ -137,8 +207,13 @@ final readonly class IdeaListPages
     /** Where an idea stands, with its version when it's in the game. */
     public static function statusTag(string $status, string $version = ''): string
     {
-        $label = (IdeaList::STATUSES[$status] ?? $status) . ($status === 'built' && $version !== '' ? ' · ' . $version : '');
+        $label = self::statusLabel($status, $version);
         return '<span class="ctag cidea-status" data-status="' . Html::attr($status) . '" title="' . Html::attr(IdeaList::STATUS_HINTS[$status] ?? $label) . '">' . Html::esc($label) . '</span>';
+    }
+
+    private static function statusLabel(string $status, string $version): string
+    {
+        return (IdeaList::STATUSES[$status] ?? $status) . ($status === 'built' && $version !== '' ? ' · ' . $version : '');
     }
 
     /** The rail's row for the list, first among the boards (CommunityPages::shell). */
@@ -185,9 +260,15 @@ final readonly class IdeaListPages
         return $asked !== null && isset(IdeaList::AREAS[$asked]) ? $asked : '';
     }
 
-    private static function listQuery(string $tab, int $page, string $area, string $q): string
+    /** PURE: an order of the list's, else the most asked for. */
+    public static function sort(?string $asked): string
     {
-        $query = array_filter(['tab' => $tab, 'area' => $area !== '' ? $area : null, 'q' => $q !== '' ? $q : null, 'page' => $page > 1 ? $page : null], static fn ($v): bool => $v !== null);
+        return $asked !== null && isset(IdeaList::SORTS[$asked]) ? $asked : 'asked';
+    }
+
+    private static function listQuery(string $tab, int $page, string $area, string $q, string $sort, bool $pics): string
+    {
+        $query = array_filter(['tab' => $tab, 'area' => $area !== '' ? $area : null, 'q' => $q !== '' ? $q : null, 'sort' => $sort !== 'asked' ? $sort : null, 'pics' => $pics ? '1' : null, 'page' => $page > 1 ? $page : null], static fn ($v): bool => $v !== null);
         return '?' . http_build_query($query);
     }
 }

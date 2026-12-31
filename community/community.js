@@ -472,6 +472,34 @@ function wirePage() {
     stops.push(() => { gone = true; stopAreas?.(); });
   }
 
+  // The order and With pictures take effect as they are picked, as an area does; an idea's pictures open over the page
+  // in the game's own viewer (js/ui/idea-pictures.js). Without this the form has its Search button and a picture is a link.
+  const ideaTools = document.querySelector('[data-idea-list] .cidea-tools');
+  if (ideaTools) {
+    const sort = ideaTools.querySelector('[data-idea-sort]');
+    const only = ideaTools.querySelector('[data-idea-pics-only]');
+    const onPick = () => ideaTools.requestSubmit();
+    // Back to this page: the browser may restore what was picked just before leaving, but the list shows the page's own.
+    const back = () => {
+      if (sort) sort.value = [...sort.options].find((o) => o.defaultSelected)?.value ?? sort.value;
+      if (only) only.checked = only.defaultChecked;
+    };
+    back();
+    sort?.addEventListener('change', onPick);
+    only?.addEventListener('change', onPick);
+    window.addEventListener('pageshow', back);
+    stops.push(() => window.removeEventListener('pageshow', back));
+  }
+  const ideaPictures = document.querySelector('[data-idea-pics]') ? document.querySelector('[data-idea-list]') : null;
+  if (ideaPictures) {
+    let stopIdeas = null;
+    let gone = false;
+    import('/js/ui/idea-pictures.js')
+      .then((m) => { if (!gone) stopIdeas = m.wireIdeaPictures(ideaPictures); })
+      .catch((e) => console.warn('idea pictures', e));
+    stops.push(() => { gone = true; stopIdeas?.(); });
+  }
+
   // —— Managing a group (src/GroupPages.php): its forms through the groddle/v1/groups routes (group-manage.js) ——
 
   if (document.querySelector('[data-group-manage]')) {

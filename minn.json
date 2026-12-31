@@ -1,6 +1,6 @@
 {
   "name": "Groddle Afternoon",
-  "version": "0.5.115",
+  "version": "0.5.116",
   "license": "MIT",
   "autoload": {
     "Groddle\\Minn\\": "src/"
@@ -1212,6 +1212,7 @@
       "status varchar(12) NOT NULL",
       "version varchar(16) NOT NULL DEFAULT ''",
       "asked int(11) unsigned NOT NULL DEFAULT 0",
+      "pics text NULL",
       "changed_at datetime NOT NULL",
       "PRIMARY KEY  (num)",
       "KEY status_num (status,num)"
