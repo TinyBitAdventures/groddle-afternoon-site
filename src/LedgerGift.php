@@ -423,13 +423,22 @@ final readonly class LedgerGift
         $other = array_map(static fn (array $r): int => (int) $r['from_id'] === $me ? (int) $r['to_id'] : (int) $r['from_id'], $rows);
         $writers = array_map(static fn (array $r): int => $r['note_title'] === null && $r['note_body'] === null ? 0 : self::noteAuthor($r), $rows);
         $names = (new Characters($db))->namesOf(array_values(array_unique(array_filter([...$other, ...$writers]))));
+        $levels = [];
         $out = [];
         foreach ($rows as $i => $r) {
             $g = self::row($r, $names);
             $with = $other[$i];
             $entry = ['op' => $g['op'], 'side' => $g['from'] === $me ? 'gave' : 'got', 'with' => ['id' => $with, 'name' => $names[$with] ?? 'Someone'], 'items' => $g['items'], 'box' => $g['box'], 'note' => $g['note'], 'at' => $g['at']];
-            if ($entry['side'] === 'gave' && $g['ref'] !== '') {
-                $entry['ref'] = $g['ref'];
+            if ($entry['side'] === 'gave') {
+                if ($g['ref'] !== '') {
+                    $entry['ref'] = $g['ref'];
+                }
+                if (!array_key_exists($with, $levels)) {
+                    $levels[$with] = self::level(Neighbours::state($db, $with));
+                }
+                if ($levels[$with] > 0) {
+                    $entry['level'] = $levels[$with];
+                }
             }
             if ($g['bag'] !== null) {
                 // #1586: a bag and its slots; the giver's own key for it, to the giver only.
