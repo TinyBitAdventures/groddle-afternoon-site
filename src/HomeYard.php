@@ -181,8 +181,8 @@ final readonly class HomeYard
     public const KINDS = ['animal', 'plot', 'tree', 'rock', 'node'];
     public const ANIMAL_VERBS = ['npc_piggy' => ['pet', 'nibble'], 'npc_butterfly' => ['massage', 'milk', 'sing_to'], 'npc_chicken' => ['squeeze']];
     public const PLOT_VERBS = ['dig', 'tend', 'pet', 'plant'];
-    /** #1820, W148: a visitor's verbs on a Patch in a treehouse's yard, an apartment or a model home: a Seedling's pet only. */
-    public const TREEHOUSE_PLOT_VERBS = ['pet'];
+    /** #1820, W148, #2241: a visitor's verbs on a Patch in a treehouse's yard, an apartment or a model home match the home street's and back yard's. */
+    public const TREEHOUSE_PLOT_VERBS = self::PLOT_VERBS;
     public const TREE_VERBS = ['pet', 'water', 'harvest'];
     public const WOOD_VERBS = ['pet', 'water', 'harvest'];
     /** wood_tree.js canPet / canWater 614-640: each player's pet, and water, once every 5*60 s (js/woodcutting.js WOOD_TREE_CARE). */
@@ -281,7 +281,7 @@ final readonly class HomeYard
         if ($owner === $visitor) {
             return Response::json(['status' => 'refused', 'why' => 'own', 'text' => HomePool::TEXT_OWN], 409);
         }
-        if ($this->blocked($owner, $visitor)) {
+        if ($this->blocked($owner, $visitor) || (class_exists(AdminConsole::class) && AdminConsole::banned($this->minn->db, $visitor) !== null)) {
             return Response::json(['status' => 'refused', 'why' => 'blocked', 'text' => self::TEXT_BLOCKED], 409);
         }
         $db = $this->minn->db;
@@ -956,11 +956,6 @@ final readonly class HomeYard
             return ['why' => 'gone', 'text' => self::TEXT_GONE];
         }
         $stage = (string) ($plot->stage ?? 'dirty');
-        // #1820, W148: a treehouse's, an apartment's and a model home's Patches are their owner's to dig, tend and plant; a Quarter lot house back yard (`lot:n`) matches the starter back yard.
-        $homeAt = self::homeAt((string) ($state?->place ?? ''));
-        if ($kind === 'plot' && $homeAt !== null && $homeAt['kind'] !== HomeKinds::LOT && !in_array($verb, self::TREEHOUSE_PLOT_VERBS, true)) {
-            return ['why' => 'owner', 'text' => self::TEXT_BLOCKED];
-        }
         if ($kind === 'plot') {
             if (!in_array($verb, self::PLOT_VERBS, true) || $stage === 'tree' || $stage === 'dead') {
                 return ['why' => 'gone', 'text' => self::TEXT_GONE];

@@ -15,6 +15,9 @@ use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\RestError;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * What else stands on a player's home street and in their house for anyone
  * there (register G328 and G332, lane HOMES3), read from the owner's stored
@@ -103,16 +106,18 @@ final readonly class HomeStreet
         $me = $this->minn->reader->userId;
         $theirs = self::guest($db, $owner, $me);
         $name = (new Characters($db))->namesOf([$owner])[$owner] ?? 'Someone';
+        $neighbours = new Neighbours($this->minn);
+        $canHouse = $neighbours->mayEnter($request, $owner, $me);
         return Response::json([
             'owner' => ['id' => $owner, 'name' => $name],
             'signpost' => HomeSignpost::neighbors($db, $owner),
             // G1018: a Note Pole in the house is read by whoever may enter (Neighbours::mayEnter).
-            'poles' => (new Neighbours($this->minn))->mayEnter($request, $owner, $me) ? self::poles($theirs) : array_values(array_filter(self::poles($theirs), static fn (array $p): bool => $p['room'] !== 'house')),
+            'poles' => $canHouse ? self::poles($theirs) : array_values(array_filter(self::poles($theirs), static fn (array $p): bool => $p['room'] !== 'house')),
             'sales' => LedgerFurniture::listed($db, $owner),
             // Ticket 51: what the owner's Storage Display Boxes sell (LedgerBoxes), and whether the caller holds a key.
             'boxes' => LedgerBoxes::shown($db, $owner, $theirs),
             'key' => $owner === $me || LedgerBoxes::hasKey($db, $owner, $me),
-            'restores' => $this->restores($theirs, $me, $owner),
+            'restores' => $this->restores($request, $theirs, $me, $owner, $neighbours, $canHouse),
             'towers' => $this->towers($theirs, $me, $owner),
             'quarter' => Quarter::lotFor($db, $owner, $me),
             'apartment' => Quarter::apartmentFor($db, $owner, $me),
@@ -293,26 +298,69 @@ final readonly class HomeStreet
     }
 
     /**
-     * Each worn-out cultivation in the owner's save (the home street's and
-     * the back yard's), with its token for the realtime server.
+     * Each worn-out cultivation in the owner's save that $me may restore (the home street's,
+     * the back yard's if allowed inside the house, and any held apartment/treehouse/estate/extra-lot
+     * room $me owns or may enter via ?place=), with its token for the realtime server (#2241).
      *
      * @return list<array<string, mixed>>
      */
-    private function restores(?object $state, int $me, int $owner): array
+    private function restores(Request $request, ?object $state, int $me, int $owner, Neighbours $neighbours, bool $canHouse): array
     {
         $secret = (new RealtimeTicket($this->minn))->secret();
         $homes = $state?->systems?->features?->homes ?? null;
         if ($secret === null || !is_object($homes)) {
             return [];
         }
+        if (class_exists(AdminConsole::class) && AdminConsole::banned($this->minn->db, $me, $request) !== null) {
+            return [];
+        }
+        $yards = ['street' => $homes->cult ?? null];
+        if ($canHouse) {
+            $yards['back'] = $homes->backYard ?? null;
+        }
+        $addRoom = function (string $kind, int $room) use (&$yards, $homes, $owner): void {
+            if ($kind === HomeKinds::HOUSE || ($kind === HomeKinds::LOT && $room === 0) || !HomeKinds::isRoom($kind, $room)) {
+                return;
+            }
+            $slice = HomeKinds::savedRoom($homes, $kind, $room);
+            if ($slice === null) {
+                return;
+            }
+            if ($kind === HomeKinds::APARTMENT) {
+                $bog = Quarter::isBogApartment($this->minn, $owner, $room);
+                $yname = $bog ? 'bog_cellar' : 'balcony';
+                $where = $bog ? ($slice->bogCellar ?? null) : ($slice->balcony ?? null);
+            } else {
+                $yname = (string) array_key_first(HomeKinds::row($kind)['yards'] ?? []);
+                $where = $slice->yard ?? null;
+            }
+            if ($yname !== '' && is_object($where)) {
+                $yards[$room > 0 ? "{$yname}:{$room}" : $yname] = $where;
+            }
+        };
+        if ($me === $owner) {
+            $rows = $this->minn->db->rows('SELECT kind, room FROM ' . $this->minn->db->table(Quarter::TABLE) . ' WHERE user_id = ?', [$owner]);
+            foreach ($rows as $r) {
+                $addRoom((string) ($r['kind'] ?? ''), (int) ($r['room'] ?? 0));
+            }
+        } else {
+            $place = (string) ($request->query('place') ?? '');
+            $at = $place !== '' ? HomeKinds::read($place) : null;
+            if ($at !== null && $at['kind'] !== HomeKinds::HOUSE && $neighbours->mayEnter($request, $owner, $me, $place)) {
+                $addRoom($at['kind'], $at['room']);
+            }
+        }
         $out = [];
         $now = time();
-        foreach (['street' => $homes->cult ?? null, 'back' => $homes->backYard ?? null] as $yard => $where) {
+        foreach ($yards as $yard => $where) {
             $items = is_object($where) && is_array($where->items ?? null) ? $where->items : [];
             foreach ($items as $it) {
                 $row = self::restore($owner, $yard, $it);
                 if ($row === null) {
                     continue;
+                }
+                if (is_numeric($it->rx ?? null)) {
+                    $row['rx'] = (int) round((float) $it->rx);
                 }
                 $row['token'] = RealtimeTicket::sign(['k' => 'home_restore', 'sub' => $me, 'o' => $owner, 'job' => $row['job'], 'proto' => $row['proto'], 'yard' => $yard, 'mult' => $row['mult'], 'iat' => $now, 'exp' => $now + self::TOKEN_TTL], $secret);
                 $out[] = $row;
@@ -436,17 +484,41 @@ final readonly class HomeStreet
     }
 
     /**
+     * PURE (#2241): the wire prefix letter and room number for a restoration yard name
+     * ("street", "back", "balcony", "bog_cellar:1", "tree", "model:1", "lot:1"), or null if invalid.
+     *
+     * @return array{letter: string, room: int}|null
+     */
+    public static function restoreYardSpec(string $yard): ?array
+    {
+        if ($yard === 'street') {
+            return ['letter' => 'h', 'room' => 0];
+        }
+        if ($yard === 'back') {
+            return ['letter' => 'y', 'room' => 0];
+        }
+        $at = HomeKinds::readYard($yard);
+        if ($at === null || $at['kind'] === HomeKinds::HOUSE) {
+            return null;
+        }
+        $letter = HomeKinds::row($at['kind'])['yards'][$at['yard']] ?? null;
+        return is_string($letter) && strlen($letter) === 1 ? ['letter' => $letter, 'room' => $at['room']] : null;
+    }
+
+    /**
      * A worn-out item's project: the job id the realtime server and both
-     * games use (js/home-street-mp.js restoreWireId: h for the home street or
-     * y for the back yard, then the owner, the item and its cycle, base 36), the proto and the lifespan
-     * multiplier the rewards are scaled by (quest.js:1762-1767
+     * games use (js/home-street-mp.js restoreWireId: h street, y back yard, or a
+     * room yard's letter from HomeKinds — p balcony, c bog_cellar, t tree, m model, l lot —
+     * then the owner, the item and its cycle, base 36, and -<room> for rooms past 0),
+     * the proto and the lifespan multiplier the rewards are scaled by (quest.js:1762-1767
      * getMaxWearMultiplier; js/home-cultivation.js lifespanMultiplier).
      *
      * @return array{job: string, proto: string, yard: string, item: int, cycle: int, mult: float}|null
      */
     public static function restore(int $owner, string $yard, mixed $it): ?array
     {
-        if (!is_object($it) || ($it->depleted ?? false) !== true || !is_numeric($it->id ?? null)) {
+        $spec = self::restoreYardSpec($yard);
+        if ($owner <= 0 || $spec === null || !is_object($it) || ($it->depleted ?? false) !== true || !is_numeric($it->id ?? null)) {
             return null;
         }
         $proto = $it->protoClass ?? null;
@@ -459,7 +531,8 @@ final readonly class HomeStreet
             return null;
         }
         $steps = is_numeric($it->lifeSteps ?? null) ? max(0, min(20, (int) floor((float) $it->lifeSteps))) : 0;
-        $job = ($yard === 'back' ? 'y' : 'h') . base_convert((string) $owner, 10, 36) . '-' . base_convert((string) $id, 10, 36) . '-' . base_convert((string) $cycle, 10, 36);
+        $job = $spec['letter'] . base_convert((string) $owner, 10, 36) . '-' . base_convert((string) $id, 10, 36) . '-' . base_convert((string) $cycle, 10, 36)
+            . ($spec['room'] > 0 ? '-' . $spec['room'] : '');
         if (strlen($job) > 16) {
             return null;
         }

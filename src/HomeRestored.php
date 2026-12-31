@@ -14,6 +14,9 @@ use Minn\Http\Response;
 use Minn\Http\Route;
 use Minn\RestError;
 
+// The table of kinds comes with this file, however it is loaded.
+require_once __DIR__ . '/HomeKinds.php';
+
 /**
  * A home project finished for everyone at once (#883, Austin 2026-12-01: "a visitor's restore
  * shows for everyone at once, like Glitch"). In Glitch a finished restoration put the item back in
@@ -41,8 +44,8 @@ final readonly class HomeRestored
     public const TABLE = 'groddle_home_restored';
     public const ROUTE = '/groddle/v1/homes/restored';
 
-    /** The two kinds of job ids (HomeStreet::restore, HomeStreet::towerFloor). */
-    private const RESTORE_JOB = '/^([hy])([0-9a-z]{1,8})-([0-9a-z]{1,4})-([0-9a-z]{1,2})$/';
+    /** The two kinds of job ids (HomeStreet::restore, HomeStreet::tower). */
+    private const RESTORE_JOB = '/^([hypctml])([0-9a-z]{1,8})-([0-9a-z]{1,4})-([0-9a-z]{1,2})(?:-([1-9][0-9]?))?$/';
     private const TOWER_JOB = '/^t([0-9a-z]{1,8})-([3-9])$/';
 
     /** js/home-cultivation.js MAX_LIFE_STEPS. */
@@ -66,14 +69,46 @@ final readonly class HomeRestored
         $db = $this->minn->db;
         $db->execute(
             'INSERT IGNORE INTO ' . $db->table(self::TABLE) . ' (job, owner_id, kind, proto, yard, end_class, floor, at_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$row['job'], $row['owner'], $row['kind'], $row['proto'], $row['yard'], $row['end'], $row['floor'], (int) floor(microtime(true) * 1000), gmdate('Y-m-d H:i:s')]
+            [$row['job'], $row['owner'], $row['kind'], $row['proto'], HomeKinds::yardKept($row['yard']), $row['end'], $row['floor'], (int) floor(microtime(true) * 1000), gmdate('Y-m-d H:i:s')]
         );
         return Response::json(['status' => 'settled']);
     }
 
     /**
+     * PURE (#2241): decodes a restoration wire id's prefix letter and optional room number into
+     * its canonical yard name, home kind, yard key and room number, or null if invalid.
+     *
+     * @return array{yard: string, kind: string, yname: string, room: int}|null
+     */
+    public static function restoreYardOf(string $letter, string $roomStr = ''): ?array
+    {
+        if ($letter === 'h') {
+            return $roomStr === '' ? ['yard' => 'street', 'kind' => 'street', 'yname' => 'street', 'room' => 0] : null;
+        }
+        if ($letter === 'y') {
+            return $roomStr === '' ? ['yard' => 'back', 'kind' => HomeKinds::HOUSE, 'yname' => 'back', 'room' => 0] : null;
+        }
+        $room = $roomStr !== '' ? (int) $roomStr : 0;
+        foreach (HomeKinds::rows() as $kind => $r) {
+            if (!$r['rooms']) {
+                continue;
+            }
+            foreach ($r['yards'] as $yname => $code) {
+                if ($code === $letter) {
+                    if (!HomeKinds::isRoom($kind, $room)) {
+                        return null;
+                    }
+                    return ['yard' => $room > 0 ? "{$yname}:{$room}" : (string) $yname, 'kind' => $kind, 'yname' => (string) $yname, 'room' => $room];
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
      * PURE: the server's call checked: the job names the owner, a restoration its yard (h street,
-     * y back yard) and a proto, a Tower floor its floor; null otherwise.
+     * y back yard, p balcony, c bog_cellar, t tree, m model, l lot) and a proto, a Tower floor its
+     * floor; null otherwise.
      *
      * @return array{job: string, owner: int, kind: string, proto: string, yard: string, end: string, floor: int}|null
      */
@@ -89,15 +124,15 @@ final readonly class HomeRestored
             return null;
         }
         if ($kind === 'restore' && preg_match(self::RESTORE_JOB, $job, $m) === 1) {
-            $yard = $m[1] === 'y' ? 'back' : 'street';
+            $info = self::restoreYardOf($m[1], $m[5] ?? '');
             $proto = $body['proto'] ?? null;
             $end = $body['end'] ?? '';
-            if (base_convert($m[2], 36, 10) !== (string) $owner || ($body['yard'] ?? null) !== $yard
+            if ($info === null || base_convert($m[2], 36, 10) !== (string) $owner || ($body['yard'] ?? null) !== $info['yard']
                 || !is_string($proto) || preg_match('/^proto_[a-z_]{1,48}$/', $proto) !== 1
                 || !is_string($end) || preg_match('/^[a-z0-9_]{0,64}$/', $end) !== 1) {
                 return null;
             }
-            return ['job' => $job, 'owner' => $owner, 'kind' => 'restore', 'proto' => $proto, 'yard' => $yard, 'end' => $end, 'floor' => 0];
+            return ['job' => $job, 'owner' => $owner, 'kind' => 'restore', 'proto' => $proto, 'yard' => $info['yard'], 'end' => $end, 'floor' => 0];
         }
         if ($kind === 'tower' && preg_match(self::TOWER_JOB, $job, $m) === 1) {
             if (base_convert($m[1], 36, 10) !== (string) $owner || ($body['floor'] ?? null) !== (int) $m[2]) {
@@ -164,7 +199,17 @@ final readonly class HomeRestored
         if (preg_match(self::RESTORE_JOB, $row['job'], $m) !== 1 || !is_object($homes)) {
             return 'stale';
         }
-        $where = $m[1] === 'y' ? ($homes->backYard ?? null) : ($homes->cult ?? null);
+        $info = self::restoreYardOf($m[1], $m[5] ?? '');
+        if ($info === null) {
+            return 'stale';
+        }
+        $where = match ($info['yname']) {
+            'street' => $homes->cult ?? null,
+            'back' => $homes->backYard ?? null,
+            'balcony' => HomeKinds::savedRoom($homes, HomeKinds::APARTMENT, $info['room'])?->balcony ?? null,
+            'bog_cellar' => HomeKinds::savedRoom($homes, HomeKinds::APARTMENT, $info['room'])?->bogCellar ?? null,
+            default => HomeKinds::savedRoom($homes, $info['kind'], $info['room'])?->yard ?? null,
+        };
         $id = (int) base_convert($m[3], 36, 10);
         $cycle = (int) base_convert($m[4], 36, 10);
         $items = is_object($where) && is_array($where->items ?? null) ? $where->items : [];
