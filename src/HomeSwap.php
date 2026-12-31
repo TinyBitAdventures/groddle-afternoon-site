@@ -332,7 +332,7 @@ final readonly class HomeSwap
     /** A home as either player is told of it: never what was paid for it. @return array<string, mixed> */
     private function home(array $row): array
     {
-        $style = $row['kind'] === Quarter::KIND_TREEHOUSE ? Quarter::treeStyle($row['tree_style'] ?? '') : '';
+        $style = Quarter::picked((string) $row['kind'], $row['tree_style'] ?? '');
         return ['street' => (string) $row['street'], 'lot' => (int) $row['lot'], 'kind' => (string) $row['kind'], 'room' => (int) $row['room'], 'size' => $this->shape($row)]
             + ($style !== '' ? ['treeStyle' => $style] : [])
             + (self::onlyAnAddress($row) ? ['address' => true] : []);
@@ -527,14 +527,15 @@ final readonly class HomeSwap
         return [];
     }
 
-    /** $row at the address of $to. A treehouse keeps the look it had, as in a move. */
+    /** $row at the address of $to. A treehouse or a snow home keeps the look it had, as in a move. */
     private function at(array $row, array $to): array
     {
         $style = '';
-        if ($row['kind'] === Quarter::KIND_TREEHOUSE) {
-            $own = static fn (Seams $minn, array $r): string => Quarter::lotStyle(Quarter::streetAt($minn, (string) $r['street']), (int) $r['lot']);
-            $shown = Quarter::treeStyle($row['tree_style'] ?? '') ?: $own($this->minn, $row);
-            $style = $shown !== $own($this->minn, $to) ? Quarter::treeStyle($shown) : '';
+        $kind = (string) $row['kind'];
+        if (in_array($kind, Quarter::PICK_KINDS, true)) {
+            $own = static fn (Seams $minn, array $r): string => Quarter::lotLook($kind, Quarter::streetAt($minn, (string) $r['street']), (int) $r['lot']);
+            $shown = Quarter::picked($kind, $row['tree_style'] ?? '') ?: $own($this->minn, $row);
+            $style = $shown !== $own($this->minn, $to) ? Quarter::picked($kind, $shown) : '';
         }
         return ['street' => $to['street'], 'lot' => $to['lot'], 'tree_style' => $style] + $row;
     }

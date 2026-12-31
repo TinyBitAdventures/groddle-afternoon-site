@@ -200,7 +200,7 @@ final readonly class HomesMap
                 'slug' => $slugs[(int) $r['user_id']] ?? '',
                 'house' => $house,
                 'style' => $style,
-                'tree_style' => Quarter::treeStyle($r['tree_style'] ?? ''),
+                'tree_style' => Quarter::picked((string) ($r['kind'] ?? Quarter::KIND_LOT), $r['tree_style'] ?? ''),
             ];
         }
         return $out;
@@ -421,8 +421,8 @@ final readonly class HomesMap
                         }
                         $claim = $area['kind'] === 'quarter' ? self::shown($r) : self::door($r);
                     }
-                    // Lane treestyle: a held treehouse shows the style its owner picked (the lot's own with none).
-                    $sprite = $r !== null && $area['kind'] === 'treehouse' ? Quarter::treeStyleSprite((string) ($r['tree_style'] ?? '')) : '';
+                    // Lane treestyle: a held treehouse or snow home shows the look its owner picked (the lot's own with none).
+                    $sprite = $r !== null ? Quarter::pickedSprite((string) array_search($area['kind'], self::AREA_KINDS, true), (string) ($r['tree_style'] ?? '')) : '';
                     $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $sprite !== '' ? $sprite : $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim] + (isset($spot['room']) ? ['room' => $spot['room']] : []);
                 }
                 $a['claimed'] += $p['claimed'];

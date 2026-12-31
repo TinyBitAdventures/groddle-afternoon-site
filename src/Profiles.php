@@ -218,7 +218,7 @@ final readonly class Profiles
         $body = $request->json();
         $key = self::key($body['key'] ?? null);
         $this->throttle($character['id'], 'home_layout_at');
-        $layout = HomeLayout::accept($body['layout'] ?? null, StaticRoot::fromSite($this->minn)->dir, Quarter::holdsBlockOnlyHouse($this->minn, $character['id']));
+        $layout = HomeLayout::accept($body['layout'] ?? null, StaticRoot::fromSite($this->minn)->dir);
         $this->ensureRow($character['id']);
         $db = $this->minn->db;
         $now = gmdate('Y-m-d H:i:s');
