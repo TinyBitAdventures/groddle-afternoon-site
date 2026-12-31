@@ -184,7 +184,7 @@ final class HomePieceStyle
         $entries['playerState'] = json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $stamp = gmdate('Y-m-d H:i:s', $now);
         // The page keeps the save (its writer and its count of writes stay), so its next write goes in as ever.
-        $db->execute("UPDATE {$table} SET data = ?, version = version + 1, updated_at = ? WHERE user_id = ? AND version = ?", [SaveShape::encode(SaveShape::with($save, $entries)), $stamp, $owner, (int) $row['version']]);
+        $db->execute("UPDATE {$table} SET data = ?, level = ?, version = version + 1, updated_at = ? WHERE user_id = ? AND version = ?", [SaveShape::encode(SaveShape::with($save, $entries)), MultiplayerSave::levelOf($entries), $stamp, $owner, (int) $row['version']]);
         $db->execute("INSERT INTO {$ops} (op, owner_id, actor_id, uid, kind, class_tsid, n, price, slot, tags, created_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, -1, ?, ?)",
             [$op, $owner, $owner, self::KIND, $class, count($ids), $due, Json::encode(['at' => $at, 'style' => $style, 'ids' => $ids]), $stamp]);
         $ledger->log($owner, 'style', ['op' => $op, 'class' => $class, 'style' => $style, 'at' => $at, 'n' => count($ids), 'cost' => $due], $now);
