@@ -244,6 +244,9 @@ final readonly class GroupPages
         if ($refusal !== null) {
             throw new RestError($refusal, CommunityText::said($refusal), $viewer['id'] > 0 ? 403 : 401);
         }
+        if (AdminConsole::banned($this->minn->db, (int) $viewer['id']) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
     }
 
     /** The page: the group, its members, and what the reader may do there. */

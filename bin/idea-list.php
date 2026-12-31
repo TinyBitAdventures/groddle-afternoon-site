@@ -302,6 +302,10 @@ if ($cmd === 'words-missing') {
 if ($cmd === 'check' || $cmd === 'publish') {
     $to = $opts['to'] ?? 'local';
     $forLive = $cmd === 'publish' && $to === 'live';
+    if ($forLive && $liveVer === '' && trim((string) ($opts['live'] ?? '')) !== 'all') {
+        fwrite(STDERR, "Live version is unknown; pass live=vX.Y.Z (or live=all to publish every built idea).\n");
+        exit(1);
+    }
     [$rows, $refused, $missing, $hidden, $pictures, $unseen, $waiting] = $build($forLive);
     $summary = [
         'ideas' => count($rows),

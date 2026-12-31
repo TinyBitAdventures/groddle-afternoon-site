@@ -350,7 +350,7 @@ final readonly class LedgerBoxes
         }
         $limit->hit((string) $me);
         $ledger = Ledger::fromSeams($this->minn);
-        return Response::json(Ledger::atomically($db, fn () => HomePieceStyle::change($db, $ledger, $me, $op, $writer, $at, $class, $style, $ids, $cost, time())));
+        return Response::json(Ledger::atomically($db, fn () => HomePieceStyle::change($this->minn, $ledger, $me, $op, $writer, $at, $class, $style, $ids, $cost, time())));
     }
 
     // —— A visitor ——

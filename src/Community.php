@@ -498,11 +498,17 @@ final readonly class Community
      */
     public function lead(array $viewer, int $id, array $want): array
     {
+        $db = $this->minn->db;
+        if ((int) ($viewer['id'] ?? 0) <= 0) {
+            throw self::refuse('groddle_community_signed_out', 401);
+        }
+        if (AdminConsole::banned($db, (int) $viewer['id']) !== null) {
+            throw self::refuse('groddle_community_suspended', 403);
+        }
         $thread = $this->theirs($id, $viewer);
         if ($thread === null) {
             throw self::refuse('groddle_community_no_thread', 404);
         }
-        $db = $this->minn->db;
         if (!GroupBoards::leads($db, (string) $thread['board'], (int) $viewer['id'])) {
             throw self::refuse('groddle_community_not_lead', 403);
         }

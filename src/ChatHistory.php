@@ -564,7 +564,7 @@ final readonly class ChatHistory
         $db = $this->minn->db;
         $t = $db->table(self::LINES);
         $users = $db->table('users');
-        $blocks = $this->blocks($me);
+        $blocks = $this->blocks($me, BuddyChats::isRoom($room));
         $notBlocked = $blocks === [] ? '' : ' AND l.author_id NOT IN (' . implode(',', array_keys($blocks)) . ')';
         $from = "FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.room = ? AND l.parent_lid = 0 AND l.deleted_ms = 0{$notBlocked}";
         $after = $request->query('after');
@@ -603,7 +603,7 @@ final readonly class ChatHistory
     public function latest(int $me, string $room, ?int $before, int $limit): array
     {
         $db = $this->minn->db;
-        $blocks = $this->blocks($me);
+        $blocks = $this->blocks($me, BuddyChats::isRoom($room));
         $notBlocked = $blocks === [] ? '' : ' AND l.author_id NOT IN (' . implode(',', array_keys($blocks)) . ')';
         $from = 'FROM ' . $db->table(self::LINES) . ' l JOIN ' . $db->table('users') . " u ON u.ID = l.author_id WHERE l.room = ? AND l.parent_lid = 0 AND l.deleted_ms = 0{$notBlocked}";
         $rows = $before !== null
@@ -1011,7 +1011,7 @@ final readonly class ChatHistory
         $db = $this->minn->db;
         $t = $db->table(self::LINES);
         $users = $db->table('users');
-        $blocks = $this->blocks($me);
+        $blocks = $this->blocks($me, BuddyChats::isRoom($room));
         $notBlocked = $blocks === [] ? '' : ' AND l.author_id NOT IN (' . implode(',', array_keys($blocks)) . ')';
         $parent = $db->row("SELECT l.* FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.room = ? AND l.lid = ? AND l.parent_lid = 0 AND l.deleted_ms = 0{$notBlocked}", [$room, (int) $lid]);
         $rows = $parent === null ? [] : $db->rows("SELECT l.* FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.room = ? AND l.parent_lid = ? AND l.deleted_ms = 0{$notBlocked} ORDER BY l.lid ASC LIMIT 500", [$room, (int) $lid]);
@@ -1246,7 +1246,7 @@ final readonly class ChatHistory
         $db = $this->minn->db;
         $t = $db->table(self::LINES);
         $users = $db->table('users');
-        $blocks = $this->blocks($me);
+        $blocks = $this->blocks($me, BuddyChats::isRoom($room));
         $row = $db->row("SELECT l.* FROM {$t} l JOIN {$users} u ON u.ID = l.author_id WHERE l.lid = ? AND l.room = ? AND l.deleted_ms = 0", [(int) $lid, $room]);
         if ($row === null || isset($blocks[(int) $row['author_id']])) {
             throw new RestError('groddle_chat_no_line', 'That line is not there any more.', 404);
@@ -1484,12 +1484,18 @@ final readonly class ChatHistory
     }
 
     /** @return array<int, true> */
-    private function blocks(int $me): array
+    private function blocks(int $me, bool $bothWays = false): array
     {
         $db = $this->minn->db;
+        $i = $db->table(Buddies::IGNORES);
         $out = [];
-        foreach ($db->rows('SELECT ignored_id FROM ' . $db->table(Buddies::IGNORES) . ' WHERE user_id = ?', [$me]) as $r) {
+        foreach ($db->rows("SELECT ignored_id FROM {$i} WHERE user_id = ?", [$me]) as $r) {
             $out[(int) $r['ignored_id']] = true;
+        }
+        if ($bothWays) {
+            foreach ($db->rows("SELECT user_id FROM {$i} WHERE ignored_id = ?", [$me]) as $r) {
+                $out[(int) $r['user_id']] = true;
+            }
         }
         return $out;
     }

@@ -116,6 +116,7 @@ final readonly class BuddyChats
         if (count($people) >= self::MOST) {
             throw self::full();
         }
+        $this->noBlocks([$me, ...$people]);
         $mine = self::of($db, $me);
         // The same buddies again, and no name: the chat you have with them.
         $same = [...$people, $me];
@@ -155,6 +156,7 @@ final readonly class BuddyChats
         if (count($in) + count($people) > self::MOST) {
             throw self::full();
         }
+        $this->noBlocks([...$in, ...$people]);
         $this->paced($me);
         foreach ($people as $who) {
             $db->execute('INSERT IGNORE INTO ' . $db->table(self::PEOPLE) . ' (chat_id, user_id, added_by, joined_at) VALUES (?, ?, ?, ?)', [$chat['id'] - self::BASE, $who, $me, gmdate('Y-m-d H:i:s')]);
@@ -226,6 +228,7 @@ final readonly class BuddyChats
         $i = $db->table(Buddies::IGNORES);
         $ok = array_map(static fn (array $r): int => (int) $r['buddy_id'], $db->rows("SELECT m.buddy_id FROM {$b} m JOIN {$b} t ON t.user_id = m.buddy_id AND t.buddy_id = m.user_id
             WHERE m.user_id = ? AND m.buddy_id IN (?) AND NOT EXISTS (SELECT 1 FROM {$i} x WHERE (x.user_id = m.user_id AND x.ignored_id = m.buddy_id) OR (x.user_id = m.buddy_id AND x.ignored_id = m.user_id))", [$me, $people]));
+        $ok = array_values(array_filter($ok, static fn (int $uid): bool => AdminConsole::banned($db, $uid) === null));
         $not = array_values(array_diff($people, $ok));
         if ($not !== []) {
             $who = (new Characters($db))->namesOf([$not[0]])[$not[0]] ?? 'That player';
@@ -238,6 +241,24 @@ final readonly class BuddyChats
             }
         }
         return $people;
+    }
+
+    /**
+     * Refuses when any two participants in the chat block each other in either direction, without revealing who.
+     *
+     * @param list<int> $members
+     */
+    private function noBlocks(array $members): void
+    {
+        $members = array_values(array_unique(array_filter($members, static fn (int $id): bool => $id > 0)));
+        if (count($members) < 2) {
+            return;
+        }
+        $db = $this->minn->db;
+        $i = $db->table(Buddies::IGNORES);
+        if ($db->value("SELECT 1 FROM {$i} WHERE user_id IN (?) AND ignored_id IN (?) AND user_id <> ignored_id LIMIT 1", [$members, $members]) !== null) {
+            throw new RestError('groddle_buddy_chat_blocked', "One of those buddies can't be added to this chat.", 403);
+        }
     }
 
     private function mayWrite(): int

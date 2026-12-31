@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Groddle\Minn;
 
-use Minn\Db;
+use Minn\Extension\Seams;
 use Minn\Json;
 use Minn\RestError;
 
@@ -23,8 +23,9 @@ use Minn\RestError;
  *   for sale or wears the style already refuses the lot, with nothing paid.
  * - An op settles once (groddle_home_box_ops, kind "style"): asked again after a lost answer it answers as it did,
  *   and a piece it paid for has the style in its history, so no later op can charge for it again.
- * - The ledger is not touched here: the page's next write carries the lower purse, a loss the ledger always takes
- *   (LedgerMath::reconcile), so lowering it here too would count it twice.
+ * - When something is to pay, the ledger settles the debit once under the op (LedgerProject::settle, groddle_trades)
+ *   and the op is listed in the saved trade slice's applied list, so the currants leave the authoritative ledger at
+ *   once and are never counted twice on save or load.
  * Free changes need none of this (the page's own save is one write); the page asks only when something is to pay.
  */
 final class HomePieceStyle
@@ -85,8 +86,9 @@ final class HomePieceStyle
      * @param list<int> $ids
      * @return array{status: string, op: string, at: string, style: string, ids: list<int>, cost: int, again?: bool}
      */
-    public static function change(Db $db, Ledger $ledger, int $owner, string $op, string $writer, string $at, string $class, string $style, array $ids, int $cost, int $now): array
+    public static function change(Seams $minn, Ledger $ledger, int $owner, string $op, string $writer, string $at, string $class, string $style, array $ids, int $cost, int $now): array
     {
+        $db = $minn->db;
         $refuse = static fn (string $why, string $text): RestError => new RestError('groddle_style_' . $why, $text, 409);
         $ids = array_values(array_unique($ids));
         sort($ids);
@@ -146,6 +148,31 @@ final class HomePieceStyle
             if ($uids !== [] && $db->value('SELECT 1 FROM ' . $db->table(LedgerFurniture::TABLE) . " WHERE owner_id = ? AND status = 'listed' AND uid IN ({$marks}) LIMIT 1", [$owner, ...$uids]) !== null) {
                 throw $refuse('listed', self::TEXT_LISTED);
             }
+        }
+        if ($due > 0) {
+            if ($ledger->lock($owner, $now)['currants'] < $due) {
+                throw $refuse('short', self::TEXT_SHORT);
+            }
+            $paid = (new LedgerProject($minn))->settle($op, $owner, ['items' => [], 'currants' => $due], ['items' => [], 'currants' => 0], $now);
+            if ($paid['status'] !== 'settled') {
+                throw $refuse('short', self::TEXT_SHORT);
+            }
+            if (!($state->systems ?? null) instanceof \stdClass) {
+                $state->systems = new \stdClass();
+            }
+            if (!($state->systems->features ?? null) instanceof \stdClass) {
+                $state->systems->features = new \stdClass();
+            }
+            $sliceId = LedgerMath::TRADE_SLICE;
+            if (!($state->systems->features->{$sliceId} ?? null) instanceof \stdClass) {
+                $state->systems->features->{$sliceId} = new \stdClass();
+            }
+            $slice = $state->systems->features->{$sliceId};
+            $applied = is_array($slice->applied ?? null) ? $slice->applied : [];
+            if (!in_array($op, $applied, true)) {
+                $applied[] = $op;
+            }
+            $slice->applied = array_values(array_slice($applied, -LedgerMath::APPLIED_KEEP));
         }
         foreach ($pieces as $r) {
             $history = is_array($r->upgradeHistory ?? null) ? $r->upgradeHistory : [];

@@ -52,10 +52,13 @@ final readonly class GroupRemovals
     {
         $me = $this->minn->reader->userId;
         Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         $gid = (int) $id;
         $who = (int) $uid;
         $keepOut = in_array($request->json()['keepOut'] ?? false, [true, 'yes', 1], true);
-        $db = $this->minn->db;
         $this->lead($gid, $me, 'Only the group\'s administrator can remove a member.');
         if ($who === $me) {
             throw new RestError('groddle_group_role', 'You can\'t remove yourself. Leave the group instead.', 400);
@@ -107,9 +110,12 @@ final readonly class GroupRemovals
     {
         $me = $this->minn->reader->userId;
         Logins::guard($request, $me);
+        $db = $this->minn->db;
+        if (AdminConsole::banned($db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         $gid = (int) $id;
         $this->lead($gid, $me, 'Only the group\'s administrator can do that.');
-        $db = $this->minn->db;
         $db->execute('UPDATE ' . $db->table(self::TABLE) . ' SET keep_out = 0 WHERE group_id = ? AND user_id = ?', [$gid, (int) $uid]);
         return $this->answer($gid, ['letBack' => ['id' => (int) $uid, 'name' => (new Characters($db))->namesOf([(int) $uid])[(int) $uid] ?? Groups::UNNAMED_PLAYER]]);
     }

@@ -98,9 +98,14 @@ final readonly class HomeSwap
     #[Route(Method::Post, '/groddle/v1/homes/swaps/look', policy: new Policy(Access::SignedIn))]
     public function lookRoute(Request $request): Response
     {
+        $me = $this->minn->reader->userId;
+        Logins::guard($request, $me);
+        if (AdminConsole::banned($this->minn->db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         (new Quarter($this->minn))->migrate();
         $at = self::address($request->json(), 'street', 'lot') ?? throw new RestError('groddle_swap_bad', 'Not a home.', 400);
-        return Response::json($this->look($this->minn->reader->userId, $at));
+        return Response::json($this->look($me, $at));
     }
 
     #[Route(Method::Get, '/groddle/v1/homes/swaps', policy: new Policy(Access::SignedIn))]
@@ -112,6 +117,11 @@ final readonly class HomeSwap
     #[Route(Method::Post, '/groddle/v1/homes/swaps', policy: new Policy(Access::SignedIn))]
     public function offerRoute(Request $request): Response
     {
+        $me = $this->minn->reader->userId;
+        Logins::guard($request, $me);
+        if (AdminConsole::banned($this->minn->db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         (new Quarter($this->minn))->migrate();
         $body = $request->json();
         $from = self::address($body, 'street', 'lot');
@@ -122,7 +132,6 @@ final readonly class HomeSwap
         if ($from === null || $to === null || !is_string($op) || preg_match(self::OP_RE, $op) !== 1 || !in_array($mode, [self::KEEP, self::BOX], true) || !is_string($terms)) {
             throw new RestError('groddle_swap_bad', 'Not an offer.', 400);
         }
-        $me = $this->minn->reader->userId;
         $out = $this->offer($me, $op, $from, $to, $mode, $terms, time());
         $this->tell([$out['to']], 'offer');
         return Response::json($this->mine($me, time()) + ['id' => $out['id']]);
@@ -147,13 +156,17 @@ final readonly class HomeSwap
     #[Route(Method::Post, '/groddle/v1/homes/swaps/{id:[1-9][0-9]{0,17}}', policy: new Policy(Access::SignedIn))]
     public function answerRoute(Request $request, string $id): Response
     {
+        $me = $this->minn->reader->userId;
+        Logins::guard($request, $me);
+        if (AdminConsole::banned($this->minn->db, $me) !== null) {
+            throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+        }
         (new Quarter($this->minn))->migrate();
         $body = $request->json();
         $do = $body['do'] ?? null;
         if (!in_array($do, ['accept', 'decline', 'withdraw', 'seen'], true)) {
             throw new RestError('groddle_swap_bad', 'Not an answer.', 400);
         }
-        $me = $this->minn->reader->userId;
         $this->act($me, (int) $id, $do, is_string($body['terms'] ?? null) ? $body['terms'] : '', time());
         return Response::json($this->mine($me, time()) + ['id' => (int) $id]);
     }
@@ -232,12 +245,12 @@ final readonly class HomeSwap
         return $this->takesPart($them) ? null : 'off';
     }
 
-    /** Whether a player tries swaps out: a tester whose save has the switch on, and not one who was deleted. */
+    /** Whether a player tries swaps out: a tester whose save has the switch on, and not one who was deleted or suspended. */
     private function takesPart(int $id): bool
     {
         $db = $this->minn->db;
         $slice = Neighbours::storedState($db, $id)?->systems?->features?->{self::SLICE} ?? null;
-        return is_object($slice) && ($slice->on ?? false) === true && $this->tester($id) && (new Logins($db))->retiredAt($id) === null;
+        return is_object($slice) && ($slice->on ?? false) === true && $this->tester($id) && (new Logins($db))->retiredAt($id) === null && AdminConsole::banned($db, $id) === null;
     }
 
     private function tester(int $id): bool
@@ -303,7 +316,11 @@ final readonly class HomeSwap
     private function shape(array $row): string
     {
         $street = Quarter::streetAt($this->minn, (string) $row['street']);
-        return $row['kind'] === Quarter::KIND_MODEL ? 'model:' . Quarter::layoutOf($street) : Quarter::shapeOf($street, (int) $row['lot']);
+        if ($row['kind'] === Quarter::KIND_MODEL) {
+            $layout = Quarter::layoutOf($street);
+            return $layout === '' ? '' : 'model:' . $layout;
+        }
+        return Quarter::shapeOf($street, (int) $row['lot']);
     }
 
     /** A Quarter lot the house stands on: an address, with no rooms of its own to pack. */
@@ -473,6 +490,12 @@ final readonly class HomeSwap
                 throw self::refuse('changed');
             }
             // Asked of the one who offered: whatever keeps them out now (the switch off, a block) keeps this shut too.
+            if (AdminConsole::banned($db, $me) !== null) {
+                throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+            }
+            if ((new Logins($db))->retiredAt($me) !== null) {
+                throw self::refuse('off');
+            }
             if (!$this->tester($me)) {
                 throw self::refuse('lab');
             }

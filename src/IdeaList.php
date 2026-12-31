@@ -305,6 +305,7 @@ final readonly class IdeaList
             '/\b[GRI]\d{2,5}\b/' => 'no gap, root or idea ids',
             '/\bv\d+\.\d+/' => 'no versions in the words (the list shows the version)',
             '/\b20\d\d-\d\d-\d\d\b/' => 'no dates',
+            '/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/' => 'no email addresses',
             '/\.(js|php|json|go|mjs|css|md)\b|\/[a-z]+\//i' => 'no file names or paths',
             '/<|>|\bhttps?:/i' => 'no markup or links',
             '/\b(lane|Explainer|register|commit|Austin|Grok|Neon|Claude)\b/' => 'no team or process words',

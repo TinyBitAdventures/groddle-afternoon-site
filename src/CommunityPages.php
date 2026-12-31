@@ -446,6 +446,9 @@ final readonly class CommunityPages
         $community = new Community($this->minn);
         $viewer = $community->viewer();
         $error = $this->nonceRefusal($form, $viewer);
+        if ($error === null && AdminConsole::banned($this->minn->db, (int) $viewer['id']) !== null) {
+            $error = 'groddle_community_suspended';
+        }
         if ($error === null) {
             $do = $form['do'] ?? '';
             try {

@@ -742,6 +742,9 @@ final readonly class PlayerPages
             if ($nonce === '' || !Nonce::verify($nonce, $reader->userId, $reader->sessionToken)) {
                 throw new RestError('groddle_page_nonce', 'That took too long. Try it again.', 403);
             }
+            if (AdminConsole::banned($db, $reader->userId) !== null) {
+                throw new RestError('groddle_suspended', AdminConsole::SUSPENDED, 403);
+            }
             if ($group === null) {
                 throw new RestError('groddle_group_missing', 'That group is not on this page any more.', 404);
             }
