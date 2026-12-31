@@ -11,12 +11,19 @@
 
 declare(strict_types=1);
 
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'Groddle\\Minn\\';
+    if (str_starts_with($class, $prefix) && is_file($file = dirname(__DIR__) . '/src/' . substr($class, strlen($prefix)) . '.php')) {
+        require $file;
+    }
+});
+
 use Groddle\Minn\AdminConsole;
 use Groddle\Minn\MultiplayerSave;
 use Groddle\Minn\Profiles;
 use Minn\Runtime\Runtime;
 
-$db = Runtime::minn()->db;
+$db = Runtime::current()->db;
 $profiles = $db->table(Profiles::TABLE);
 $saves = $db->table(MultiplayerSave::TABLE);
 $levelSql = Profiles::storedLevelSql('s');
