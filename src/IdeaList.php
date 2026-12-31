@@ -36,18 +36,22 @@ final readonly class IdeaList
     public const TABLE = 'groddle_idea_list';
     public const REPORTS = 'groddle_idea_reports';
 
-    /** Where an idea stands, in the players' words (the Explainer's new and liked are both On the list). */
-    public const STATUSES = ['built' => 'In the game', 'planned' => 'Planned', 'list' => 'On the list', 'glitch' => 'As in Glitch', 'no' => 'Not planned'];
+    /**
+     * Where an idea stands, in the players' words. The Explainer's new, liked and planned are all On the list: what is planned
+     * changes too often to tell players (Austin 2026-12-30).
+     */
+    public const STATUSES = ['built' => 'In the game', 'list' => 'On the list', 'glitch' => 'As in Glitch', 'no' => 'Not planned'];
     /** What each means, for a hover and screen readers. */
     public const STATUS_HINTS = [
         'built' => 'Players can use this now',
-        'planned' => 'Chosen to be built',
-        'list' => 'Collected, not started',
+        'list' => 'Collected, not in the game yet',
         'glitch' => 'Kept the way Glitch had it',
         'no' => 'Decided against, with the reason',
     ];
     /** The Explainer's status -> the players' (bin/idea-list.php). */
-    public const FROM_EXPLAINER = ['built' => 'built', 'planned' => 'planned', 'new' => 'list', 'liked' => 'list', 'as-glitch' => 'glitch', 'declined' => 'no'];
+    public const FROM_EXPLAINER = ['built' => 'built', 'planned' => 'list', 'new' => 'list', 'liked' => 'list', 'as-glitch' => 'glitch', 'declined' => 'no'];
+    /** SQL: a row's place. Lists published before then still hold 'planned'. */
+    private const STANDS = "IF(i.status = 'planned', 'list', i.status)";
     /** The Explainer's areas, in the players' words. */
     public const AREAS = [
         'homes' => 'Homes', 'UI' => 'Interface', 'items' => 'Items', 'social' => 'Social', 'map' => 'Map', 'groups' => 'Groups',
@@ -358,10 +362,10 @@ final readonly class IdeaList
     public static function counts(Db $db): array
     {
         $out = ['all' => 0] + array_fill_keys(array_keys(self::STATUSES), 0);
-        foreach ($db->rows('SELECT status, COUNT(*) AS n FROM ' . $db->table(self::TABLE) . ' GROUP BY status') as $r) {
+        foreach ($db->rows('SELECT ' . self::STANDS . ' AS stands, COUNT(*) AS n FROM ' . $db->table(self::TABLE) . ' i GROUP BY stands') as $r) {
             $out['all'] += (int) $r['n'];
-            if (isset($out[(string) $r['status']])) {
-                $out[(string) $r['status']] = (int) $r['n'];
+            if (isset($out[(string) $r['stands']])) {
+                $out[(string) $r['stands']] = (int) $r['n'];
             }
         }
         return $out;
@@ -386,14 +390,14 @@ final readonly class IdeaList
         $where = [];
         $args = [];
         $from = "{$list} i";
-        $select = 'i.*';
+        $select = 'i.*, ' . self::STANDS . ' AS status';
         if ($player > 0) {
             $from .= ' JOIN (SELECT r.num, MIN(r.ticket_id) AS mine FROM ' . $db->table(self::REPORTS) . ' r JOIN ' . $db->table(TicketStore::TABLE) . ' t ON t.id = r.ticket_id WHERE t.player_user_id = ? GROUP BY r.num) y ON y.num = i.num';
             $select .= ', y.mine';
             $args[] = $player;
         }
         if ($status !== null) {
-            $where[] = 'i.status = ?';
+            $where[] = self::STANDS . ' = ?';
             $args[] = $status;
         }
         if ($area !== '') {
@@ -422,6 +426,6 @@ final readonly class IdeaList
     /** The ideas one report became (SupportPages' report page): only that report's owner ever asks. @return list<array<string, mixed>> */
     public static function ofReport(Db $db, int $ticket): array
     {
-        return $db->rows('SELECT i.* FROM ' . $db->table(self::TABLE) . ' i JOIN ' . $db->table(self::REPORTS) . ' r ON r.num = i.num WHERE r.ticket_id = ? ORDER BY i.num', [$ticket]);
+        return $db->rows('SELECT i.*, ' . self::STANDS . ' AS status FROM ' . $db->table(self::TABLE) . ' i JOIN ' . $db->table(self::REPORTS) . ' r ON r.num = i.num WHERE r.ticket_id = ? ORDER BY i.num', [$ticket]);
     }
 }

@@ -1026,7 +1026,6 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cx .cidea-area { color: var(--muted); }
 .cx .cidea-status { white-space: nowrap; font-weight: 700; }
 .cx .cidea-status[data-status="built"] { border-color: var(--moss); background: var(--cx-soft); }
-.cx .cidea-status[data-status="planned"] { border-color: var(--accent); }
 .cx .cidea-status[data-status="glitch"] { border-color: var(--sun); }
 .cx .cidea-status[data-status="no"] { color: var(--muted); }
 .cidea-from-report { margin: 10px 12px 0; padding: 8px 12px; border: 1px solid var(--moss); border-radius: 12px; background: var(--surface); }

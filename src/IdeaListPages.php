@@ -19,7 +19,7 @@ use Minn\Http\Route;
  * ideas over: Austin's note on call 1). Drawn whole on the server, so it reads without JavaScript.
  *
  *   /chat/idea-list/   ?tab= yours (a signed-in player's: the ideas from their own reports, each linking back to the
- *                      report) | all | built | planned | list | glitch | no; ?area=, ?q= (title and note), ?page=,
+ *                      report) | all | built | list | glitch | no; ?area=, ?q= (title and note), ?page=,
  *                      ?sort= asked (the most asked for, first unless told otherwise) | new | old | name, ?pics=1, ?built=1
  *                      (All leaves out what is already in the game until asked, Austin 2026-12-30; In the game and Yours show it)
  *   GET groddle/v1/idea-list   the same page as JSON, for the game's own Idea List window (js/ui/idea-list-window.js)
