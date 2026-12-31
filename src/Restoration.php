@@ -52,8 +52,8 @@ final class Restoration
         $section('levels', static fn (array $a, array $d): string => '<div class="levels" id="text-levels">' . self::pending(sprintf('%d levels rebuilt from words alone.', count($d['designers']['text'] ?? []))) . '</div>');
         $section('recent', static fn (array $a, array $d): string => self::recent($d));
         $section('lost', static fn (array $a, array $d): string => self::lost($d));
-        // The holidays, with which is on today (Seasons works that out per request, in the site's time zone).
-        $section('seasons', static fn (array $a, array $d): string => is_array($d['seasons'] ?? null) ? Seasons::draw($d['seasons'], Seasons::zone((string) ($minn->site->option('timezone_string') ?? ''), $minn->site->option('gmt_offset') ?? 0)) : self::pending('The seasons appear once the restoration data is rebuilt.'));
+        // The holidays, with which is on today (Seasons works that out per request, on Ur's clock).
+        $section('seasons', static fn (array $a, array $d): string => is_array($d['seasons'] ?? null) ? Seasons::draw($d['seasons'], new \DateTimeZone(Seasons::UR_ZONE)) : self::pending('The seasons appear once the restoration data is rebuilt.'));
         $section('legend', static fn (array $a, array $d): string => self::legend($d));
         $section('stamp', static fn (array $a, array $d): string => '<p id="foot-meta">' . Html::esc(self::stamp($d)) . '</p>');
 

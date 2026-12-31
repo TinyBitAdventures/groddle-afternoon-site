@@ -12,14 +12,17 @@ use Minn\Html;
  * public/restoration/data.json, which groddle-afternoon
  * tools/restoration/seasons.mjs writes from the game's js/seasons.js. Which
  * season is on is worked out here on every request, from the windows the data
- * names, so the "On now" mark moves without a rebuild: the real-world dates in
- * the site's time zone (as the game uses the player's own date), Pi Day in UTC
+ * names, so the "On now" mark moves without a rebuild: the real-world dates on
+ * Ur's clock (Pacific, the game's js/seasons.js SEASON_TIME_ZONE), Pi Day in UTC
  * as the original did, and Zilloween on Ur's own Dametime calendar. A season
  * that runs all year (the Egg Hunt, kind "always") is never marked.
  */
 final class Seasons
 {
     private const DAY_MS = 86_400_000;
+
+    /** Ur's clock, which every player's holidays follow (js/seasons.js SEASON_TIME_ZONE). */
+    public const UR_ZONE = 'America/Los_Angeles';
 
     /** The site's time zone (timezone_string, else gmt_offset), UTC when it names none. */
     public static function zone(?string $name, mixed $offset): \DateTimeZone
