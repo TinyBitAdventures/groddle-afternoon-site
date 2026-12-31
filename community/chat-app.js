@@ -250,10 +250,11 @@ import('/js/name-marks.js').then((m) => {
 }).catch(() => { marks = null; });
 /** The team, as the site's answer names it; it comes with the name colours. */
 let teamIds = null;
+let teamLabels = null;
 let statusOwn = null;
 async function loadMarks() {
   if (!marks) return;
-  if (teamIds) marks.setTeam(teamIds);
+  if (teamIds) marks.setTeam(teamIds, teamLabels);
   const r = await call('status-words');
   if (!r.ok) return;
   marks.setStatusWords(r.data?.words);
@@ -621,7 +622,8 @@ function loadColours() {
     if (!r.ok || !colours) return;
     colours.m.setNamePicks(r.data?.picks);
     teamIds = Array.isArray(r.data?.team) ? r.data.team : null;
-    if (teamIds) marks?.setTeam(teamIds);
+    teamLabels = r.data?.teamLabels && typeof r.data.teamLabels === 'object' ? r.data.teamLabels : null;
+    if (teamIds) marks?.setTeam(teamIds, teamLabels);
     colours.on = main.dataset.canPost === '1';
     const c = open && convs.get(open);
     if (c) redraw(c);

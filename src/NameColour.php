@@ -35,6 +35,9 @@ use Minn\RestError;
 final readonly class NameColour
 {
     public const META = 'groddle_name_colour';
+    public const BADGE_META = 'groddle_team_badge';
+    /** Default custom badge labels for specific team accounts (Austin = user 1: Dev). */
+    public const DEFAULT_BADGES = [1 => 'Dev'];
 
     /** How many colours there are (the game's NAME_PALETTE). */
     public const COLOURS = 6;
@@ -73,11 +76,43 @@ final readonly class NameColour
         return array_values(array_filter($ids, static fn (int $id): bool => $caps->can($id, 'manage_options')));
     }
 
+    /** Custom badge labels for team characters (user_id => label, e.g. 1 => 'Dev'). @param ?list<int> $ids @return array<int, string> */
+    public static function teamLabels(Db $db, ?array $ids = null): array
+    {
+        $team = $ids ?? self::team($db);
+        if ($team === []) {
+            return [];
+        }
+        $meta = [];
+        $ph = implode(',', array_fill(0, count($team), '?'));
+        foreach ($db->rows('SELECT user_id, meta_value FROM ' . $db->table('usermeta') . ' WHERE meta_key = ? AND user_id IN (' . $ph . ')', array_merge([self::BADGE_META], $team)) as $r) {
+            $v = trim((string) $r['meta_value']);
+            if ($v !== '') {
+                $meta[(int) $r['user_id']] = mb_substr($v, 0, 20);
+            }
+        }
+        $out = [];
+        foreach ($team as $id) {
+            if (isset($meta[$id])) {
+                $out[$id] = $meta[$id];
+            } elseif (isset(self::DEFAULT_BADGES[$id])) {
+                $out[$id] = self::DEFAULT_BADGES[$id];
+            }
+        }
+        return $out;
+    }
+
     #[Route(Method::Get, '/groddle/v1/name-colours', policy: new Policy(Access::SignedIn))]
     public function all(Request $request): Response
     {
         $picks = self::picks($this->minn->db);
-        return self::private(Response::json(['picks' => (object) $picks, 'mine' => $picks[$this->me()] ?? null, 'team' => self::team($this->minn->db)]));
+        $team = self::team($this->minn->db);
+        return self::private(Response::json([
+            'picks' => (object) $picks,
+            'mine' => $picks[$this->me()] ?? null,
+            'team' => $team,
+            'teamLabels' => (object) self::teamLabels($this->minn->db, $team),
+        ]));
     }
 
     #[Route(Method::Put, '/groddle/v1/account/name-colour', policy: new Policy(Access::SignedIn))]
