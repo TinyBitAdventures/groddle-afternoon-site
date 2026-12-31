@@ -218,7 +218,7 @@ import('/js/chat-links.js').then((m) => { links = m; m.setMyName?.(document.quer
 // I1371: a route shared in chat opens the game with the route's card (the streets are read again there: map-routes-feature urlRouteSetup).
 window.addEventListener('groddle:chat-game-link', (e) => {
   const id = String(e.detail?.id || '');
-  if (e.detail?.kind === 'route' && /^G[A-Z0-9]{8,20}(,G[A-Z0-9]{8,20}){0,7}$/.test(id)) window.open(`/play/online/?route=${id}`, '_blank', 'noopener');
+  if (e.detail?.kind === 'route' && /^G[A-Z0-9]{8,20}(,G[A-Z0-9]{8,20}){0,7}$/.test(id)) window.open(`/play/online/#route=${id}`, '_blank', 'noopener');
 });
 import('/js/ui/chat-picker.js').then((m) => { picker = m; for (const b of boxes.splice(0)) bindList(...b); }).catch(() => { picker = null; });
 /** The list for one box; `room`: whether players can be called there (not in an IM). A box from before the module is here waits for it. */
