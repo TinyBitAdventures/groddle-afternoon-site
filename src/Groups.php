@@ -483,11 +483,14 @@ final readonly class Groups
         $db = $this->minn->db;
         // groupjoin (Austin 2026-12-12): who sent the invitation is kept on the membership (invited_by, 0 for a
         // public group joined without one), read before the invitation row goes; never shown to players, for traces.
-        $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $me, 'member', gmdate('Y-m-d H:i:s'), (int) ($invite['invited_by'] ?? 0)]);
+        $new = $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $me, 'member', gmdate('Y-m-d H:i:s'), (int) ($invite['invited_by'] ?? 0)]);
         // group.js:189-193: joining takes up the invitation.
         $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ? AND user_id = ?', [$gid, $me]);
         // group.js:195-202: and their request.
         $db->execute('DELETE FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ? AND user_id = ?', [$gid, $me]);
+        if ($new > 0) {
+            self::tellMember($this->minn, $gid, $me, 'joined');
+        }
         return Response::json($this->answer() + ['joined' => $gid]);
     }
 
@@ -550,11 +553,14 @@ final readonly class Groups
         if ((int) $db->value('SELECT COUNT(*) FROM ' . $db->table(self::MEMBERS) . ' WHERE user_id = ?', [$who]) >= self::maxGroups($db, $who)) {
             throw new RestError('groddle_group_limit', "{$name} is in as many groups as a player can be.", 400);
         }
-        $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $who, 'member', gmdate('Y-m-d H:i:s'), $this->me()]);
+        $new = $db->execute('INSERT IGNORE INTO ' . $db->table(self::MEMBERS) . ' (group_id, user_id, role, joined_at, invited_by) VALUES (?, ?, ?, ?, ?)', [$gid, $who, 'member', gmdate('Y-m-d H:i:s'), $this->me()]);
         foreach ([self::REQUESTS, self::INVITES] as $table) {
             $db->execute('DELETE FROM ' . $db->table($table) . ' WHERE group_id = ? AND user_id = ?', [$gid, $who]);
         }
         $this->tellRequest('accepted', [$who], $group);
+        if ($new > 0) {
+            self::tellMember($this->minn, $gid, $who, 'joined');
+        }
         return Response::json($this->answer() + ['group' => $gid, 'accepted' => ['id' => $who, 'name' => $name]]);
     }
 
@@ -597,6 +603,17 @@ final readonly class Groups
             throw new RestError('groddle_group_no_request', 'They are not asking to join any more.', 404);
         }
         return [$group, $who, (new Characters($db))->namesOf([$who])[$who] ?? self::UNNAMED_PLAYER];
+    }
+
+    /** The line in the group's chat that somebody joined or left the group itself (group_member.go); lost when the server does not answer. */
+    public static function tellMember(Seams $minn, int $gid, int $who, string $what): void
+    {
+        try {
+            $name = (new Characters($minn->db))->namesOf([$who])[$who] ?? self::UNNAMED_PLAYER;
+            (new RealtimeCall($minn))->post('group_member', ['group' => $gid, 'player' => $who, 'name' => $name, 'what' => $what]);
+        } catch (\Throwable) {
+            // The members list has it either way.
+        }
     }
 
     /** Tells these players' games about a request now (group_request.go); it is kept whether or not the server answers. @param list<int> $players */
@@ -666,6 +683,8 @@ final readonly class Groups
                     // A starting realtime server asks (LedgerHall check), so a lost call is caught then.
                 }
             }
+        } else {
+            self::tellMember($this->minn, $gid, $me, 'left');
         }
         return Response::json($this->answer() + ['left' => $gid] + ($promoted !== null ? ['promoted' => $promoted] : []) + ($back !== null ? ['shop' => ['items' => $back['items'], 'currants' => $back['currants']]] : []));
     }

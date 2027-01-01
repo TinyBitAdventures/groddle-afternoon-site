@@ -102,6 +102,7 @@ final readonly class GroupRemovals
         } catch (\Throwable) {
             // Their next groups list has it, within the hour at most.
         }
+        Groups::tellMember($this->minn, $gid, $who, 'left');
         return $this->answer($gid, ['removed' => ['id' => $who, 'name' => (new Characters($db))->namesOf([$who])[$who] ?? Groups::UNNAMED_PLAYER, 'keptOut' => $keepOut]]);
     }
 
