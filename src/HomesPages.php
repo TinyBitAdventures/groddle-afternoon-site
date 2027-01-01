@@ -63,12 +63,16 @@ final readonly class HomesPages
     /** What a model home is, said over the estates while there are any (ours, Austin 2026-12-26). */
     public const LEAD_MODELS = 'Estates are big houses you furnish yourself: each counts as a house and uses an extra abode slot, its style can\'t be changed, and giving it up brings back half its price.';
 
+    /** What a house in the snow is (Snowfall Quarter; ours, Austin 2026-12-31). */
+    public const LEAD_WINTER = 'Houses in the snow of Nottis that you furnish yourself: pick from four winter houses and change your mind whenever you like. Each uses an extra abode slot, and giving it up brings back half its price.';
+
     /**
      * The cards on top, one for each kind of home (ours, Austin 2026-12-28): a kind (kindOf) => its name, the words
      * after its count ("16 of 21 taken") and what it is.
      */
     public const KINDS = [
         'estates' => ['Estates', 'Big houses you furnish yourself.'],
+        'winter' => ['Winter houses', 'A house in the snow: igloo, castle, cabin or gingerbread.'],
         'quarters' => ['Quarter houses', 'Your own house on a street of neighbors.'],
         'towers' => ['Tower apartments', 'A door of your own on a tower floor.'],
         'treehouses' => ['Treehouses', 'A pod up in the forest, with a yard below.'],
@@ -224,11 +228,17 @@ final readonly class HomesPages
     public static function kindOf(array $area): string
     {
         return match ($area['kind']) {
-            'model' => 'estates',
+            'model' => self::isWinter($area) ? 'winter' : 'estates',
             'treehouse' => 'treehouses',
             'tower' => ($area['single'] ?? false) === true ? 'bogs' : 'towers',
             default => 'quarters',
         };
+    }
+
+    /** A quarter in the snow: its card, its words and its look are winter's. @param array<string, mixed> $area */
+    private static function isWinter(array $area): bool
+    {
+        return $area['kind'] === 'model' && ($area['id'] ?? '') === 'snowfall-quarter';
     }
 
     /** The areas by kind, in KINDS' order, without the kinds there are none of. @param list<array<string, mixed>> $areas @return array<string, list<array<string, mixed>>> */
@@ -356,7 +366,7 @@ final readonly class HomesPages
      */
     public static function models(array $area, bool $admin, string $assets): string
     {
-        $out = self::areaHead($area, $admin, 'estates claimed') . '      <p class="homes-about">' . self::esc(self::LEAD_MODELS) . "</p>\n      <div class=\"homes-map\">\n";
+        $out = self::areaHead($area, $admin, self::isWinter($area) ? 'houses claimed' : 'estates claimed') . '      <p class="homes-about">' . self::esc(self::isWinter($area) ? self::LEAD_WINTER : self::LEAD_MODELS) . "</p>\n      <div class=\"homes-map\">\n";
         foreach ($area['parts'] as $part) {
             $soon = ($part['soon'] ?? false) === true;
             $out .= '        <div class="homes-block">' . "\n"
@@ -583,7 +593,7 @@ final readonly class HomesPages
     {
         $allSoon = self::allSoon($area);
         $countText = $allSoon ? self::SOON : ((int) $area['claimed'] . ' of ' . (int) $area['total'] . ' ' . $words);
-        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : ($area['kind'] === 'model' ? 'quarter homes-models' : 'quarter'))) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
+        $out = '    <section class="homes-area homes-' . ($area['kind'] === 'tower' ? 'tower' : ($area['kind'] === 'treehouse' ? 'quarter homes-treehouses' : ($area['kind'] === 'model' ? 'quarter homes-models' . (self::isWinter($area) ? ' homes-winter' : '') : 'quarter'))) . '" id="' . self::esc($area['id']) . '" aria-labelledby="' . self::esc($area['id']) . "-h\">\n"
             . '      <div class="homes-area-head"><h2 id="' . self::esc($area['id']) . '-h">' . self::esc($area['name']) . '</h2>' . (($area['waiting'] ?? false) === true ? '<p class="homes-waiting">' . self::WAITING . '</p>' : '') . '<p class="homes-count">' . $countText . $price . '</p>';
         if ($admin) {
             $advice = HomesMap::advice($area);

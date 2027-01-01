@@ -19,6 +19,7 @@
   --hill-far: #9dbd8b; --hill: #86ad68; --ground: #74a14c; --ground-lit: #86b257; --pine: #4c7a3c; --pine-far: #7ba077; --trunk: #6d4a2c;
 }
 .homes-scene[data-scene="estates"] { --hill-far: #93ae8e; --hill: #81a16d; --ground: #76985a; --ground-lit: #86a765; }
+.homes-scene[data-scene="winter"] { --sky-top: #5b9ac6; --sky-low: #bfdcea; --far: #6f9dbd; --far-shade: #5f8eb0; --hill-far: #86b0ca; --hill: #a9cadd; --ground: #dcebf3; --ground-lit: #f6fbfd; }
 .homes-scene[data-scene="treehouses"] { --sky-top: #5e8577; --sky-low: #b9cf9f; --moon: #d5dcae; --moon-lit: #f6edcb; --pine-far: #3f6648; --ground: #5e6b2f; --ground-lit: #6d7f35; --trunk: #42331f; }
 .homes-scene[data-scene="towers"] { --sky-top: #a9cfe6; --sky-low: #f3eed6; --cloud: #fbfaf2; }
 .homes-scene[data-scene="bogs"] { --sky-top: #7f9a63; --sky-low: #d9d59d; --streak: #6b8a58; --far: #c9c48a; --far-shade: #b8b178; --hill-far: #a3a067; --ground: #5a432b; --ground-lit: #6a4f32; --pool: #6f9a96; }
@@ -34,15 +35,52 @@
 .hs-leaf { fill: #5f8f3a; } .hs-leaf-dark { fill: #3f6a30; }
 .hs-sign-post { fill: #6b4a2b; } .hs-sign-board { fill: #e6cf9c; } .hs-sign-edge { fill: #c2a36c; }
 .hs-sign text { fill: #4a2f18; font-family: var(--font-title); font-size: 11.5px; font-weight: 800; }
+.hs-flakes { fill: #ffffff; opacity: 0.9; }
 .hs-dusk { fill: #101a3a; opacity: 0; } .hs-stars { fill: #fdf6d8; opacity: 0; }
+
+/* Snowfall Quarter's street on the page: a winter sky over a low rise of snow, snow along each lot's top and a packed
+   snow road. Its own colours by day and by night, so words keep their contrast on both. */
+.homes-page {
+  --snow-sky: #b4d5e7; --snow-sky-low: #dcecf4; --snow-rise: #f3f9fc; --snow-cap: #ffffff; --snow-shade: #a9c8da; --snow-lot: #ffffffd9; --snow-road: #c3d8e4; --snow-tread: #a3c0d1;
+}
+.homes-winter .homes-map {
+  position: relative; overflow: hidden; border-color: var(--snow-shade);
+  background:
+    radial-gradient(circle, var(--snow-cap) 1.6px, transparent 2.2px) 0 0 / 74px 62px,
+    radial-gradient(circle, var(--snow-cap) 1.2px, transparent 1.8px) 31px 27px / 58px 70px,
+    radial-gradient(70% 90px at 22% 100%, var(--snow-rise) 98%, transparent) no-repeat,
+    radial-gradient(64% 120px at 82% 100%, var(--snow-rise) 98%, transparent) no-repeat,
+    linear-gradient(var(--snow-sky), var(--snow-sky-low));
+}
+.homes-winter .homes-lot[data-state] { padding-top: 14px; background: var(--snow-lot); }
+/* The snow lying on a lot's top edge, hanging down in soft drips. */
+.homes-winter .homes-lot::before {
+  content: ""; position: absolute; inset: -4px -3px auto; height: 15px; border-radius: 7px 7px 0 0; pointer-events: none;
+  background:
+    radial-gradient(21px 7px at 24px 5px, var(--snow-cap) 96%, transparent) 0 0 / 83px 15px repeat-x,
+    radial-gradient(9px 10px at 52px 4px, var(--snow-cap) 94%, transparent) 0 0 / 83px 15px repeat-x,
+    radial-gradient(13px 5px at 70px 5px, var(--snow-cap) 94%, transparent) 0 0 / 83px 15px repeat-x,
+    linear-gradient(var(--snow-cap) 6px, transparent 6px);
+  filter: drop-shadow(0 1px 0 var(--snow-shade));
+}
+.homes-winter .homes-lot:nth-child(3n + 2)::before { background-position: -37px 0, -37px 0, -37px 0, 0 0; }
+.homes-winter .homes-lot:nth-child(3n)::before { background-position: -61px 0, -61px 0, -61px 0, 0 0; }
+/* No flake behind the words. */
+.homes-winter .homes-block-name { width: fit-content; margin-bottom: 14px; padding: 2px 11px; border-radius: 999px; background: var(--snow-lot); }
+.homes-winter .homes-road { height: 16px; border-radius: 8px; background: var(--snow-road); box-shadow: inset 0 3px 0 var(--snow-cap); }
+.homes-winter .homes-road::after { top: 9px; height: 3px; background: repeating-linear-gradient(90deg, var(--snow-tread) 0 7px, transparent 7px 16px); }
 
 /* And by night. */
 :root[data-theme="dark"] .homes-scene { --sky-top: #1b2a4a; --sky-low: #55708a; --sun: #f4ecc8; }
+:root[data-theme="dark"] .homes-scene[data-scene="winter"] { --sky-top: #16294a; --sky-low: #5b7d9d; }
+:root[data-theme="dark"] .homes-page { --snow-sky: #1a2c47; --snow-sky-low: #2c4460; --snow-rise: #3a536e; --snow-cap: #dbe8f2; --snow-shade: #4b6781; --snow-lot: #16202ee0; --snow-road: #50687f; --snow-tread: #71899f; }
 :root[data-theme="dark"] .homes-scene[data-scene="treehouses"] { --sky-top: #14261f; --sky-low: #4e6b57; }
 :root[data-theme="dark"] .homes-scene[data-scene="bogs"] { --sky-top: #232d22; --sky-low: #6e6d45; }
 :root[data-theme="dark"] .hs-dusk { opacity: 0.4; } :root[data-theme="dark"] .hs-stars { opacity: 0.9; } :root[data-theme="dark"] .hs-cloud { opacity: 0.25; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .homes-scene { --sky-top: #1b2a4a; --sky-low: #55708a; --sun: #f4ecc8; }
+  :root:not([data-theme="light"]) .homes-scene[data-scene="winter"] { --sky-top: #16294a; --sky-low: #5b7d9d; }
+  :root:not([data-theme="light"]) .homes-page { --snow-sky: #1a2c47; --snow-sky-low: #2c4460; --snow-rise: #3a536e; --snow-cap: #dbe8f2; --snow-shade: #4b6781; --snow-lot: #16202ee0; --snow-road: #50687f; --snow-tread: #71899f; }
   :root:not([data-theme="light"]) .homes-scene[data-scene="treehouses"] { --sky-top: #14261f; --sky-low: #4e6b57; }
   :root:not([data-theme="light"]) .homes-scene[data-scene="bogs"] { --sky-top: #232d22; --sky-low: #6e6d45; }
   :root:not([data-theme="light"]) .hs-dusk { opacity: 0.4; }

@@ -13,13 +13,14 @@ namespace Groddle\Minn;
  */
 final class HomesScenes
 {
-    public const KINDS = ['estates', 'quarters', 'treehouses', 'towers', 'bogs'];
+    public const KINDS = ['estates', 'winter', 'quarters', 'treehouses', 'towers', 'bogs'];
 
     /** The scene of a kind of home, '' for a kind with none. Drawn only: the card says everything in words. */
     public static function draw(string $kind, string $assets, bool $sale): string
     {
         $in = match ($kind) {
             'estates' => self::estates($assets),
+            'winter' => self::winter($assets),
             'quarters' => self::quarters($assets),
             'treehouses' => self::treehouses($assets),
             'towers' => self::towers($assets),
@@ -92,6 +93,29 @@ final class HomesScenes
             . self::p('hs-ground', 'M0 156 Q90 142 210 146 Q360 152 560 142 V190 H0 Z')
             . self::img($a, 'door_asset_alakol_1', 236, 172, 216, 112.4)
             . self::p('hs-ground-lit', 'M0 176 Q160 164 330 172 Q450 177 560 168 V190 H0 Z');
+    }
+
+    /** Snowfall Quarter: white peaks, snow on every pine, its four houses and a snowman, with flakes coming down. */
+    private static function winter(string $a): string
+    {
+        $flakes = '<g class="hs-flakes">';
+        foreach ([[24, 30, 1.8], [70, 74, 1.4], [112, 26, 2.2], [150, 60, 1.5], [186, 20, 1.6], [222, 48, 2.1], [262, 16, 1.5], [292, 54, 1.7], [334, 24, 2.2], [372, 58, 1.5], [404, 18, 1.8], [446, 46, 2.1], [486, 22, 1.5], [522, 66, 2], [44, 118, 1.6], [300, 84, 1.5], [540, 112, 1.7], [204, 88, 1.4]] as [$x, $y, $r]) {
+            $flakes .= "<circle cx=\"{$x}\" cy=\"{$y}\" r=\"{$r}\"/>";
+        }
+        return self::p('hs-far', 'M0 104 L34 74 L66 92 L116 44 L156 84 L196 58 L240 94 L292 40 L338 82 L372 60 L414 92 L462 48 L506 86 L534 70 L560 88 V190 H0 Z')
+            . self::p('hs-far-shade', 'M116 44 L156 84 L176 108 L136 108 L124 72 Z M292 40 L338 82 L362 108 L314 108 L302 70 Z M462 48 L506 86 L524 108 L480 108 L470 78 Z')
+            . self::p('hs-snow', 'M116 44 L138 66 L128 64 L120 72 L112 63 L98 71 L92 67 Z M292 40 L316 62 L306 61 L297 70 L288 60 L274 68 L266 64 Z M462 48 L484 67 L474 66 L467 74 L457 65 L446 71 L440 69 Z M196 58 L212 71 L202 70 L195 75 L184 71 L178 71 Z')
+            . self::p('hs-hill-far', 'M0 118 Q84 94 178 110 Q300 128 420 104 Q500 92 560 108 V190 H0 Z')
+            . self::img($a, 'k03_tree01_snow_02', 66, 152, 52, 79) . self::img($a, 'k03_tree02_snow_02', 268, 138, 42, 56) . self::img($a, 'k03_tree01_snow_02', 500, 150, 56, 85)
+            . self::p('hs-hill', 'M0 142 Q120 122 262 134 Q410 146 560 124 V190 H0 Z')
+            . self::img($a, 'k03_igloo_01', 166, 160, 72, 79)
+            . self::img($a, 'k03_logcabin_01', 250, 162, 94, 84.8)
+            . self::img($a, 'k03_gingerbreadhouse_01', 340, 162, 82, 88.7)
+            . self::img($a, 'k03_snowcastle_01', 434, 161, 102, 76.3)
+            . self::p('hs-ground', 'M0 160 Q140 150 290 158 T560 152 V190 H0 Z')
+            . self::img($a, 'k03_snowman_01', 388, 178, 25, 28.4) . self::img($a, 'k03_candycane_01', 292, 176, 13, 30)
+            . self::p('hs-ground-lit', 'M0 176 Q130 166 280 173 T560 167 V190 H0 Z')
+            . $flakes . '</g>';
     }
 
     /** A Quarter block: blue mountains, a green, three neighbours along the road. */

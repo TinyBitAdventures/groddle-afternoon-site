@@ -261,12 +261,13 @@
 }
 
 @media (min-width: 900px) {
-  /* Five kinds: three cards, then the two with the most streets wider. */
-  .homes-kinds:has(> :nth-child(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .homes-kinds:has(> :nth-child(5)) > .homes-kind { grid-column: span 2; }
-  .homes-kinds:has(> :nth-child(5)) > .homes-kind:nth-child(n + 4) { grid-column: span 3; }
-  .homes-kinds:has(> :nth-child(5)) > .homes-kind:nth-child(n + 4) .homes-scene { aspect-ratio: 540 / 190; }
-  .homes-kinds:has(> :nth-child(5)) > .homes-kind:nth-child(n + 4) .homes-places { column-gap: 28px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Five kinds: three cards, then the two with the most streets wider. Six: three and three. */
+  .homes-kinds:has(> :nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .homes-kinds:has(> :nth-child(5):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .homes-kinds:has(> :nth-child(5):last-child) > .homes-kind { grid-column: span 2; }
+  .homes-kinds:has(> :nth-child(5):last-child) > .homes-kind:nth-child(n + 4) { grid-column: span 3; }
+  .homes-kinds:has(> :nth-child(5):last-child) > .homes-kind:nth-child(n + 4) .homes-scene { aspect-ratio: 540 / 190; }
+  .homes-kinds:has(> :nth-child(5):last-child) > .homes-kind:nth-child(n + 4) .homes-places { column-gap: 28px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* The Bottletrees two by two. */
   .homes-group[data-kind="bogs"] { display: grid; gap: 40px 36px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 44px; }
   .homes-group[data-kind="bogs"] .homes-area { margin: 0; max-width: none; }
