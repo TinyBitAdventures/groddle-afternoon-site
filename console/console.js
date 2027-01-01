@@ -565,7 +565,7 @@ export function reportsHashQuery(hash) {
  * tab's word in it (src/AdminConsolePage.php TABS, which serves them). Players is /console/ itself; Builder is
  * /console/drafts/, since the level builder's page owns /console/builder/.
  */
-export const TAB_PATHS = Object.freeze({ reports: 'reports', stuck: 'stuck', chat: 'chat', credits: 'credits', boards: 'boards', community: 'community', moderation: 'moderation', server: 'server', analytics: 'analytics', races: 'races', ledger: 'ledger', contribute: 'contribute', builder: 'drafts' });
+export const TAB_PATHS = Object.freeze({ reports: 'reports', stuck: 'stuck', chat: 'chat', credits: 'credits', boards: 'boards', community: 'community', moderation: 'moderation', server: 'server', analytics: 'analytics', races: 'races', giants: 'giants', ledger: 'ledger', contribute: 'contribute', builder: 'drafts' });
 
 /**
  * PURE: a route's address: /console/, /console/<tab>/, /console/reports/<id>/ (one report), /console/chat/<player>/
@@ -1013,6 +1013,8 @@ export function logWords(line) {
     case 'meteor': return meteorLogWords(d, line.delivery);
     // The Fireworks card and /fireworks command (console/fireworks.js, src/AdminFireworks.php).
     case 'fireworks': return fireworksLogWords(d, line.delivery);
+    // I928: the Speak as a Giant tab (console/giants.js, src/AdminGiantSays.php).
+    case 'giant_says': return giantSaysLogWords(d, line.delivery);
     // G1375: the Glitchmas Tree card (console/glitchmas-tree.js, src/AdminGlitchmasTree.php).
     case 'xmas_tree': return xmasTreeLogWords(d, line.delivery);
     // Lane apttower: the Apartment towers card (console/apt-towers.js, src/AdminAptTowers.php).
@@ -1103,6 +1105,15 @@ export function fireworksLogWords(d = {}, delivery = 'live') {
   if (delivery === 'busy') return `tried to fire fireworks ${where}, but fireworks had just gone off`;
   const who = typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`}${d.scope === 'street' ? ' there' : ' online'})` : '';
   return `fired fireworks ${where}${who}`;
+}
+
+/** PURE: words sent as a Giant in the activity log (kind giant_says; detail giant, text, players; delivery live | wait | none | down). */
+export function giantSaysLogWords(d = {}, delivery = 'live') {
+  const name = d.giant === 'ti' ? 'Tii' : d.giant ? d.giant[0].toUpperCase() + d.giant.slice(1) : 'a Giant';
+  const said = `“${d.text || ''}”`;
+  const why = { wait: 'a Giant had spoken a short while ago', none: 'nobody was online', down: 'realtime server not answering' }[delivery];
+  if (why) return `tried to speak as ${name}, but ${why}: ${said}`;
+  return `spoke as ${name} to ${d.players === 1 ? '1 player' : `${d.players ?? 0} players`} online: ${said}`;
 }
 
 /** PURE: a Glitchmas Tree card press in the activity log (kind xmas_tree; detail op scale | spawn | reset, scale, job; delivery live | started | held | closed | none | down). */
