@@ -217,7 +217,13 @@ let links = null;
 // What the game's list over the box needs (js/ui/chat-picker.js, I1339 and I1340): pictures after ":", players after "@".
 let picker = null;
 const boxes = [];
-import('/js/chat-links.js').then((m) => { links = m; m.setMyName?.(document.querySelector('[data-me-name]')?.dataset.meName || ''); }).catch(() => { links = null; });
+import('/js/chat-links.js').then((m) => {
+  links = m;
+  m.setMyName?.(document.querySelector('[data-me-name]')?.dataset.meName || '');
+  const c = open && convs.get(open);
+  if (c) redraw(c);
+  if (threadOpen && typeof redrawThread === 'function') redrawThread();
+}).catch(() => { links = null; });
 // I1371: a route shared in chat opens the game with the route's card (the streets are read again there: map-routes-feature urlRouteSetup).
 window.addEventListener('groddle:chat-game-link', (e) => {
   const id = String(e.detail?.id || '');

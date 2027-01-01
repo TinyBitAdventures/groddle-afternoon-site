@@ -432,18 +432,62 @@ final class CommunityText
         return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
     }
 
-    /** One line of a post as HTML: its words escaped, its addresses links. @param list<string> $homeHosts */
+    /** In-game item, street, and route links (!##TS##!kind|id|label!##TS##!) shared from chat. */
+    private const GAME_LINK = '/!##TS##!(item|location|route)\|([^|!]+)\|([^!]+)!##TS##!/';
+
+    /** Safe href for a parsed game-link token, or null when malformed. */
+    private static function gameLinkHref(string $kind, string $id, string $label): ?string
+    {
+        if ($kind === 'item' && preg_match('/^[a-z0-9_]{1,64}$/', $id) === 1) {
+            return '/encyclopedia/items/' . $id . '/';
+        }
+        if ($kind === 'location' && preg_match('/^(\d{1,4})#/', $id, $m) === 1) {
+            return '/world/#place=' . $m[1] . ':' . rawurlencode($label);
+        }
+        if ($kind === 'route' && preg_match('/^G[A-Z0-9]{8,20}(?:,G[A-Z0-9]{8,20}){0,7}$/', $id) === 1) {
+            return '/play/online/#route=' . $id;
+        }
+        return null;
+    }
+
+    /** One line of a post as HTML: its words escaped, its addresses and in-game tokens links. @param list<string> $homeHosts */
     public static function lineHtml(string $line, array $homeHosts): string
     {
-        $out = '';
-        foreach (self::linkSegments($line, $homeHosts) as $seg) {
-            if (!isset($seg['href'])) {
-                $out .= self::esc($seg['text']);
-                continue;
+        $renderPlain = static function (string $chunk) use ($homeHosts): string {
+            $out = '';
+            foreach (self::linkSegments($chunk, $homeHosts) as $seg) {
+                if (!isset($seg['href'])) {
+                    $out .= self::esc($seg['text']);
+                    continue;
+                }
+                $out .= $seg['home']
+                    ? '<a class="chat-link" data-chat-link="home" href="' . self::esc($seg['href']) . '" rel="ugc">' . self::esc($seg['text']) . '</a>'
+                    : '<a class="chat-link" data-chat-link="away" data-host="' . self::esc($seg['host']) . '" href="' . self::esc($seg['href']) . '" target="_blank" rel="' . self::LINK_REL . '" title="' . self::esc('Opens ' . $seg['host']) . '">' . self::esc($seg['text']) . '</a>';
             }
-            $out .= $seg['home']
-                ? '<a class="chat-link" data-chat-link="home" href="' . self::esc($seg['href']) . '" rel="ugc">' . self::esc($seg['text']) . '</a>'
-                : '<a class="chat-link" data-chat-link="away" data-host="' . self::esc($seg['host']) . '" href="' . self::esc($seg['href']) . '" target="_blank" rel="' . self::LINK_REL . '" title="' . self::esc('Opens ' . $seg['host']) . '">' . self::esc($seg['text']) . '</a>';
+            return $out;
+        };
+        if (!str_contains($line, '!##TS##!')) {
+            return $renderPlain($line);
+        }
+        $out = '';
+        $pos = 0;
+        if (preg_match_all(self::GAME_LINK, $line, $matches, PREG_OFFSET_CAPTURE)) {
+            foreach ($matches[0] as $i => [$full, $off]) {
+                if ($off > $pos) {
+                    $out .= $renderPlain(substr($line, $pos, $off - $pos));
+                }
+                $kind = $matches[1][$i][0];
+                $id = $matches[2][$i][0];
+                $label = $matches[3][$i][0];
+                $href = self::gameLinkHref($kind, $id, $label);
+                $out .= $href !== null
+                    ? '<a class="chat-link" data-chat-link="home" href="' . self::esc($href) . '" rel="ugc">' . self::esc($label) . '</a>'
+                    : self::esc($label);
+                $pos = $off + strlen($full);
+            }
+        }
+        if ($pos < strlen($line)) {
+            $out .= $renderPlain(substr($line, $pos));
         }
         return $out;
     }
