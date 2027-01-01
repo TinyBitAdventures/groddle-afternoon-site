@@ -11,6 +11,7 @@ use Minn\Http\Policy;
 use Minn\Http\Request;
 use Minn\Http\Response;
 use Minn\Http\Route;
+use Minn\Json;
 
 /**
  * What stands on a street now, for its Encyclopedia page (register G1277, report #686). A player
@@ -49,6 +50,14 @@ use Minn\Http\Route;
  * scheduled job, the day's first request takes it, not the stroke of the new day itself: every
  * online game asks within seconds of its Happy New Day and of signing in (js/finder-day.js), so the
  * count is from the first half minute of the day, or from when the day's first player came along.
+ *
+ * THE STREETS YOU HAVE WALKED, for the Encyclopedia's region maps (I1221, public/encyclopedia/map.js):
+ *
+ *   GET groddle/v1/streets/mine      signed in only
+ *       {"streets":["GLI23Q4NDHD11EK", ...]}, or null without a multiplayer character.
+ *       The reader's own save and nobody else's: whose list it is comes from the sign-in, never from
+ *       the request. The pages are one file for everybody in a shared cache, so this is never written
+ *       into one and never kept (private, no-store).
  */
 final readonly class StreetLive
 {
@@ -128,6 +137,45 @@ final readonly class StreetLive
         $age = $row !== null && $row['day'] === $day ? max(1, min(3600, self::dayStart($day + 1) - $now)) : 30;
         return Response::json($row === null ? ['day' => null] : ['day' => $row['day'], 'taken' => $row['taken'], 'streets' => (object) $row['streets']])
             ->withHeader('Cache-Control', 'public, max-age=' . $age);
+    }
+
+    /** The streets the signed-in character has been to (I1221). */
+    #[Route(Method::Get, '/groddle/v1/streets/mine', policy: new Policy(Access::SignedIn))]
+    public function mine(Request $request): Response
+    {
+        $db = $this->minn->db;
+        $data = $db->value('SELECT data FROM ' . $db->table(MultiplayerSave::TABLE) . ' WHERE user_id = ?', [(int) $this->minn->reader->userId]);
+        $save = is_string($data) ? Json::decode($data, or: null) : null;
+        $state = is_string($save['entries']['playerState'] ?? null) ? Json::decode($save['entries']['playerState'], or: null) : null;
+        return Response::json(['streets' => is_array($state) ? self::walked($state) : null])
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * The streets a player state has been to, as the game's own Map tells them (game.js streetVisitsBefore):
+     * the visit labels js/exploration.js keeps, a machine room's too, and the streets with a visit counted.
+     *
+     * @return list<string>
+     */
+    public static function walked(array $state): array
+    {
+        $groups = $state['systems']['achievements']['groups'] ?? null;
+        $seen = [];
+        foreach (['locations_visited', 'hidden_locations_visited'] as $group) {
+            foreach (is_array($groups[$group] ?? null) ? $groups[$group] : [] as $tsid) {
+                $seen[] = $tsid;
+            }
+        }
+        $streets = $state['world']['streets'] ?? null;
+        foreach (is_array($streets) ? $streets : [] as $tsid => $row) {
+            $visits = is_array($row) ? $row['features']['street-visits']['visits'] ?? 0 : 0;
+            if (is_numeric($visits) && $visits > 0) {
+                $seen[] = $tsid;
+            }
+        }
+        $seen = array_values(array_unique(array_filter($seen, static fn (mixed $t): bool => is_string($t) && preg_match(self::STREET, $t) === 1)));
+        sort($seen);
+        return $seen;
     }
 
     /** The game day a moment is in, counted from the game's epoch. */
