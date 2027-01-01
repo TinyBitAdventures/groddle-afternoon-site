@@ -477,7 +477,7 @@ final class CommunityText
 
     /**
      * A post's words as HTML, with basic Markdown (Austin 2026-11-11): paragraphs at blank
-     * lines and line breaks kept, as before; **bold** (or __bold__), *italic* (or _italic_),
+     * lines and line breaks kept, as before; **bold** (or __bold__), *italic* (or _italic_), ***both***,
      * ~~struck~~, `code`, [words](link), lists ("- ", "* " or "1. " at a line's start), quotes
      * ("> ") and ``` fenced code blocks. Everything a player wrote is still escaped piece by
      * piece and nothing they write is ever HTML; a [words](link) link must pass readLink, as a
@@ -677,7 +677,7 @@ final class CommunityText
      */
     private static function emphasisHtml(array $toks): string
     {
-        $tags = ['**' => 'strong', '__' => 'strong', '*' => 'em', '_' => 'em', '~~' => 'del'];
+        $tags = ['***' => ['strong', 'em'], '___' => ['strong', 'em'], '**' => ['strong'], '__' => ['strong'], '*' => ['em'], '_' => ['em'], '~~' => ['del']];
         $space = static fn (string $c): bool => $c === '' || preg_match('/\s/u', $c) === 1;
         $word = static fn (string $c): bool => $c !== '' && preg_match('/[\p{L}\p{N}]/u', $c) === 1;
         // Marks: [token, offset, mark, canOpen, canClose].
@@ -687,7 +687,7 @@ final class CommunityText
             if ($kind !== 'text') {
                 continue;
             }
-            preg_match_all('/\*\*|__|~~|\*|_/', $text, $found, PREG_OFFSET_CAPTURE);
+            preg_match_all('/\*{3}|_{3}|\*\*|__|~~|\*|_/', $text, $found, PREG_OFFSET_CAPTURE);
             foreach ($found[0] as [$mark, $at]) {
                 $before = $at > 0 ? mb_substr(substr($text, 0, $at), -1) : ($t > 0 ? ($toks[$t - 1][0] === 'html' ? 'a' : mb_substr($toks[$t - 1][1], -1)) : '');
                 $rest = substr($text, $at + strlen($mark));
@@ -703,6 +703,7 @@ final class CommunityText
         }
         // Pair them: a closer takes the nearest open mark of its kind; marks opened after it stay as typed.
         $paired = [];
+        $split = [];
         $stack = [];
         foreach ($marks as $k => $m) {
             if ($m[4]) {
@@ -720,6 +721,14 @@ final class CommunityText
                     $stack = array_slice($stack, 0, $s);
                     continue 2;
                 }
+                // Three end an italic inside a bold together, or a bold inside an italic ("**all of *this***").
+                $two = array_slice($stack, -2);
+                if (strlen($m[2]) === 3 && count($two) === 2 && $marks[$two[0]][2] . $marks[$two[1]][2] === $m[2]) {
+                    $paired[$two[0]] = $paired[$two[1]] = 'open';
+                    $split[$k] = [$marks[$two[1]][2], $marks[$two[0]][2]];
+                    $stack = array_slice($stack, 0, -2);
+                    continue;
+                }
             }
             if ($m[3]) {
                 $stack[] = $k;
@@ -729,6 +738,10 @@ final class CommunityText
         $at = [];
         foreach ($paired as $k => $role) {
             $at[$marks[$k][0]][$marks[$k][1]] = [$marks[$k][2], $role];
+        }
+        foreach ($split as $k => [$inner, $outer]) {
+            $at[$marks[$k][0]][$marks[$k][1]] = [$inner, 'close'];
+            $at[$marks[$k][0]][$marks[$k][1] + strlen($inner)] = [$outer, 'close'];
         }
         $out = '';
         foreach ($toks as $t => [$kind, $text]) {
@@ -740,7 +753,7 @@ final class CommunityText
             $here = $at[$t] ?? [];
             ksort($here);
             foreach ($here as $offset => [$mark, $role]) {
-                $out .= self::esc(substr($text, $pos, $offset - $pos)) . ($role === 'open' ? "<{$tags[$mark]}>" : "</{$tags[$mark]}>");
+                $out .= self::esc(substr($text, $pos, $offset - $pos)) . ($role === 'open' ? '<' . implode('><', $tags[$mark]) . '>' : '</' . implode('></', array_reverse($tags[$mark])) . '>');
                 $pos = $offset + strlen($mark);
             }
             $out .= self::esc(substr($text, $pos));
@@ -758,7 +771,9 @@ final class CommunityText
         $s = (string) preg_replace('/^\s*```.*$/m', '', $s);
         $s = (string) preg_replace('/`([^`\n]+)`/', '$1', $s);
         $s = (string) preg_replace('/^\s*(?:[-*+]|\d{1,3}[.)]|>)\s+/m', '', $s);
-        $s = (string) preg_replace('/(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/u', '$2', $s);
+        // Twice: marks stand inside each other.
+        $s = (string) preg_replace('/(\*{3}|_{3}|\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/u', '$2', $s);
+        $s = (string) preg_replace('/(\*{3}|_{3}|\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1/u', '$2', $s);
         $s = (string) preg_replace('/(?<![\p{L}\p{N}*])\*(?=\S)(.+?)(?<=\S)\*(?![\p{L}\p{N}*])/u', '$1', $s);
         $s = (string) preg_replace('/(?<![\p{L}\p{N}_])_(?=\S)(.+?)(?<=\S)_(?![\p{L}\p{N}_])/u', '$1', $s);
         return $s;
