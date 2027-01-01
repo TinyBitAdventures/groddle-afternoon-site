@@ -1011,6 +1011,8 @@ export function logWords(line) {
     }
     // The Night sky panel (console/sky.js, src/AdminSky.php): a meteor shower or a lone shooting star for everyone online.
     case 'meteor': return meteorLogWords(d, line.delivery);
+    // The Fireworks card and /fireworks command (console/fireworks.js, src/AdminFireworks.php).
+    case 'fireworks': return fireworksLogWords(d, line.delivery);
     // G1375: the Glitchmas Tree card (console/glitchmas-tree.js, src/AdminGlitchmasTree.php).
     case 'xmas_tree': return xmasTreeLogWords(d, line.delivery);
     // Lane apttower: the Apartment towers card (console/apt-towers.js, src/AdminAptTowers.php).
@@ -1092,6 +1094,15 @@ export function meteorLogWords(d = {}, delivery = 'live') {
   if (delivery === 'busy') return `tried to start ${what}, but the sky was busy`;
   if (d.op === 'stop') return delivery === 'none' ? 'tried to stop the sky show, but nothing was on' : `stopped the sky show${typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`} online)` : ''}`;
   return `started ${what}${typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`} online)` : ''}`;
+}
+
+/** PURE: a Fireworks trigger in the activity log (kind fireworks; detail scope, street, players; delivery live | busy | down). */
+export function fireworksLogWords(d = {}, delivery = 'live') {
+  const where = d.scope === 'street' ? `on ${d.street?.label || d.street?.tsid || 'a street'}` : 'for everyone online';
+  if (delivery === 'down') return `tried to fire fireworks ${where} (realtime server not answering)`;
+  if (delivery === 'busy') return `tried to fire fireworks ${where}, but fireworks had just gone off`;
+  const who = typeof d.players === 'number' ? ` (${d.players === 1 ? '1 player' : `${d.players} players`}${d.scope === 'street' ? ' there' : ' online'})` : '';
+  return `fired fireworks ${where}${who}`;
 }
 
 /** PURE: a Glitchmas Tree card press in the activity log (kind xmas_tree; detail op scale | spawn | reset, scale, job; delivery live | started | held | closed | none | down). */
