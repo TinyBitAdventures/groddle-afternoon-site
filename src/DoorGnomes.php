@@ -11,7 +11,7 @@ use Minn\Http\Response;
 use Minn\RestError;
 
 /**
- * I704: a Garden Gnome outside an apartment door, or on a treehouse's porch. In Glitch a gnome stood on any street within 300 px of
+ * I704: a Garden Gnome outside an apartment door, on a treehouse's porch, or by an estate's front door (I1397). In Glitch a gnome stood on any street within 300 px of
  * an entrance to its owner's house (items/npc_garden_gnome.js place conditions 124-134) and said its
  * owner's phrases, chat-filtered, to whoever bumped it (talk_onRun 611-619); an apartment door in a
  * hallway is that entrance here. The gnome stays in its owner's own save (the garden-gnome feature's
@@ -31,8 +31,8 @@ use Minn\RestError;
  */
 final readonly class DoorGnomes
 {
-    /** The homes with a gnome by the door: an apartment's hallway and a treehouse's porch (2026-12-28). A Quarter lot has its yard. */
-    public const KINDS = [Quarter::KIND_APARTMENT, Quarter::KIND_TREEHOUSE];
+    /** The homes with a gnome by the door: an apartment's hallway, a treehouse's porch (2026-12-28) and an estate (I1397). A Quarter lot has its yard. */
+    public const KINDS = [Quarter::KIND_APARTMENT, Quarter::KIND_TREEHOUSE, Quarter::KIND_MODEL];
 
     /** npc_garden_gnome.js: distanceFromPlayerXY <= 300. */
     public const REACH = 300;
@@ -73,7 +73,7 @@ final readonly class DoorGnomes
                 continue;
             }
             // Its first gnome is the one there; one put somewhere it can't stand is not shown.
-            if (!is_numeric($g->x ?? null) || !is_numeric($g->y ?? null) || abs($g->x - $door['x']) > self::REACH || abs($g->y - $door['y']) > self::FLOOR_SLACK) {
+            if (!is_numeric($g->x ?? null) || !is_numeric($g->y ?? null) || abs($g->x - $door['x']) > self::REACH + $door['off'] || abs($g->y - $door['y']) > self::FLOOR_SLACK) {
                 return null;
             }
             return [
@@ -108,7 +108,7 @@ final readonly class DoorGnomes
         return $owner !== $me && (Snaps::blocked($db, $me, $owner) || AdminConsole::banned($db, $owner) !== null);
     }
 
-    /** PURE: a door's middle and floor in the street's world px, only on an apartment floor or a treehouse block. @return array{x: float, y: float}|null */
+    /** PURE: a door's middle and floor in the street's world px, only on an apartment floor, a treehouse block or a block of estates; `off`: how far the door may be from there (an estate's is off its house's middle). @return array{x: float, y: float, off: float}|null */
     private static function door(mixed $json, int $lot): ?array
     {
         if (!is_array($json) || !in_array(Quarter::kindOf($json), self::KINDS, true)) {
@@ -116,7 +116,8 @@ final readonly class DoorGnomes
         }
         foreach (is_array($json['quarter']['lots'] ?? null) ? $json['quarter']['lots'] : [] as $d) {
             if (is_array($d) && ($d['lot'] ?? null) === $lot && is_numeric($d['x'] ?? null) && is_numeric($d['ground'] ?? $d['y'] ?? null)) {
-                return ['x' => (float) $d['x'] - (float) ($json['bounds']['l'] ?? 0), 'y' => (float) ($d['ground'] ?? $d['y']) - (float) ($json['bounds']['t'] ?? 0)];
+                return ['x' => (float) $d['x'] - (float) ($json['bounds']['l'] ?? 0), 'y' => (float) ($d['ground'] ?? $d['y']) - (float) ($json['bounds']['t'] ?? 0),
+                    'off' => Quarter::kindOf($json) === Quarter::KIND_MODEL && is_numeric($d['w'] ?? null) ? (float) $d['w'] / 4 : 0.0];
             }
         }
         return null;

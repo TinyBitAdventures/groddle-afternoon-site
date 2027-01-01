@@ -911,6 +911,11 @@ final readonly class Neighbours
         if ($rooms !== []) {
             $view['rooms'] = $rooms;
         }
+        // I1397: a gnome in an estate, and what it says, is for who may be in that estate.
+        if (is_array($view['gnomes'] ?? null)) {
+            $in = array_map(static fn (array $r): int => (int) $r['room'], array_filter($rooms, static fn (array $r): bool => $r['kind'] === Quarter::KIND_MODEL));
+            $view['gnomes'] = array_values(array_filter($view['gnomes'], static fn (array $g): bool => ($n = self::estateRoom((string) ($g['place'] ?? ''))) === 0 || in_array($n, $in, true)));
+        }
         $view['inside'] = $inside;
         $view['insideApartment'] = $apartment;
         $view['insideTreehouse'] = $treehouse;
@@ -973,6 +978,12 @@ final readonly class Neighbours
             }
         }
         return $homes;
+    }
+
+    /** I1397: the room number of an estate's place ("model:1"), 0 for any other. */
+    private static function estateRoom(string $place): int
+    {
+        return preg_match('/^model:([1-9]\d?)$/', $place, $m) === 1 ? (int) $m[1] : 0;
     }
 
     /** R5 (G1313): whether a place is a floor of the house, any of them (HOUSE_PLACE). */
@@ -1603,7 +1614,8 @@ final readonly class Neighbours
      * idle0_onMsg 452-484, talk_onRun 611-619), and only its owner could
      * teach it, flip it or pick it up (232-243, 303-312, 354-364). From the
      * owner's save (the garden-gnome feature's `placed`): where each stands
-     * (the home street, any floor of the house, R5, a Tower floor: the rooms a
+     * (the home street, any floor of the house, R5, a Tower floor, an estate's
+     * rooms, I1397, which forVisitor leaves to who may be in them: the rooms a
      * visitor can reach), which way it faces and its phrases through the
      * remake's own word filter. A gnome in the house says its phrases to
      * whoever may be inside (`$key`: the owner, a key-holder, or someone let
@@ -1622,7 +1634,7 @@ final readonly class Neighbours
             if (!is_object($g) || !is_string($g->id ?? null) || !is_string($g->place ?? null) || !is_numeric($g->x ?? null) || !is_numeric($g->y ?? null)) {
                 continue;
             }
-            if (preg_match('/^[A-Za-z0-9_-]{1,40}$/', $g->id) !== 1 || (preg_match('/^(street|tower:[0-9])$/', $g->place) !== 1 && !self::isHousePlace($g->place))) {
+            if (preg_match('/^[A-Za-z0-9_-]{1,40}$/', $g->id) !== 1 || (preg_match('/^(street|tower:[0-9])$/', $g->place) !== 1 && !self::isHousePlace($g->place) && self::estateRoom($g->place) === 0)) {
                 continue;
             }
             $phrases = [];
