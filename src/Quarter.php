@@ -509,7 +509,13 @@ final readonly class Quarter
             $room = (int) ($r['room'] ?? 0);
             // A model home stands as the lot's own house, never its owner's; a Quarter lot past room 0 reads its own room's house (#2071).
             $front = self::front((int) $r['lot'], $id, $names[$id], $kind === self::KIND_MODEL ? null : Neighbours::homeHouse($state, $kind === self::KIND_LOT ? $room : 0), Neighbours::homeStyle($state, $kind === self::KIND_LOT ? $room : 0), $kind === self::KIND_MODEL || ((int) ($r['home_house'] ?? 0) === 1 && $kind === self::KIND_LOT), $showName, (string) ($r['lot_name'] ?? ''));
-            $front = self::nameShownTo($db, $id, $me, $kind, $showName, $room) ? $front : self::withoutName($front, $street);
+            if (!self::nameShownTo($id, $me, $showName)) {
+                $front = self::withoutName($front, $street);
+                // Your key still opens the door of a home that says nothing of whose it is.
+                if (self::keyed($db, $id, $me, $kind, $room)) {
+                    $front['owner']['key'] = true;
+                }
+            }
             $front['owner'] = StaffPlaque::mark($front['owner'], isset($staff[$id]));
             $front['owner'] = TesterLab::markPlaque($front['owner'], isset($architects[$id]));
             // Lane treestyle: the style a treehouse's owner picked, told to everyone on the block (its look is public).
@@ -596,7 +602,7 @@ final readonly class Quarter
      * `me` on the owner's home street so their house door can lead to it; null with no apartment.
      * #1026 (Austin 2026-12-05: "A hidden apartment should not display a travel option from their house
      * front door"): while the owner hides their name on its door (show_name 0), null to everyone but the
-     * owner, with no buddy or key exception (those still read the name on the door itself, nameShownTo).
+     * owner, with no buddy or key exception (nor is there one for the name on the door, nameShownTo).
      * The Quarter sign stays houses only (lotFor).
      *
      * With several, the one with the lowest room number (its `room` said when not 0).
@@ -1365,24 +1371,19 @@ final readonly class Quarter
     }
 
     /**
-     * Austin 2026-12-01: whether `me` may read the name of `owner`, who holds a place of `kind` with
-     * show_name `showName`: always while it is shown; hidden, only the owner, a holder of that place's key
-     * (a Quarter lot leads to the house, any other home to itself) or one with the owner on their buddy list.
+     * Whether `me` may read the name of `owner`, who holds a place with show_name `showName`: always while it is shown;
+     * hidden, the owner alone (Austin 2027-01-01, #2321: "only the owner sees it"; from 2026-12-01 a holder of the
+     * place's key and a buddy read it too).
      */
-    public static function nameShownTo(Db $db, int $owner, int $me, string $kind, bool $showName, int $room = 0): bool
+    public static function nameShownTo(int $owner, int $me, bool $showName): bool
     {
-        if ($showName || ($me > 0 && $owner === $me)) {
-            return true;
-        }
-        if ($me <= 0 || $owner <= 0) {
-            return false;
-        }
-        $place = $kind === self::KIND_LOT && $room === 0 ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $room);
-        if (Neighbours::keyIn($db, $owner, $me, $place)) {
-            return true;
-        }
-        $buddies = $db->table(Buddies::TABLE);
-        return $db->value("SELECT 1 FROM {$buddies} WHERE user_id = ? AND buddy_id = ?", [$me, $owner]) !== null;
+        return $showName || ($me > 0 && $owner === $me);
+    }
+
+    /** Whether `me` holds the key to that home of `owner`'s (a Quarter lot leads to the house, any other home to itself). */
+    private static function keyed(Db $db, int $owner, int $me, string $kind, int $room): bool
+    {
+        return Neighbours::keyIn($db, $owner, $me, $kind === self::KIND_LOT && $room === 0 ? Neighbours::PLACE_HOUSE : Neighbours::placeName($kind, $room));
     }
 
     /**
@@ -1437,7 +1438,7 @@ final readonly class Quarter
     public static function standInHides(Db $db, int $id, int $me): bool
     {
         $row = self::isStandIn($id) ? self::standInRow($db, $id) : null;
-        return $row !== null && !self::nameShownTo($db, (int) $row['user_id'], $me, (string) $row['kind'], (int) $row['show_name'] !== 0, (int) $row['room']);
+        return $row !== null && !self::nameShownTo((int) $row['user_id'], $me, (int) $row['show_name'] !== 0);
     }
 
     /** The claimed lot a stand-in means, or null. @return array<string, mixed>|null */

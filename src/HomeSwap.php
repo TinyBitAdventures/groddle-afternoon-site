@@ -236,7 +236,7 @@ final readonly class HomeSwap
         if ($them === $me) {
             return 'self';
         }
-        if (!Quarter::nameShownTo($db, $them, $me, (string) $theirs['kind'], (int) $theirs['show_name'] !== 0, (int) $theirs['room'])) {
+        if (!Quarter::nameShownTo($them, $me, (int) $theirs['show_name'] !== 0)) {
             return 'hidden';
         }
         if (HomeSignpost::blockedEither($db, $me, $them)) {

@@ -270,13 +270,13 @@ final readonly class Neighbours
             throw new RestError('groddle_home_player', self::TEXT_NOT_FOUND, 404);
         }
         // Austin 2026-12-01: a visit through a Quarter lot's front or an apartment door (`via`) names an
-        // owner who hides their name there only to those Quarter::nameShownTo allows.
+        // owner who hides their name there to nobody else (Quarter::nameShownTo).
         $via = (string) ($request->query('via') ?? '');
         // A treehouse's (2026-12-06) by its own show_name, apart from the house's and the apartment's; and each
         // apartment's and treehouse's by its own door (#1746: via=apartment:1; the bare kind is the first).
         $door = self::placeParts($via) ?? ['kind' => $via, 'room' => 0];
         $hide = in_array($door['kind'], Quarter::SIGN_KINDS, true)
-            && !Quarter::nameShownTo($this->minn->db, $owner, $me, $door['kind'], Quarter::showsName($this->minn->db, $owner, $door['kind'], $door['room']), $door['room']);
+            && !Quarter::nameShownTo($owner, $me, Quarter::showsName($this->minn->db, $owner, $door['kind'], $door['room']));
         // A model home always has a number: the bare kind is nobody's door, so it names nobody.
         $hide = $hide || $via === self::PLACE_MODEL || Quarter::standInHides($this->minn->db, (int) $id, $me);
         $view = $this->visit($me, $owner, $this->letIn($request, $me, $owner), $hide);
