@@ -135,9 +135,14 @@ final readonly class AdminFireworks
 
     private function streetLabel(string $tsid): ?string
     {
-        $root = StaticRoot::fromSite($this->minn);
-        $path = $root->path('assets/streets/index.json');
-        if ($path === null || !is_file($path)) {
+        return self::labelIn(StaticRoot::fromSite($this->minn)->dir, $tsid);
+    }
+
+    /** A street's name in the built game at $dir, or null when it has no such street. */
+    public static function labelIn(string $dir, string $tsid): ?string
+    {
+        $path = $dir . '/assets/streets/index.json';
+        if (!is_file($path)) {
             return null;
         }
         $index = json_decode((string) file_get_contents($path), true);
