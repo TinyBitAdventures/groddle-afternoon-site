@@ -118,6 +118,8 @@ final class Extension implements MinnExtension
         $minn->routes(new IdeaListPages($minn));
         // Managing a group (/chat/groups/<id>/, groupadmin): its members, roles and the administrator's controls, before the boards too.
         $minn->routes(new GroupPages($minn));
+        // The Groups page (/chat/groups/, I1406): your invitations and groups, a search, the popular and the new ones; starting one.
+        $minn->routes(new GroupsPage($minn));
         // The Mailbox (/chat/mail/): a player's letters in the Community app, before the boards so a letter's address is never a board's.
         $minn->routes(new MailPages($minn));
         // The Community boards (/chat/; their data is Community's REST routes).

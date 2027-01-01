@@ -245,7 +245,7 @@ final readonly class GroupPages
             return $do === 'ask' ? 'asked' : 'joined';
         });
         // A private group is missing to them again once they have said no.
-        return $do === 'decline' && $answer->status === 303 && GroupVisit::see($this->minn->db, $gid, $me) === null ? Response::redirect('/chat/', 303) : $answer;
+        return $do === 'decline' && $answer->status === 303 && GroupVisit::see($this->minn->db, $gid, $me) === null ? Response::redirect(self::BASE . '?said=declined', 303) : $answer;
     }
 
     /** A form's write: the nonce, then $run (a Groups route method), then back to the page with what it says. */
@@ -280,7 +280,7 @@ final readonly class GroupPages
     }
 
     /** The signed-in reader behind a form, its nonce checked (CommunityPages::nonceRefusal), else a RestError. */
-    private function writer(Request $request): void
+    public function writer(Request $request): void
     {
         $viewer = (new Community($this->minn))->viewer();
         $refusal = (new CommunityPages($this->minn))->nonceRefusal($request->json(), $viewer);
@@ -413,7 +413,7 @@ final readonly class GroupPages
         $said = $error !== '' ? '<p class="csaid cgroup-said" role="status" data-tone="bad">' . Html::esc($error) . '</p>'
             : ($request->query('said') === 'declined' && $group['place'] !== 'invited' ? '<p class="csupport-said cgroup-said" role="status">' . Html::esc(GroupVisit::COPY['declined']) . '</p>' : '');
         $main = GroupVisit::html($this->minn->db, $community, $group, $viewer, $form, $said);
-        return $this->page($group['name'] . ' – Group', $community, $viewer, $main, $status, '');
+        return (new CommunityPages($this->minn))->appPage($community, $viewer, GroupsPage::ACTIVE, $main, $group['name'] . ' – Group', self::COPY['lead'], $status);
     }
 
     /**
@@ -483,6 +483,7 @@ final readonly class GroupPages
         $text = match (true) {
             $said === 'saved' => self::COPY['saved'],
             $said === 'joined' => GroupVisit::COPY['joined'],
+            $said === 'made' => GroupVisit::COPY['made'],
             $said === 'public' => self::COPY['nowPublic'],
             $said === 'private' => self::COPY['nowPrivate'],
             $said === 'request' => self::COPY['nowRequest'],

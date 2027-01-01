@@ -28,7 +28,8 @@ use Minn\RestError;
  *   /chat/<board>/new/             start a thread (signed-in players; Announcements: the team only)
  *   /chat/<board>/<id>-<slug>/     a thread's posts, oldest first, with the reply box (?page=)
  *   /chat/support/...              a signed-in player's own bug reports (SupportPages; never a board)
- *   /chat/groups/<id>/             managing one of the reader's groups (GroupPages; never a board)
+ *   /chat/groups/                  your groups, your invitations and the ones to join (GroupsPage; never a board)
+ *   /chat/groups/<id>/             a group: managing one of the reader's own, or joining another (GroupPages; never a board)
  *
  * Posting works without JavaScript too: the forms post to /chat/<board>/new/
  * and /chat/<board>/<id>-<slug>/reply/ with the page's REST nonce (as
@@ -88,7 +89,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-43';
+    public const ASSET_KEY = 'community-44';
 
     /** The words the pages share. */
     public const COPY = [
@@ -855,7 +856,7 @@ final readonly class CommunityPages
                 [$groupMarked, $channel] = [true, GroupBoards::slug($ofBoard)];
             }
             $at = ($ofBoard > 0 || $active === 'chan' || $active === GroupPages::ACTIVE) && $groupMarked ? $channel : '';
-            $rail .= $this->groupsRail(array_filter($groups, static fn (int $id): bool => !BuddyChats::is($id), ARRAY_FILTER_USE_KEY), (int) $viewer['id'], $at);
+            $rail .= $this->groupsRail(array_filter($groups, static fn (int $id): bool => !BuddyChats::is($id), ARRAY_FILTER_USE_KEY), (int) $viewer['id'], $at, $active === GroupsPage::ACTIVE);
             $few = array_filter($groups, BuddyChats::is(...), ARRAY_FILTER_USE_KEY);
             $rail .= '<section class="cx-sec" aria-labelledby="cx-sec-chats"><h2 class="cx-sec-title" id="cx-sec-chats">Chats</h2><ul class="cx-list" data-cx-fews>' . $this->chatRows($few, (int) $viewer['id'], $at, 'Private') . '</ul><ul class="cx-list" data-cx-ims><li class="cx-empty">Your IMs show here.</li></ul>' . ($open === [] ? '' : '<button type="button" class="cx-chip cx-few-new" data-cx-few-new hidden>Chat with buddies</button>') . '</section>';
         }
@@ -904,16 +905,18 @@ final readonly class CommunityPages
      * The reader's groups' chats in the rail (Austin 2026-12-02, idea I338: "I'd like to be able to check in
      * on group chats here, too."): a row each, under Groups, for the groups they are in (ChatHistory::
      * groupChats; nobody else's), opened as a channel is (chat-app.js, key chan:group-<id>). A chat muted
-     * in the game (the character's chats, Groups::chats) is drawn muted: no count, shown quietly. None when
-     * the reader is in no group.
+     * in the game (the character's chats, Groups::chats) is drawn muted: no count, shown quietly. Over them the
+     * way to every group and the reader's invitations (GroupsPage, I1406), with how many wait.
      */
     /** @param array<int, array{0: string, 1: string}> $groups */
-    private function groupsRail(array $groups, int $me, string $marked): string
+    private function groupsRail(array $groups, int $me, string $marked, bool $all): string
     {
-        if ($groups === []) {
-            return '';
-        }
-        return '<section class="cx-sec" aria-labelledby="cx-sec-groups"><h2 class="cx-sec-title" id="cx-sec-groups">Groups</h2><ul class="cx-list" data-cx-groups>' . $this->chatRows($groups, $me, $marked, 'Group') . '</ul></section>';
+        $n = GroupsPage::waiting($this->minn->db, $me);
+        return '<section class="cx-sec" aria-labelledby="cx-sec-groups"><h2 class="cx-sec-title" id="cx-sec-groups">Groups</h2><ul class="cx-list">'
+            . '<li><a class="cx-row" href="' . GroupsPage::BASE . '"' . ($all ? ' aria-current="page"' : '') . '>' . self::avatar(GroupsPage::COPY['rail'], 'cx-av-lg')
+            . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc(GroupsPage::COPY['rail']) . '</span></span><span class="cx-last">' . Html::esc(GroupsPage::COPY['railLast']) . '</span></span>'
+            . ($n > 0 ? '<span class="cx-badge" title="' . CommunityText::count($n, 'invitation', 'invitations') . '">' . $n . '</span>' : '') . '</a></li></ul>'
+            . ($groups === [] ? '' : '<ul class="cx-list" data-cx-groups>' . $this->chatRows($groups, $me, $marked, 'Group') . '</ul>') . '</section>';
     }
 
     /** @param array<int, array{0: string, 1: string}> $groups */

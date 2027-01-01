@@ -43,6 +43,7 @@ final class GroupVisit
         'about' => 'About the group',
         'noAbout' => 'No description yet.',
         'joined' => 'You are in the group now. Its chat is here and in your Chats in the game.',
+        'made' => 'Your group is made. Its chat is here and in your Chats in the game.',
         'declined' => 'You declined the invitation.',
     ];
 
@@ -97,7 +98,7 @@ final class GroupVisit
         $note = 'Group · ' . GroupPages::COPY[$group['mode']] . ' · ' . CommunityText::count($group['members'], 'member', 'members');
         $words = $group['description'] === '' ? '<p class="cgroup-hint">' . self::COPY['noAbout'] . '</p>' : '<p class="cgroup-words">' . Html::esc($group['description']) . '</p>';
         return '<section class="cx-conv cgroup cgroup-visit" aria-labelledby="cx-conv-title" data-group-visit="' . $gid . '">'
-            . CommunityPages::head($group['name'], $note, 'cx-conv-title', '', true, '', '/chat/', '', self::face($db, $gid, $group['name']))
+            . CommunityPages::head($group['name'], $note, 'cx-conv-title', '', true, '', GroupsPage::BASE, '', self::face($db, $gid, $group['name']))
             . '<div class="cx-log cgroup-log">' . $said . self::door($db, $group, $viewer, $form)
             . '<section class="cgroup-sec" aria-labelledby="cgroup-about"><h3 class="cgroup-title" id="cgroup-about">' . self::COPY['about'] . '</h3>' . $words . '</section>'
             . self::people($db, $community, $gid, (int) $viewer['id'], $group['members'])

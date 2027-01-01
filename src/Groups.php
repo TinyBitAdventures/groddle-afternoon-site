@@ -232,26 +232,41 @@ final readonly class Groups
     #[Route(Method::Get, '/groddle/v1/groups/search', policy: new Policy(Access::SignedIn))]
     public function search(Request $request): Response
     {
-        $q = trim(preg_replace('/\s+/', ' ', (string) $request->query('q', '')) ?? '');
-        $q = mb_substr($q, 0, 32);
-        $db = $this->minn->db;
-        $groups = $db->table(self::TABLE);
-        $members = $db->table(self::MEMBERS);
-        $where = "g.mode IN ('public', 'request')";
-        $params = [];
-        if ($q !== '') {
-            $where .= ' AND g.name_key LIKE ?';
-            $params[] = '%' . addcslashes(strtolower($q), '%_\\') . '%';
-        }
-        $rows = $db->rows("SELECT g.id, g.name, g.description, g.mode, g.created_at, (SELECT COUNT(*) FROM {$members} m WHERE m.group_id = g.id) AS members,
-            (SELECT 1 FROM {$members} m WHERE m.group_id = g.id AND m.user_id = ?) AS mine
-            FROM {$groups} g WHERE {$where} ORDER BY members DESC, g.created_at DESC, g.id DESC LIMIT " . self::SEARCH_LIMIT, [$this->me(), ...$params]);
+        $q = self::query($request->query('q', ''));
+        $rows = self::listed($this->minn->db, $q);
+        $in = array_flip(array_map(static fn (array $r): int => (int) $r['group_id'], $this->minn->db->rows('SELECT group_id FROM ' . $this->minn->db->table(self::MEMBERS) . ' WHERE user_id = ?', [$this->me()])));
         $out = [];
         $halls = $this->halls(array_map(static fn (array $r): int => (int) $r['id'], $rows));
         foreach ($rows as $r) {
-            $out[] = self::card($r, $halls) + ['member' => $r['mine'] !== null];
+            $out[] = self::card($r, $halls) + ['member' => isset($in[(int) $r['id']])];
         }
         return Response::json(['q' => $q, 'groups' => $out]);
+    }
+
+    /** What was typed to find a group: one line, no longer than a name. */
+    public static function query(mixed $q): string
+    {
+        return mb_substr(trim(preg_replace('/[\s\p{C}]+/u', ' ', is_string($q) ? mb_scrub($q) : '') ?? ''), 0, 32);
+    }
+
+    /**
+     * The groups anybody may find, those with $q in their name: the biggest first, or the newest. Never a private one.
+     * The game's Find Groups and the website's Groups page (GroupsPage) both ask here.
+     *
+     * @return list<array<string, mixed>> rowsOf
+     */
+    public static function listed(Db $db, string $q, int $limit = self::SEARCH_LIMIT, bool $newest = false): array
+    {
+        $where = "WHERE g.mode IN ('public', 'request')" . ($q === '' ? '' : ' AND g.name_key LIKE ?');
+        return self::rowsOf($db, $where, $q === '' ? [] : ['%' . addcslashes(strtolower($q), '%_\\') . '%'], ($newest ? '' : 'members DESC, ') . 'g.created_at DESC, g.id DESC LIMIT ' . max(1, $limit));
+    }
+
+    /** Groups as a list shows them (g: the groups): $from joins and narrows them. @return list<array<string, mixed>> */
+    public static function rowsOf(Db $db, string $from, array $params, string $order, string $more = ''): array
+    {
+        return $db->rows('SELECT g.id, g.name, g.description, g.mode, g.created_at, (SELECT COUNT(*) FROM ' . $db->table(self::MEMBERS) . ' m WHERE m.group_id = g.id) AS members, '
+            . '(SELECT 1 FROM ' . $db->table(LedgerHall::TABLE) . " h WHERE h.group_id = g.id AND h.status = 'built' AND h.orphan_at IS NULL LIMIT 1) AS hall" . ($more === '' ? '' : ', ' . $more)
+            . ' FROM ' . $db->table(self::TABLE) . " g {$from} ORDER BY {$order}", $params);
     }
 
     /** One group: what it is and who is in it (public groups and those by request to anyone, private ones to members and invitees). */
@@ -410,7 +425,7 @@ final readonly class Groups
         $body = $request->json();
         $name = self::name($body['name'] ?? '');
         $description = self::description($body['description'] ?? '');
-        $mode = (string) ($body['mode'] ?? 'public');
+        $mode = is_string($body['mode'] ?? 'public') ? ($body['mode'] ?? 'public') : '';
         $fields = [];
         $problem = self::nameProblem($name);
         if ($problem !== null) {
