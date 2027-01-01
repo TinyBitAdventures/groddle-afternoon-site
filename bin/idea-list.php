@@ -251,9 +251,23 @@ $build = static function (bool $forLive = false) use ($db, $ideasTable, $words, 
         }
         $reports = [];
         foreach (json_decode((string) $i['sources_json'], true) ?: [] as $s) {
-            if (is_string($s) && preg_match_all('/#(\d{1,7})\b/', $s, $mm)) {
-                foreach ($mm[1] as $t) {
-                    $reports[(int) $t] = true;
+            if (!is_string($s)) {
+                continue;
+            }
+            $trimmed = trim($s);
+            // #2329: only treat explicit report/ticket references (or standalone bare #N source tags) as
+            // bug report IDs — never board/forum thread/post IDs, refs.db IDs, error codes, or explainer call numbers.
+            if (preg_match('/^\s*#(\d{1,7})(?:\s*\([^)]*\))?\s*$/', $trimmed, $bare)) {
+                $reports[(int) $bare[1]] = true;
+                continue;
+            }
+            if (preg_match_all('/\b(?:report|ticket)s?\s*#(\d{1,7})(?:\s*(?:,|&|and|\/)\s*#(\d{1,7}))*/i', $trimmed, $groups, PREG_SET_ORDER)) {
+                foreach ($groups as $g) {
+                    if (preg_match_all('/#(\d{1,7})\b/', $g[0], $mm)) {
+                        foreach ($mm[1] as $t) {
+                            $reports[(int) $t] = true;
+                        }
+                    }
                 }
             }
         }

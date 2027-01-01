@@ -586,7 +586,11 @@ final readonly class HostEvents
                 continue;
             }
             $x = max(-$half, min($half, (int) ($row['x'] ?? 0)));
-            $pieces[] = ['slot' => $slot, 'piece' => $piece, 'x' => $x];
+            $item = ['slot' => $slot, 'piece' => $piece, 'x' => $x];
+            if (!empty($row['flip'])) {
+                $item['flip'] = true;
+            }
+            $pieces[] = $item;
         }
         $swatches = null;
         if (is_array($raw) && is_array($raw['swatches'] ?? null)) {
