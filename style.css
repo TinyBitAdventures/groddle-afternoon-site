@@ -397,6 +397,11 @@ svg.profile-avatar-art { width: 140px; height: 202px; }
 /* The buddy button on someone else's profile (PlayerPages::buddyControl, players/buddy.js): Add in the Play button's fill (4.5:1 in both themes), Remove as an outline. */
 .profile-buddy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 16px 0 0; }
 .profile-buddy-btn { display: inline-flex; align-items: center; min-height: 38px; padding: 0 16px; border: 1px solid var(--play-bg); border-radius: 999px; background: var(--play-bg); color: var(--play-fg); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+/* I1426: to their home street in the game, in the Play button's colours (site-nav.css .site-nav-play). */
+.profile-visit { margin: 16px 0 0; }
+.profile-visit-btn { display: inline-flex; align-items: center; min-height: 40px; padding: 0 18px; border-radius: 999px; background: var(--accent); color: #1f1407; font-size: 15px; font-weight: 700; text-decoration: none; }
+.profile-visit-btn:hover { filter: brightness(1.08); }
+.profile-visit-btn:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
 .profile-buddy-btn:hover { background: var(--play-hover); border-color: var(--play-hover); }
 .profile-im-btn { display: inline-flex; align-items: center; min-height: 38px; padding: 0 16px; border: 1px solid var(--play-bg); border-radius: 999px; color: var(--play-bg); font-size: 15px; font-weight: 700; text-decoration: none; }
 .profile-im-btn:hover { border-color: var(--play-hover); color: var(--play-hover); }

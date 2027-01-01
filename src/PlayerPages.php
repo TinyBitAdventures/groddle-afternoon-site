@@ -808,6 +808,8 @@ final readonly class PlayerPages
         $who['bio'] = $tab === '' && $own && $reader->sessionToken !== ''
             ? self::bioControl($reader->userId, $id, $name, trim((string) ($profile['about'] ?? '')), Nonce::create($reader->userId, $reader->sessionToken), (string) ($profile['was_name'] ?? ''))
             : '';
+        // I1426: to their home street in the game, where the visit would be let in.
+        $who['visit'] = $tab === '' ? HomeLink::button($db, $id, $reader->userId) : '';
         $who['was'] = $tab !== '' ? '' : self::wasLine([
             'name' => (string) ($profile['was_name'] ?? ''), 'own' => $own, 'base' => $who['base'],
             'nonce' => !$own && $reader->userId > 0 && $reader->sessionToken !== '' && $this->isPlayer($reader->userId) ? Nonce::create($reader->userId, $reader->sessionToken) : '',
@@ -1086,6 +1088,7 @@ final readonly class PlayerPages
                 ? "      <p class=\"profile-bio profile-empty\">" . Html::esc(self::noBio($name)) . "</p>\n"
                 : '      <p class="profile-bio">' . nl2br(Html::esc($about), false) . "</p>\n")
             . ($who['bio'] ?? '')
+            . ($who['visit'] ?? '')
             . $who['buddy']
             . $tabs
             . "    </div>\n  </div>\n</header>\n";

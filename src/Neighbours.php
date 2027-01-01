@@ -265,6 +265,10 @@ final readonly class Neighbours
             throw new RestError('groddle_home_player', self::TEXT_NOT_FOUND, 404);
         }
         $me = $this->me();
+        // I1426: a visit from a profile's link, which anybody can write: the profile's own rule again, with one answer for every no.
+        if ($request->query('via') === HomeLink::VIA && ($owner !== (int) $id || ($owner !== $me && !HomeLink::may($this->minn->db, $owner, $me)))) {
+            throw new RestError('groddle_home_player', self::TEXT_NOT_FOUND, 404);
+        }
         // Austin 2026-12-01: a visit through a Quarter lot's front or an apartment door (`via`) names an
         // owner who hides their name there only to those Quarter::nameShownTo allows.
         $via = (string) ($request->query('via') ?? '');
