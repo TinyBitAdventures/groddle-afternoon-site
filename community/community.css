@@ -651,6 +651,11 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .chat-snap-card[data-snap-large][data-snap-state="ready"] .chat-snap-card-pic { width: 100%; height: auto; border-radius: 0; }
 .chat-snap-card[data-snap-large] .chat-snap-card-img { height: auto; max-height: 420px; object-fit: contain; }
 .chat-snap-card[data-snap-large][data-snap-state="ready"] .chat-snap-card-words { padding: 9px 14px 11px; }
+/* W523: a video alone on its line in chat (the game's js/chat-video.js): the same card with a play mark; video-dialog.js plays it. */
+.chat-video-card .chat-snap-card-pic { position: relative; background: #14100c; }
+.chat-video-play { position: absolute; inset: 0; width: 28px; height: 28px; margin: auto; border-radius: 999px; background: rgb(20 14 9 / 0.62); }
+.chat-video-play::after { content: ""; position: absolute; top: 8px; left: 10px; border: solid transparent; border-width: 6px 0 6px 10px; border-left-color: #fffdf8; }
+.chat-video-card:hover .chat-video-play { background: #6b4c9e; }
 /* The Snap over the page (the game's js/ui/chat-snap-viewer.js; the look is its features/snaps-feature.js .snap-viewer). */
 .snap-viewer { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; box-sizing: border-box; background: rgb(0 0 0 / 0.94); color: #fff; font-family: Nunito, ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; outline: 0; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .snap-viewer [hidden] { display: none !important; }
