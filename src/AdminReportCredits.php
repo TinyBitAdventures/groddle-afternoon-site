@@ -162,7 +162,10 @@ final readonly class AdminReportCredits
             array_map(static fn (array $r): int => $r['id'], $board),
         );
         $names = (new Characters($db))->namesOf($ids);
-        $items = $store->itemRows(array_map(static fn (array $r): int => (int) $r['ticket_id'], $all));
+        $items = $store->itemRows(array_values(array_unique(array_merge(
+            array_map(static fn (array $r): int => (int) $r['ticket_id'], $all),
+            array_map(static fn (array $r): int => (int) $r['id'], $unscored),
+        ))));
         $team = array_flip(Team::of($db, $ids));
         $who = static fn (int $id): array => ['id' => $id, 'name' => (string) ($names[$id] ?? "#{$id}"), 'admin' => isset($team[$id])];
         return Response::json([
@@ -173,6 +176,7 @@ final readonly class AdminReportCredits
             'unscored' => array_map(static fn (array $r): array => [
                 'id' => (int) $r['id'], 'subject' => (string) $r['subject'], 'status' => (string) $r['status'],
                 'createdAt' => SaveShape::time((string) $r['created_at']), 'player' => $who((int) $r['player_user_id']),
+                'items' => array_map(ReportCredits::itemOut(...), $items[(int) $r['id']] ?? []),
             ], $unscored),
             'board' => array_map(static fn (array $t): array => [
                 'player' => $who($t['id']), 'points' => $t['points'], 'reports' => $t['reports'], 'first' => SaveShape::time($t['first']),

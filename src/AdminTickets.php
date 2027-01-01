@@ -200,7 +200,7 @@ final readonly class AdminTickets
                 $left[] = $also;
                 continue;
             }
-            $this->shut($admin, $other);
+            $this->shut($admin, $other, $also !== (int) $row['id'] ? (int) $row['id'] : null);
             $closed++;
         }
         $text = $sent['text'] . ($closed > 1 ? " Closed {$closed} reports." : ($closed === 1 ? ' Closed.' : '')) . ($left === [] ? '' : ' Left open, they wrote since: #' . implode(', #', $left) . '.');
@@ -251,10 +251,14 @@ final readonly class AdminTickets
         return $this->thread((int) $row['id'], ['text' => 'Closed.']);
     }
 
-    private function shut(UserRecord $admin, array $row): void
+    private function shut(UserRecord $admin, array $row, ?int $coveredBy = null): void
     {
         $this->store()->setStatus((int) $row['id'], TicketStore::CLOSED, time(), TicketStore::ADMIN);
-        AdminConsole::recordAction($this->minn->db, $admin->id, (int) $row['player_user_id'], 'close', ['ticket' => (int) $row['id'], 'subject' => (string) $row['subject']], 'stored');
+        $meta = ['ticket' => (int) $row['id'], 'subject' => (string) $row['subject']];
+        if ($coveredBy !== null) {
+            $meta['coveredBy'] = $coveredBy;
+        }
+        AdminConsole::recordAction($this->minn->db, $admin->id, (int) $row['player_user_id'], 'close', $meta, 'stored');
     }
 
     #[Route(Method::Post, '/groddle/v1/admin/tickets/{id:\d+}/reopen', policy: new Policy(Access::Cap, self::ADMIN))]

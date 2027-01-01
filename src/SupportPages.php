@@ -134,10 +134,13 @@ final readonly class SupportPages
         $pages = max(1, (int) ceil($total / self::PER_PAGE));
         $page = min($pages, max(1, (int) ($request->query('page') ?? '1')));
         $list = $store->pageFor((int) $viewer['id'], $status === 'all' ? null : $status, $page, self::PER_PAGE);
+        $credits = new ReportCredits($this->minn->db);
+        $marks = $credits->marks(array_map(static fn (array $r): int => (int) $r['id'], $list['rows']));
+        $totals = $credits->ofPlayer((int) $viewer['id']);
         $now = time();
         $rows = '';
         foreach ($list['rows'] as $r) {
-            $rows .= "\n      " . self::rowHtml($r, $now);
+            $rows .= "\n      " . self::rowHtml($r, $now, (int) ($marks[(int) $r['id']]['points'] ?? 0));
         }
         $link = static fn (string $s, int $n = 1): string => self::BASE . self::listQuery($s, $n);
         $filters = '';
@@ -146,7 +149,9 @@ final readonly class SupportPages
                 . Html::esc($label) . ' <span class="csupport-n">' . number_format($counts[$key] ?? 0) . '</span></a>';
         }
         $empty = $counts['all'] === 0 ? self::COPY['none'] : self::COPY['noneHere'];
-        $note = CommunityText::count($counts['all'], 'report', 'reports') . ($counts['unread'] > 0 ? ' · ' . CommunityText::count($counts['unread'], 'new reply', 'new replies') : '');
+        $note = CommunityText::count($counts['all'], 'report', 'reports')
+            . ($counts['unread'] > 0 ? ' · ' . CommunityText::count($counts['unread'], 'new reply', 'new replies') : '')
+            . ($totals['points'] > 0 ? ' · ' . CommunityText::count($totals['points'], 'report point', 'report points') : '');
         $main = '<section class="cx-conv csupport" aria-labelledby="cx-conv-title" data-support-list="">'
             . CommunityPages::head('Support', $note, 'cx-conv-title', '', true, self::COPY['lead'])
             . '<div class="cx-log cx-list-log">'
@@ -159,18 +164,38 @@ final readonly class SupportPages
         return $this->page($title, $community, $viewer, $main);
     }
 
-    /** One report as a row of the list: its subject, number, last activity, status, and New reply when the team answered since. */
-    public static function rowHtml(array $r, int $now): string
+    /** One report as a row of the list: its subject, number, last activity, status, earned points, and New reply when the team answered since. */
+    public static function rowHtml(array $r, int $now, int $points = 0): string
     {
         $id = (int) $r['id'];
         $status = (string) $r['status'];
         $unread = TicketStore::unreadFor($r, TicketStore::PLAYER);
         $last = (string) $r['last_author_role'] === TicketStore::ADMIN ? 'The team replied' : 'You wrote last';
+        $ptsTag = $points > 0 ? '<span class="ctag csupport-pts" data-points="' . $points . '">+' . $points . '</span>' : '';
         return '<li><a class="cx-row csupport-row' . ($unread ? ' is-unread' : '') . '" href="' . Html::attr(self::BASE . $id . '/') . '" data-ticket="' . $id . '">'
             . '<span class="cx-txt"><span class="cx-name"><span class="cx-label">' . Html::esc((string) $r['subject'] !== '' ? (string) $r['subject'] : '(no words)') . '</span>'
             . ($unread ? '<span class="ctag ctag-new" data-unread="">New reply</span>' : '') . '</span>'
             . '<span class="cx-last">#' . $id . ' · ' . Html::esc($last) . '</span></span>'
-            . '<span class="cx-meta">' . self::statusTag($status) . CommunityPages::time(Community::unix((string) $r['last_message_at']), $now) . '</span></a></li>';
+            . '<span class="cx-meta">' . $ptsTag . self::statusTag($status) . CommunityPages::time(Community::unix((string) $r['last_message_at']), $now) . '</span></a></li>';
+    }
+
+    /** #2329: earned report points box on a report page (matches in-game Reports window). */
+    public static function creditSection(?array $credit): string
+    {
+        if ($credit === null || (int) ($credit['points'] ?? 0) <= 0) {
+            return '';
+        }
+        $pts = (int) $credit['points'];
+        $lis = '';
+        foreach ($credit['items'] ?? [] as $it) {
+            $kind = ReportCredits::KIND_WORDS[(string) ($it['kind'] ?? '')] ?? (string) ($it['kind'] ?? '');
+            $w = (int) ($it['points'] ?? 0);
+            $lab = !empty($it['labTested']) ? ' · Testers\' Lab' : '';
+            $text = is_string($it['text'] ?? null) && $it['text'] !== '' ? ': ' . Html::esc($it['text']) : '';
+            $lis .= '<li><strong>+' . $w . '</strong> ' . Html::esc($kind . $lab) . $text . '</li>';
+        }
+        return '<div class="csupport-credit" data-support-credit="' . $pts . '"><p><strong>Earned +' . $pts . ' ' . ($pts === 1 ? 'point' : 'points') . '</strong></p>'
+            . ($lis !== '' ? '<ul>' . $lis . '</ul>' : '') . '</div>';
     }
 
     /** A status as the list and a report show it: the game's words, its meaning on hover. */
@@ -349,6 +374,7 @@ final readonly class SupportPages
             . '<div class="cx-log" data-cx-log>'
             . self::said($request)
             // The ideas this report became (the Idea List, Austin 2026-12-20, Explainer dec-20-public-ideas call 2).
+            . self::creditSection(ReportCredits::forPlayer((new ReportCredits($this->minn->db))->items($id)))
             . IdeaListPages::reportSection(IdeaList::ofReport($this->minn->db, $id))
             . self::contextHtml(TicketStore::contextOf($row))
             . "<ol class=\"cposts csupport-messages\">{$items}\n    </ol>"
