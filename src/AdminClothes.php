@@ -138,14 +138,18 @@ final readonly class AdminClothes
         };
     }
 
-    /** Drafts Austin has not decided on, for the tab's badge; null where there are none to keep. */
+    /**
+     * Drafts Austin has not decided on, for the tab's badge; null where there are none to keep. Only those whose
+     * request is still here, as listing() shows them: a draft for one the player took back stays in its table and
+     * is on no page, so the badge said 1 on every other tab and nothing on this one.
+     */
     public static function toLookAt(Db $db): ?int
     {
         if (!self::here()) {
             return null;
         }
         self::ensureTables($db);
-        return (int) $db->value('SELECT COUNT(*) FROM ' . $db->table(self::DRAFTS) . " WHERE state = 'new'");
+        return (int) $db->value('SELECT COUNT(*) FROM ' . $db->table(self::DRAFTS) . ' d INNER JOIN ' . $db->table(self::TABLE) . " r ON r.request_id = d.request_id WHERE d.state = 'new'");
     }
 
     /** @return array{here: bool, pulledAt: string|null, requests: list<array<string, mixed>>} */
