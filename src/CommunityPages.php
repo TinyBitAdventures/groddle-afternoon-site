@@ -88,7 +88,7 @@ final readonly class CommunityPages
     public const CHANNEL_LINES = 40;
 
     /** Bumped when community.js or community.css changes. */
-    public const ASSET_KEY = 'community-42';
+    public const ASSET_KEY = 'community-43';
 
     /** The words the pages share. */
     public const COPY = [

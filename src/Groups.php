@@ -259,7 +259,6 @@ final readonly class Groups
     public function show(Request $request, string $id): Response
     {
         $group = $this->group((int) $id);
-        $this->seen($group);
         return Response::json($this->shown($group));
     }
 
@@ -281,7 +280,6 @@ final readonly class Groups
     public function edit(Request $request, string $id): Response
     {
         $group = $this->group((int) $id);
-        $this->seen($group);
         $me = $this->me();
         if ($this->memberRole($group, $me) !== 'admin') {
             throw new RestError('groddle_group_not_admin', 'Only the group\'s administrator can change it.', 403);
@@ -462,7 +460,8 @@ final readonly class Groups
             throw new RestError('groddle_group_by_request', 'That group is by request. Ask to join it.', 403);
         }
         if ($group['mode'] !== 'public' && $invite === null) {
-            throw new RestError('groddle_group_private', 'That group is invite only.', 403);
+            // Their invitation went a moment ago.
+            throw self::missing();
         }
         GroupRemovals::refuse($this->minn->db, $gid, $me);
         $this->underLimit($me);
@@ -486,7 +485,6 @@ final readonly class Groups
     {
         $me = $this->me();
         $group = $this->group((int) $id);
-        $this->seen($group);
         $gid = (int) $group['id'];
         if ($group['mode'] === 'public' || $this->memberRole($group, $me) !== null || $this->invite($gid, $me) !== null) {
             return $this->join($request, $id);
@@ -575,7 +573,6 @@ final readonly class Groups
     private function requestOf(int $id, int $who): array
     {
         $group = $this->group($id);
-        $this->seen($group);
         $gid = (int) $group['id'];
         if (!in_array($this->memberRole($group, $this->me()), ['admin', 'officer'], true)) {
             throw new RestError('groddle_group_not_officer', "Only the group's administrator and officers can answer requests.", 403);
@@ -899,23 +896,27 @@ final readonly class Groups
         return new RestError('groddle_group_missing', 'Group not found', 404);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * The group, for the caller. A private one is missing to anyone not in it or invited to it, by the one question a
+     * group that does not exist is asked too, so neither the answer nor the time it takes says that there is one.
+     *
+     * @return array<string, mixed>
+     */
     private function group(int $id): array
     {
-        $row = $id > 0 ? $this->minn->db->row('SELECT id, name, description, mode, created_by, created_at FROM ' . $this->minn->db->table(self::TABLE) . ' WHERE id = ?', [$id]) : null;
+        $db = $this->minn->db;
+        $row = $id > 0 ? $db->row('SELECT g.id, g.name, g.description, g.mode, g.created_by, g.created_at FROM ' . $db->table(self::TABLE) . ' g WHERE g.id = ? AND ' . self::knownSql($db), [$id, $this->me(), $this->me()]) : null;
         if ($row === null) {
             throw self::missing();
         }
         return $row;
     }
 
-    /** A private group is missing to anyone not in it or invited to it. */
-    private function seen(array $group): void
+    /** SQL for the groups (g) a player may know of: two parameters, both that player's id. */
+    public static function knownSql(Db $db): string
     {
-        $me = $this->me();
-        if ($group['mode'] === 'private' && $this->memberRole($group, $me) === null && $this->invite((int) $group['id'], $me) === null) {
-            throw self::missing();
-        }
+        return "(g.mode <> 'private' OR EXISTS (SELECT 1 FROM " . $db->table(self::MEMBERS) . ' k WHERE k.group_id = g.id AND k.user_id = ?)'
+            . ' OR EXISTS (SELECT 1 FROM ' . $db->table(self::INVITES) . ' i WHERE i.group_id = g.id AND i.user_id = ?))';
     }
 
     /** A group as show() answers it, for a caller already let in (GroupRemovals). */

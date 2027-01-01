@@ -900,6 +900,18 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 @media (max-width: 440px) {
   .cgroup-acts { flex: 1 1 100%; padding-left: 46px; }
 }
+/* A group's page from outside it (src/GroupVisit.php, I1424): what you may do first, then what it is and who is in it. */
+.cgroup-crest { display: grid; flex: none; place-items: center; width: 40px; height: 45px; }
+.cgroup-crest svg { display: block; width: 100%; height: 100%; }
+.cgroup-door { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.cgroup-door[data-place="invited"] { border-color: var(--accent); }
+.cgroup-door p { flex: 1 1 240px; margin: 0; color: var(--fg); overflow-wrap: anywhere; }
+.cx .cgroup-door .cbutton { min-height: 38px; padding: 0 20px; font-size: 15px; }
+.cx .cgroup-yes { border-color: var(--play-bg); background: var(--play-bg); color: var(--play-fg); }
+.cx .cgroup-yes:hover { border-color: var(--play-hover); background: var(--play-hover); }
+.cgroup-words { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.cgroup-visit .cgroup-person a.cx-label { color: inherit; text-decoration: none; }
+.cgroup-visit .cgroup-person a.cx-label:hover { text-decoration: underline; }
 /* Mailbox (/chat/mail/, src/MailPages.php, Austin 2026-12-05): letters, not a chat log. The list (who from,
    the subject or first line, when, a chip for each thing enclosed, unread bold with a dot) and a reading
    pane beside it with the letter on its paper, what it holds and Receive, Delete and Close. 900 px and under

@@ -21,8 +21,10 @@ use Minn\RestError;
  * website group pages did (group.js:494-499 admin_edit, which they called). Drawn whole on the server in
  * the Community app's frame and rail (CommunityPages::appPage), so it reads and works without JavaScript:
  *
- *   /chat/groups/<id>/             the group's members with their roles, for its members (anyone else: the
- *                                  site's 404, as a private group is missing to them); its administrator
+ *   /chat/groups/<id>/             the group's members with their roles, for its members (a signed-in player
+ *                                  outside it: GroupVisit's page of a public or by request group, or of one
+ *                                  they are invited to, I1424; any other private group is the site's 404, as
+ *                                  one that does not exist); its administrator
  *                                  also renames it, changes its description and who can join (I461), names
  *                                  and unnames officers
  *                                  and hands the role over; anyone leaves
@@ -36,6 +38,7 @@ use Minn\RestError;
  *   POST <id>/members/<uid>/       role officer|member (Groups::setMember); admin with confirm=yes is the
  *                                  hand-over (without it, back to the question)
  *   POST <id>/leave/               confirm=yes (Groups::leave), then /chat/
+ *   POST <id>/join/                do=join|ask|accept|decline, from outside (I1424: Groups::join, askToJoin, decline)
  *
  * Every write goes through the groddle/v1/groups routes' own methods (Groups), so the rules, the refusals
  * and their words are the game's; a form carries the page's REST nonce (CommunityPages::nonceRefusal), as
@@ -55,7 +58,7 @@ final readonly class GroupPages
     public const BASE = '/chat/groups/';
 
     public const COPY = [
-        'signedOut' => 'Sign in to manage your groups.',
+        'signedOut' => 'Sign in to see groups and manage yours.',
         'lead' => 'Your group: who is in it, and for its administrator, its name, description and officers.',
         'saved' => 'Saved.',
         'officer' => '%s is an officer now.',
@@ -207,6 +210,7 @@ final readonly class GroupPages
         $gid = (int) $id;
         try {
             $this->writer($request);
+            $this->known($gid);
             (new Groups($this->minn))->leave($request, (string) $gid);
         } catch (RestError $e) {
             return $this->refused($request, $gid, $e);
@@ -214,16 +218,55 @@ final readonly class GroupPages
         return Response::redirect('/chat/', 303);
     }
 
+    /** From outside the group (I1424): join it, ask to, or answer an invitation. Accept and Decline only for one that is there. */
+    #[Route(Method::Post, '/chat/groups/{id:\d+}/join/', policy: new Policy(Access::Public))]
+    public function join(Request $request, string $id): Response
+    {
+        $gid = (int) $id;
+        $me = $this->minn->reader->userId;
+        $do = $request->json()['do'] ?? '';
+        $do = in_array($do, GroupVisit::ACTIONS, true) ? (string) $do : '';
+        $answer = $this->write($request, $gid, function (Groups $groups) use ($request, $id, $gid, $me, $do): string {
+            $group = GroupVisit::see($this->minn->db, $gid, $me) ?? throw new RouteMiss();
+            if ($do === '' || $group['place'] === 'member') {
+                return '';
+            }
+            if (in_array($do, ['accept', 'decline'], true) && $group['place'] !== 'invited') {
+                throw new RestError('groddle_group_not_invited', GroupVisit::COPY['notInvited'], 409);
+            }
+            if ($do === 'decline') {
+                $groups->decline($request, $id);
+                return 'declined';
+            }
+            if (!(new Community($this->minn))->viewer()['player']) {
+                throw new RestError('groddle_community_not_player', GroupVisit::COPY['notPlayer'], 403);
+            }
+            $do === 'ask' ? $groups->askToJoin($request, $id) : $groups->join($request, $id);
+            return $do === 'ask' ? 'asked' : 'joined';
+        });
+        // A private group is missing to them again once they have said no.
+        return $do === 'decline' && $answer->status === 303 && GroupVisit::see($this->minn->db, $gid, $me) === null ? Response::redirect('/chat/', 303) : $answer;
+    }
+
     /** A form's write: the nonce, then $run (a Groups route method), then back to the page with what it says. */
     private function write(Request $request, int $gid, \Closure $run): Response
     {
         try {
             $this->writer($request);
+            $this->known($gid);
             $said = $run(new Groups($this->minn));
         } catch (RestError $e) {
             return $this->refused($request, $gid, $e);
         }
-        return Response::redirect(self::BASE . $gid . '/?said=' . rawurlencode($said), 303);
+        return Response::redirect(self::BASE . $gid . '/' . ($said === '' ? '' : '?said=' . rawurlencode($said)), 303);
+    }
+
+    /** A group the reader may not know of is the site's 404 before anything is tried on it. */
+    private function known(int $gid): void
+    {
+        if (GroupVisit::see($this->minn->db, $gid, $this->minn->reader->userId) === null) {
+            throw new RouteMiss();
+        }
     }
 
     private function refused(Request $request, int $gid, RestError $e): Response
@@ -262,10 +305,10 @@ final readonly class GroupPages
         }
         $db = $this->minn->db;
         $me = (int) $viewer['id'];
-        $group = $db->row('SELECT id, name, description, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]);
-        $mine = $group === null ? null : Groups::memberOf($db, $gid, $me);
+        $group = GroupVisit::see($db, $gid, $me) ?? throw new RouteMiss();
+        $mine = $group['place'] === 'member' ? Groups::memberOf($db, $gid, $me) : null;
         if ($mine === null) {
-            throw new RouteMiss();
+            return $this->visit($request, $community, $viewer, $group, $error, $status);
         }
         $name = (string) $group['name'];
         $people = Groups::membersOf($db, $gid);
@@ -356,9 +399,21 @@ final readonly class GroupPages
         $note = 'Group · ' . self::COPY[in_array($group['mode'], Groups::MODES, true) ? $group['mode'] : 'public'] . ' · ' . CommunityText::count(count($people), 'member', 'members');
         $chat = '<a class="cx-chip" href="/chat/?c=group-' . $gid . '">' . Html::esc(self::COPY['chat']) . '</a><a class="cx-chip" href="' . GroupBoards::url($gid) . '">' . Html::esc(self::COPY['board']) . '</a>';
         $main = '<section class="cx-conv cgroup" aria-labelledby="cx-conv-title" data-group-manage="' . $gid . '" data-gm-officers="' . ($officers ? '1' : '0') . '">'
-            . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, (string) $group['description'], '/chat/?c=group-' . $gid)
+            . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, (string) $group['description'], '/chat/?c=group-' . $gid, '', GroupVisit::face($db, $gid, $name))
             . '<div class="cx-log cgroup-log">' . $log . '</div></section>';
         return $this->page($name . ' – Group', $community, $viewer, $main, $status, 'group-' . $gid);
+    }
+
+    /** The page for somebody outside the group (GroupVisit). @param array<string, mixed> $viewer @param array<string, mixed> $group */
+    private function visit(Request $request, Community $community, array $viewer, array $group, string $error, int $status): Response
+    {
+        $action = Html::attr(self::BASE . $group['id'] . '/join/');
+        $form = static fn (string $do, string $label, bool $first): string => '<form class="cgroup-act" method="post" action="' . $action . '">' . self::nonceField($viewer)
+            . '<input type="hidden" name="do" value="' . $do . '" /><button class="cbutton' . ($first ? ' cgroup-yes' : '') . '" type="submit">' . Html::esc($label) . '</button></form>';
+        $said = $error !== '' ? '<p class="csaid cgroup-said" role="status" data-tone="bad">' . Html::esc($error) . '</p>'
+            : ($request->query('said') === 'declined' && $group['place'] !== 'invited' ? '<p class="csupport-said cgroup-said" role="status">' . Html::esc(GroupVisit::COPY['declined']) . '</p>' : '');
+        $main = GroupVisit::html($this->minn->db, $community, $group, $viewer, $form, $said);
+        return $this->page($group['name'] . ' – Group', $community, $viewer, $main, $status, '');
     }
 
     /**
@@ -427,6 +482,7 @@ final readonly class GroupPages
         $said = $request->query('said');
         $text = match (true) {
             $said === 'saved' => self::COPY['saved'],
+            $said === 'joined' => GroupVisit::COPY['joined'],
             $said === 'public' => self::COPY['nowPublic'],
             $said === 'private' => self::COPY['nowPrivate'],
             $said === 'request' => self::COPY['nowRequest'],
