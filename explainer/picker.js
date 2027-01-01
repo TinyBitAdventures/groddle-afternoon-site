@@ -33,6 +33,7 @@ export function statusPicker({ label, value, options, onChange, words = {}, name
   const panel = el('div', 'exp-combo-panel');
   panel.id = `${id}-panel`;
   panel.hidden = true;
+  panel.tabIndex = -1; // A press inside keeps the focus inside, so the panel stays open until the tap is done.
   const input = el('input', 'exp-combo-input');
   input.type = 'search';
   input.autocomplete = 'off';
@@ -87,7 +88,9 @@ export function statusPicker({ label, value, options, onChange, words = {}, name
       const text = el('span', 'exp-combo-opt-words');
       text.append(el('span', 'exp-combo-opt-name', name(o)), el('span', 'exp-combo-opt-sub', words[o] || ''));
       li.append(el('span', 'exp-combo-dot'), text, el('span', 'exp-combo-check'));
-      li.addEventListener('pointerdown', (e) => { e.preventDefault(); choose(i); });
+      // On the finished tap, never on first touch: closing early let the tap land on the card underneath, and a
+      // finger could not scroll the list.
+      li.addEventListener('click', () => choose(i));
       li.addEventListener('pointermove', () => { if (at !== i) { at = i; mark(); } });
       return li;
     }));
@@ -115,7 +118,9 @@ export function statusPicker({ label, value, options, onChange, words = {}, name
     const r = btn.getBoundingClientRect();
     const need = panel.offsetHeight + 12;
     wrap.classList.toggle('is-up', r.bottom + need > window.innerHeight && r.top > need);
-    input.focus();
+    // A finger picks from the list: no keyboard over it until the filter box is tapped.
+    if (!typed && globalThis.matchMedia?.('(pointer: coarse)').matches) panel.focus({ preventScroll: true });
+    else input.focus();
   };
   const choose = (i) => {
     const v = shown[i];
@@ -131,6 +136,7 @@ export function statusPicker({ label, value, options, onChange, words = {}, name
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); }
     else if (e.key.length === 1 && /\S/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); open(e.key); }
   });
+  list.addEventListener('mousedown', (e) => e.preventDefault());
   input.addEventListener('input', fill);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
