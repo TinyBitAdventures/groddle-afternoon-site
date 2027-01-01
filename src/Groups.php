@@ -944,21 +944,49 @@ final readonly class Groups
     /** One group as show() answers it: the card, the caller's place in it, and its people. */
     private function shown(array $group): array
     {
+        $gid = (int) $group['id'];
         $me = $this->me();
         $role = $this->memberRole($group, $me);
         $member = $role !== null;
-        $invite = $this->invite((int) $group['id'], $me);
-        $people = $this->members((int) $group['id']);
-        $names = (new Characters($this->minn->db))->namesOf(array_map(static fn (array $m): int => $m['id'], $people));
+        $invite = $this->invite($gid, $me);
+        $people = $this->members($gid);
+        $off = $member ? [] : self::leftOut($this->minn->db, $gid, $me, array_map(static fn (array $m): int => $m['id'], $people));
+        $visible = $off === [] ? $people : array_values(array_filter($people, static fn (array $m): bool => !isset($off[$m['id']])));
+        $names = (new Characters($this->minn->db))->namesOf(array_map(static fn (array $m): int => $m['id'], $visible));
         $list = [];
-        foreach ($people as $m) {
+        foreach ($visible as $m) {
             if (isset($names[$m['id']])) {
                 $list[] = ['id' => $m['id'], 'name' => $names[$m['id']], 'role' => $m['role'], 'decorate' => $m['decorate'], 'joinedAt' => SaveShape::time($m['joined_at'])];
             }
         }
-        return self::card($group + ['members' => count($people)], $this->halls([(int) $group['id']])) + ['member' => $member, 'invited' => $invite !== null, 'people' => $list]
+        return self::card($group + ['members' => count($people)], $this->halls([$gid])) + ['member' => $member, 'invited' => $invite !== null, 'people' => $list]
             // I960: who is kept out is the administrator's to see.
-            + ($role === 'admin' ? GroupRemovals::of($this->minn->db, (int) $group['id']) : []);
+            + ($role === 'admin' ? GroupRemovals::of($this->minn->db, $gid) : []);
+    }
+
+    /**
+     * Members a non-member caller is not shown: a block either way, or the group hidden from their own page
+     * (mirrors GroupVisit::leftOut).
+     *
+     * @param list<int> $ids
+     * @return array<int, true>
+     */
+    private static function leftOut(Db $db, int $gid, int $reader, array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $out = [];
+        foreach ($db->rows('SELECT user_id, ignored_id FROM ' . $db->table(Buddies::IGNORES) . ' WHERE user_id = ? OR ignored_id = ?', [$reader, $reader]) as $r) {
+            $out[(int) $r['user_id'] === $reader ? (int) $r['ignored_id'] : (int) $r['user_id']] = true;
+        }
+        foreach ($db->rows('SELECT user_id, meta_value FROM ' . $db->table('usermeta') . ' WHERE meta_key = ? AND user_id IN (?)', [PlayerGroups::HIDDEN_META, $ids]) as $r) {
+            $list = json_decode((string) $r['meta_value'], true);
+            if (is_array($list) && in_array($gid, array_map(intval(...), $list), true)) {
+                $out[(int) $r['user_id']] = true;
+            }
+        }
+        return $out;
     }
 
     /** A name as typed, its runs of spaces one space. */
