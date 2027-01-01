@@ -116,8 +116,10 @@ export function lineLink(origin, conv, line) {
 
 /** What a /chat/ hash asks for: #l<id> a line, #t<id> its thread. */
 export function lineHash(hash) {
-  const m = /^#([lt])([1-9]\d{0,18})$/.exec(String(hash || ''));
-  return m ? { [m[1] === 'l' ? 'line' : 'thread']: Number(m[2]) } : {};
+  const m = /^#(?:l([1-9]\d{0,18})|t([1-9]\d{0,18})(?:-([1-9]\d{0,18}))?)$/.exec(String(hash || ''));
+  if (!m) return {};
+  if (m[1]) return { line: Number(m[1]) };
+  return { thread: Number(m[2]), ...(m[3] ? { reply: Number(m[3]) } : {}) };
 }
 
 // —— Muted rows (this browser only) ——

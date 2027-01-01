@@ -24,7 +24,8 @@
  *   the socket's channel_note, drawn in italics where they came as the game's drawer has them. Live only:
  *   nothing keeps them, so a page opened later has none.
  * - Links: /chat/?c=global#l<id> opens the channel at a line (earlier messages come in until it shows),
- *   #t<id> opens a line's thread (Copy link to this line, the bell's thread replies).
+ *   #t<id> opens a line's thread (Copy link to this line), #t<id>-<reply> at that reply. The bell's
+ *   mentions, thread replies and IMs go to the very line, however far back it is (SEEK_MAX).
  * - The bell (notifications.js): told when the socket brings something that may be a notification,
  *   asked what is being looked at (read at once), and opens a conversation or thread in place.
  * - Deleted lines (Austin 2026-11-07): an administrator's Delete line (chat-menus.js, main[data-chat-admin]),
@@ -55,6 +56,8 @@ const WATCH_MS = 30 * 60 * 1000;
 const ACTIVE_MS = 30 * 1000;
 const TIME_GAP_MS = 5 * 60 * 1000;
 const EARLIER_MAX = 400;
+/** A notification or a link may go this much further back for its line (a busy day of Global Chat). */
+const SEEK_MAX = 3000;
 let ME = 0;
 const CHANNELS = { global: 'Global Chat', help: 'Live Help', trade: 'Trade Channel' };
 const ICON = {
@@ -959,8 +962,12 @@ function keep(c, raws, { older = false } = {}) {
       c.oldest = c.oldest ? Math.min(c.oldest, l.at) : l.at;
     }
   }
-  if (!older && c.lines.size > EARLIER_MAX) {
-    for (const l of shownLines(c).slice(0, c.lines.size - EARLIER_MAX)) c.lines.delete(lineKey(c, l));
+  const most = c.most || EARLIER_MAX;
+  if (!older && c.lines.size > most) {
+    for (const l of shownLines(c).slice(0, c.lines.size - most)) c.lines.delete(lineKey(c, l));
+    // What was let go can be fetched again.
+    c.oldest = Math.min(...[...c.lines.values()].map((l) => (c.kind === 'chan' ? l.id : l.at)));
+    c.more = true;
   }
 }
 
@@ -1007,27 +1014,45 @@ async function load(c) {
   }
 }
 
-/** What a link asked for when the page opened ({ key, line? , thread? }), until its conversation loads. */
+/** What a link asked for when the page opened ({ key, line?, thread?, reply? }), until its conversation loads. */
 let wanted = null;
 
-/** Goes to a line (earlier messages are brought in until it shows, or there are none) or opens its thread. */
+/** Marks a line for a moment, in the middle of its list. */
+function hit(li) {
+  li.scrollIntoView({ block: 'center' });
+  for (const was of main.querySelectorAll('[data-cx-hit]')) if (was.closest('ol') === li.closest('ol')) delete was.dataset.cxHit;
+  li.dataset.cxHit = '';
+  setTimeout(() => { delete li.dataset.cxHit; }, 4000);
+}
+
+/** Brings earlier messages in until a line is here (drawn once, at the end); false when it is gone. */
+async function reach(c, id) {
+  let asked = false;
+  while (!findLine(c, id) && c.more && c.lines.size < SEEK_MAX && !(c.kind === 'chan' && c.oldest > 0 && c.oldest <= id)) {
+    const r = await call(earlierPath(c, 100));
+    if (!r.ok || !(r.data.lines || []).length) break;
+    asked = true;
+    keep(c, r.data.lines, { older: true });
+    c.more = Boolean(r.data.more);
+  }
+  if (asked) {
+    // The place it went back to is kept as more is said (keep() trims an ordinary channel sooner).
+    c.most = Math.max(EARLIER_MAX, c.lines.size + 200);
+    if (open === c.key) redraw(c);
+  }
+  return Boolean(findLine(c, id));
+}
+
+/** Goes to a line, or opens its thread (and goes to the reply in it, with the line itself in view behind). */
 async function seek(c, want) {
-  if (want.thread) {
-    openThread(c.key, want.thread, { note: false });
-    return;
-  }
-  if (!want.line) return;
-  for (let i = 0; i < 12; i += 1) {
-    const li = pane.querySelector(`[data-cx-conv="${CSS.escape(c.key)}"] [data-line="${want.line}"]`);
-    if (li) {
-      li.scrollIntoView({ block: 'center' });
-      li.dataset.cxHit = '';
-      setTimeout(() => { delete li.dataset.cxHit; }, 4000);
-      return;
-    }
-    if (!c.more) return;
-    await earlier(c);
-  }
+  if (want.thread) openThread(c.key, want.thread, { note: false, reply: want.reply || 0 });
+  const id = want.line || (want.reply ? want.thread : 0);
+  if (!id) return;
+  const here = await reach(c, id);
+  if (open !== c.key) return;
+  const li = here && pane.querySelector(`[data-cx-conv="${CSS.escape(c.key)}"] [data-line="${id}"]`);
+  if (li) hit(li);
+  else if (want.line) say($('[data-chan-said]', pane), WORDS.lineGone, true);
 }
 
 /** Reads the bell's notification for something now open. */
@@ -1365,21 +1390,23 @@ async function toggleRevisions(li) {
   }
 }
 
+/** The request for the messages before the earliest one here. */
+const earlierPath = (c, limit) => (c.kind === 'chan' ? `chat/channels/${c.id}?before=${c.oldest}&limit=${limit}` : `chat/ims/${c.id}?before_at=${c.oldest}&limit=${limit}`);
+
 async function earlier(c) {
   const sec = pane.querySelector(`[data-cx-conv="${CSS.escape(c.key)}"]`);
   const btn = sec && $('[data-chan-more]', sec);
   if (!btn || btn.disabled || !c.more) return;
   btn.disabled = true;
   btn.textContent = 'Loading…';
-  const path = c.kind === 'chan' ? `chat/channels/${c.id}?before=${c.oldest}&limit=50` : `chat/ims/${c.id}?before_at=${c.oldest}&limit=50`;
-  const r = await call(path);
+  const r = await call(earlierPath(c, 50));
   btn.disabled = false;
   btn.textContent = WORDS.earlier;
   if (!r.ok) return;
   const log = $('[data-cx-log]', sec);
   const height = log.scrollHeight;
   keep(c, r.data.lines, { older: true });
-  c.more = Boolean(r.data.more) && c.lines.size < EARLIER_MAX;
+  c.more = Boolean(r.data.more) && c.lines.size < (c.most || EARLIER_MAX);
   redraw(c);
   if (!c.more) btn.textContent = WORDS.noEarlier;
   log.scrollTop += log.scrollHeight - height;
@@ -1434,7 +1461,7 @@ function showConv(key, { focus = false } = {}) {
 }
 
 /**
- * chat-nav.js: shows a conversation's address (/chat/, ?c=, ?im=, #t<line>, #l<line>), or says it
+ * chat-nav.js: shows a conversation's address (/chat/, ?c=, ?im=, #t<line>, #t<line>-<reply>, #l<line>), or says it
  * can't (no channels to show) so the page is drawn instead. The same conversation again only opens
  * or closes the thread, or goes to the line.
  */
@@ -1447,10 +1474,11 @@ function showRoute(to, { focus = false } = {}) {
   const view = to.view === 'home' ? 'list' : 'main';
   if (open === key && pane.querySelector(`[data-cx-conv="${CSS.escape(key)}"]`)) {
     if (want.thread) {
-      if (!thread || thread.key !== key || thread.parent !== want.thread) openThread(key, want.thread, { note: false });
+      if (want.reply || !thread || thread.key !== key || thread.parent !== want.thread) seek(convOf(key), want);
     } else {
       closeThread();
-      if (want.line) seek(convOf(key), want);
+      if (want.line && !convOf(key).loaded) wanted = { key, ...want };
+      else if (want.line) seek(convOf(key), want);
     }
     main.dataset.cxView = view;
     return true;
@@ -1567,7 +1595,7 @@ function closeThread({ note = false } = {}) {
 }
 
 /** Opens a line's thread beside the conversation; note: the address says so (#t<line>), for a link and Back. */
-async function openThread(key, parentId, { note: noteIt = true } = {}) {
+async function openThread(key, parentId, { note: noteIt = true, reply = 0 } = {}) {
   if (!threadBox) return;
   if (noteIt && nav && open === key) nav.note(`${convPath(key)}#t${parentId}`);
   const c = convOf(key);
@@ -1620,8 +1648,10 @@ async function openThread(key, parentId, { note: noteIt = true } = {}) {
     if (c.kind === 'chan' && r.data?.line) addReply(c, parentId, r.data.line);
     else if (!live.on) loadThread(c, parentId);
   });
-  field.focus();
+  field.focus({ preventScroll: true });
   await loadThread(c, parentId);
+  const li = reply && thread?.key === key && thread.parent === parentId && threadBox.querySelector(`[data-cx-thread-lines] [data-line="${reply}"]`);
+  if (li) hit(li);
 }
 
 async function loadThread(c, parentId) {
@@ -2082,7 +2112,7 @@ function onMessage(m) {
       const by = Number(m.line?.id);
       // The bell keeps channel threads (src/Notifications.php): a group's thread is counted on its row only.
       if (!groupOf(c.key) && parent?.from === ME && by !== ME && !blocked(by) && !(thread && thread.key === c.key && thread.parent === Number(m.parent))) {
-        notif?.hint({ key: `th:${m.channel}:${Number(m.parent)}`, kind: 'thread', at: Number(m.line?.at) || Date.now(), from: { id: by, name: String(m.line?.name || '') }, text: `${m.line?.name || 'Someone'} replied to your line in ${c.label}`, snippet: plainLine(parent.text), url: `/chat/?c=${m.channel}#t${Number(m.parent)}`, open: { conv: c.key, thread: Number(m.parent) } });
+        notif?.hint({ key: `th:${m.channel}:${Number(m.parent)}`, kind: 'thread', at: Number(m.line?.at) || Date.now(), from: { id: by, name: String(m.line?.name || '') }, text: `${m.line?.name || 'Someone'} replied to your line in ${c.label}`, snippet: plainLine(parent.text), url: `/chat/?c=${m.channel}#t${Number(m.parent)}-${Number(m.line?.lid) || 0}`.replace(/-0$/, ''), open: { conv: c.key, thread: Number(m.parent), reply: Number(m.line?.lid) || 0 } });
       }
       return;
     }
@@ -2178,7 +2208,7 @@ function onMessage(m) {
       // An IM while you weren't looking (another conversation open, or the tab hidden): the bell has it at once.
       if (!mine && (open !== c.key || document.hidden)) {
         const name = c.label;
-        notif?.hint({ key: c.key, kind: 'im', at: Number(line.at) || Date.now(), from: { id: w, name }, textFor: (n) => (n > 1 ? `${name} sent you ${n} IMs` : `${name} sent you an IM`), snippet: plainLine(String(line.text || '')), url: `/chat/?im=${w}`, open: { conv: c.key } });
+        notif?.hint({ key: c.key, kind: 'im', at: Number(line.at) || Date.now(), from: { id: w, name }, textFor: (n) => (n > 1 ? `${name} sent you ${n} IMs` : `${name} sent you an IM`), snippet: plainLine(String(line.text || '')), url: `/chat/?im=${w}`, open: { conv: c.key, ...(Number(line.parent) > 0 ? { thread: Number(line.parent), reply: Number(line.id) || 0 } : { line: Number(line.id) || 0 }) } });
       }
       drawIms();
       return;
@@ -2359,11 +2389,12 @@ export function start(helpers) {
       ...(open.startsWith('im:') ? [open] : []),
       ...(thread && thread.key.startsWith('chan:') && !groupOf(thread.key) ? [`th:${thread.key.slice(5)}:${thread.parent}`] : []),
     ];
-    notif.app.open = ({ conv, thread: lid }) => {
+    notif.app.open = ({ conv, thread: lid, reply, line }) => {
       if (!/^(?:chan:(?:global|help|trade)|im:\d+)$/.test(conv) || (conv.startsWith('chan:') && !rows.has(conv))) return false;
-      const url = `${convPath(conv)}${lid ? `#t${Number(lid)}` : ''}`;
+      const hash = lid ? `#t${Number(lid)}${reply ? `-${Number(reply)}` : ''}` : line ? `#l${Number(line)}` : '';
+      const url = `${convPath(conv)}${hash}`;
       if (nav) nav.go(url);
-      else showRoute({ view: conv.startsWith('im:') ? 'im' : 'chan', key: conv, hash: lid ? `#t${Number(lid)}` : '' });
+      else showRoute({ view: conv.startsWith('im:') ? 'im' : 'chan', key: conv, hash });
       return true;
     };
   }

@@ -1913,7 +1913,7 @@ final readonly class ChatHistory
      * accounts that still exist: [key, label, lid, text (their line), n, people, last {id, name},
      * at (the newest reply), mine (their own newest reply in it, 0 when none)].
      *
-     * @return list<array{key: string, label: string, lid: int, text: string, n: int, people: int, last: array{id: int, name: string}, at: int, mine: int}>
+     * @return list<array{key: string, label: string, lid: int, reply: int, text: string, n: int, people: int, last: array{id: int, name: string}, at: int, mine: int}>
      */
     public function threadNotices(int $me, int $sinceMs, int $limit = 20): array
     {
@@ -1943,7 +1943,7 @@ final readonly class ChatHistory
             $who = $lastBy[(int) $r['last_lid']] ?? 0;
             $mine = (int) ($db->value("SELECT MAX(at_ms) FROM {$t} WHERE room = ? AND parent_lid = ? AND author_id = ? AND deleted_ms = 0", [$r['room'], (int) $r['lid'], $me]) ?? 0);
             [$key, $label] = $rooms[(string) $r['room']];
-            $out[] = ['key' => $key, 'label' => $label, 'lid' => (int) $r['lid'], 'text' => (string) $r['text'], 'n' => (int) $r['n'], 'people' => (int) $r['people'], 'last' => ['id' => $who, 'name' => (string) ($names[$who] ?? '')], 'at' => (int) $r['last_at'], 'mine' => $mine];
+            $out[] = ['key' => $key, 'label' => $label, 'lid' => (int) $r['lid'], 'reply' => (int) $r['last_lid'], 'text' => (string) $r['text'], 'n' => (int) $r['n'], 'people' => (int) $r['people'], 'last' => ['id' => $who, 'name' => (string) ($names[$who] ?? '')], 'at' => (int) $r['last_at'], 'mine' => $mine];
         }
         return $out;
     }
@@ -2004,7 +2004,7 @@ final readonly class ChatHistory
      *
      * @param array<int, int> $seen other player id => ms the reader last read the conversation
      * @param int $seenAll ms the reader last read them all
-     * @return list<array{with: array{id: int, name: string}, n: int, fresh: int, text: string, parent: int, at: int}>
+     * @return list<array{with: array{id: int, name: string}, n: int, fresh: int, text: string, line: int, parent: int, at: int}>
      */
     public function imNotices(int $me, int $sinceMs, int $limit = 20, array $seen = [], int $seenAll = 0): array
     {
@@ -2031,7 +2031,7 @@ final readonly class ChatHistory
             }
             $after = max((int) $r['mine'], $sinceMs - 1);
             $n = (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE a_id = ? AND b_id = ? AND from_id = ? AND at_ms > ? AND deleted_ms = 0", [(int) $r['a_id'], (int) $r['b_id'], $other, $after]);
-            $last = $db->row("SELECT text, parent_id, at_ms FROM {$t} WHERE a_id = ? AND b_id = ? AND from_id = ? AND deleted_ms = 0 ORDER BY at_ms DESC, id DESC LIMIT 1", [(int) $r['a_id'], (int) $r['b_id'], $other]);
+            $last = $db->row("SELECT line_id, text, parent_id, at_ms FROM {$t} WHERE a_id = ? AND b_id = ? AND from_id = ? AND deleted_ms = 0 ORDER BY at_ms DESC, id DESC LIMIT 1", [(int) $r['a_id'], (int) $r['b_id'], $other]);
             if ($last === null || $n < 1) {
                 continue;
             }
@@ -2039,7 +2039,7 @@ final readonly class ChatHistory
             $fresh = $look > $after
                 ? (int) $db->value("SELECT COUNT(*) FROM {$t} WHERE a_id = ? AND b_id = ? AND from_id = ? AND at_ms > ? AND deleted_ms = 0", [(int) $r['a_id'], (int) $r['b_id'], $other, $look])
                 : $n;
-            $out[] = ['with' => ['id' => $other, 'name' => $names[$other]], 'n' => $n, 'fresh' => $fresh, 'text' => (string) $last['text'], 'parent' => (int) $last['parent_id'], 'at' => (int) $last['at_ms']];
+            $out[] = ['with' => ['id' => $other, 'name' => $names[$other]], 'n' => $n, 'fresh' => $fresh, 'text' => (string) $last['text'], 'line' => (int) $last['line_id'], 'parent' => (int) $last['parent_id'], 'at' => (int) $last['at_ms']];
         }
         return $out;
     }

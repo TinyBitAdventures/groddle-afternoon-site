@@ -128,10 +128,10 @@ final readonly class Notifications
         foreach ($chat->threadNotices($me, $sinceMs) as $x) {
             $others = $x['people'] - 1;
             $who = $x['last']['name'] . ($others > 0 ? ' and ' . CommunityText::count($others, 'other', 'others') : '');
-            $items[] = ['key' => "th:{$x['key']}:{$x['lid']}", 'kind' => 'thread', 'at' => $x['at'], 'unread' => $x['mine'] < $x['at'], 'from' => $x['last'], 'count' => $x['n'], 'text' => "{$who} replied to your line in {$x['label']}", 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?c={$x['key']}#t{$x['lid']}", 'open' => ['conv' => "chan:{$x['key']}", 'thread' => $x['lid']]];
+            $items[] = ['key' => "th:{$x['key']}:{$x['lid']}", 'kind' => 'thread', 'at' => $x['at'], 'unread' => $x['mine'] < $x['at'], 'from' => $x['last'], 'count' => $x['n'], 'text' => "{$who} replied to your line in {$x['label']}", 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?c={$x['key']}#t{$x['lid']}-{$x['reply']}", 'open' => ['conv' => "chan:{$x['key']}", 'thread' => $x['lid'], 'reply' => $x['reply']]];
         }
         foreach ($chat->callNotices($me, $sinceMs) as $x) {
-            $items[] = ['key' => "at:{$x['key']}:{$x['lid']}", 'kind' => 'call', 'at' => $x['at'], 'from' => $x['from'], 'count' => 1, 'text' => "{$x['from']['name']} called you in {$x['label']}", 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?c={$x['key']}" . ($x['parent'] > 0 ? "#t{$x['parent']}" : ''), 'open' => ['conv' => "chan:{$x['key']}"] + ($x['parent'] > 0 ? ['thread' => $x['parent']] : [])];
+            $items[] = ['key' => "at:{$x['key']}:{$x['lid']}", 'kind' => 'call', 'at' => $x['at'], 'from' => $x['from'], 'count' => 1, 'text' => "{$x['from']['name']} called you in {$x['label']}", 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?c={$x['key']}" . self::lineHash($x['lid'], $x['parent']), 'open' => ['conv' => "chan:{$x['key']}"] + self::lineAt($x['lid'], $x['parent'])];
         }
         // An IM's count is what came since you last read the conversation here (all that is unanswered, once read).
         $seen = [];
@@ -143,11 +143,23 @@ final readonly class Notifications
         foreach ($chat->imNotices($me, $sinceMs, 20, $seen, $marks['all']) as $x) {
             $n = $x['fresh'] > 0 ? $x['fresh'] : $x['n'];
             $text = $n > 1 ? "{$x['with']['name']} sent you {$n} IMs" : "{$x['with']['name']} sent you an IM";
-            $items[] = ['key' => "im:{$x['with']['id']}", 'kind' => 'im', 'at' => $x['at'], 'from' => $x['with'], 'count' => $n, 'text' => $text, 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?im={$x['with']['id']}" . ($x['parent'] > 0 ? "#t{$x['parent']}" : ''), 'open' => ['conv' => "im:{$x['with']['id']}"] + ($x['parent'] > 0 ? ['thread' => $x['parent']] : [])];
+            $items[] = ['key' => "im:{$x['with']['id']}", 'kind' => 'im', 'at' => $x['at'], 'from' => $x['with'], 'count' => $n, 'text' => $text, 'snippet' => CommunityText::snippet(CommunityText::chatPlain($x['text']), self::SNIPPET), 'url' => "/chat/?im={$x['with']['id']}" . self::lineHash($x['line'], $x['parent']), 'open' => ['conv' => "im:{$x['with']['id']}"] + self::lineAt($x['line'], $x['parent'])];
         }
         $items = [...$items, ...$this->buddyItems($me, $since), ...$this->ticketItems($me, $since),
             ...array_map(static fn (array $x): array => ['key' => "gr:{$x['id']}", 'kind' => 'group', 'at' => $x['at'] * 1000, 'from' => null, 'count' => 1, 'text' => "You are no longer in {$x['group']}", 'snippet' => '', 'url' => '/chat/'], GroupRemovals::told($db, $me, $since))];
         return self::merge($items, $marks, self::SHOWN);
+    }
+
+    /** Where a line is, for the chat app (community/chat-app.js seek): itself, or its thread and the reply in it. @return array<string, int> */
+    private static function lineAt(int $line, int $parent): array
+    {
+        return $parent > 0 ? ['thread' => $parent, 'reply' => $line] : ['line' => $line];
+    }
+
+    /** The same place as an address on /chat/ (community/chat-pure.js lineHash). */
+    private static function lineHash(int $line, int $parent): string
+    {
+        return $parent > 0 ? "#t{$parent}-{$line}" : "#l{$line}";
     }
 
     /** Players who added the reader as a buddy since $since (not one either of them blocks). @return list<array<string, mixed>> */
