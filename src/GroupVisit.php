@@ -92,15 +92,16 @@ final class GroupVisit
      * @param array<string, mixed> $group see()
      * @param array<string, mixed> $viewer
      */
-    public static function html(Db $db, Community $community, array $group, array $viewer, \Closure $form, string $said): string
+    public static function html(Db $db, Community $community, array $group, array $viewer, \Closure $form, string $said, string $about): string
     {
         $gid = (int) $group['id'];
         $note = 'Group · ' . GroupPages::COPY[$group['mode']] . ' · ' . CommunityText::count($group['members'], 'member', 'members');
-        $words = $group['description'] === '' ? '<p class="cgroup-hint">' . self::COPY['noAbout'] . '</p>' : '<p class="cgroup-words">' . Html::esc($group['description']) . '</p>';
+        // The description is over the page once the group has an About text (GroupAbout), which draws it otherwise.
+        $lead = GroupAbout::of($db, $gid) === '' ? '' : (string) $group['description'];
         return '<section class="cx-conv cgroup cgroup-visit" aria-labelledby="cx-conv-title" data-group-visit="' . $gid . '">'
-            . CommunityPages::head($group['name'], $note, 'cx-conv-title', '', true, '', GroupsPage::BASE, '', self::face($db, $gid, $group['name']))
+            . CommunityPages::head($group['name'], $note, 'cx-conv-title', '', true, $lead, GroupsPage::BASE, '', self::face($db, $gid, $group['name']))
             . '<div class="cx-log cgroup-log">' . $said . self::door($db, $group, $viewer, $form)
-            . '<section class="cgroup-sec" aria-labelledby="cgroup-about"><h3 class="cgroup-title" id="cgroup-about">' . self::COPY['about'] . '</h3>' . $words . '</section>'
+            . $about
             . self::people($db, $community, $gid, (int) $viewer['id'], $group['members'])
             . '</div></section>';
     }

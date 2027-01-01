@@ -656,6 +656,7 @@ final readonly class Groups
             $db->execute('DELETE FROM ' . $db->table(self::INVITES) . ' WHERE group_id = ?', [$gid]);
             $db->execute('DELETE FROM ' . $db->table(self::REQUESTS) . ' WHERE group_id = ?', [$gid]);
             GroupBoards::ended($db, $gid);
+            GroupAbout::forget($db, $gid);
             $db->execute('DELETE FROM ' . $db->table(self::TABLE) . ' WHERE id = ?', [$gid]);
             $now = time();
             foreach (Ledger::atomically($db, fn () => self::hallAfterGroupEnds($db, $gid, $me, $now, $groupName)) as $hall) {

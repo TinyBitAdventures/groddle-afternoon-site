@@ -65,6 +65,8 @@ final readonly class GroupPages
         'member' => '%s is a member now.',
         'handedOver' => "%s is the group's administrator now.",
         'about' => 'About the group',
+        'names' => 'Name and description',
+        'descriptionHint' => 'The short line in every list of groups and in the game.',
         'name' => 'Name',
         'description' => 'Description',
         'save' => 'Save',
@@ -249,7 +251,7 @@ final readonly class GroupPages
     }
 
     /** A form's write: the nonce, then $run (a Groups route method), then back to the page with what it says. */
-    private function write(Request $request, int $gid, \Closure $run): Response
+    public function write(Request $request, int $gid, \Closure $run): Response
     {
         try {
             $this->writer($request);
@@ -336,13 +338,15 @@ final readonly class GroupPages
             }
             $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-asking"><h3 class="cgroup-title" id="cgroup-asking">' . Html::esc(self::COPY['asking']) . ' <span class="cx-note">' . count($asking) . '</span></h3><ul class="cx-list cgroup-people">' . $rows . '</ul></section>';
         }
+        $log .= $this->about($request, $group, $viewer, $admin, $status);
         if ($admin) {
-            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-about"><h3 class="cgroup-title" id="cgroup-about">' . Html::esc(self::COPY['about']) . '</h3>'
+            $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-names"><h3 class="cgroup-title" id="cgroup-names">' . Html::esc(self::COPY['names']) . '</h3>'
                 . '<form class="cform cgroup-edit" method="post" action="' . Html::attr($base . 'edit/') . '" data-gm-edit="">' . self::nonceField($viewer)
                 . '<label class="cgroup-label" for="cgroup-name">' . Html::esc(self::COPY['name']) . '</label>'
                 . '<input class="cinput" id="cgroup-name" name="name" type="text" required minlength="3" maxlength="32" autocomplete="off" value="' . Html::attr($name) . '" />'
                 . '<label class="cgroup-label" for="cgroup-description">' . Html::esc(self::COPY['description']) . '</label>'
-                . '<textarea class="ctext cinput" id="cgroup-description" name="description" rows="3" maxlength="' . Groups::DESCRIPTION_MAX . '">' . Html::esc((string) $group['description']) . '</textarea>'
+                . '<textarea class="ctext cinput" id="cgroup-description" name="description" rows="3" maxlength="' . Groups::DESCRIPTION_MAX . '" aria-describedby="cgroup-description-hint">' . Html::esc((string) $group['description']) . '</textarea>'
+                . '<p class="cgroup-hint" id="cgroup-description-hint">' . Html::esc(self::COPY['descriptionHint']) . '</p>'
                 . '<p class="cgroup-row"><button class="cbutton" type="submit">' . Html::esc(self::COPY['save']) . '</button></p></form></section>';
             $now = in_array($group['mode'], Groups::MODES, true) ? (string) $group['mode'] : 'public';
             $log .= '<section class="cgroup-sec" aria-labelledby="cgroup-who" data-group-mode="' . $now . '"><h3 class="cgroup-title" id="cgroup-who">' . Html::esc(self::COPY['who']) . '</h3>'
@@ -399,7 +403,7 @@ final readonly class GroupPages
         $note = 'Group · ' . self::COPY[in_array($group['mode'], Groups::MODES, true) ? $group['mode'] : 'public'] . ' · ' . CommunityText::count(count($people), 'member', 'members');
         $chat = '<a class="cx-chip" href="/chat/?c=group-' . $gid . '">' . Html::esc(self::COPY['chat']) . '</a><a class="cx-chip" href="' . GroupBoards::url($gid) . '">' . Html::esc(self::COPY['board']) . '</a>';
         $main = '<section class="cx-conv cgroup" aria-labelledby="cx-conv-title" data-group-manage="' . $gid . '" data-gm-officers="' . ($officers ? '1' : '0') . '">'
-            . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, (string) $group['description'], '/chat/?c=group-' . $gid, '', GroupVisit::face($db, $gid, $name))
+            . CommunityPages::head($name, $note, 'cx-conv-title', $chat, true, $admin || GroupAbout::of($db, $gid) !== '' ? (string) $group['description'] : '', '/chat/?c=group-' . $gid, '', GroupVisit::face($db, $gid, $name))
             . '<div class="cx-log cgroup-log">' . $log . '</div></section>';
         return $this->page($name . ' – Group', $community, $viewer, $main, $status, 'group-' . $gid);
     }
@@ -412,8 +416,16 @@ final readonly class GroupPages
             . '<input type="hidden" name="do" value="' . $do . '" /><button class="cbutton' . ($first ? ' cgroup-yes' : '') . '" type="submit">' . Html::esc($label) . '</button></form>';
         $said = $error !== '' ? '<p class="csaid cgroup-said" role="status" data-tone="bad">' . Html::esc($error) . '</p>'
             : ($request->query('said') === 'declined' && $group['place'] !== 'invited' ? '<p class="csupport-said cgroup-said" role="status">' . Html::esc(GroupVisit::COPY['declined']) . '</p>' : '');
-        $main = GroupVisit::html($this->minn->db, $community, $group, $viewer, $form, $said);
+        $main = GroupVisit::html($this->minn->db, $community, $group, $viewer, $form, $said === '' && in_array($request->query('said'), ['cleared', 'reported', 'already'], true) ? self::said($request, static fn (): string => '') : $said, $this->about($request, $group, $viewer, false, $status));
         return (new CommunityPages($this->minn))->appPage($community, $viewer, GroupsPage::ACTIVE, $main, $group['name'] . ' – Group', self::COPY['lead'], $status);
+    }
+
+    /** The group's words (GroupAbout::html); a refused change keeps what was typed. @param array<string, mixed> $group @param array<string, mixed> $viewer */
+    private function about(Request $request, array $group, array $viewer, bool $admin, int $status): string
+    {
+        $typed = $status >= 400 ? ($request->json()['about'] ?? '') : '';
+        $typed = is_string($typed) ? mb_scrub($typed) : '';
+        return GroupAbout::html($this->minn->db, $group, $viewer, $admin, $typed !== '' ? 'about' : $request->query('ask'), $typed);
     }
 
     /**
@@ -484,6 +496,7 @@ final readonly class GroupPages
             $said === 'saved' => self::COPY['saved'],
             $said === 'joined' => GroupVisit::COPY['joined'],
             $said === 'made' => GroupVisit::COPY['made'],
+            in_array($said, ['cleared', 'reported', 'already'], true) => GroupAbout::COPY['was' . ucfirst($said)],
             $said === 'public' => self::COPY['nowPublic'],
             $said === 'private' => self::COPY['nowPrivate'],
             $said === 'request' => self::COPY['nowRequest'],

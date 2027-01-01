@@ -16,7 +16,8 @@ use Minn\RestError;
 
 /**
  * I1226 (ours): a group's name and description, reported from its Group Hall's sign outside, where strangers read them
- * (HallSocial::view `about`; the game's js/hall-sign-about.js).
+ * (HallSocial::view `about`; the game's js/hall-sign-about.js), and from its page on the website with its longer About
+ * text (I1425, GroupAbout).
  *
  *   POST groddle/v1/groups/{id}/report {"why"}   201 {status: reported, ticket} | 200 {status: already}
  *
@@ -37,14 +38,22 @@ final readonly class GroupReports
     #[Route(Method::Post, '/groddle/v1/groups/{id:\d+}/report', policy: new Policy(Access::SignedIn))]
     public function report(Request $request, string $id): Response
     {
+        Logins::guard($request, $this->minn->reader->userId);
+        $sent = $this->send($request, (int) $id);
+        return Response::json($sent, $sent['status'] === 'reported' ? 201 : 200);
+    }
+
+    /**
+     * The report itself, for the route above and the website's own form (GroupAbout::report), whose callers checked who asks.
+     *
+     * @return array{status: string, ticket?: int}
+     */
+    public function send(Request $request, int $gid): array
+    {
         $me = $this->minn->reader->userId;
-        Logins::guard($request, $me);
         $db = $this->minn->db;
-        $gid = (int) $id;
-        $group = $gid > 0 ? $db->row('SELECT id, name, description, mode FROM ' . $db->table(Groups::TABLE) . ' WHERE id = ?', [$gid]) : null;
-        if ($group === null || ($group['mode'] === 'private' && Groups::memberOf($db, $gid, $me) === null)) {
-            throw new RestError('groddle_group_missing', 'Group not found', 404);
-        }
+        $group = GroupVisit::see($db, $gid, $me) ?? throw new RestError('groddle_group_missing', 'Group not found', 404);
+        $about = GroupAbout::of($db, $gid);
         $mine = (new Logins($db))->siblings($me) ?: [$me];
         $admin = 0;
         foreach (Groups::membersOf($db, $gid) as $m) {
@@ -54,9 +63,9 @@ final readonly class GroupReports
             throw new RestError('groddle_group_own', self::TEXT_OWN, 409);
         }
         $reports = $db->table(LedgerBoard::REPORTS);
-        $key = self::reportId($gid, (string) $group['name'], (string) $group['description']);
+        $key = self::reportId($gid, (string) $group['name'], $group['description'] . ($about === '' ? '' : "\n{$about}"));
         if ($db->value("SELECT 1 FROM {$reports} WHERE note_id = ? AND reporter_id IN (?) LIMIT 1", [$key, $mine]) !== null) {
-            return Response::json(['status' => 'already']);
+            return ['status' => 'already'];
         }
         $store = new TicketStore($db);
         $now = time();
@@ -66,12 +75,12 @@ final readonly class GroupReports
         $why = $request->json()['why'] ?? '';
         $why = BugReports::clean(is_string($why) ? $why : '', self::WHY_MAX, true);
         $name = (new Characters($db))->namesOf([$admin])[$admin] ?? Groups::UNNAMED_PLAYER;
-        $ticket = $store->open($me, self::message($group, $name, $admin, $why), BugReports::context(['page' => "group-about:{$gid}"]), $now);
+        $ticket = $store->open($me, self::message($group, $name, $admin, $why, $about), BugReports::context(['page' => "group-about:{$gid}"]), $now);
         if ($ticket <= 0) {
             throw new RestError('groddle_feedback_failed', "That didn't send. Try again in a moment.", 500);
         }
         $db->execute("INSERT IGNORE INTO {$reports} (note_id, reporter_id, ticket_id, created_at) VALUES (?, ?, ?, ?)", [$key, $me, $ticket, gmdate('Y-m-d H:i:s', $now)]);
-        return Response::json(['status' => 'reported', 'ticket' => $ticket], 201);
+        return ['status' => 'reported', 'ticket' => $ticket];
     }
 
     /** PURE: these words of this group in LedgerBoard::REPORTS (note_id, 40 characters; the auctions keep theirs there too). */
@@ -80,8 +89,8 @@ final readonly class GroupReports
         return "group-{$gid}-" . substr(md5("{$name}\n{$description}"), 0, 12);
     }
 
-    /** PURE: a report's first message (its first line is the ticket's subject). */
-    public static function message(array $group, string $admin, int $adminId, string $why): string
+    /** PURE: a report's first message (its first line is the ticket's subject), the About text whole: it can be changed tomorrow. */
+    public static function message(array $group, string $admin, int $adminId, string $why, string $about = ''): string
     {
         $words = (string) $group['description'];
         return mb_substr(implode("\n", [
@@ -89,7 +98,7 @@ final readonly class GroupReports
             "Administrator: {$admin} (player {$adminId})", '',
             $words === '' ? '(No description.)' : "Description: {$words}", '',
             $why === '' ? 'Why: (no reason given)' : "Why: {$why}", "Group: {$group['id']}",
-        ]), 0, BugReports::MAX_MESSAGE);
+        ]), 0, BugReports::MAX_MESSAGE) . ($about === '' ? '' : "\n\nAbout the group:\n{$about}");
     }
 
     /**

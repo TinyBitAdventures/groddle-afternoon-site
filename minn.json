@@ -649,6 +649,13 @@
       "set_at datetime NOT NULL",
       "PRIMARY KEY  (group_id,job_id,bay)"
     ],
+    "groddle_group_about": [
+      "group_id bigint(20) unsigned NOT NULL",
+      "body text NOT NULL",
+      "updated_by bigint(20) unsigned NOT NULL",
+      "updated_at datetime NOT NULL",
+      "PRIMARY KEY  (group_id)"
+    ],
     "groddle_group_titles": [
       "group_id bigint(20) unsigned NOT NULL",
       "user_id bigint(20) unsigned NOT NULL",

@@ -925,6 +925,10 @@ button.cquoting-off { padding: 0; border: 0; background: none; font: inherit; fo
 .cgroups-modes { display: grid; gap: 2px; margin: 6px 0; padding: 0; border: 0; }
 .cgroups-modes legend { padding: 0 0 4px; }
 .cgroups-modes input { accent-color: var(--accent); }
+/* A group's About text on its page (src/GroupAbout.php, I1425). */
+.cgroup-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cx .cgroup-text { padding: 12px 14px; }
+.cgroup-text .cvideo { max-width: 480px; }
 /* Mailbox (/chat/mail/, src/MailPages.php, Austin 2026-12-05): letters, not a chat log. The list (who from,
    the subject or first line, when, a chip for each thing enclosed, unread bold with a dot) and a reading
    pane beside it with the letter on its paper, what it holds and Receive, Delete and Close. 900 px and under
