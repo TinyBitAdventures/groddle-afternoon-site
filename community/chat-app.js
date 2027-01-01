@@ -221,6 +221,9 @@ import('/js/chat-links.js').then((m) => { links = m; m.setMyName?.(document.quer
 // I1371: a route shared in chat opens the game with the route's card (the streets are read again there: map-routes-feature urlRouteSetup).
 window.addEventListener('groddle:chat-game-link', (e) => {
   const id = String(e.detail?.id || '');
+  // W526: an item opens its Encyclopedia page, a place the world map with the street picked (world.js readHash).
+  if (e.detail?.kind === 'item' && /^[a-z0-9_]{1,64}$/.test(id)) window.open(`/encyclopedia/items/${id}/`, '_blank', 'noopener');
+  if (e.detail?.kind === 'location' && /^\d{1,4}#/.test(id)) window.open(`/world/#place=${id.split('#')[0]}:${encodeURIComponent(e.detail.label || '')}`, '_blank', 'noopener');
   if (e.detail?.kind === 'route' && /^G[A-Z0-9]{8,20}(,G[A-Z0-9]{8,20}){0,7}$/.test(id)) window.open(`/play/online/#route=${id}`, '_blank', 'noopener');
 });
 import('/js/ui/chat-picker.js').then((m) => { picker = m; for (const b of boxes.splice(0)) bindList(...b); }).catch(() => { picker = null; });
@@ -1267,7 +1270,9 @@ function openLineEdit(li) {
   if (!line || line.from !== ME) return;
   const form = el('form', { class: 'cx-edit-form', 'data-cx-edit-form': String(lid) });
   const field = el('textarea', { class: 'cinput cx-edit-field', rows: '1', maxlength: '1000', 'aria-label': 'Edit message' });
-  field.value = line.text;
+  // A link to a place or an item reads "[label]" here, and goes back as its link.
+  const linked = links?.gameLinkWords?.(line.text) || { text: line.text, links: [] };
+  field.value = linked.text;
   const save = el('button', { type: 'submit', class: 'cx-chip cx-edit-save' }, 'Save');
   const cancel = el('button', { type: 'button', class: 'cx-chip cx-edit-cancel' }, 'Cancel');
   const close = () => {
@@ -1284,7 +1289,8 @@ function openLineEdit(li) {
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const next = chatLines(field.value);
+    const words = chatLines(field.value);
+    const next = linked.links.length ? links.expandChatLinks(words, linked.links).text : words;
     if (!next) {
       flash('Write something first.');
       return;
@@ -1363,14 +1369,14 @@ async function toggleRevisions(li) {
       const item = el('li', { class: 'cx-rev-item' });
       item.append(
         el('div', { class: 'cx-rev-meta' }, `${i === 0 ? 'Original' : `Edit ${i}`}${rev.at ? ` · ${fmt(rev.at)}` : ''}`),
-        el('div', { class: 'cx-rev-text' }, String(rev.text || '')),
+        el('div', { class: 'cx-rev-text' }, String(links?.gameLinkWords?.(rev.text).text ?? (rev.text || ''))),
       );
       body.append(item);
     });
     const cur = el('li', { class: 'cx-rev-item is-current' });
     cur.append(
       el('div', { class: 'cx-rev-meta' }, `Current${currentAt ? ` · ${fmt(currentAt)}` : ''}`),
-      el('div', { class: 'cx-rev-text' }, String(currentText || '')),
+      el('div', { class: 'cx-rev-text' }, String(links?.gameLinkWords?.(currentText).text ?? (currentText || ''))),
     );
     body.append(cur);
   };
