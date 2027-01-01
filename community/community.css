@@ -249,7 +249,7 @@ textarea.cx-field { display: block; height: 36px; max-height: 50vh; max-height: 
 .cchan-name[data-name-colour="3"], .cx-ctx .name-pick-3 .vm-label { color: var(--cx-name-3); }
 .cchan-name[data-name-colour="4"], .cx-ctx .name-pick-4 .vm-label { color: var(--cx-name-4); }
 .cchan-name[data-name-colour="5"], .cx-ctx .name-pick-5 .vm-label { color: var(--cx-name-5); }
-.cchan-line.is-mine .cchan-name { color: var(--accent); }
+.cchan-line.is-mine .cchan-name:not([data-name-colour]) { color: var(--accent); }
 .cchan-name a { color: inherit; text-decoration: none; }
 .cchan-name a:hover { text-decoration: underline; }
 .web-mark { display: inline-block; margin-left: 4px; color: var(--muted); cursor: help; }

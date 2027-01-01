@@ -637,8 +637,11 @@ function loadColours() {
 }
 
 function nameColour(node, id, name) {
-  if (id === ME || !colours) return;
-  node.dataset.nameColour = String(colours.m.playerNameSlot(id, name));
+  if (!colours) return;
+  // Your own wears your pick, else the page's accent (#2240).
+  const slot = id === ME ? colours.m.namePick(ME) : colours.m.playerNameSlot(id, name);
+  if (slot === null) delete node.dataset.nameColour;
+  else node.dataset.nameColour = String(slot);
 }
 
 function repaintNames() {
