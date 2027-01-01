@@ -197,6 +197,12 @@ final readonly class LedgerDrop
     /** I357 (Austin Option B): Nudgery III mid-air placement in owned homes only. */
     public const FLOAT_SKILL = 'nudgery_3';
     public const TEXT_FLOAT_SKILL = 'You need Nudgery III (Steward) to place items in mid-air.';
+    /**
+     * The row's `floated`: what holds a stack where it was put, off the floor. 0 nothing (it lies on the floor),
+     * 1 mid-air (Nudgery III, I357), HELD_OPEN the owner's own table, with "Guests may take this" on (I1613).
+     */
+    public const HELD_OPEN = 2;
+    public const TEXT_OPEN_PLACE = "Guests can't take things from here."; // ours, I1613
     public const TEXT_FLOAT_PLACE = 'Mid-air placement only works in your own home street or rooms.';
 
     private const NONE = '{"items":[],"currants":0}';
@@ -458,7 +464,9 @@ final readonly class LedgerDrop
             $by = (int) $r['dropper_id'];
             $row = ['id' => (string) $r['id'], 'by' => $by, 'name' => $names[$by] ?? 'Someone', 'street' => (string) $r['street'], 'x' => (int) $r['x'], 'y' => (int) $r['y'],
                 'c' => (string) $r['class_tsid'], 'n' => (int) $r['count'], 'at' => (int) strtotime((string) $r['created_at'] . ' UTC')];
-            if (!empty($r['floated'])) {
+            if ((int) ($r['floated'] ?? 0) === self::HELD_OPEN) {
+                $row['open'] = true;
+            } elseif (!empty($r['floated'])) {
                 $row['float'] = true;
             }
             if ($r['points'] !== null) {
@@ -520,6 +528,9 @@ final readonly class LedgerDrop
         // I357: explicit opt-in Nudgery III mid-air placement (omitted when false so wire shape stays minimal).
         if (($body['float'] ?? false) === true) {
             $out += ['float' => true];
+        }
+        if (($body['open'] ?? false) === true) {
+            $out += ['open' => true];
         }
         return $out;
     }
@@ -769,6 +780,12 @@ final readonly class LedgerDrop
                 return ['status' => 'refused', 'why' => 'float_skill', 'text' => self::TEXT_FLOAT_SKILL];
             }
         }
+        // I1613: only the owner opens a thing on their table to guests, and only inside their own home.
+        $open = !$floated && !empty($drop['open']);
+        if ($open && self::floorOwner($drop['street']) !== $drop['id']) {
+            $ledger->log($drop['id'], 'refuse', ['drop' => $drop['op'], 'why' => 'open_place', 'street' => $drop['street']], $now);
+            return ['status' => 'refused', 'why' => 'open_place', 'text' => self::TEXT_OPEN_PLACE];
+        }
         $state = $ledger->lock($drop['id'], $now);
         if (($state['items'][$drop['c']] ?? 0) < $drop['n']) {
             // Recorded void, so asking again answers the same.
@@ -785,7 +802,7 @@ final readonly class LedgerDrop
         // own either way (the trade's stack: GET groddle/v1/drops and catchUp find it), 'merged' when all joined.
         $joined = 0;
         $into = null;
-        if (!$floated && isset($drop['into']) && !isset($drop['note'])) {
+        if (!$floated && !$open && isset($drop['into']) && !isset($drop['note'])) {
             $into = $db->row("SELECT status, street, class_tsid, count, points, tag, dropper_id, floated FROM {$drops} WHERE id = ? FOR UPDATE", [$drop['into']]);
             $joined = self::joins($into, $drop['street'], $drop['c'], $drop['n'], $drop['r'], $drop['t'] ?? null, $drop['id']);
         }
@@ -795,7 +812,7 @@ final readonly class LedgerDrop
             $drop['t'] = GroundNotes::settledTag($db, $drop['id'], $drop['note'], true);
         }
         $db->execute("INSERT INTO {$drops} (id, dropper_id, street, x, y, floated, class_tsid, count, points, tag, status, created_at, taken_at, why, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-            $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], $floated ? 1 : 0, $drop['c'], $rest, $drop['r'], $drop['t'] ?? null,
+            $drop['op'], $drop['id'], $drop['street'], $drop['x'], $drop['y'], $open ? self::HELD_OPEN : ($floated ? 1 : 0), $drop['c'], $rest, $drop['r'], $drop['t'] ?? null,
             $rest > 0 ? 'ground' : 'merged', $stamp, $rest > 0 ? null : $stamp, $rest > 0 ? '' : 'merged', $joined > 0 ? $drop['into'] : null,
         ]);
         $ledger->log($drop['id'], 'drop', ['drop' => $drop['op'], 'street' => $drop['street'], 'gave' => [$drop['c'] => $drop['n']]] + ($joined > 0 ? ['into' => $drop['into'], 'joined' => $joined] : []), $now);
@@ -865,7 +882,8 @@ final readonly class LedgerDrop
         $stamp = gmdate('Y-m-d H:i:s', $now);
         if ($left > 0) {
             // A count that falls needs no new generation: an earlier part's id was taken from more.
-            $db->execute("UPDATE {$drops} SET x = ?, y = ?, count = ?, moved_op = ?" . ($joined > 0 ? ', merged_into = ?' : '') . ' WHERE id = ?', array_merge([$m['x'], $m['y'], $left, $m['op']], $joined > 0 ? [$m['into']] : [], [$m['drop']]));
+            // I1613: a thing opened to guests on a table and set down elsewhere is an ordinary stack there.
+            $db->execute("UPDATE {$drops} SET floated = CASE WHEN floated = " . self::HELD_OPEN . " THEN 0 ELSE floated END, x = ?, y = ?, count = ?, moved_op = ?" . ($joined > 0 ? ', merged_into = ?' : '') . ' WHERE id = ?', array_merge([$m['x'], $m['y'], $left, $m['op']], $joined > 0 ? [$m['into']] : [], [$m['drop']]));
         } else {
             $db->execute("UPDATE {$drops} SET count = 0, status = 'merged', why = 'merged', taken_at = ?, merged_into = ?, moved_op = ? WHERE id = ?", [$stamp, $m['into'], $m['op'], $m['drop']]);
         }
