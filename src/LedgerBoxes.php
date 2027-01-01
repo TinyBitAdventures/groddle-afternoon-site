@@ -781,8 +781,10 @@ final readonly class LedgerBoxes
      * the ground floor with something left (getStoreInfo 1043-1061). A box
      * holding a class that may not trade is left out (G1353): buy refuses it,
      * and the item stays in the box (Austin 2026-12-01).
+     * I1217: and each box just sold out, at stock 0 with "soldOut", so it is drawn faint to whoever comes in
+     * (soldOut below).
      *
-     * @return list<array{uid: int, class: string, price: int, stock: int, slip?: string, points?: list<?int>}>
+     * @return list<array{uid: int, class: string, price: int, stock: int, slip?: string, points?: list<?int>, soldOut?: true}>
      */
     public static function shown(Db $db, int $owner, ?object $state): array
     {
@@ -806,7 +808,31 @@ final readonly class LedgerBoxes
                     + ($now['points'] !== null || $now['tags'] !== null ? ['keys' => self::keys($now)] : []);
             }
         }
-        return $out;
+        return [...$out, ...self::soldOut($db, $owner, $state)];
+    }
+
+    /**
+     * I1217 (bag_furniture_sdb.js previous_class_type: a box that sold out shows faintly what it sold, to
+     * everyone): the boxes whose last one is bought while the owner's save still shows it in them, until their
+     * game or catchUp() takes it out and writes the row's own `soldOut` (a class, for the picture alone: no
+     * count reads it). Nothing here can be bought: the stock is 0, and the box itself no longer sells.
+     *
+     * @return list<array{uid: int, class: string, price: int, stock: int, soldOut: true}>
+     */
+    private static function soldOut(Db $db, int $owner, ?object $state): array
+    {
+        $out = [];
+        foreach (self::pending($db, $owner) as $o) {
+            $class = (string) (self::boxRow($state, $o['uid'])->display->classTsid ?? '');
+            if ($o['kind'] !== 'buy' || isset($out[$o['uid']]) || $class === '' || $class !== $o['class']) {
+                continue;
+            }
+            $box = $db->row('SELECT price, selling FROM ' . $db->table(self::TABLE) . ' WHERE owner_id = ? AND uid = ? AND class_tsid = ?', [$owner, $o['uid'], $class]);
+            if ($box !== null && (int) $box['selling'] === 0 && self::boxNow($db, $owner, $state, $o['uid'], $class)['held'] === 0) {
+                $out[$o['uid']] = ['uid' => $o['uid'], 'class' => $class, 'price' => (int) $box['price'], 'stock' => 0, 'soldOut' => true];
+            }
+        }
+        return array_values($out);
     }
 
     /**
@@ -1496,6 +1522,8 @@ final readonly class LedgerBoxes
             $row->display->count = count($rest);
             if ($row->display->count <= 0) {
                 unset($row->display, $row->selling);
+                // I1217: sold out, the box remembers what it sold (the game's js/home-storage.js sdbSoldOut).
+                $row->soldOut = $class;
             }
         } elseif (($kind === 'take' || $kind === 'put') && $row !== null && isset(self::CABINETS[(string) ($row->classTsid ?? '')])) {
             $slots = self::slots((string) $row->classTsid, json_decode((string) json_encode($row->contents ?? []), true));
