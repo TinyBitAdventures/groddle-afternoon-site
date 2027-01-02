@@ -315,8 +315,20 @@ final readonly class LedgerBoxes
         Logins::guard($request, $me); // 409 character_changed from a page of another character
         $b = $request->json();
         [$op, $writer, $from, $to, $id, $class, $x] = [$b['op'] ?? null, $b['writer'] ?? '', $b['from'] ?? null, $b['to'] ?? null, $b['id'] ?? null, $b['class'] ?? null, $b['x'] ?? null];
-        if (!is_string($op) || preg_match(HomePieceFloor::OP_RE, $op) !== 1 || !is_string($writer) || !is_string($from) || !is_string($to)
-            || !is_int($id) || $id <= 0 || !is_string($class) || preg_match('/^[a-z0-9_]{1,64}$/', $class) !== 1 || !is_int($x)) {
+        // I1672: several picked pieces, each once; else the one.
+        $many = array_key_exists('pieces', $b);
+        $list = $many ? $b['pieces'] : [['id' => $id, 'class' => $class, 'x' => $x]];
+        $ok = is_string($op) && preg_match(HomePieceFloor::OP_RE, $op) === 1 && is_string($writer) && is_string($from) && is_string($to)
+            && is_array($list) && array_is_list($list) && $list !== [] && count($list) <= HomePieceFloor::MOST;
+        $pieces = [];
+        foreach ($ok ? $list : [] as $p) {
+            if (!is_array($p) || !is_int($p['id'] ?? null) || $p['id'] <= 0 || isset($pieces[$p['id']]) || !is_string($p['class'] ?? null) || preg_match('/^[a-z0-9_]{1,64}$/', $p['class']) !== 1 || !is_int($p['x'] ?? null)) {
+                $ok = false;
+                break;
+            }
+            $pieces[$p['id']] = ['id' => $p['id'], 'class' => $p['class'], 'x' => $p['x']];
+        }
+        if (!$ok) {
             throw new RestError('groddle_piece_invalid', 'Not a move.', 400);
         }
         $db = $this->minn->db;
@@ -326,7 +338,9 @@ final readonly class LedgerBoxes
         }
         $limit->hit((string) $me);
         $ledger = Ledger::fromSeams($this->minn);
-        return Response::json(Ledger::atomically($db, fn () => HomePieceFloor::move($db, $ledger, $me, $op, $writer, $from, $to, $id, $class, $x, time())));
+        return Response::json(Ledger::atomically($db, fn () => $many
+            ? HomePieceFloor::moveAll($db, $ledger, $me, $op, $writer, $from, $to, array_values($pieces), time())
+            : HomePieceFloor::move($db, $ledger, $me, $op, $writer, $from, $to, $id, $class, $x, time())));
     }
 
     /** I1307: a paid style on every matching piece in a room of the owner's, all or none, priced here (HomePieceStyle). */
