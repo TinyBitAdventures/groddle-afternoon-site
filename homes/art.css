@@ -6,7 +6,11 @@
   --art-wood: #7a5128; --art-wood-lit: #94652f; --art-wood-dark: #5b3a1c;
   --art-floor: #3b3c2c;
   --art-paper: #fbf1d5; --art-ink: #3a2413;
-  --art-lamp: #ffd98a; --art-woods: #0d170c;
+  --art-lamp: #ffd98a;
+  /* The treehouses' woods. */
+  --art-grove: #3d5c3a; --art-grove-deep: #20351f; --art-grove-rim: #574329; --art-grove-sky: 58%; --art-trunk: #4a321c; --art-trunk-lit: #6f4d2c;
+  --art-bough: #6d9a3b; --art-bough-dark: #41692c; --art-turf: #66792f; --art-soil: #4c3a20; --art-sign: #33230fe6;
+  --art-pine: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 132 190' preserveAspectRatio='none'%3E%3Cpath d='M66 0 L90 58 Q78 54 74 58 L102 112 Q88 106 80 112 L114 168 Q92 160 74 168 V190 H58 V168 Q40 160 18 168 L52 112 Q44 106 30 112 L58 58 Q54 54 42 58 Z'/%3E%3C/svg%3E");
 }
 /* Each Firebog hub's mood, as its building has it in the game (js/bog-apartments.js themes). */
 #amerran-villa-apartments { --art-bark: #342a3b; --art-bark-deep: #1d1624; --art-bark-rim: #53455f; --art-wood: #6b4a48; --art-wood-lit: #835d52; --art-wood-dark: #4c3440; --art-floor: #37323d; }
@@ -73,14 +77,14 @@
 /* And by night. */
 :root[data-theme="dark"] .homes-scene { --sky-top: #1b2a4a; --sky-low: #55708a; --sun: #f4ecc8; }
 :root[data-theme="dark"] .homes-scene[data-scene="winter"] { --sky-top: #16294a; --sky-low: #5b7d9d; }
-:root[data-theme="dark"] .homes-page { --snow-sky: #1a2c47; --snow-sky-low: #2c4460; --snow-rise: #3a536e; --snow-cap: #dbe8f2; --snow-shade: #4b6781; --snow-lot: #16202ee0; --snow-road: #50687f; --snow-tread: #71899f; }
+:root[data-theme="dark"] .homes-page { --art-grove: #263b27; --art-grove-deep: #121f14; --art-grove-sky: 30%; --art-turf: #46551f; --art-soil: #2e2413; --snow-sky: #1a2c47; --snow-sky-low: #2c4460; --snow-rise: #3a536e; --snow-cap: #dbe8f2; --snow-shade: #4b6781; --snow-lot: #16202ee0; --snow-road: #50687f; --snow-tread: #71899f; }
 :root[data-theme="dark"] .homes-scene[data-scene="treehouses"] { --sky-top: #14261f; --sky-low: #4e6b57; }
 :root[data-theme="dark"] .homes-scene[data-scene="bogs"] { --sky-top: #232d22; --sky-low: #6e6d45; }
 :root[data-theme="dark"] .hs-dusk { opacity: 0.4; } :root[data-theme="dark"] .hs-stars { opacity: 0.9; } :root[data-theme="dark"] .hs-cloud { opacity: 0.25; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .homes-scene { --sky-top: #1b2a4a; --sky-low: #55708a; --sun: #f4ecc8; }
   :root:not([data-theme="light"]) .homes-scene[data-scene="winter"] { --sky-top: #16294a; --sky-low: #5b7d9d; }
-  :root:not([data-theme="light"]) .homes-page { --snow-sky: #1a2c47; --snow-sky-low: #2c4460; --snow-rise: #3a536e; --snow-cap: #dbe8f2; --snow-shade: #4b6781; --snow-lot: #16202ee0; --snow-road: #50687f; --snow-tread: #71899f; }
+  :root:not([data-theme="light"]) .homes-page { --art-grove: #263b27; --art-grove-deep: #121f14; --art-grove-sky: 30%; --art-turf: #46551f; --art-soil: #2e2413; --snow-sky: #1a2c47; --snow-sky-low: #2c4460; --snow-rise: #3a536e; --snow-cap: #dbe8f2; --snow-shade: #4b6781; --snow-lot: #16202ee0; --snow-road: #50687f; --snow-tread: #71899f; }
   :root:not([data-theme="light"]) .homes-scene[data-scene="treehouses"] { --sky-top: #14261f; --sky-low: #4e6b57; }
   :root:not([data-theme="light"]) .homes-scene[data-scene="bogs"] { --sky-top: #232d22; --sky-low: #6e6d45; }
   :root:not([data-theme="light"]) .hs-dusk { opacity: 0.4; }

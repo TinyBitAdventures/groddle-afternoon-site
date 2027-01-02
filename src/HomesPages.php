@@ -341,10 +341,11 @@ final readonly class HomesPages
     }
 
     /**
-     * The treehouses (Doon Way's 2026-12-06): each block as its own street looks (Austin 2027-01-01: "to match their
-     * actual layout, similar to how the bogs look like the bog layouts"): the game's picture of it, every treehouse hung
-     * or standing where it does there. A low block is as wide as its street, so a phone scrolls along it; the tall one goes
-     * up. A block whose street gives no picture is a strip of lots, as a quarter's. @param array<string, mixed> $area
+     * The treehouses (Doon Way's 2026-12-06): each block drawn simply, as the bogs are (Austin 2027-01-01: "put more focus on
+     * the treehouses, rather than the artwork ... an illustrated simplified version so treehouses themselves are more
+     * clickable"): big treehouses on plain trees, in their street's order and heights, its sky's colour in the woods behind.
+     * A Ground block's stand along its slope; the tall block's go up their climbing trees. A phone folds a low block in two
+     * rows. @param array<string, mixed> $area
      */
     public static function treehouses(array $area, bool $admin, string $assets): string
     {
@@ -352,25 +353,35 @@ final readonly class HomesPages
         $out = self::areaHead($area, $admin, 'treehouses held', self::floorPrice(['lots' => $free])) . "      <div class=\"homes-groves\">\n";
         foreach ($area['parts'] as $part) {
             $scene = is_array($part['scene'] ?? null) ? $part['scene'] : null;
-            $tall = ($scene['tall'] ?? false) === true;
-            $name = self::esc($part['label']);
-            $out .= '        <div class="homes-block' . ($scene === null ? '' : ' homes-grove') . '"' . ($tall ? ' data-tall=""' : '') . ">\n"
-                . '          <h3 class="homes-block-name">' . $name . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></h3>\n";
-            if ($scene === null) {
-                $out .= '          <ol class="homes-strip" style="--lots: ' . count($part['lots']) . "\">\n";
-            } else {
-                $pic = '<img class="homes-grove-pic" src="' . self::esc($assets . $scene['pic']) . '" alt="" loading="lazy" />';
-                // The woods go on past a tall block's narrow street: its own picture again, mirrored, on each side.
-                $out .= '          <div class="homes-grove-view"' . ($tall ? '' : ' tabindex="0" role="group" aria-label="' . self::esc($area['name']) . ", {$name}\"")
-                    . " style=\"--w: {$scene['w']}; --h: {$scene['h']}; --sky-top: #{$scene['sky'][0]}; --sky-low: #{$scene['sky'][1]}\">\n"
-                    . '          <div class="homes-grove-street">' . $pic . ($tall ? $pic . $pic : '') . "\n          <ol class=\"homes-trees\">\n";
-            }
+            $out .= '        <div class="homes-block' . ($scene === null ? '' : ' homes-grove" data-grove="' . self::esc($scene['kind'])) . "\">\n"
+                . '          <h3 class="homes-block-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></h3>\n"
+                . '          <ol class="' . ($scene === null ? 'homes-strip" style="--lots: ' . count($part['lots']) : "homes-trees\" style=\"--lots: {$scene['cols']}; --sky: #{$scene['sky'][0]}; --sky-low: #{$scene['sky'][1]}") . "\">\n";
             foreach ($part['lots'] as $lot) {
                 $out .= self::treehouseLot($lot, $assets, $scene);
             }
-            $out .= $scene === null ? "          </ol>\n          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n        </div>\n" : "          </ol>\n          </div>\n          </div>\n        </div>\n";
+            $out .= "          </ol>\n" . ($scene === null ? "          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n" : '') . "        </div>\n";
         }
         return $out . "      </div>\n    </section>\n";
+    }
+
+    /** Where a treehouse is in its block's drawing (HomesMap::treeScene), as the lot's attributes. @param array<string, mixed> $lot @param array<string, mixed>|null $scene */
+    private static function treePlace(array $lot, ?array $scene): string
+    {
+        $at = $lot['at'] ?? null;
+        if ($scene === null || !is_array($at)) {
+            return '';
+        }
+        $side = HomesMap::TREE_SIDE[$lot['sprite']] ?? '';
+        if ($scene['kind'] === 'tall') {
+            // The tree stands where it stands: a look whose art holds on the other way is mirrored, as in the game.
+            $style = "--col: {$at['col']}; --row: {$at['row']}";
+            $flip = $side !== '' && $at['side'] !== '' && $side !== $at['side'];
+            $side = $at['side'];
+        } else {
+            $style = isset($at['up']) ? "--up: {$at['up']}px" : "--from: {$at['from']}px; --to: {$at['to']}px";
+            $flip = false;
+        }
+        return " style=\"{$style}\"" . ($side === '' ? '' : " data-tree=\"{$side}\"") . ($flip ? ' data-flip=""' : '') . ($lot['sprite'] === 'door_asset_treehouse_02' ? ' data-plank=""' : '');
     }
 
     /**
@@ -403,13 +414,12 @@ final readonly class HomesPages
      * One treehouse lot: held, its owner's name and Players page where they show it for their treehouse (HomesMap::door),
      * else "Claimed" with no name and no link; nobody's, for sale with its price as a Quarter lot (Austin 2026-12-07:
      * every treehouse nobody holds is for sale). A held one with an occasion banner (LotBanners, set by an administrator:
-     * `claim.banner`) shows the banner as a ribbon across the card in place of any name. On its block's picture (`$scene`) it
-     * stands where its street has it. @param array<string, mixed> $lot @param array<string, mixed>|null $scene
+     * `claim.banner`) shows the banner as a ribbon across the card in place of any name. In its block's drawing (`$scene`) it
+     * hangs where its street has it. @param array<string, mixed> $lot @param array<string, mixed>|null $scene
      */
     public static function treehouseLot(array $lot, string $assets, ?array $scene = null): string
     {
-        $box = $scene !== null && is_array($lot['at'] ?? null) ? HomesMap::treeBox($scene, $lot['at'], (string) $lot['sprite']) : null;
-        $at = $box === null ? '' : " style=\"--x: {$box[0]}%; --y: {$box[1]}%; --tw: {$box[2]}%" . ($box[4] === 100 ? '' : "; --foot: {$box[4]}%") . '"' . ($box[3] ? ' data-flip=""' : '') . ($scene['tall'] && $box[1] < 2 ? ' data-low=""' : '');
+        $at = self::treePlace($lot, $scene);
         $c = $lot['claim'];
         $no = (int) $lot['lot'];
         $img = $lot['sprite'] !== '' ? '<img class="homes-house" src="' . self::esc($assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp') . '" alt="" loading="lazy" />' : '';
