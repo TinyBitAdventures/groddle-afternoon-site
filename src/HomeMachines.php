@@ -1545,9 +1545,16 @@ final readonly class HomeMachines
         return null;
     }
 
-    /** What everyone sees of a machine: no ingredients, no one's output, only who has some waiting. */
+    /** What everyone sees of a machine: no ingredients, no one's output, only who has some waiting and what kind it is (I1658: its bubble), never how much. */
     public static function view(array $row): array
     {
+        $waiting = [];
+        foreach ($row['contents'] as $user => $c) {
+            $cls = array_key_first((array) ($c['items'] ?? []));
+            if ($cls !== null) {
+                $waiting[(string) $user] = (string) $cls;
+            }
+        }
         $job = is_array($row['job']) ? ['user' => (int) $row['job']['user'], 'name' => (string) $row['job']['name'], 'qty' => (int) $row['job']['qty'], 'at' => (int) $row['job']['at'], 'ready' => (int) $row['job']['ready']] : null;
         return [
             'id' => $row['id'],
@@ -1565,7 +1572,7 @@ final readonly class HomeMachines
             // Lane partsback: who assembled the stand under it and who began taking it apart (the items' assembler, disassembler).
             'assembler' => isset($row['assembler']) && (int) $row['assembler'] > 0 ? (int) $row['assembler'] : null,
             'disassembler' => isset($row['disassembler']) && (int) $row['disassembler'] > 0 ? (int) $row['disassembler'] : null,
-        ] + (self::isFixed($row) ? ['fixed' => true] : []);
+        ] + ($waiting === [] ? [] : ['waitingClass' => (object) $waiting]) + (self::isFixed($row) ? ['fixed' => true] : []);
     }
 
     /** A table row as the rules take it. */
