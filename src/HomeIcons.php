@@ -61,6 +61,9 @@ final readonly class HomeIcons
     public const TITHE_AT_MOST = 10;
     public const TITHE_ADDS = 5;
 
+    /** include/icon.js 112, 177, 244, 327: cultivation_add_img_rewards(pc, 10) for each use and each tithe. */
+    public const POOL = 10;
+
     public const TELL_TTL = 120;
 
     public const TEXT_GONE = 'That Icon is not here any more.';
@@ -139,6 +142,12 @@ final readonly class HomeIcons
                 "INSERT INTO {$t} (owner_id, icon, place, actions, tither, updated_ms) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE place = VALUES(place), actions = VALUES(actions), tither = VALUES(tither), updated_ms = VALUES(updated_ms)",
                 [$owner, $icon, $place, $after['actions'], $after['tither'], $ms]
             );
+            // I1650: a visitor's use or tithe fills the owner's Magic Rock for tomorrow, once a game day for each Icon and act.
+            $pool = self::poolPay($act, $place, $owner, $me);
+            $day = HomePool::today();
+            if ($pool > 0 && HomePool::mark($db, $owner, $me, $day, 'icon-' . $act . '-' . $icon, $pool)) {
+                HomePool::add($db, $owner, $pool, $day);
+            }
             return $res + ['at' => $ms];
         });
         if ($out['ok']) {
@@ -168,6 +177,15 @@ final readonly class HomeIcons
             $out[] = self::shape($r);
         }
         return Response::json(['icons' => $out]);
+    }
+
+    /**
+     * What an act adds to the owner's Magic Rock (pure): the source paid only on a home's public street and never
+     * for the owner (locations/inc_cultivation.js cultivation_add_img_rewards 168-178). A bestowment pays nothing.
+     */
+    public static function poolPay(string $act, string $place, int $owner, int $actor): int
+    {
+        return $actor !== $owner && $place === 'street' && $act !== 'bestow' ? self::POOL : 0;
     }
 
     /**
