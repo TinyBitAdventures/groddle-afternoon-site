@@ -40,7 +40,7 @@ final readonly class IdeaListPages
         'lead' => 'This is our running list of ideas collected from players\' reports. Every idea sent in a report is added here, and you can see where each one stands. Have one of your own? Press Suggest an idea: it opens a report, and what you write there is added here.',
         'rail' => 'Every idea from players\' reports',
         // Austin 2027-01-02: he decides, and a report is how a player is heard (so no voting, here or anywhere).
-        'how' => 'A note from Aeghor on how decisions get made',
+        'how' => ['A note from ', 'Aeghor', ' on how decisions get made'],
         'howFinal' => 'I make the final call on what goes into Groddle Afternoon. There are no votes or committees.',
         'howSay' => 'You already have a real say. Send a report with your idea, feedback or bug. A lot of what\'s in the game today started that way.',
         'yours' => 'Ideas from your reports. Each one links back to the report it came from.',
@@ -114,7 +114,7 @@ final readonly class IdeaListPages
         $more = $q !== '' && $hidden > 0 ? '<p class="cidea-intro" data-idea-hidden="">' . Html::esc(self::hiddenWords($hidden)) . ' <a href="' . Html::attr($link($tab, 1, null, null, true)) . '">' . Html::esc(self::COPY['showBuilt']) . '</a></p>' : '';
         $signIn = $me <= 0 ? '<div class="cidea-intro cidea-signin"><p>' . Html::esc(self::COPY['signIn']) . '</p>' . CommunityPages::signInLinks() . '</div>' : '';
         // On the list's first page only: a search or a later page goes straight to the ideas.
-        $how = $page === 1 && $q === '' ? '<aside class="cidea-how" aria-labelledby="cidea-how"><h3 id="cidea-how">' . Html::esc(self::COPY['how']) . '</h3>'
+        $how = $page === 1 && $q === '' ? '<aside class="cidea-how" aria-labelledby="cidea-how"><h3 id="cidea-how">' . Html::esc(self::COPY['how'][0]) . '<a href="/players/aeghor/">' . Html::esc(self::COPY['how'][1]) . '</a>' . Html::esc(self::COPY['how'][2]) . '</h3>'
             . '<p>' . Html::esc(self::COPY['howFinal']) . '</p><p>' . Html::esc(self::COPY['howSay']) . '</p></aside>' : '';
         $note = CommunityText::count($counts['all'], 'idea', 'ideas') . ' · ' . number_format($counts['built']) . ' in the game';
         $main = '<section class="cx-conv cidea" aria-labelledby="cx-conv-title" data-idea-list="">'
