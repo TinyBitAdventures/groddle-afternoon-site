@@ -87,11 +87,32 @@ final readonly class HomesMap
     /** Sprites a lot may name (its street JSON's door art, assets/decos/groddle/). */
     public const SPRITE = '/^[a-z0-9_]{1,64}$/';
 
-    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments; 11: model homes, a home with no price it can be sold at; 12: a Bottletree building's rooms and way in). */
-    public const FORMAT = 12;
+    /** The format of the snapshot kept in the option; a change drops older snapshots (2: each lot's price; 3: an apartment's name; 4: a lot's house; 5: lotHouse for the old look; 6: treehouses; 7: a treehouse's price; 8: a treehouse's picked style; 9: a part kept for something new, `soon`; 10: single-street Bottletree apartments; 11: model homes, a home with no price it can be sold at; 12: a Bottletree building's rooms and way in; 13: where a treehouse hangs on its street). */
+    public const FORMAT = 13;
 
     /** Street px between two doors of a Bottletree building from which they are in rooms of their own (its doors stand 200 to 250 apart). */
     public const ROOM_GAP = 500;
+
+    /**
+     * Austin 2027-01-01 ("design the treehouse section to match their actual layout"): each treehouse's art as the game
+     * draws it (js/treehouse.js TREEHOUSE_STYLES, js/treehouse-quarter.js HANG_ART and GROUND_ART; held equal by the game's
+     * tests/homes-treehouse-streets.test.js): its width and height in street px, its door's middle across it, its sill from
+     * its top (a Ground one's: its foot), and its trunk's middle across it (null: it stands on its own roots).
+     */
+    public const TREE_ART = [
+        'door_asset_treehouse_01' => [314, 290, 0.32, 0.88, 0.93],
+        'door_asset_treehouse_02' => [322, 381, 0.35, 0.66, 0.93],
+        'door_asset_treehouse_03' => [314, 324, 0.33, 0.92, 0.93],
+        'door_asset_treehouse_04' => [314, 291, 0.57, 0.90, 0.06],
+        'door_asset_treehouse_05' => [314, 382, 0.60, 0.96, 0.06],
+        'door_asset_treehouse_06' => [314, 340, 0.52, 0.90, 0.06],
+        'door_asset_treehouse_07' => [429, 348, 0.43, 1.0, null],
+        'door_asset_treehouse_08' => [429, 342, 0.40, 1.0, null],
+        'door_asset_treehouse_09' => [428, 373, 0.40, 1.0, null],
+    ];
+
+    /** What the picture of a low treehouse block shows: the bottom of its street, this many times as wide as high (the game's loading strips, 1680 x 320). */
+    public const STRIP_RATIO = 5.25;
 
     /** What an area is called by the kind of home it sells. */
     public const AREA_KINDS = [Quarter::KIND_MODEL => 'model', Quarter::KIND_LOT => 'quarter', Quarter::KIND_TREEHOUSE => 'treehouse', Quarter::KIND_APARTMENT => 'tower'];
@@ -324,6 +345,13 @@ final readonly class HomesMap
                 }
                 continue;
             }
+            $scene = $kind === Quarter::KIND_TREEHOUSE ? self::treeScene($street) : null;
+            foreach ($lots as $i => $spot) {
+                if (isset($scene['at'][$spot['lot']])) {
+                    $lots[$i]['at'] = $scene['at'][$spot['lot']];
+                }
+            }
+            unset($scene['at']);
             usort($lots, static fn (array $a, array $b): int => [$a['x'], $a['lot']] <=> [$b['x'], $b['lot']]);
             $size = $kind === Quarter::KIND_MODEL ? (self::SIZES[substr((string) strrchr('-' . Quarter::layoutOf($street), '-'), 1)] ?? null) : null;
             $y = is_int($q['block']['y'] ?? null) ? $q['block']['y'] : 1;
@@ -333,7 +361,7 @@ final readonly class HomesMap
                 'label' => $apartment ? 'Floor ' . ($m[3] !== '' ? (int) $m[3] : $y) : $m[2] . ' block',
                 'order' => $apartment ? ($m[3] !== '' ? (int) $m[3] : $y) : $x * 100 + $y, // as the block is numbered: 1100, 1200, 2100
                 'lots' => $lots,
-            ] + (Quarter::soonOf($street) ? ['soon' => true] : []) + ($size !== null ? ['size' => $size] : []);
+            ] + (Quarter::soonOf($street) ? ['soon' => true] : []) + ($size !== null ? ['size' => $size] : []) + ($scene !== null ? ['scene' => $scene] : []);
         }
         foreach ($areas as &$area) {
             usort($area['parts'], static fn (array $a, array $b): int => [$a['order'], $a['street']] <=> [$b['order'], $b['street']]);
@@ -350,6 +378,73 @@ final readonly class HomesMap
         }
         usort($unopened, static fn (array $a, array $b): int => $a['name'] <=> $b['name']);
         return ['areas' => array_values($areas), 'unopened' => $unopened];
+    }
+
+    /**
+     * PURE: a treehouse block's street as the page draws it: the game's picture of it (`pic`), what that shows in street px
+     * (`w` by `h`, from the street's bottom up), its sky's two colours, and each lot's door (`at`: [x from the left, y from
+     * the bottom (a Ground house's: its foot's), its trunk's side, its trunk's x where it hangs from a climbing tree]), or null for a street without them.
+     *
+     * @return array{pic: string, w: int, h: int, sky: array{string, string}, tall: bool, at: array<int, array{int, int, string, int|null}>}|null
+     */
+    public static function treeScene(mixed $street): ?array
+    {
+        $b = is_array($street) ? ($street['bounds'] ?? null) : null;
+        $rows = is_array($street) ? ($street['treehouses']['lots'] ?? null) : null;
+        $tsid = is_array($street) ? ($street['tsid'] ?? '') : '';
+        if (!is_array($b) || !is_array($rows) || !is_string($tsid) || preg_match('/^G[A-Z0-9]{12,14}$/', $tsid) !== 1 || !is_numeric($b['l'] ?? null) || !is_numeric($b['r'] ?? null) || !is_numeric($b['t'] ?? null) || !is_numeric($b['b'] ?? null)) {
+            return null;
+        }
+        $w = (int) $b['r'] - (int) $b['l'];
+        $tall = ($street['treehouses']['layout'] ?? '') === 'tall';
+        $h = $tall ? (int) $b['b'] - (int) $b['t'] : (int) round($w / self::STRIP_RATIO);
+        if ($w <= 0 || $h <= 0) {
+            return null;
+        }
+        $at = [];
+        foreach ($rows as $l) {
+            if (!is_int($l['lot'] ?? null) || !is_numeric($l['door']['x'] ?? null) || !is_numeric($l['door']['y'] ?? null)) {
+                return null;
+            }
+            $side = in_array($l['trunkSide'] ?? null, ['left', 'right'], true) ? $l['trunkSide'] : '';
+            // A Ground house goes by its own foot: how deep its roots stand differs by lot, where the floor slopes.
+            $foot = $side === '' && is_numeric($l['y'] ?? null) ? (int) $l['y'] : (int) $l['door']['y'];
+            $at[$l['lot']] = [(int) $l['door']['x'] - (int) $b['l'], (int) $b['b'] - $foot, $side, $tall && is_numeric($l['trunkX'] ?? null) ? (int) $l['trunkX'] - (int) $b['l'] : null];
+        }
+        $sky = [];
+        foreach (['top', 'bottom'] as $k) {
+            $c = $street['gradient'][$k] ?? '';
+            $sky[] = is_string($c) && preg_match('/^[0-9a-fA-F]{6}$/', $c) === 1 ? strtolower($c) : '8ec8e8';
+        }
+        return ['pic' => $tall ? "assets/street-pictures/{$tsid}.webp" : "assets/loading-strips/{$tsid}.webp", 'w' => $w, 'h' => $h, 'sky' => $sky, 'tall' => $tall, 'at' => $at];
+    }
+
+    /**
+     * PURE: where a treehouse stands on its block's picture, in hundredths of it: [left, bottom, width, mirrored], and how far
+     * down its art its board hangs. Its door
+     * is where the lot's is, its sill over the porch; a look whose art hangs the other way is mirrored, as its tree stands
+     * where it stands (the game mirrors it on a tall block, and moves the pine on a low one).
+     *
+     * @param array{int, int, string, int|null} $at @return array{float, float, float, bool, int}|null
+     */
+    public static function treeBox(array $scene, array $at, string $sprite): ?array
+    {
+        $art = self::TREE_ART[$sprite] ?? null;
+        if ($art === null) {
+            return null;
+        }
+        [$w, $h, $door, $sill, $trunk] = $art;
+        [$x, $y, $side, $trunkX] = $at;
+        $flip = $trunk !== null && $side !== '' && ($trunk > 0.5 ? 'right' : 'left') !== $side;
+        $across = static fn (float $f): float => ($flip ? 1 - $f : $f) * $w;
+        // A climbing tree's trunk meets the house's own trunk piece 26 px in from its middle (js/treehouse-quarter.js tallHouseAt).
+        $left = $trunkX !== null && $trunk !== null ? $trunkX + ($side === 'right' ? -26 : 26) - $across($trunk) : $x - $across($door);
+        // The sill 14 px over the door's foot on the porch (PORCH_DOOR_FOOT).
+        $bottom = $trunk === null ? $y : $y + 14 - (1 - $sill) * $h;
+        $pc = static fn (float $v, int $of): float => round($v / $of * 100, 2);
+        // The Plank Roof's art is empty under its floor. A Ground house near the picture's bottom (Tii Street's low end) keeps its board at its roots.
+        $foot = $sprite === 'door_asset_treehouse_02' ? 76 : ($trunk === null && !$scene['tall'] && $bottom / $scene['h'] < 0.2 ? 68 : 100);
+        return [$pc($left, $scene['w']), $pc($bottom, $scene['h']), $pc($w, $scene['w']), $flip, $foot];
     }
 
     /**
@@ -404,7 +499,7 @@ final readonly class HomesMap
             foreach ($area['parts'] as $part) {
                 // Kept for something new: listed, nothing for sale, counted nowhere (the class note).
                 $soon = ($part['soon'] ?? false) === true;
-                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []) + (isset($part['size']) ? ['size' => $part['size']] : []) + (isset($part['way']) ? ['way' => $part['way']] : []);
+                $p = ['street' => $part['street'], 'label' => $part['label'], 'claimed' => 0, 'total' => 0, 'lots' => []] + ($soon ? ['soon' => true] : []) + (isset($part['size']) ? ['size' => $part['size']] : []) + (isset($part['way']) ? ['way' => $part['way']] : []) + (isset($part['scene']) ? ['scene' => $part['scene']] : []);
                 foreach ($part['lots'] as $spot) {
                     $r = $byLot[$part['street'] . ':' . $spot['lot']] ?? null;
                     $p['total'] += $soon ? 0 : 1;
@@ -423,7 +518,7 @@ final readonly class HomesMap
                     }
                     // Lane treestyle: a held treehouse or snow home shows the look its owner picked (the lot's own with none).
                     $sprite = $r !== null ? Quarter::pickedSprite((string) array_search($area['kind'], self::AREA_KINDS, true), (string) ($r['tree_style'] ?? '')) : '';
-                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $sprite !== '' ? $sprite : $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim] + (isset($spot['room']) ? ['room' => $spot['room']] : []);
+                    $p['lots'][] = ['lot' => $spot['lot'], 'sprite' => $sprite !== '' ? $sprite : $spot['sprite'], 'price' => (int) ($spot['price'] ?? 0), 'claim' => $claim] + (isset($spot['room']) ? ['room' => $spot['room']] : []) + (isset($spot['at']) ? ['at' => $spot['at']] : []);
                 }
                 $a['claimed'] += $p['claimed'];
                 $a['total'] += $p['total'];

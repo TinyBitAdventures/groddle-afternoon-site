@@ -6,7 +6,7 @@
   --art-wood: #7a5128; --art-wood-lit: #94652f; --art-wood-dark: #5b3a1c;
   --art-floor: #3b3c2c;
   --art-paper: #fbf1d5; --art-ink: #3a2413;
-  --art-lamp: #ffd98a;
+  --art-lamp: #ffd98a; --art-woods: #0d170c;
 }
 /* Each Firebog hub's mood, as its building has it in the game (js/bog-apartments.js themes). */
 #amerran-villa-apartments { --art-bark: #342a3b; --art-bark-deep: #1d1624; --art-bark-rim: #53455f; --art-wood: #6b4a48; --art-wood-lit: #835d52; --art-wood-dark: #4c3440; --art-floor: #37323d; }

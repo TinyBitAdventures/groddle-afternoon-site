@@ -224,6 +224,65 @@
 .homes-way { flex: 1.6 1 0; display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 0; font-size: 12px; font-weight: 700; line-height: 1.25; text-align: center; text-shadow: 0 1px 2px var(--art-bark-deep); }
 .homes-way img { display: block; width: 74px; height: auto; }
 
+/* A treehouse block as its street looks (Austin 2027-01-01): the game's picture of it under its own sky, and every
+   treehouse where it hangs or stands there. A low block keeps its street's shape and scrolls sideways where the screen is
+   narrower; the tall one is as high as it is. */
+.homes-groves { display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr); }
+.homes-grove-view {
+  position: relative; overflow: auto hidden; border-radius: var(--radius-lg); box-shadow: 0 0 0 1px var(--border);
+  background: var(--art-bark-deep); scrollbar-width: thin; overscroll-behavior-x: contain;
+}
+.homes-grove-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.homes-grove-street { position: relative; min-width: 980px; aspect-ratio: var(--w) / var(--h); background: linear-gradient(var(--sky-top), var(--sky-low)); }
+.homes-grove-pic { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.homes-trees { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; }
+.homes-grove .homes-lot, .homes-grove .homes-lot[data-state] {
+  position: absolute; left: var(--x); bottom: var(--y); width: var(--tw); gap: 0; padding: 0; border: 0; border-radius: 8px;
+  background: none; box-shadow: none; color: var(--art-paper); font-size: 11px;
+}
+/* The house holds the lot's place; its number, sign and name hang off it, so a long name moves nothing. */
+.homes-grove .homes-lot .homes-house, .homes-grove .homes-lot[data-state] .homes-house { width: 100%; max-width: none; height: auto; opacity: 1; }
+.homes-grove .homes-lot[data-flip] .homes-house { transform: scaleX(-1); }
+.homes-grove .homes-lot-no, .homes-grove .homes-lot-who {
+  position: absolute; z-index: 2; top: calc(var(--foot, 100%) + 1px); left: 50%; max-width: none; padding: 0 4px; border-radius: 3px; transform: translateX(-50%);
+  background: color-mix(in srgb, var(--art-bark-deep) 80%, transparent); color: var(--art-paper); font-size: 11px; line-height: 1.4;
+}
+.homes-grove .homes-lot-who { top: calc(var(--foot, 100%) + 16px); max-width: 190%; }
+/* One nobody holds has its sign out: number and "For sale" on one board under the house. */
+.homes-grove .homes-lot[data-state="free"] :is(.homes-lot-no, .homes-lot-who) { min-width: 46px; box-sizing: border-box; background: var(--art-paper); color: var(--art-ink); }
+.homes-grove .homes-lot[data-state="free"] .homes-lot-no { border-radius: 3px 3px 0 0; }
+.homes-grove .homes-lot[data-state="free"] .homes-lot-who { top: calc(var(--foot, 100%) + 15px); border-radius: 0 0 3px 3px; font-size: 10px; font-weight: 700; font-style: normal; }
+.homes-grove .homes-lot[data-state="claimed"]::before {
+  content: ""; position: absolute; inset: -14%; z-index: -1; border-radius: 50%;
+  background: radial-gradient(circle closest-side, color-mix(in srgb, var(--art-lamp) 85%, transparent), transparent);
+}
+.homes-grove .homes-lot:has(.homes-lot-who a):hover { background: none; }
+.homes-grove .homes-lot:has(.homes-lot-who a):hover .homes-house { filter: brightness(1.14); }
+/* The house opens its owner's page too, not only the name under it. */
+.homes-grove .homes-lot-who:has(a) { overflow: visible; }
+.homes-grove .homes-lot-who a { display: block; overflow: hidden; text-overflow: ellipsis; }
+.homes-grove .homes-lot-who a::after { inset: auto 50% 0 auto; width: 76px; height: 92px; transform: translateX(50%); }
+.homes-grove .homes-lot-banner { position: absolute; z-index: 2; bottom: 30%; left: -38%; width: 176%; box-sizing: border-box; margin: 0; color: var(--fg); }
+/* What one costs is in the heading; it stays in each row for a screen reader. */
+.homes-grove .homes-lot-price { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.homes-grove[data-tall] .homes-grove-view { overflow: hidden; }
+.homes-grove[data-tall] .homes-lot-banner { left: -14%; width: 128%; }
+.homes-grove[data-tall] .homes-grove-street { width: min(100%, 620px); min-width: 0; margin: 0 auto; }
+.homes-grove[data-tall] .homes-grove-pic:nth-of-type(n + 2) { inset: 0 auto 0 calc(100% - 1px); background: linear-gradient(var(--sky-top), var(--sky-low)); transform: scaleX(-1); }
+.homes-grove[data-tall] .homes-grove-pic:nth-of-type(3) { left: calc(-100% + 1px); }
+.homes-grove[data-tall] .homes-grove-view::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, var(--art-woods), var(--art-woods) max(0px, calc(50% - 450px)), transparent max(0px, calc(50% - 300px)) min(100%, calc(50% + 300px)), var(--art-woods) min(100%, calc(50% + 450px))); opacity: 0.9;
+}
+/* On its ground there is no room under a house: the board stands at its foot. */
+.homes-grove[data-tall] .homes-lot[data-low] .homes-lot-no { top: auto; bottom: 2px; }
+.homes-grove[data-tall] .homes-lot[data-low] .homes-lot-who { top: auto; bottom: 2px; }
+
+/* A phone is too narrow for the tall block's signs in full: a number alone on its board is for sale. */
+.homes-grove[data-tall] .homes-lot[data-state="free"] .homes-lot-no { min-width: 0; border-radius: 3px; font-size: 10px; }
+.homes-grove[data-tall] .homes-lot[data-state="free"] .homes-lot-who { width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.homes-grove[data-tall] .homes-lot[data-state="claimed"] .homes-lot-who { max-width: 130%; font-size: 10px; }
+
 /* The administrators' part. */
 .homes-admin { margin: 0 0 36px; padding: 16px; border: 2px solid var(--accent); border-radius: var(--radius-lg); background: var(--surface); }
 .homes-admin-intro, .homes-admin-small, .homes-admin-closed { color: var(--muted); font-size: 15px; }
@@ -246,6 +305,10 @@
 .homes-foot { margin: 36px 0 0; font-size: 15px; max-width: 46em; }
 
 @media (min-width: 641px) {
+  .homes-grove[data-tall] .homes-lot[data-state="free"] .homes-lot-no { min-width: 46px; border-radius: 3px 3px 0 0; font-size: 11px; }
+  .homes-grove[data-tall] .homes-lot[data-state="free"] .homes-lot-who { width: auto; height: auto; min-width: 46px; padding: 0 4px; clip-path: none; }
+  .homes-grove[data-tall] .homes-lot[data-state="claimed"] .homes-lot-who { max-width: 128%; font-size: 11px; }
+  .homes-grove[data-tall] .homes-lot[data-low] .homes-lot-no { bottom: 16px; }
   .homes-kinds { gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .homes-kind:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .homes-kind:last-child:nth-child(odd) .homes-scene { aspect-ratio: 540 / 190; }
