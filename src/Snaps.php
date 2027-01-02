@@ -473,6 +473,45 @@ final readonly class Snaps
     }
 
     /**
+     * #2362: Streets excluded from Camera random travel (living players cannot teleport into Naraka, Hub 40,
+     * plus private/vault BLOCKED_STREETS). Returns both G- and L-prefixed TSIDs so SQL NOT IN catches either.
+     *
+     * @param array<string,array<string,mixed>> $streetIndex
+     * @return list<string>
+     */
+    public static function randomExcludedStreets(array $streetIndex = []): array
+    {
+        $out = [];
+        $add = static function (string $tsid) use (&$out): void {
+            if ($tsid === '') {
+                return;
+            }
+            $out[$tsid] = true;
+            if ($tsid[0] === 'G') {
+                $out['L' . substr($tsid, 1)] = true;
+            } elseif ($tsid[0] === 'L') {
+                $out['G' . substr($tsid, 1)] = true;
+            }
+        };
+        foreach (self::BLOCKED_STREETS as $tsid) {
+            $add($tsid);
+        }
+        // Fallback Naraka Hub 40 list if streetIndex is unavailable, augmented by any Hub 40 street in the index.
+        foreach ([
+            'GA5PPFP86NF2FOS', 'GA5PV4T79OE2AOA', 'GA5REO5I9OE2KLS', 'GA524M0OMOE2OGT',
+            'GA5Q57C99OE2GNU', 'GA5S44RM9OE2416', 'GA5RPAFK9OE28GN', 'GA5FPUNAI7P2NVF',
+        ] as $tsid) {
+            $add($tsid);
+        }
+        foreach ($streetIndex as $tsid => $row) {
+            if ((string) ($row['hubId'] ?? '') === '40') {
+                $add((string) $tsid);
+            }
+        }
+        return array_keys($out);
+    }
+
+    /**
      * The Camera's random Snap (snaps.randomForCamera): another character's
      * public one (private means private, G1240), on a street that is not
      * `exclude`, from nobody you block or who blocks you; {snap: null} when
@@ -489,11 +528,16 @@ final readonly class Snaps
         $snaps = $db->table(self::TABLE);
         $players = $db->table(Characters::TABLE);
         $ignores = $db->table(Buddies::IGNORES);
+        $skip = self::randomExcludedStreets((new LedgerBoard($this->minn))->streetIndex());
         $where = "s.public = 1 AND s.hidden = 0 AND s.hide_location = 0 AND s.user_id <> ? AND s.street <> '' AND s.street <> ?"
             . " AND NOT EXISTS (SELECT 1 FROM {$ignores} i WHERE (i.user_id = ? AND i.ignored_id = s.user_id) OR (i.user_id = s.user_id AND i.ignored_id = ?))"
             // Never a suspended player's Snap (a ban on any character of the login).
             . ' AND NOT ' . AdminConsole::bannedSql($db, 's.user_id');
         $params = [$me, $exclude, $me, $me];
+        if ($skip !== []) {
+            $where .= ' AND s.street NOT IN (' . implode(',', array_fill(0, count($skip), '?')) . ')';
+            array_push($params, ...$skip);
+        }
         $count = (int) $db->value("SELECT COUNT(*) FROM {$snaps} s JOIN {$players} p ON p.user_id = s.user_id WHERE {$where}", $params);
         if ($count < 1) {
             return Response::json(['snap' => null]);
