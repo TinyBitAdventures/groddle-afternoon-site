@@ -349,15 +349,18 @@ final readonly class HomesPages
      */
     public static function treehouses(array $area, bool $admin, string $assets): string
     {
-        $free = array_filter(array_merge(...array_column($area['parts'], 'lots')), static fn (array $l): bool => $l['claim'] === null);
+        // A block that sells none yet (`soon`, Austin 2027-01-01: Pasha's 3100 block) says so: no count, no price.
+        $selling = array_filter($area['parts'], static fn (array $p): bool => ($p['soon'] ?? false) !== true);
+        $free = array_filter(array_merge([], ...array_column($selling, 'lots')), static fn (array $l): bool => $l['claim'] === null);
         $out = self::areaHead($area, $admin, 'treehouses held', self::floorPrice(['lots' => $free])) . "      <div class=\"homes-groves\">\n";
         foreach ($area['parts'] as $part) {
             $scene = is_array($part['scene'] ?? null) ? $part['scene'] : null;
+            $soon = ($part['soon'] ?? false) === true;
             $out .= '        <div class="homes-block' . ($scene === null ? '' : ' homes-grove" data-grove="' . self::esc($scene['kind'])) . "\">\n"
-                . '          <h3 class="homes-block-name">' . self::esc($part['label']) . ' <span class="homes-count">' . (int) $part['claimed'] . ' of ' . (int) $part['total'] . "</span></h3>\n"
+                . '          <h3 class="homes-block-name">' . self::esc($part['label']) . ' <span class="homes-count">' . ($soon ? lcfirst(self::SOON) : (int) $part['claimed'] . ' of ' . (int) $part['total']) . "</span></h3>\n"
                 . '          <ol class="' . ($scene === null ? 'homes-strip" style="--lots: ' . count($part['lots']) : "homes-trees\" style=\"--lots: {$scene['cols']}; --sky: #{$scene['sky'][0]}; --sky-low: #{$scene['sky'][1]}") . "\">\n";
             foreach ($part['lots'] as $lot) {
-                $out .= self::treehouseLot($lot, $assets, $scene);
+                $out .= self::treehouseLot($lot, $assets, $scene, $soon);
             }
             $out .= "          </ol>\n" . ($scene === null ? "          <div class=\"homes-road\" aria-hidden=\"true\"></div>\n" : '') . "        </div>\n";
         }
@@ -417,12 +420,15 @@ final readonly class HomesPages
      * `claim.banner`) shows the banner as a ribbon across the card in place of any name. In its block's drawing (`$scene`) it
      * hangs where its street has it. @param array<string, mixed> $lot @param array<string, mixed>|null $scene
      */
-    public static function treehouseLot(array $lot, string $assets, ?array $scene = null): string
+    public static function treehouseLot(array $lot, string $assets, ?array $scene = null, bool $soon = false): string
     {
         $at = self::treePlace($lot, $scene);
         $c = $lot['claim'];
         $no = (int) $lot['lot'];
         $img = $lot['sprite'] !== '' ? '<img class="homes-house" src="' . self::esc($assets . 'assets/decos/groddle/' . $lot['sprite'] . '.webp') . '" alt="" loading="lazy" />' : '';
+        if ($c === null && $soon) {
+            return "            <li class=\"homes-lot\" data-state=\"soon\"{$at}><span class=\"homes-lot-no\">{$no}</span>{$img}<span class=\"homes-lot-who\">" . self::SOON . "</span></li>\n";
+        }
         if ($c === null) {
             $price = self::price((int) ($lot['price'] ?? 0));
             $cost = $price === '' ? '' : "<span class=\"homes-lot-price\">{$price}</span>";
