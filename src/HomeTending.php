@@ -113,8 +113,8 @@ final readonly class HomeTending
     public const TEXT_FERTILIZE = 'Oops. There is nothing there to fertilize.';
     public const TEXT_FERTILIZE_WATER = 'You need to water it more first!';
 
-    /** GardenManager.as FERTILIZE_PERC: how much of the watering must be left for Guano. */
-    public const FERTILIZE_PERC = 0.8;
+    /** #2239 (Austin 2027-01-02): any wet plot (> 0% water left) takes Guano, matching GSJS include/garden.js. */
+    public const FERTILIZE_PERC = 0.0;
     // WAITING_MAX acts wait until the owner's own game applies them, not until tomorrow.
     public const TEXT_BUSY = 'Their gardens have had a lot of help. Try again after they next play.';
 
@@ -513,7 +513,7 @@ final readonly class HomeTending
                 }
                 $water = self::waterMs($plot, $seeds);
                 $wetAt = is_numeric($plot->wetAt ?? null) ? (int) $plot->wetAt : $now;
-                return ($plot->wet ?? false) === true && 1 - ($now - $wetAt) / $water >= self::FERTILIZE_PERC ? null : self::TEXT_FERTILIZE_WATER;
+                return ($plot->wet ?? false) === true && 1 - ($now - $wetAt) / $water > self::FERTILIZE_PERC ? null : self::TEXT_FERTILIZE_WATER;
         }
         return self::TEXT_NO_PLOT;
     }
